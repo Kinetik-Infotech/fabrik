@@ -1,0 +1,136 @@
+<style>
+.en-names { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.en-col > .fk-ic { grid-row: span 4; }
+.en-col h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
+.en-col .fk-chip.differs { box-shadow: inset 0 0 0 1.5px var(--fk-key); }
+.en-col .fk-chip.differs small::after { content: " · differs"; color: var(--fg); font-weight: 600; }
+.en-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.en-actions input { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; flex: 1 1 160px; }
+.en-list { display: grid; gap: 6px; }
+section { display: grid; gap: 8px; margin-top: 14px; }
+section h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); }
+.en-act { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.en-act:first-of-type { border-top: 0; }
+.en-act span { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+</style>
+
+<div class="fk">
+  <div class="fk-head"><h2 id="en-title">Customer, supplier or person</h2></div>
+  <p class="en-names" id="en-names"></p>
+  <div class="fk-panel" id="fk-panel" hidden></div>
+  <div id="fk-body"><p class="fk-sub">Reading fabrik…</p></div>
+  <p id="en-said" aria-live="polite"></p>
+</div>
+<script>
+// The entity card: one customer, supplier or person as each source holds them. A part for each source gives its key,
+// the match's confidence and reason as a chip, and the source's latest row as chips under the source's own field names. A value that
+// another source holds differently under the same field name is marked, except a source's key field, whose ids are each
+// source's own. Not the same, on each source's part, splits that
+// key from the others, and a key alone shows no reason. A long value breaks after an @, a full stop or a slash. And
+// Same as… joins a key typed as source/object/key, each through card_confirm_match. The records about the entity open
+// in the panel, and the latest activity from the copies follows, read with card_entity_activity. Every value is escaped.
+var ENTITY = null, KEYS = [];
+
+function say(text, refused) { var p = $("en-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function keyOf(k) { return k.source + "/" + k.object + "/" + k.key; }
+function shownValue(v) { return v !== null && typeof v === "object" ? JSON.stringify(v) : v; }
+/** A value escaped, that may break after an @, a full stop or a slash before it breaks inside a word. */
+function breakable(v) { return esc(v).replace(/([@./])/g, "$1<wbr>"); }
+/** Each field name, in lower case, with the values the sources hold for it, leaving out each source's key field. */
+function valuesByField(keys) {
+  var by = {};
+  keys.forEach(function (k) {
+    var row = (k.latest && k.latest.row) || {};
+    Object.keys(row).forEach(function (f, n) {
+      var name = f.toLowerCase(), v = row[f];
+      if (v === null || v === undefined || v === "" || isKey(k, f, n)) return;
+      (by[name] = by[name] || []).push(String(shownValue(v)).trim().toLowerCase());
+    });
+  });
+  return by;
+}
+/** Whether field f, at place n in the row, is the source's key field: the one the source names, or else the first. */
+function isKey(k, f, n) { var kf = k.latest && k.latest.key_field; return kf ? f === kf : n === 0; }
+function why(k) {
+  var r = k.reason || {}, values = (r.values || []).join(", ");
+  return [k.confidence != null ? "confidence " + Number(k.confidence).toFixed(2) : "", r.rule ? "matched on " + r.rule + (values ? ": " + values : "") : "",
+    k.confirmed_by ? "confirmed by " + k.confirmed_by : k.saved_by ? "saved by " + k.saved_by : ""].filter(Boolean).join(" · ");
+}
+function column(k, i, by) {
+  var row = (k.latest && k.latest.row) || null, fields = row ? Object.keys(row) : [];
+  var chips = row ? '<div class="fk-chips">' + fields.map(function (f, n) {
+    var v = shownValue(row[f]), mine = String(v == null ? "" : v).trim().toLowerCase(), all = by[f.toLowerCase()] || [];
+    var key = isKey(k, f, n), differs = !key && mine !== "" && all.some(function (x) { return x !== mine; });
+    return '<span class="fk-chip' + (key ? " key" : "") + (differs ? " differs" : "") + '"><small>' + esc(f) + "</small>" +
+      (differs ? '<span class="en-differs" title="Another source holds this differently">' + breakable(v) + "</span>" : breakable(v == null || v === "" ? "empty" : v)) + "</span>";
+  }).join("") + "</div>" : '<p class="fk-sub">No copy of this row yet.</p>';
+  var copied = k.latest && k.latest.last_copy ? "last copied " + day(k.latest.last_copy) : "";
+  // A key alone in its entity is matched to nothing, so it shows no reason and nothing to split.
+  var alone = KEYS.length < 2;
+  return '<div class="fk-part en-col">' + icon("people") + '<div class="fk-part-name"><h3>' + esc(k.system || k.source) + '</h3><span class="fk-code">' + esc(keyOf(k)) + "</span></div>" +
+    (copied ? '<span class="fk-why">' + esc(copied) + "</span>" : "") +
+    (alone ? "" : '<div class="fk-chips"><span class="fk-chip en-why"><small>Match</small>' + breakable(why(k)) + "</span></div>") + chips +
+    (alone ? "" : '<div class="en-actions"><button class="fk-btn" data-split="' + i + '">Not the same</button></div>') + "</div>";
+}
+function draw(d) {
+  KEYS = d.keys || [];
+  var names = KEYS.map(function (k) { return k.label; }).filter(function (n, i, all) { return n && all.indexOf(n) === i; });
+  $("en-title").textContent = names[0] || keyOf(KEYS[0] || {});
+  $("en-names").textContent = names.length > 1 ? "Also known as " + names.slice(1).join("; ") : "";
+  var by = valuesByField(KEYS);
+  var records = (d.records || []).map(function (r) {
+    return '<button class="fk-item" data-open="' + esc(r.record_id) + '"><b>' + esc(r.title) + '</b><span class="fk-sub">' +
+      esc([KINDS[r.kind] || r.kind, r.scope_name, r.recorded_at ? "saved " + full(r.recorded_at) : ""].filter(Boolean).join(" · ")) + "</span></button>";
+  }).join("");
+  $("fk-body").innerHTML = '<div class="fk-parts en-cols">' + KEYS.map(function (k, i) { return column(k, i, by); }).join("") + "</div>" +
+    '<form class="en-actions" id="en-same"><input id="en-same-key" placeholder="Another record, as source/object/key" autocomplete="off" spellcheck="false">' +
+    '<button class="fk-btn" type="submit">Same as…</button></form>' +
+    "<section><h3 class=\"fk-hand\">Records about them</h3>" + (records ? '<div class="en-list">' + records + "</div>" : '<p class="fk-sub">No record names them yet.</p>') + "</section>" +
+    '<section><h3 class="fk-hand">Latest activity</h3><div id="en-activity"><p class="fk-sub">Reading the copies…</p></div></section>';
+  $("en-same").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var typed = $("en-same-key").value.trim(), m = /^([a-z][a-z0-9_]*)\/([^\/\s]+)\/(.+)$/.exec(typed);
+    if (!m) { say("Give the other record as source/object/key, such as shop/customers/c-1.", true); return; }
+    confirm(KEYS[0], { source: m[1], object: m[2], key: m[3] }, true, "Joined on the entity card");
+  });
+  read("card_entity_activity", { entity: ENTITY }).then(function (a) {
+    var html = (a.activity || []).map(function (s) {
+      return s.rows.map(function (r) {
+        var text = Object.keys(r.row).filter(function (f) { return r.row[f] !== null && r.row[f] !== "" && f !== "id"; }).slice(0, 4)
+          .map(function (f) { return f + ": " + shownValue(r.row[f]); }).join(" · ");
+        return '<div class="en-act"><b>' + esc(s.system + " · " + (r.date ? full(r.date) : r.object)) + "</b><span>" + esc(text) + "</span></div>";
+      }).join("");
+    }).join("");
+    $("en-activity").innerHTML = html || '<p class="fk-sub">No activity in the copies yet.</p>';
+  }, function (e) { failed($("en-activity"), e); });
+}
+function side(k) { return { source: k.source, object: k.object, key: k.key }; }
+function confirm(a, b, same, reason) {
+  say(same ? "Joining them…" : "Splitting them…", false);
+  card.call("card_confirm_match", { a: side(a), b: b.source ? side(b) : b, same: same, reason: reason }).then(function (r) {
+    if (r && !r.isError) { say(same ? "Saved: they are the same. fabrik keeps them together." : "Saved: they are not the same. fabrik keeps them apart from now on.", false); load(ENTITY); }
+    else say("Not saved: " + (textOf(r) || "fabrik gave nothing back."), true);
+  }, function (e) { say("Not saved: " + (e && e.message || e), true); });
+}
+function load(entity) {
+  ENTITY = entity;
+  $("fk-body").innerHTML = '<p class="fk-sub">Reading fabrik…</p>';
+  read("card_entity", { entity: entity }).then(draw, function (e) { failed($("fk-body"), e); });
+}
+$("fk-body").addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target.closest("[data-split],[data-entity]") : null;
+  if (!t) return;
+  if (t.hasAttribute("data-entity")) { load(t.getAttribute("data-entity")); return; }
+  // The key leaves the entity, split from the first other key in it.
+  var i = Number(t.getAttribute("data-split")), k = KEYS[i];
+  if (k && KEYS.length > 1) confirm(KEYS[i === 0 ? 1 : 0], k, false, "Split on the entity card");
+});
+wireRecords($("fk-body"), $("fk-panel"));
+wireRecords($("fk-panel"), $("fk-panel"));
+onResult(function (given) {
+  if (given.entity) { load(given.entity); return; }
+  $("fk-body").innerHTML = '<p class="fk-sub">More than one fits. Pick one:</p><div class="en-list">' + (given.choices || []).map(function (c) {
+    return '<button class="fk-item" data-entity="' + esc(c.entity) + '"><b>' + esc(c.label || c.key) + '</b><span class="fk-sub">' + esc(c.key) + "</span></button>";
+  }).join("") + "</div>";
+});
+</script>

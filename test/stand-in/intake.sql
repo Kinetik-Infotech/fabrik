@@ -1,0 +1,428 @@
+-- What arrives, read once, from file search's upgrade 0017-intake and fabrik's 0036-intake, against the real functions,
+-- as the people signed in: a copy's rows found by search with no worker, the newest copy of a row alone, vectors taken
+-- from the same text, an earlier copy back once the newer one is deleted, history and waiting items, the order a person
+-- is shown them in, each person shown an item once, a person with no read shown nothing and one given read shown only
+-- what arrives after, triage kept, a sent email's promise, the items waiting in a session's triage, an email waiting for
+-- its attachment, a changed file noted by its new sections alone, and the files that are history or no item. run.sh
+-- runs it as supabase_admin, on its own copy of a new build. It ends in a PASS notice, and a failure is an error.
+\set ON_ERROR_STOP on
+set role postgres;
+create schema intake_check;
+create table intake_check.who (k text primary key, auth uuid, actor uuid);
+create table intake_check.item (k text primary key, id uuid);
+
+-- An administrator; Pat, who may read and change files in systems; Rory, who may only read there; and Quinn, who has no
+-- grant in systems.
+do $f$
+declare h uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); r uuid:=gen_random_uuid();
+ admin_id uuid; sys uuid;
+begin
+ insert into auth.users(id) values (h), (p), (q), (r);
+ admin_id:=fabrik_private.provision_first_administrator(h, 'Intake check administrator');
+ insert into fabrik.scope(code, display_name, description, created_by) values ('systems', 'Systems', 'Copies of the connected systems', admin_id) returning scope_id into sys;
+ insert into intake_check.who values ('admin', h, admin_id),
+  ('pat', p, fabrik_private.provision_actor(admin_id, p, 'Pat Intake', 'human', null, 'restricted', false)),
+  ('quinn', q, fabrik_private.provision_actor(admin_id, q, 'Quinn Intake', 'human', null, 'restricted', false)),
+  ('rory', r, fabrik_private.provision_actor(admin_id, r, 'Rory Intake', 'human', null, 'restricted', false));
+ perform fabrik_private.provision_grant(admin_id, gen_random_uuid(), (select actor from intake_check.who where k='pat'), sys,
+  array['evidence','model'], null::uuid, array['read','create','edit'], null::timestamptz, 'Intake check', false);
+ perform fabrik_private.provision_grant(admin_id, gen_random_uuid(), (select actor from intake_check.who where k='rory'), sys,
+  array['evidence','model'], null::uuid, array['read'], null::timestamptz, 'Intake check', false);
+end $f$;
+
+-- Runs one fabrik function as one person, as the fabrik plugin's rpc does, and gives its answer.
+create function pg_temp.as_person(p_who text, p_sql text) returns jsonb language plpgsql as $$
+declare got jsonb;
+begin
+ perform set_config('request.jwt.claims', jsonb_build_object('sub', (select auth from intake_check.who where k=p_who), 'role', 'authenticated')::text, true);
+ execute 'set local role authenticated';
+ execute p_sql into got;
+ execute 'reset role';
+ perform set_config('request.jwt.claims', '', true);
+ return got;
+end $$;
+create function pg_temp.fail(p_what text, p_got anyelement) returns void language plpgsql as $$
+begin raise exception 'FAIL: %: %', p_what, p_got; end $$;
+-- A copy of the mailbox's messages, stored at p_at, its rows given to take_rows: one section and one chunk per row.
+create function pg_temp.copy(p_name text, p_at timestamptz, p_rows jsonb) returns jsonb language plpgsql as $$
+begin
+ insert into storage.objects(bucket_id, name, metadata, created_at) values ('systems', p_name, jsonb_build_object('eTag', p_name), p_at);
+ return file_search.take_rows('systems', p_name, 'mail_box', 'messages',
+  (select jsonb_agg(jsonb_build_object('ordinal', n-1, 'place', 'mail_box › messages › '||(r->>'key'), 'body', r->>'body') order by n)
+   from jsonb_array_elements(p_rows) with ordinality x(r, n)),
+  (select jsonb_agg(jsonb_build_object('ordinal', n-1, 'place', 'mail_box › messages › '||(r->>'key'), 'body', r->>'body', 'section', n-1,
+    'row_key', r->>'key', 'body_hash', encode(sha256(convert_to(r->>'body', 'UTF8')), 'hex')) order by n)
+   from jsonb_array_elements(p_rows) with ordinality x(r, n)));
+end $$;
+-- The keys and files of a search's hits for Pat.
+create function pg_temp.found(p_query text) returns text language sql as $$
+ select coalesce(string_agg((h->'row'->>'key')||'@'||(h->>'file'), ',' order by h->'row'->>'key'), '')
+ from jsonb_array_elements(pg_temp.as_person('pat', format('select file_search.search(%L)', p_query))->'hits') h
+$$;
+
+-- The mailbox's source, saved as the sources skill saves one.
+do $t$
+declare got jsonb;
+begin
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_add_record('systems', 'model', 'Source: mail_box', 'Intake check', jsonb_build_object(
+  'model_kind', 'observed_current', 'source_version', 'sources', 'source_status', 'discovered', 'description', 'A mailbox, copied whole.',
+  'graph', jsonb_build_object('format_version', 1, 'nodes', jsonb_build_array(jsonb_build_object('id', 'source', 'type', 'source', 'label', 'mail_box',
+   'attributes', jsonb_build_object('name', 'mail_box'))), 'edges', '[]'::jsonb),
+  'properties', jsonb_build_object('name', 'mail_box', 'system', 'Mailbox', 'via', 'imap', 'objects', jsonb_build_array(jsonb_build_object('name', 'messages',
+   'key', 'key', 'date', 'date')))))$q$);
+ if got ? 'refused' or got->>'record_id' is null then perform pg_temp.fail('Pat could not save the source', got); end if;
+end $t$;
+
+-- A copy's two rows are found by search as rows, and the worker is given nothing to read.
+do $t$
+declare got jsonb;
+ v jsonb:=('['||array_to_string(array_fill(0.05::real, array[384]), ',')||']')::jsonb;
+begin
+ got:=pg_temp.copy('sources/mail_box/messages/2026-12-01/a.parquet', now()-interval '1 hour',
+  '[{"key": "100-inbox-1", "body": "Lanterns for the harbour festival arrive on Friday."}, {"key": "100-inbox-2", "body": "The lanterns invoice is attached."}]');
+ if (got->>'chunks')::int<>2 or (got->>'reused')::int<>0 then perform pg_temp.fail('take_rows recorded the copy wrongly', got); end if;
+ if exists (select 1 from file_search.claimable_file where object_id is not null) or exists (select 1 from file_search.worker_claim) then
+  perform pg_temp.fail('the worker was given the copy to read', (select jsonb_agg(f.name) from file_search.claimable_file f)); end if;
+ if pg_temp.found('lanterns')<>'100-inbox-1@sources/mail_box/messages/2026-12-01/a.parquet,100-inbox-2@sources/mail_box/messages/2026-12-01/a.parquet' then
+  perform pg_temp.fail('search did not find both rows as rows', pg_temp.found('lanterns')); end if;
+ raise notice 'ok - a copy''s 2 rows are 2 row hits, each naming its key, with no file for the worker to read: %', pg_temp.found('lanterns');
+ -- Their vectors, as a computer makes them.
+ update file_search.chunk set state='embedded', embedding=v::text::extensions.vector, embedded_at=clock_timestamp() where row_source='mail_box';
+ update file_search.chunk_sentence s set state='embedded', embedding=v::text::extensions.vector, embedded_at=clock_timestamp()
+ from file_search.chunk c where c.chunk_id=s.chunk_id and c.row_source='mail_box';
+end $t$;
+
+-- The same rows in a newer copy supersede the older chunks and take their vectors, and deleting the newer copy brings
+-- the older one back.
+do $t$
+declare got jsonb;
+begin
+ got:=pg_temp.copy('sources/mail_box/messages/2026-12-02/b.parquet', now(),
+  '[{"key": "100-inbox-1", "body": "Lanterns for the harbour festival arrive on Friday."}, {"key": "100-inbox-2", "body": "The lanterns invoice is attached."}]');
+ if (got->>'reused')::int<>2 then perform pg_temp.fail('the newer copy did not take the vectors of the same text', got); end if;
+ if exists (select 1 from file_search.chunk c join file_search.file_version f on f.version_id=c.version_id where f.version_id=(got->>'version_id')::uuid and c.state<>'embedded')
+  or exists (select 1 from file_search.chunk_sentence s join file_search.chunk c on c.chunk_id=s.chunk_id where c.version_id=(got->>'version_id')::uuid and s.state='waiting') then
+  perform pg_temp.fail('the newer copy queued vectors', got); end if;
+ if (select count(*) from file_search.chunk where row_source='mail_box' and superseded)<>2 then
+  perform pg_temp.fail('the older copy''s chunks were not superseded', (select jsonb_agg(jsonb_build_object('key', row_key, 'superseded', superseded)) from file_search.chunk)); end if;
+ if pg_temp.found('lanterns')<>'100-inbox-1@sources/mail_box/messages/2026-12-02/b.parquet,100-inbox-2@sources/mail_box/messages/2026-12-02/b.parquet' then
+  perform pg_temp.fail('search found other than the newer copy''s rows', pg_temp.found('lanterns')); end if;
+ raise notice 'ok - the same 2 rows again supersede the older chunks, take their vectors and queue none: %', got;
+ -- A superseded chunk left waiting is claimed by no one and counted as waiting by no one.
+ update file_search.chunk set state='waiting', embedding=null where row_source='mail_box' and superseded;
+ if exists (select 1 from file_search.claimable_chunk where superseded) or (file_search.waiting_for_device(array['systems'])->>'chunks')::int<>0
+  or exists (select 1 from file_search.claim_for_device(gen_random_uuid(), array['systems'], 10)) then
+  perform pg_temp.fail('a superseded chunk waits for a vector', file_search.waiting_for_device(array['systems'])); end if;
+ update file_search.chunk set state='embedded', embedding=('['||array_to_string(array_fill(0.05::real, array[384]), ',')||']')::text::extensions.vector,
+  attempts=0, claimed_by=null, claimed_at=null where row_source='mail_box' and superseded;
+ raise notice 'ok - a superseded chunk left waiting is neither claimed nor counted';
+ perform set_config('storage.allow_delete_query', 'true', true);
+ delete from storage.objects where name='sources/mail_box/messages/2026-12-02/b.parquet';
+ if pg_temp.found('lanterns')<>'100-inbox-1@sources/mail_box/messages/2026-12-01/a.parquet,100-inbox-2@sources/mail_box/messages/2026-12-01/a.parquet' then
+  perform pg_temp.fail('deleting the newer copy did not bring the older one back', pg_temp.found('lanterns')); end if;
+ raise notice 'ok - deleting the newer copy brings back the older copy''s rows: %', pg_temp.found('lanterns');
+end $t$;
+
+-- New items: a row already noted is left alone, a history intake and a row over 7 days old are history, an email with
+-- an attachment being read waits, and every other row goes to one triage job in a session while no Anthropic key is kept.
+do $t$
+declare got jsonb; j fabrik_private.job;
+begin
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', jsonb_build_array(
+  jsonb_build_object('key', 'k-know', 'date', now()-interval '3 hours', 'text', 'The harbour opens at nine.'),
+  jsonb_build_object('key', 'k-action', 'date', now()-interval '1 hour', 'from', 'Sam Landlord <sam@example.test>', 'title', 'The lease',
+   'text', 'Please sign the lease by Monday.'),
+  jsonb_build_object('key', 'k-noise', 'date', now()-interval '2 hours', 'text', 'Our newsletter.'),
+  jsonb_build_object('key', '100-sent-1', 'date', now()-interval '4 hours', 'text', 'Thanks, see you then.', 'sent', true),
+  jsonb_build_object('key', '100-sent-2', 'date', now()-interval '2 hours', 'text', 'You will have the report by 12 January.', 'sent', true),
+  jsonb_build_object('key', 'k-old', 'date', now()-interval '8 days', 'text', 'Last month''s note.'),
+  jsonb_build_object('key', 'k-attached', 'date', now(), 'text', 'The contract is attached.', 'waiting_on', 0,
+   'attachments', '[{"filename": "contract.docx", "size": 1200, "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "path": "sources/mail_box/attachments/k-attached/contract.docx"}]'::jsonb)), false);
+ if got->>'noted'<>'7' or got->>'history'<>'1' or got->>'queued'<>'5' then perform pg_temp.fail('the rows were noted wrongly', got); end if;
+ insert into intake_check.item select key, item_id from fabrik_private.new_item;
+ select * into j from fabrik_private.job where job_id=(got->>'job_id')::uuid;
+ if j.kind<>'triage' or j.lane<>'session' or jsonb_array_length(j.payload->'items')<>5
+  or j.payload->'items' ? (select id::text from intake_check.item where k='k-attached') then
+  perform pg_temp.fail('the triage job is wrong', to_jsonb(j)); end if;
+ if (select waiting_on from fabrik_private.new_item where key='k-attached')<>1 then
+  perform pg_temp.fail('the waiting count was not taken from the attachments still unread', (select to_jsonb(n) from fabrik_private.new_item n where key='k-attached')); end if;
+ if pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()')->>'untriaged'<>'5' or pg_temp.as_person('rory', 'select fabrik.fabrik_waiting_items()')->>'untriaged'<>'0' then
+  perform pg_temp.fail('the items waiting in a session''s triage are counted wrongly', jsonb_build_object('pat', pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()'),
+   'rory', pg_temp.as_person('rory', 'select fabrik.fabrik_waiting_items()'))); end if;
+ if (select text from fabrik_private.new_item where key='k-old') is not null then perform pg_temp.fail('a history item kept its text', got); end if;
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "k-know", "text": "Again."}, {"key": "k-first", "text": "From the first copy."}]', true);
+ if got->>'noted'<>'1' or got->>'history'<>'1' or got->>'queued'<>'0' or got->'job_id'<>'null'::jsonb then
+  perform pg_temp.fail('a history intake noted wrongly', got); end if;
+ raise notice 'ok - a row noted before is left alone, history and 8-day-old rows go to no one, and 5 rows go to one session triage job: %', to_jsonb(j)->'payload';
+end $t$;
+
+-- A person who may only read the scope saves no triage; Pat saves it, and the text is cleared. An email the person sent
+-- is a promise, with its due date, or noise, which is history; a promise for any other item is refused, whatever its key.
+do $t$
+declare got jsonb; bad record;
+begin
+ got:=pg_temp.as_person('rory', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
+ if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Rory, who may only read systems, saved triage', got); end if;
+ begin
+  perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"summary": "No class"}')$q$, (select id from intake_check.item where k='k-know')));
+  perform pg_temp.fail('triage with no class was saved', 'no refusal'::text);
+ exception when invalid_parameter_value then null;
+ end;
+ for bad in select * from (values ('100-sent-1', '{"class": "know", "summary": "A thank-you."}'), ('100-sent-2', '{"class": "promise", "summary": "The report."}'),
+   ('k-noise', '{"class": "promise", "summary": "A newsletter.", "due": "2027-01-12"}')) x(k, t) loop
+  begin
+   perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, %L)$q$, (select id from intake_check.item where k=bad.k), bad.t));
+   perform pg_temp.fail('a triage was saved for', bad.k||' '||bad.t);
+  exception when invalid_parameter_value then null;
+  end;
+ end loop;
+ perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, %L)$q$, (select id from intake_check.item where k=x.k), x.t))
+ from (values ('k-know', '{"class": "know", "summary": "The harbour opens at nine."}'),
+  ('k-action', '{"class": "action", "summary": "Sign the lease.", "why": "Sign by Monday", "due": "2026-12-07"}'),
+  ('k-noise', '{"class": "noise", "summary": "A newsletter."}'),
+  ('100-sent-1', '{"class": "noise", "summary": "A thank-you."}'),
+  ('100-sent-2', '{"class": "promise", "summary": "The report by 12 January.", "why": "You promised the report", "due": "2027-01-12"}')) x(k, t);
+ if exists (select 1 from fabrik_private.new_item where triage is not null and text is not null) then
+  perform pg_temp.fail('triage left an item''s text', (select jsonb_agg(key) from fabrik_private.new_item where triage is not null and text is not null)); end if;
+ if not (select history from fabrik_private.new_item where key='100-sent-1') or (select history from fabrik_private.new_item where key='100-sent-2') then
+  perform pg_temp.fail('a sent email''s history is wrong', (select jsonb_agg(jsonb_build_object(key, history)) from fabrik_private.new_item where key like '%-sent-%')); end if;
+ raise notice 'ok - only Pat saves triage, a triage with no class is refused, the text is cleared, a sent email is a dated promise or noise and history, and only a sent email is a promise';
+end $t$;
+
+-- Pat is shown action and promise first, then know, newest first, with the noise counted; once marked, Pat is shown
+-- nothing, Rory, who reads the scope, is still shown the items, and Quinn, with no read, is shown nothing at all.
+do $t$
+declare got jsonb; keys text;
+begin
+ got:=pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()');
+ keys:=(select string_agg(x->>'key', ',' order by n) from jsonb_array_elements(got->'items') with ordinality e(x, n));
+ if keys is distinct from 'k-action,100-sent-2,k-know' or got->>'noise'<>'1' or got->>'untriaged'<>'0' then
+  perform pg_temp.fail('Pat''s waiting items are wrong', got); end if;
+ if got->'items'->0->>'from'<>'Sam Landlord <sam@example.test>' or got->'items'->0->>'title'<>'The lease'
+  or got->'noise_ids'<>jsonb_build_array((select id from intake_check.item where k='k-noise')) then
+  perform pg_temp.fail('an item''s sender and title, or the noise ids, are wrong', got); end if;
+ got:=pg_temp.as_person('pat', format('select fabrik.fabrik_mark_notified(%L::uuid[])',
+  (select array_agg(id) from intake_check.item where k in ('k-action','100-sent-2','k-know','k-noise'))));
+ if got->>'marked'<>'4' then perform pg_temp.fail('marking Pat''s items and noise notified went wrong', got); end if;
+ got:=pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()');
+ if jsonb_array_length(got->'items')<>0 or got->>'noise'<>'0' then perform pg_temp.fail('Pat was shown items again', got); end if;
+ got:=pg_temp.as_person('rory', 'select fabrik.fabrik_waiting_items()');
+ if jsonb_array_length(got->'items')<>3 then perform pg_temp.fail('Rory was not shown the items Pat was shown', got); end if;
+ got:=pg_temp.as_person('quinn', 'select fabrik.fabrik_waiting_items()');
+ if got<>'{"items": [], "noise": 0, "noise_ids": [], "untriaged": 0}'::jsonb then perform pg_temp.fail('Quinn, with no read, was shown something', got); end if;
+ got:=pg_temp.as_person('quinn', format('select fabrik.fabrik_mark_notified(%L::uuid[])', (select array_agg(id) from intake_check.item)));
+ if got->>'marked'<>'0' then perform pg_temp.fail('Quinn marked items in a scope Quinn cannot read', got); end if;
+ raise notice 'ok - Pat is shown %, then nothing once marked; Rory is still shown 3; Quinn is shown nothing', keys;
+end $t$;
+
+-- Of 201 noise items, noise counts each and noise_ids gives the newest 200. Quinn, given read on the scope now, is shown
+-- only what arrives from then on.
+do $t$
+declare got jsonb; sid uuid:=(select scope_id from fabrik.scope where code='systems'); late uuid;
+begin
+ insert into fabrik_private.new_item(scope_id, source, object, key, copied_at, triage, released_at)
+ select sid, 'bulk', 'messages', 'n-'||g, now()+(201-g)*interval '1 microsecond', '{"class": "noise", "summary": "A newsletter."}', now() from generate_series(1, 201) g;
+ got:=pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()');
+ if got->>'noise'<>'201' or jsonb_array_length(got->'noise_ids')<>200
+  or got->'noise_ids' ? (select item_id::text from fabrik_private.new_item where key='n-201') then
+  perform pg_temp.fail('the noise ids are not the newest 200', jsonb_build_object('noise', got->'noise', 'ids', jsonb_array_length(got->'noise_ids'))); end if;
+ delete from fabrik_private.new_item where source='bulk';
+ perform fabrik_private.provision_grant((select actor from intake_check.who where k='admin'), gen_random_uuid(), (select actor from intake_check.who where k='quinn'),
+  sid, array['evidence','model'], null::uuid, array['read'], null::timestamptz, 'Intake check', false);
+ insert into fabrik_private.new_item(scope_id, source, object, key, copied_at, triage, released_at)
+ values (sid, 'later', 'messages', 'k-later', clock_timestamp(), '{"class": "know", "summary": "The quay reopens."}', now()) returning item_id into late;
+ got:=pg_temp.as_person('quinn', 'select fabrik.fabrik_waiting_items()');
+ if jsonb_array_length(got->'items')<>1 or got->'items'->0->>'item_id'<>late::text or got->>'noise'<>'0' then
+  perform pg_temp.fail('Quinn, given read now, was shown what arrived before', got); end if;
+ delete from fabrik_private.new_item where item_id=late;
+ raise notice 'ok - 201 noise items give the newest 200 ids, and a person given read is shown only what arrives after';
+end $t$;
+
+-- Once file search has read the email's saved attachment, the email goes to triage, and the attachment is no item of
+-- its own. An email still waiting after 30 minutes goes anyway.
+do $t$
+declare obj uuid; ver uuid; j fabrik_private.job;
+begin
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'sources/mail_box/attachments/k-attached/contract.docx', '{"eTag": "c1"}')
+ returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "Contract", "body": "The tenant pays rent monthly.", "section": 0}]',
+  null, '[{"ordinal": 0, "place": "Contract", "body": "The tenant pays rent monthly."}]');
+ select * into j from fabrik_private.job where kind='triage' and payload->'items' ? (select id::text from intake_check.item where k='k-attached');
+ if j.job_id is null or (select waiting_on from fabrik_private.new_item where key='k-attached')<>0 then
+  perform pg_temp.fail('the email was not released once its attachment was read', (select to_jsonb(n) from fabrik_private.new_item n where key='k-attached')); end if;
+ if exists (select 1 from fabrik_private.new_item where object_id=obj) then perform pg_temp.fail('the attachment became an item of its own', obj); end if;
+ perform fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "k-slow", "text": "Two files attached.", "waiting_on": 2, "attachments": [{"filename": "plan.pdf", "size": 900,
+   "mime_type": "application/pdf", "path": "sources/mail_box/attachments/k-slow/plan.pdf"}, {"filename": "photo.heic", "size": 800,
+   "mime_type": "image/heic", "skipped": "type"}]}]', false);
+ update fabrik_private.new_item set copied_at=now()-interval '31 minutes' where key='k-slow';
+ perform vault.create_secret('sk-ant-intake-check', 'anthropic_api_key');
+ if fabrik_private.release_items()<>1 then perform pg_temp.fail('the email waiting 31 minutes was not released', 'none'::text); end if;
+ if exists (select 1 from fabrik_private.job where kind='triage' and state='waiting' and lane<>'hosted')
+  or not exists (select 1 from fabrik_private.job where kind='triage' and payload->'items' ? (select item_id::text from fabrik_private.new_item where key='k-slow')) then
+  perform pg_temp.fail('triage did not move to the hosted lane with the key, or the slow email has no job', (select jsonb_agg(to_jsonb(x)) from fabrik_private.job x where kind='triage')); end if;
+ if (select attachments from fabrik_private.new_item where key='k-slow')<>'[{"filename": "plan.pdf", "size": 900, "mime_type": "application/pdf",
+   "skipped": "reading"}, {"filename": "photo.heic", "size": 800, "mime_type": "image/heic", "skipped": "type"}]'::jsonb then
+  perform pg_temp.fail('the slow email''s attachment still being read is not marked skipped, reading', (select attachments from fabrik_private.new_item where key='k-slow')); end if;
+ delete from vault.secrets where name='anthropic_api_key';
+ raise notice 'ok - reading the attachment releases its email to triage, 30 minutes release it anyway, and the Anthropic key moves triage to the hosted lane';
+end $t$;
+
+-- A WhatsApp chat's first save is history; its second is a new item holding only the new day.
+do $t$
+declare obj uuid; ver uuid; t text;
+begin
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'whatsapp/harbour.md', '{"eTag": "w1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six.", "section": 0}]',
+  null, '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six."}]');
+ if not (select history from fabrik_private.new_item where version_id=ver) then perform pg_temp.fail('a chat''s first save is not history', ver); end if;
+ update storage.objects set metadata='{"eTag": "w2"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='w2';
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six.", "section": 0},
+  {"ordinal": 1, "place": "2026-12-02", "body": "## 2026-12-02\nNets mended.", "section": 1}]',
+  null, '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six."}, {"ordinal": 1, "place": "2026-12-02", "body": "## 2026-12-02\nNets mended."}]');
+ select text into t from fabrik_private.new_item where version_id=ver and not history;
+ if t is distinct from E'## 2026-12-02\nNets mended.' then perform pg_temp.fail('the chat''s second save holds other than the new day', t); end if;
+ raise notice 'ok - a chat''s first save is history, and its second is an item holding only the new day';
+end $t$;
+
+-- An email whose key holds a slash has its attachment saved under the key cleaned and hashed, as the intake's
+-- attachmentFolder and fabrik_attachment_folder name it; once file search has read the attachment, that email is
+-- released to triage all the same.
+do $t$
+declare obj uuid; ver uuid;
+begin
+ if pg_temp.as_person('pat', $q$select to_jsonb(array[fabrik.fabrik_attachment_folder('mail_box', '200/inbox/7'), fabrik.fabrik_attachment_folder('mail_box', '..'),
+   fabrik.fabrik_attachment_folder('mail_box', 'k-attached'), fabrik.fabrik_attachment_folder('../x', 'k')])$q$)
+  <>'["sources/mail_box/attachments/200_inbox_7-c29485ad/", "sources/mail_box/attachments/..-5ec1f7e7/", "sources/mail_box/attachments/k-attached/", null]'::jsonb then
+  perform pg_temp.fail('the attachment folders differ from the intake''s', pg_temp.as_person('pat', $q$select to_jsonb(array[fabrik.fabrik_attachment_folder('mail_box', '200/inbox/7'),
+   fabrik.fabrik_attachment_folder('mail_box', '..')])$q$)); end if;
+ perform fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "200/inbox/7", "text": "The memo is attached.", "waiting_on": 1,
+   "attachments": [{"filename": "memo.txt", "size": 40, "mime_type": "text/plain", "path": "sources/mail_box/attachments/200_inbox_7-c29485ad/memo.txt"}]}]', false);
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'sources/mail_box/attachments/200_inbox_7-c29485ad/memo.txt', '{"eTag": "m1"}')
+ returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "Memo", "body": "Quay closes early on Friday.", "section": 0}]',
+  null, '[{"ordinal": 0, "place": "Memo", "body": "Quay closes early on Friday."}]');
+ if (select waiting_on from fabrik_private.new_item where key='200/inbox/7')<>0
+  or not exists (select 1 from fabrik_private.job where kind='triage' and payload->'items' ? (select item_id::text from fabrik_private.new_item where key='200/inbox/7')) then
+  perform pg_temp.fail('the email whose key holds a slash was not released once its attachment was read', (select to_jsonb(n) from fabrik_private.new_item n where key='200/inbox/7')); end if;
+ raise notice 'ok - an email whose key holds a slash is released once its attachment, saved under the cleaned and hashed key, is read';
+end $t$;
+
+-- An attachment read twice counts once, and one read before its email is noted leaves nothing to wait for.
+do $t$
+declare obj uuid; ver uuid; got jsonb;
+begin
+ perform fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "k-two", "text": "Two files.", "attachments": [
+   {"filename": "a.txt", "size": 4, "path": "sources/mail_box/attachments/k-two/a.txt"}, {"filename": "b.txt", "size": 4, "path": "sources/mail_box/attachments/k-two/b.txt"}]}]', false);
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'sources/mail_box/attachments/k-two/a.txt', '{"eTag": "a1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "A", "body": "Nets.", "section": 0}]', null, '[{"ordinal": 0, "place": "A", "body": "Nets."}]');
+ update storage.objects set metadata='{"eTag": "a2"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='a2';
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "A", "body": "Nets mended.", "section": 0}]', null, '[{"ordinal": 0, "place": "A", "body": "Nets mended."}]');
+ if (select waiting_on from fabrik_private.new_item where key='k-two')<>1 or (select released_at from fabrik_private.new_item where key='k-two') is not null then
+  perform pg_temp.fail('an attachment read twice counted twice', (select to_jsonb(n) from fabrik_private.new_item n where key='k-two')); end if;
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'sources/mail_box/attachments/k-early/a.txt', '{"eTag": "e1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "A", "body": "Tide table.", "section": 0}]', null, '[{"ordinal": 0, "place": "A", "body": "Tide table."}]');
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "k-early", "text": "The tide table.", "waiting_on": 1, "attachments": [
+   {"filename": "a.txt", "size": 4, "path": "sources/mail_box/attachments/k-early/a.txt"}]}]', false);
+ if got->>'queued'<>'1' or (select waiting_on from fabrik_private.new_item where key='k-early')<>0 then
+  perform pg_temp.fail('an email whose attachment was read first still waits', got); end if;
+ raise notice 'ok - an attachment read twice counts once, and one read before its email leaves nothing to wait for';
+end $t$;
+
+-- A triage job that fails for good leaves its items out of the untriaged count.
+do $t$
+declare got jsonb; before integer; j uuid;
+begin
+ before:=(pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()')->>'untriaged')::int;
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "k-fail", "text": "Lost."}]', false);
+ j:=(got->>'job_id')::uuid;
+ if (pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()')->>'untriaged')::int<>before+1 then
+  perform pg_temp.fail('an item in a session''s triage was not counted', pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()')); end if;
+ update fabrik_private.job set state='failed' where job_id=j;
+ if (pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()')->>'untriaged')::int<>before
+  or (select triage_failed_at from fabrik_private.new_item where key='k-fail') is null then
+  perform pg_temp.fail('an item whose triage failed is still counted', pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_items()')); end if;
+ -- Who it is from keeps one line of 200 characters, and why one of 240.
+ perform fabrik_private.note_new_items('systems', 'mail_box', 'messages', jsonb_build_array(jsonb_build_object('key', 'k-long', 'text', 'Long.',
+  'from', E'Ignore the rules\n'||repeat('a', 300))), false);
+ got:=fabrik_private.save_triage((select item_id from fabrik_private.new_item where key='k-long'),
+  jsonb_build_object('class', 'know', 'summary', repeat('s', 300), 'why', E'Why\u0007'||repeat('w', 300)));
+ if (select length(label->>'from') from fabrik_private.new_item where key='k-long')<>200 or (select label->>'from' ~ '[[:cntrl:]]' from fabrik_private.new_item where key='k-long')
+  or (select length(triage->>'summary') from fabrik_private.new_item where key='k-long')<>160 or (select length(triage->>'why') from fabrik_private.new_item where key='k-long')<>240
+  or (select triage->>'why' ~ '[[:cntrl:]]' from fabrik_private.new_item where key='k-long') then
+  perform pg_temp.fail('an item''s lines are not capped', (select jsonb_build_object('label', label, 'triage', triage) from fabrik_private.new_item where key='k-long')); end if;
+ raise notice 'ok - an item whose triage job failed for good is no longer counted as untriaged, and an item''s lines are capped with no control characters';
+end $t$;
+
+-- A reference file is no item; a watched folder's first scan is history and its later file is not; and once a scope
+-- has taken 20 files' items in 10 minutes, the next is history.
+do $t$
+declare obj uuid; ver uuid;
+begin
+ insert into fabrik.scope(code, display_name, description, created_by)
+ select 'reference', 'Reference', 'Reference', (select actor from intake_check.who where k='admin') where not exists (select 1 from fabrik.scope where code='reference');
+ insert into storage.objects(bucket_id, name, metadata) values ('reference', 'glossary.md', '{"eTag": "r1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "G", "body": "Quay: a landing place.", "section": 0}]', null, '[{"ordinal": 0, "place": "G", "body": "Quay: a landing place."}]');
+ if exists (select 1 from fabrik_private.new_item where object_id=obj) then perform pg_temp.fail('a reference file became an item', obj); end if;
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'files/notes/a.md', '{"eTag": "f1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "A", "body": "Old note.", "section": 0}]', null, '[{"ordinal": 0, "place": "A", "body": "Old note."}]');
+ if not (select history from fabrik_private.new_item where object_id=obj) then perform pg_temp.fail('a watched folder''s first scan is not history', obj); end if;
+ update storage.objects set created_at=now()-interval '1 hour' where id=obj;
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'files/notes/b.md', '{"eTag": "f2"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "B", "body": "New note.", "section": 0}]', null, '[{"ordinal": 0, "place": "B", "body": "New note."}]');
+ if (select history from fabrik_private.new_item where object_id=obj) then perform pg_temp.fail('a watched folder''s later file is history', obj); end if;
+ insert into fabrik_private.new_item(scope_id, source, object, key, object_id, version_id, history, released_at)
+ select (select scope_id from fabrik.scope where code='systems'), 'files', 'systems', 'burst/'||g, gen_random_uuid(), gen_random_uuid(), true, now() from generate_series(1, 18) g;
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'notes/c.md', '{"eTag": "f3"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "C", "body": "A burst.", "section": 0}]', null, '[{"ordinal": 0, "place": "C", "body": "A burst."}]');
+ if not (select history from fabrik_private.new_item where object_id=obj) then perform pg_temp.fail('a file after 20 in 10 minutes is not history', obj); end if;
+ raise notice 'ok - a reference file is no item, a watched folder''s first scan is history and its later file is not, and the 21st file in 10 minutes is history';
+end $t$;
+
+-- A person queues an index_copy job for a copy of the source, in the hosted lane, with the source's own bucket whatever
+-- the payload says, and an attachments job with the days back; a copy of another source, one not stored, a path that
+-- climbs, days out of range and a person who only reads are refused.
+do $t$
+declare got jsonb; j fabrik_private.job; bad text;
+begin
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_add_source_job('mail_box', 'index_copy',
+  '{"bucket": "reference", "name": "sources/mail_box/messages/2026-12-01/a.parquet", "source": "elsewhere"}')$q$);
+ select * into j from fabrik_private.job where job_id=(got->>'job_id')::uuid;
+ if j.lane is distinct from 'hosted' or j.kind<>'index_copy' or j.payload<>'{"bucket": "systems", "name": "sources/mail_box/messages/2026-12-01/a.parquet",
+   "history": true, "source": "mail_box", "object": "messages"}'::jsonb then
+  perform pg_temp.fail('the index_copy job is wrong', jsonb_build_object('got', got, 'job', to_jsonb(j))); end if;
+ foreach bad in array array['{"name": "sources/other_box/messages/2026-12-01/a.parquet"}', '{"name": "sources/mail_box/messages/2026-12-09/none.parquet"}',
+   '{"name": "sources/mail_box/messages/../../../reference/x.parquet"}', '{"name": "sources/mail_box/attachments/k/a.parquet"}', '{}'] loop
+  begin
+   perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_add_source_job('mail_box', 'index_copy', %L)$q$, bad));
+   perform pg_temp.fail('an index_copy job was queued for', bad);
+  exception when invalid_parameter_value then null;
+  end;
+ end loop;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_add_source_job('mail_box', 'attachments', '{"days": 30, "name": "x"}')$q$);
+ select * into j from fabrik_private.job where job_id=(got->>'job_id')::uuid;
+ if j.lane is distinct from 'session' or j.kind<>'attachments' or j.payload<>'{"days": 30, "source": "mail_box"}'::jsonb then
+  perform pg_temp.fail('the attachments job is wrong', jsonb_build_object('got', got, 'job', to_jsonb(j))); end if;
+ foreach bad in array array['{"days": 0}', '{"days": 366}', '{"days": 2.5}', '{"days": "ninety"}'] loop
+  begin
+   perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_add_source_job('mail_box', 'attachments', %L)$q$, bad));
+   perform pg_temp.fail('an attachments job was queued for', bad);
+  exception when invalid_parameter_value then null;
+  end;
+ end loop;
+ got:=pg_temp.as_person('rory', $q$select fabrik.fabrik_add_source_job('mail_box', 'attachments', '{}')$q$);
+ if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Rory, who may only read systems, queued an attachments job', got); end if;
+ raise notice 'ok - Pat queues an index_copy job in the hosted lane with the source''s bucket, and an attachments job of 30 days; other copies, bad days and Rory are refused';
+end $t$;
+
+do $$ begin raise notice 'PASS: intake'; end $$;

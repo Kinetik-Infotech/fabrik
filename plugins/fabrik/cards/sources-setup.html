@@ -1,0 +1,139 @@
+<style>
+.ss-list { display: grid; gap: 8px; }
+.ss-source { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; }
+.ss-source form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ss-source input, .ss-source select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; flex: 1 1 200px; }
+.ss-source code { font-size: 12px; word-break: break-all; }
+.fk h3 { margin: 14px 0 4px; font-size: 14px; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Sources</h2></div>
+  <p class="fk-sub">fabrik copies each system while someone's computer works through its jobs. With hosted pulls on, your project copies a system every 15 minutes by itself, with the system's own API key. Type the key here, not in the chat.</p>
+  <div id="fk-body"><p class="fk-sub">Reading fabrik…</p></div>
+  <div id="ss-more" hidden>
+    <h3>Calendars</h3>
+    <p class="fk-sub">Paste a calendar's private address, its secret iCal address in Google Calendar or its published address in Outlook or iCloud. fabrik copies it every 15 minutes, 30 days back and a year ahead. Anyone who has the address can read the calendar, so paste it here, not in the chat.</p>
+    <div class="ss-list" id="ss-feeds"></div>
+    <h3>Alerts</h3>
+    <p class="fk-sub">GitHub, Linear and Fireflies can tell fabrik when something changes. Type the signing secret you set in the system's webhook settings, then paste the address shown into them. Claude then fetches only what changed, on your next turn.</p>
+    <div class="ss-list" id="ss-alerts"></div>
+  </div>
+  <p id="ss-said" aria-live="polite"></p>
+</div>
+<script>
+// The sources card: each source fabrik copies, and whether its hosted pulls are on. Save calls sources_setup_save with
+// the key typed for one source, which keeps it in the Vault and turns its hosted pulls on. Turn off calls sources_off.
+// Both send the pass show_sources_setup gave the card in its result's _meta, which the model never sees. For an
+// administrator it also lists the calendar feeds, kept with sources_feed_save and removed with sources_feed_remove, and
+// the sources that send alerts, kept with sources_alert_save and removed with sources_alert_remove, with the pass too.
+var PASS = "", ITEMS = [], FEEDS = [], ALERTS = [], RECEIVER = "";
+var KINDS = { github: "GitHub", linear: "Linear", fireflies: "Fireflies" };
+
+function say(text, refused) { var p = $("ss-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function draw() {
+  if (!ITEMS.length) { $("fk-body").innerHTML = '<p class="fk-sub">fabrik has no source yet. Ask Claude to find your systems.</p>'; return; }
+  $("fk-body").innerHTML = '<div class="ss-list">' + ITEMS.map(function (s, i) {
+    var objects = (s.objects || []).map(function (o) { return o.name; }).join(", ");
+    return '<div class="ss-source"><b>' + esc(s.system || s.source) + '</b><span class="fk-sub">' +
+      esc([s.source, "kept in " + s.scope, objects ? "copies " + objects : "", s.hosted ? "hosted pulls on" : "hosted pulls off"].filter(Boolean).join(" · ")) + "</span>" +
+      '<form data-source="' + i + '" autocomplete="off"><input type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
+      esc(s.system || s.source) + ' API key" required><button class="fk-btn" type="submit">' + (s.hosted ? "Save a new key" : "Save and turn on") + "</button>" +
+      (s.hosted ? '<button class="fk-btn" type="button" data-off="' + i + '">Turn off</button>' : "") + "</form></div>";
+  }).join("") + "</div>";
+}
+function when(t) { return t ? new Date(t).toLocaleString() : ""; }
+function drawFeeds() {
+  $("ss-feeds").innerHTML = FEEDS.map(function (f, i) {
+    return '<div class="ss-source"><b>' + esc(f.label) + '</b><span class="fk-sub">' + esc([f.source, "kept in " + f.scope,
+      f.last_copy ? f.events + " events, copied " + when(f.last_copy) : "not copied yet", f.last_error ? "last check: " + f.last_error : ""].filter(Boolean).join(" · ")) +
+      '</span><form><button class="fk-btn" type="button" data-feed-off="' + i + '">Remove</button></form></div>';
+  }).join("") + '<div class="ss-source"><b>Add a calendar</b><form id="ss-feed-form" autocomplete="off">' +
+    '<input id="ss-feed-label" placeholder="Label, such as work" autocapitalize="off" spellcheck="false" required pattern="[a-z][a-z0-9_]{0,39}" title="Lower-case letters, digits and _, starting with a letter">' +
+    '<input id="ss-feed-address" type="password" autocomplete="new-password" spellcheck="false" placeholder="The calendar\'s private address" required>' +
+    '<input id="ss-feed-scope" placeholder="Scope, such as systems_calendar_work" autocapitalize="off" spellcheck="false" title="systems, or a scope of its own that only those you give a grant read">' +
+    '<button class="fk-btn" type="submit">Save</button></form></div>';
+  $("ss-feed-label").addEventListener("input", function () {
+    var scope = $("ss-feed-scope");
+    if (!scope.dataset.typed) scope.value = this.value ? "systems_calendar_" + this.value.toLowerCase() : "";
+  });
+  $("ss-feed-scope").addEventListener("input", function () { this.dataset.typed = "1"; });
+}
+function drawAlerts() {
+  $("ss-alerts").innerHTML = ALERTS.map(function (a, i) {
+    return '<div class="ss-source"><b>' + esc(a.source) + '</b><span class="fk-sub">' + esc([KINDS[a.kind] || a.kind,
+      a.last_alert ? "last alert " + when(a.last_alert) : "no alert yet"].join(" · ")) + '</span><span class="fk-sub">Send its alerts to <code>' +
+      esc(RECEIVER + a.source) + '</code></span><form><button class="fk-btn" type="button" data-alert-off="' + i + '">Remove</button></form></div>';
+  }).join("") + '<div class="ss-source"><b>Add alerts</b><form id="ss-alert-form" autocomplete="off">' +
+    '<input id="ss-alert-source" placeholder="Source, such as github" autocapitalize="off" spellcheck="false" required pattern="[a-z][a-z0-9_]{0,62}" title="Lower-case letters, digits and _, starting with a letter">' +
+    '<select id="ss-alert-kind">' + Object.keys(KINDS).map(function (k) { return '<option value="' + k + '">' + KINDS[k] + "</option>"; }).join("") + "</select>" +
+    '<input id="ss-alert-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Signing secret" required minlength="8">' +
+    '<button class="fk-btn" type="submit">Save</button></form></div>';
+  $("ss-alert-kind").addEventListener("change", function () { var src = $("ss-alert-source"); if (!src.value || KINDS[src.value]) src.value = this.value; });
+  $("ss-alert-source").value = "github";
+}
+$("ss-more").addEventListener("submit", function (e) {
+  e.preventDefault();
+  if (e.target.id === "ss-feed-form") {
+    var label = $("ss-feed-label").value.trim().toLowerCase(), scope = $("ss-feed-scope").value.trim() || "systems_calendar_" + label;
+    say("Keeping the calendar…", false);
+    card.call("sources_feed_save", { label: label, address: $("ss-feed-address").value, scope: scope, pass: PASS }).then(function (r) {
+      if (r && !r.isError) {
+        FEEDS = FEEDS.filter(function (f) { return f.label !== label; }).concat([{ label: label, source: "calendar_" + label, scope: scope, events: 0 }]);
+        drawFeeds(); say("fabrik copies the calendar " + label + " from now on. Its first copy comes within 15 minutes.", false);
+      } else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
+    }, function (err) { say("Not kept: " + (err && err.message || err), true); });
+  }
+  if (e.target.id === "ss-alert-form") {
+    var source = $("ss-alert-source").value.trim().toLowerCase(), kind = $("ss-alert-kind").value;
+    say("Keeping the secret…", false);
+    card.call("sources_alert_save", { source: source, kind: kind, secret: $("ss-alert-secret").value, pass: PASS }).then(function (r) {
+      if (r && !r.isError) {
+        ALERTS = ALERTS.filter(function (a) { return a.source !== source; }).concat([{ source: source, kind: kind }]);
+        drawAlerts(); say("Paste " + RECEIVER + source + " into " + KINDS[kind] + "'s webhook settings, with the same secret.", false);
+      } else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
+    }, function (err) { say("Not kept: " + (err && err.message || err), true); });
+  }
+});
+$("ss-more").addEventListener("click", function (e) {
+  var feed = e.target && e.target.closest ? e.target.closest("[data-feed-off]") : null;
+  var alert = e.target && e.target.closest ? e.target.closest("[data-alert-off]") : null;
+  if (feed) {
+    var f = FEEDS[Number(feed.getAttribute("data-feed-off"))];
+    card.call("sources_feed_remove", { label: f.label, pass: PASS }).then(function (r) {
+      if (r && !r.isError) { FEEDS = FEEDS.filter(function (x) { return x !== f; }); drawFeeds(); say("The calendar " + f.label + " is no longer copied. Its copies stay.", false); }
+      else say("Not removed: " + (textOf(r) || "fabrik gave nothing back."), true);
+    }, function (err) { say("Not removed: " + (err && err.message || err), true); });
+  }
+  if (alert) {
+    var a = ALERTS[Number(alert.getAttribute("data-alert-off"))];
+    card.call("sources_alert_remove", { source: a.source, pass: PASS }).then(function (r) {
+      if (r && !r.isError) { ALERTS = ALERTS.filter(function (x) { return x !== a; }); drawAlerts(); say("fabrik no longer takes alerts for " + a.source + ".", false); }
+      else say("Not removed: " + (textOf(r) || "fabrik gave nothing back."), true);
+    }, function (err) { say("Not removed: " + (err && err.message || err), true); });
+  }
+});
+$("fk-body").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var form = e.target, s = ITEMS[Number(form.getAttribute("data-source"))], input = form.querySelector("input");
+  if (!s) return;
+  say("Keeping the key…", false);
+  card.call("sources_setup_save", { source: s.source, key: input.value, pass: PASS }).then(function (r) {
+    if (r && !r.isError) { input.value = ""; s.hosted = true; draw(); say("Hosted pulls are on for " + (s.system || s.source) + ". Tell Claude it's done.", false); }
+    else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
+  }, function (err) { say("Not kept: " + (err && err.message || err), true); });
+});
+$("fk-body").addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target.closest("[data-off]") : null;
+  if (!t) return;
+  var s = ITEMS[Number(t.getAttribute("data-off"))];
+  card.call("sources_off", { source: s.source, pass: PASS }).then(function (r) {
+    if (r && !r.isError) { s.hosted = false; draw(); say("Hosted pulls are off for " + (s.system || s.source) + ". Its copies stay.", false); }
+    else say("Not turned off: " + (textOf(r) || "fabrik gave nothing back."), true);
+  }, function (err) { say("Not turned off: " + (err && err.message || err), true); });
+});
+onResult(function (given, meta) {
+  PASS = meta.pass || ""; ITEMS = given.items || []; FEEDS = given.feeds || []; ALERTS = given.alerts || []; RECEIVER = given.receiver || "";
+  draw();
+  if (given.admin) { $("ss-more").hidden = false; drawFeeds(); drawAlerts(); }
+});
+</script>

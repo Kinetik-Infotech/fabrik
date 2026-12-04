@@ -1,0 +1,324 @@
+<style>
+/* Fraunces 400 to 600, a Latin subset, inline, so no card loads a font from the web. Where a host refuses it, headings
+ * fall back to Georgia. setup/build.mjs's readCards puts the font where it says __FRAUNCES__. */
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 400 600; font-display: swap; src: url(data:font/woff2;base64,__FRAUNCES__) format('woff2'); }
+:root {
+  color-scheme: light dark;
+  --fg: var(--color-text-primary, CanvasText);
+  --muted: var(--color-text-secondary, GrayText);
+  --line: var(--color-border-primary, rgba(128, 128, 128, .4));
+  --soft: var(--color-background-secondary, rgba(128, 128, 128, .1));
+  --radius: var(--border-radius-md, 8px);
+  --danger: var(--color-text-danger, #c0392b);
+  --late: #c0392b;
+  --due: #b9770e;
+  --done: #2e8b57;
+  /* fabrik's look, as fabrik.tech has it: amber for the key colour, a navy band with cream text, Fraunces for headings
+   * and the hand-drawn rule. The text and background stay the host's, so a card reads in light and dark mode. */
+  --fk-key: light-dark(#E3A82B, #F0BE4C);
+  --fk-key-ink: #1B2433;
+  --fk-blue: light-dark(#3F6FA8, #8DB4E2);
+  --fk-navy: #14213A;
+  --fk-cream: #F6F1E7;
+  --fk-serif: 'Fraunces', Georgia, serif;
+  --fk-hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3.2C30 2.1 52 4.3 84 3.1S140 2.2 170 3.6 220 2.6 240 3.1' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  --fk-accent: var(--fk-key);
+  --fk-accent-text: var(--fg);
+  --fk-body-font: var(--font-sans, system-ui, sans-serif);
+  --fk-heading-font: var(--fk-serif);
+}
+body { margin: 0; padding: 0 4px; font: 14px/1.45 var(--fk-body-font); color: var(--fg); background: transparent; }
+button, select, input { font: inherit; color: inherit; }
+.fk { display: grid; gap: 12px; padding: 6px 0 12px; }
+.fk-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.fk-head h2 { margin: 0; font: 600 20px/1.2 var(--fk-heading-font); letter-spacing: -.01em; flex: 1 1 240px; overflow-wrap: anywhere; }
+/* The hand-drawn rule under a title, in the host's text colour. */
+.fk > .fk-head, .fk-hand { position: relative; padding-bottom: 10px; }
+.fk > .fk-head::after, .fk-hand::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: currentColor; opacity: .55;
+  -webkit-mask: var(--fk-hand) left center / 100% 6px no-repeat; mask: var(--fk-hand) left center / 100% 6px no-repeat; }
+.fk-logo { height: 24px; width: auto; max-width: 160px; object-fit: contain; align-self: center; }
+.fk-sub { color: var(--muted); font-size: 13px; }
+.fk-refused { color: var(--danger); overflow-wrap: anywhere; }
+.fk-btn { padding: 3px 12px; border: 1px solid var(--fk-accent); border-radius: var(--radius); background: transparent; color: var(--fk-accent-text); cursor: pointer; }
+.fk-btn:hover, .fk-item:hover { background: var(--soft); }
+.fk-btn:disabled { opacity: .5; cursor: default; }
+.fk-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; background: transparent; cursor: pointer; min-width: 0; }
+.fk-item b { font: 600 15px/1.25 var(--fk-heading-font); overflow-wrap: anywhere; }
+.fk-item.gap { border-style: dashed; }
+.fk-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.fk-badge { font-size: 12px; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; }
+.fk-badge.late { color: var(--late); }
+.fk-badge.due { color: var(--due); }
+.fk-badge.blocked { color: var(--late); }
+.fk-panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--soft); display: grid; gap: 6px; }
+.fk-panel[hidden] { display: none; }
+.fk-panel h3 { margin: 0; font: 600 17px/1.25 var(--fk-heading-font); overflow-wrap: anywhere; }
+.fk-panel p { margin: 0; }
+.fk-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+.fk-table th, .fk-table td { text-align: left; vertical-align: top; padding: 3px 6px; border-top: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.fk-table th { width: 32%; font-weight: 500; color: var(--muted); }
+.fk-links { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.fk-link { background: none; border: 0; padding: 0; color: var(--fk-accent-text); text-decoration: underline; text-decoration-color: var(--fk-key); text-underline-offset: 3px; cursor: pointer; text-align: left; }
+/* The navy band: a question, or a page's hero. It reads the same in light and dark mode. */
+.fk-band { background: var(--fk-navy); color: var(--fk-cream); border-radius: 14px; padding: 14px 16px; }
+.fk-band h2, .fk-band h3 { color: var(--fk-cream); font-family: var(--fk-serif); }
+/* A part: one row of a card, with its icon, its name in the heading font, one line on why it's there, and chips. */
+.fk-parts { display: grid; }
+.fk-part { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; }
+.fk-part:first-child { border-top: 0; }
+.fk-part > .fk-ic { grid-row: span 3; }
+.fk-part > :not(.fk-ic) { grid-column: 2; }
+.fk-part-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.fk-part-name b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
+.fk-code { font: 12px/1.2 ui-monospace, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.fk-why { color: var(--muted); font-size: 14px; }
+.fk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fk-chip { display: inline-grid; gap: 1px; padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--fk-blue) 18%, transparent); font-size: 14px; line-height: 1.25; max-width: 100%; overflow-wrap: anywhere; }
+.fk-chip small { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.fk-chip.key { background: color-mix(in srgb, var(--fk-key) 18%, transparent); }
+.fk-chip.todo { background: transparent; border: 1.5px dashed var(--line); color: var(--muted); }
+.fk-new { font: 600 11px/1 var(--fk-body-font); letter-spacing: .06em; text-transform: uppercase; background: var(--fk-key); color: var(--fk-key-ink); border-radius: 999px; padding: 3px 7px; }
+.fk-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--fk-key); flex: none; }
+/* An icon: an uneven line in the text colour, with one part filled amber. */
+.fk-ic { display: block; width: 34px; height: 34px; flex: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fk-ic .g { fill: var(--fk-key); stroke: none; }
+@media (max-width: 560px) { .fk-table th { width: 40%; } .fk-head h2 { font-size: 18px; } }
+</style>
+<script>
+// fabrik's card kit: the helpers every card's code uses. card is the shell's: card.call runs one of the card's tools, and
+// card.on takes Claude's notifications.
+
+/** A value as text that can go in HTML. */
+function esc(v) {
+  return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+}
+
+/** Keeps text in an accent colour legible on the chat's own background. Where the custom property prop, set on el,
+ * gives text under 4.5 to 1 against the chat's background, prop takes fallback, the chat's own text colour. It checks
+ * again when the chat changes between light and dark. */
+function legibleAccent(el, prop, fallback) {
+  function rgb(c) {
+    var m = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(c);
+    return m && (m[4] === undefined || +m[4] === 1) ? [+m[1], +m[2], +m[3]] : null;
+  }
+  function luminance(c) {
+    var w = [0.2126, 0.7152, 0.0722];
+    return c.reduce(function (sum, v, i) { v /= 255; return sum + w[i] * (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)); }, 0);
+  }
+  function check() {
+    el.style.removeProperty(prop);
+    var probe = document.createElement("span");
+    probe.style.cssText = "position: absolute; visibility: hidden; color: var(" + prop + "); background: var(--color-background-primary, Canvas);";
+    (el === document.documentElement ? document.body : el).appendChild(probe);
+    var seen = getComputedStyle(probe), text = rgb(seen.color), ground = rgb(seen.backgroundColor);
+    probe.remove();
+    if (!text || !ground) return;
+    var a = luminance(text) + 0.05, b = luminance(ground) + 0.05;
+    if (Math.max(a, b) / Math.min(a, b) < 4.5) el.style.setProperty(prop, fallback);
+  }
+  check();
+  if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", check);
+}
+// The icons a card may show, by name: each the inside of a 48 by 48 drawing. icon(name) draws one; an unknown name
+// draws the dot. The question card takes ICONS and icon from here, and the connector's show_card checks a row's icon against ICONS.
+var ICONS = {
+  "calendar": "<path class=\"g\" d=\"M7 17H41V24H7Z\"/><path d=\"M6 9Q24 8.3 42 9V42Q24 42.7 6 42Z\"/><path d=\"M6 17H42M15 5V12M33 5V12\"/><path d=\"M13 30H17M22 30H26M31 30H35M13 36H17M22 36H26\"/>",
+  "people": "<circle class=\"g\" cx=\"24\" cy=\"12\" r=\"5\"/><circle class=\"g\" cx=\"11\" cy=\"35\" r=\"5\"/><circle cx=\"24\" cy=\"12\" r=\"6\"/><circle cx=\"11\" cy=\"35\" r=\"6\"/><circle cx=\"37\" cy=\"35\" r=\"6\"/><path d=\"M21 17L14 30M27 17L34 30M17 35H31\"/>",
+  "place": "<circle class=\"g\" cx=\"24\" cy=\"19\" r=\"6\"/><path d=\"M24 43Q12.5 30.5 12.2 19.5Q12.8 7.6 24 7.2Q35.2 7.6 35.8 19.5Q35.5 30.5 24 43Z\"/><circle cx=\"24\" cy=\"19\" r=\"5\"/>",
+  "note": "<path class=\"g\" d=\"M12 8H36V15H12Z\"/><path d=\"M10 6Q24 5.4 38 6V42Q24 42.6 10 42Z\"/><path d=\"M16 22H32M16 29H32M16 36H26\"/>",
+  "money": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"7\"/><path d=\"M5 13Q24 12.3 43 13V35Q24 35.7 5 35Z\"/><circle cx=\"24\" cy=\"24\" r=\"7\"/><path d=\"M11 19V29M37 19V29\"/>",
+  "item": "<path class=\"g\" d=\"M9 15.5L24 9L39 15.5L24 22Z\"/><path d=\"M7 15L24 7.5L41 15V34L24 41.5L7 34Z\"/><path d=\"M7 15L24 22.5L41 15M24 22.5V41.5\"/>",
+  "shop": "<path class=\"g\" d=\"M11 18H39L36 40H14Z\"/><path d=\"M8 16Q24 15.3 40 16L37 42Q24 42.7 11 42Z\"/><path d=\"M17 20V12Q17 6 24 6Q31 6 31 12V20\"/>",
+  "bank": "<path class=\"g\" d=\"M9 17L24 7.5L39 17Z\"/><path d=\"M5 18L24 5L43 18Z\"/><path d=\"M12 21V37M20 21V37M28 21V37M36 21V37\"/><path d=\"M7 38H41M5 43Q24 42.4 43 43\"/>",
+  "message": "<path class=\"g\" d=\"M8 11H40V31H8Z\"/><path d=\"M6 10Q24 9.3 42 10V32Q30 32.6 20 32L11 40V32H6Z\"/><path d=\"M13 18H35M13 25H28\"/>",
+  "folder": "<path class=\"g\" d=\"M8 14H40V40H8Z\"/><path d=\"M6 12Q24 11.3 42 12V42Q24 42.7 6 42Z\"/><path d=\"M6 12L12 6H22L26 12\"/>",
+  "lock": "<rect class=\"g\" x=\"12\" y=\"22\" width=\"24\" height=\"18\" rx=\"3\"/><path d=\"M10 21Q24 20.3 38 21V42Q24 42.7 10 42Z\"/><path d=\"M16 21V14Q16 7 24 7Q32 7 32 14V21\"/>",
+  "dot": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"9\"/><circle cx=\"24\" cy=\"24\" r=\"10\"/>"
+};
+
+/** An icon by its name, from ICONS, as an <svg> drawn rough as fabrik.tech's are; the dot for a name it doesn't have. */
+function icon(name) {
+  if (typeof document !== "undefined" && !document.getElementById("fk-rough")) {
+    var defs = document.createElement("div");
+    defs.innerHTML = '<svg width="0" height="0" style="position: absolute" aria-hidden="true"><filter id="fk-rough" x="-10%" y="-10%" width="120%" height="120%">' +
+      '<feTurbulence type="fractalNoise" baseFrequency="0.07" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="1.6" xChannelSelector="R" yChannelSelector="G"/></filter></svg>';
+    (document.body || document.documentElement).appendChild(defs.firstChild);
+  }
+  var inside = Object.prototype.hasOwnProperty.call(ICONS, name) ? ICONS[name] : ICONS.dot;
+  return '<svg class="fk-ic" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#fk-rough)">' + inside + "</g></svg>";
+}
+function $(id) { return document.getElementById(id); }
+/** A tool result's text. */
+function textOf(r) { return ((r && r.content) || []).map(function (c) { return c.text || ""; }).join(" "); }
+/** Runs one of the card's tools, and gives its data, or throws its refusal. */
+function read(name, args) {
+  return card.call(name, args).then(function (r) {
+    if (!r || r.isError) throw new Error(textOf(r) || "fabrik gave nothing back.");
+    return r.structuredContent || {};
+  });
+}
+/** The data the tool that showed the card gave with it, which the card's first read takes in place of a call. */
+var firstData = null;
+/** Like read, but the first time gives the data the card was shown with, when it has some. */
+function readFirst(name, args) {
+  var d = firstData;
+  firstData = null;
+  return d ? Promise.resolve(d) : read(name, args);
+}
+/** Shows a refusal or an error in place of the element's content. */
+function failed(el, e) { el.innerHTML = '<p class="fk-refused">' + esc(e && e.message || e) + "</p>"; }
+
+// Every date and time a card shows is in UK time, as fabrik shows them, wherever the card is open.
+function day(iso) { return iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/London" }) : ""; }
+function full(iso) {
+  return iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" }) : "";
+}
+var KINDS = { activity: "Activity", decision: "Decision", evidence: "Evidence", model: "Model" };
+var STATES = [["pending", "Pending"], ["in_progress", "In progress"], ["paused", "Paused"], ["completed", "Completed"], ["cancelled", "Cancelled"]];
+function stateName(s) { var f = STATES.filter(function (x) { return x[0] === s; })[0]; return f ? f[1] : s || ""; }
+/** A count and its noun: 1 link, 2 links. */
+function counted(n, noun) { return n + " " + noun + (n === 1 ? "" : "s"); }
+/** A field's name as words: forecast_start_at as Forecast start at. */
+function words(k) { var t = String(k).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); }
+
+/** A field's value as text a person reads: a time in UK time, a list one item a line, an object as JSON. */
+function shown(k, v) {
+  if (v == null || v === "") return "";
+  if (typeof v === "object" && Object.keys(v).length === 0) return "";
+  if (k === "state") return stateName(OLD_STATES[v] || v);
+  if (typeof v === "string" && /_at$/.test(k) && !isNaN(Date.parse(v))) return full(v);
+  if (Array.isArray(v) && v.every(function (x) { return typeof x !== "object" || x === null; })) return v.join("\n");
+  if (typeof v === "object") return JSON.stringify(v, null, 1);
+  return String(v);
+}
+/** A table of fields, each named in words, with the empty left out: no value, empty text, an empty list or an empty object. */
+function fieldsTable(fields) {
+  var rows = Object.keys(fields || {}).filter(function (k) { return shown(k, fields[k]) !== ""; });
+  if (!rows.length) return '<p class="fk-sub">No fields are filled in.</p>';
+  return '<table class="fk-table"><tbody>' + rows.map(function (k) {
+    return "<tr><th>" + esc(words(k)) + "</th><td>" + esc(shown(k, fields[k])) + "</td></tr>";
+  }).join("") + "</tbody></table>";
+}
+
+/** A record as fabrik_show_record gives it: its title, kind, scope and version, its reason, its fields and its links. A
+ * model's graph is counted, not listed. Each link opens the record it goes to. */
+function recordHtml(r) {
+  var payload = Object.assign({}, r.payload || {});
+  var graph = payload.graph;
+  delete payload.graph;
+  var links = r.links || [];
+  return '<div class="fk-head"><h3 id="fk-record-title">' + esc(r.title) + '</h3><button class="fk-btn" data-close>Close</button></div>' +
+    '<p class="fk-sub">' + esc([KINDS[r.kind] || r.kind, r.scope_name, "version " + r.version_number, "saved " + full(r.saved_at)].filter(Boolean).join(" · ")) + "</p>" +
+    (r.reason ? "<p>" + esc(r.reason) + "</p>" : "") +
+    fieldsTable(payload) +
+    (graph ? '<p class="fk-sub">Its graph has ' + counted((graph.nodes || []).length, "node") + " and " + counted((graph.edges || []).length, "link") + ".</p>" : "") +
+    (links.length ? '<p class="fk-sub">Links</p><ul class="fk-links">' + links.map(function (l) {
+      return "<li>" + esc(words(l.relation)) + ' <button class="fk-link" data-open="' + esc(l.target_record_id) + '">' +
+        esc((l.target_index ? l.target_index + " " : "") + l.target_title) + "</button>" + (l.target_deleted ? " (deleted)" : "") + "</li>";
+    }).join("") + "</ul>" : '<p class="fk-sub">No links.</p>');
+}
+
+/** Opens a record in the panel: its fields and links, read now through card_record. Close hides the panel. */
+function openRecord(panel, id) {
+  panel.hidden = false;
+  panel.innerHTML = '<p class="fk-sub">Opening the record…</p>';
+  return read("card_record", { record: id }).then(function (r) { panel.innerHTML = recordHtml(r); }, function (e) { failed(panel, e); });
+}
+/** Wires a container's buttons: one with data-open opens its record in the panel, and Close closes the panel. */
+function wireRecords(container, panel) {
+  container.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("[data-open],[data-close]") : null;
+    if (!t) return;
+    if (t.hasAttribute("data-close")) { panel.hidden = true; panel.innerHTML = ""; return; }
+    openRecord(panel, t.getAttribute("data-open"));
+  });
+}
+
+/** Starts the card once Claude gives the tool's result: draws a refusal, or calls begin with the result's data. */
+function onResult(begin) {
+  var begun = false;
+  card.on("ui/notifications/tool-result", function (p) {
+    if (begun) return;
+    begun = true;
+    if (p.isError) { failed($("fk-body"), new Error(textOf(p))); return; }
+    firstData = (p._meta && p._meta.card_data) || null;
+    begin(p.structuredContent || {}, p._meta || {});
+  });
+}
+
+// ---- A plan, as the board and graph skills' plan model has it ----
+
+function indexOf(item) { return String((item.payload || {}).index || "").split(/\s+/).filter(Boolean).join(" "); }
+/** 2.10 after 2.9, and 2.2 before 2.2a: digits as numbers, the rest without case. */
+function indexRuns(index) { return (index.match(/\d+|\D+/g) || []).map(function (r) { return /^\d/.test(r) ? [0, +r, ""] : [1, 0, r.toLowerCase()]; }); }
+function compareRuns(a, b) {
+  for (var i = 0; i < Math.min(a.length, b.length); i++) {
+    for (var j = 0; j < 3; j++) if (a[i][j] !== b[i][j]) return a[i][j] < b[i][j] ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+function effective(p, end) { return p["forecast_" + end + "_at"] || p["baseline_" + end + "_at"] || null; }
+/** An activity with an index comes first, in index order; one with none after, by start then title. */
+function byIndex(a, b) {
+  var ia = indexOf(a), ib = indexOf(b);
+  if (ia && ib) return compareRuns(indexRuns(ia), indexRuns(ib)) || a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+  if (ia || ib) return ia ? -1 : 1;
+  var sa = effective(a.payload || {}, "start") || "9999", sb = effective(b.payload || {}, "start") || "9999";
+  return sa < sb ? -1 : sa > sb ? 1 : a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+}
+var OLD_STATES = { planned: "pending", active: "in_progress", on_hold: "paused" };
+
+/** The plan model from card_view's plan answer: the plan, every activity under it in index order, and its parts, each
+ * a direct child of the plan with the activities it holds. */
+function planModel(v) {
+  var items = {}, children = {}, observed = v.observed_at ? new Date(v.observed_at) : null;
+  v.items.forEach(function (i) { items[i.record_id] = i; });
+  v.items.forEach(function (i) {
+    var p = i.parent && i.parent.record_id;
+    if (p) (children[p] = children[p] || []).push(i);
+  });
+  function under(id, seen) {
+    var out = [];
+    (children[id] || []).slice().sort(byIndex).forEach(function (c) {
+      if (seen[c.record_id]) return;
+      seen[c.record_id] = true;
+      out.push(c);
+      out = out.concat(under(c.record_id, seen));
+    });
+    return out;
+  }
+  function activity(i) {
+    var p = i.payload || {}, state = OLD_STATES[i.state || p.state] || i.state || p.state, start = effective(p, "start");
+    var kind = p.activity_kind, type = ["work", "deliverable", "blocker"].indexOf(p.task_type) >= 0 ? p.task_type : kind === "task" ? "work" : null;
+    return {
+      id: i.record_id, index: indexOf(i), title: i.title, kind: kind, task_type: type, state: state, description: p.description || "",
+      start: start, finish: effective(p, "finish"), overdue_seconds: i.overdue_seconds || 0,
+      due_to_start: state === "pending" && !!start && !!observed && new Date(start) < observed,
+      blockers: p.blockers || [], parent_id: i.parent ? i.parent.record_id : null,
+      waits_on: (i.dependencies || []).map(function (d) { return d.record_id; }),
+    };
+  }
+  var plan = items[v.plan_id];
+  if (!plan) throw new Error("The plan is not among the activities fabrik gave for its scope.");
+  var seen = {}; seen[plan.record_id] = true;
+  var all = under(plan.record_id, seen).map(activity);
+  var byId = {}; all.forEach(function (a) { byId[a.id] = a; });
+  var rows = (children[plan.record_id] || []).slice().sort(byIndex).map(function (c) {
+    var s = {}; s[plan.record_id] = true; s[c.record_id] = true;
+    var cards = (c.payload || {}).activity_kind === "plan" ? under(c.record_id, s).map(function (x) { return x.record_id; }) : [c.record_id];
+    return { activity: c.record_id, cards: cards };
+  });
+  return { plan: activity(plan), activities: all, byId: byId, rows: rows, observed_at: v.observed_at, cutoff: v.cutoff };
+}
+function named(a) { return (a.index ? a.index + " " : "") + a.title; }
+function span(a) {
+  if (a.start && a.finish) return day(a.start) + " to " + day(a.finish);
+  if (a.finish) return "by " + day(a.finish);
+  if (a.start) return "from " + day(a.start);
+  return "No dates";
+}
+/** An activity's kind as a card shows it: a task as its type, so a deliverable or a blocker reads as one. */
+function kindOf(a) { return a.kind === "task" && a.task_type && a.task_type !== "work" ? words(a.task_type) : words(a.kind || "activity"); }
+
+legibleAccent(document.documentElement, "--fk-accent-text", "var(--fg)");
+</script>

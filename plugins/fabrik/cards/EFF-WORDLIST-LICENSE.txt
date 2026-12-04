@@ -1,0 +1,3 @@
+The EFF short word list 1 (eff-short-words.js) is by the Electronic Frontier Foundation, https://www.eff.org/dice,
+licensed under CC BY 3.0 US, https://creativecommons.org/licenses/by/3.0/us/. One entry is changed: "yo-yo" is "yokel",
+since the Login card joins words with hyphens and the list also holds "yoyo".

@@ -1,0 +1,39 @@
+---
+name: outstanding
+description: Use when a person asks "What is outstanding?", says Dashboard or home, asks for a status update, or greets the agent. Shows the person's open tasks on fabrik's home card.
+---
+
+# Outstanding
+
+Outstanding shows a person what is theirs to do in fabrik. Their tasks are the open tasks assigned to them, and the open tasks they own that nobody is assigned to. A task is open until it is completed or cancelled.
+
+"What is outstanding?", "Dashboard" and "home" are one request. The Dashboard button above the message box sends "What is outstanding?". The agent never asks which dashboard the person means.
+
+## 1. Show the home card
+
+The agent calls the connector's `show_home` with no arguments, then ends the turn with no question. It adds no lead-in and says nothing about what the card holds.
+
+The card reads the person's tasks from fabrik itself, as the person. It shows their name, the day, and how many tasks are open, overdue and due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending. On the card the person opens a task, and starts, pauses or completes it after a Yes. They also open its project's board, add a task and open the Login card.
+
+The card shows a New tile when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
+
+When `show_home` is refused, the agent's whole reply is fabrik's own message, as it came.
+
+## 2. Show what's new
+
+When the person asks "Show what's new.", the agent calls `fabrik_waiting_items` through `run_function`. It lists the items in the order the function gives them, and counts the noise. Items that look like phishing come first, then those that ask for action and the promises, then those to know. It shows a suspect item as the card rules say, with no link and no offer to save or download its attachments.
+
+- **In Claude Code:** it shows them on the new-items card, as the plugin's card rules say.
+- **Elsewhere:** it gives each item on one line. The line holds who it is from or its title, triage's summary, and any due date.
+
+Then it calls `fabrik_mark_notified` through `run_function`, with `p_item_ids` set to the `item_id` of each item shown and each id in `noise_ids`. When no item waits, it says so in one line.
+
+## 3. When the session has no `show_home`
+
+The fabrik connector isn't connected in this session. The agent says so in one line and gives the step that adds it:
+
+1. In Claude, open **Settings**, then **Connectors**, and add a custom connector named `fabrik` at the connector's address, which setup gave.
+2. Claude opens the sign-in page. The person signs in with their fabrik email and password, then chooses **Allow**.
+3. In a new session, the person presses Dashboard again.
+
+The agent does not list the tasks as text in place of the card.

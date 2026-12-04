@@ -1,0 +1,252 @@
+// fabrik's Dashboard button and look, run with `claude plugin test plugins/fabrik`.
+import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+const BAND = {
+  plugin: 'fabrik',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 4,
+    bodyColumns: 80,
+    scroll: { offset: 0, bodyRows: 4 },
+    view: {},
+  },
+} as const
+
+// The session's folder, whose .claude/settings.json names the agent, or no settings file where agent is null.
+function folder(on: On, agent: string | null): void {
+  on('fs.read', (_, e) => {
+    if (agent === null || e.path !== '/.claude/settings.json') {
+      throw new Error(`ENOENT: ${e.path}`)
+    }
+
+    return { value: JSON.stringify({ agent }) }
+  })
+}
+
+// Stands in for the engine, and resolves with the first prompt the mod submits.
+function engine(on: On): Promise<string> {
+  let resolve: (text: string) => void = () => {}
+  const sent = new Promise<string>(r => (resolve = r))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => {
+    resolve(e.text)
+
+    return { text: e.text }
+  })
+
+  return sent
+}
+
+test('Dashboard sends "What is outstanding?" as the person, on every surface', async ($, on) => {
+  const sent = engine(on)
+  folder(on, 'fabrik:assistant')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    await ui.press({ key: 'dashboard' })
+    await ui.unmount()
+  }
+
+  expect(await sent).toBe('What is outstanding?')
+})
+
+for (const [agent, drawn] of [['fabrik:assistant', true], ['other-plugin:agent', false], ['fabrik:other-agent', false], [null, false]] as const) {
+  // The test host has no $.theme, so this checks the button; the look is set on the same check of the folder.
+  test(`the button is ${drawn ? 'drawn' : 'left out'} in a folder whose agent is ${agent ?? 'not named'}`, async ($, on) => {
+    engine(on)
+    folder(on, agent)
+    // What the host draws beneath the plugins where the row is left out: nothing.
+    on('ui.render', () => ({ type: 'Box', props: {}, children: [] }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+    expect((await ui.find({ key: 'dashboard' })) !== undefined).toBe(drawn)
+    await ui.unmount()
+  })
+}
+
+test("the buttons are the app's own, with no box, border, plain or variant around them", async ($, on) => {
+  engine(on)
+  folder(on, 'fabrik:assistant')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const buttons = await ui.findAll({ type: 'Button' })
+    expect(buttons.map(b => (b.props as { label?: string }).label)).toEqual(['Dashboard', 'Help'])
+    for (const button of buttons) {
+      const props = button.props as { plain?: true; variant?: string }
+      expect(props.plain).toBeUndefined()
+      expect(props.variant).toBeUndefined()
+    }
+    expect((await ui.findAll({ type: 'Box' })).length).toBe(1)
+    await ui.unmount()
+  }
+})
+
+// fabrik's icon starts the row on every surface, with or without work running, and the row spaces its children.
+test("fabrik's icon starts the row, before the Dashboard button", async ($, on) => {
+  engine(on)
+  folder(on, 'fabrik:assistant')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const [row] = await ui.findAll({ type: 'Box' })
+    expect((row!.props as { gap?: unknown }).gap).toBe('sm')
+    const first = row!.children![0] as { type?: string }
+    expect(first.type).toBe(surface === 'terminal' ? 'Image' : 'Svg')
+    expect(((row!.children![1] as { props?: { label?: string } }).props ?? {}).label).toBe('Dashboard')
+    await ui.unmount()
+  }
+})
+
+// Help sends "Help" as the person, on every surface, which draws the help card in the chat. It opens no pane.
+test('Help sends "Help" as the person and opens no pane', async ($, on) => {
+  const sent = engine(on)
+  folder(on, 'fabrik:assistant')
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+
+    return { value: { isPlaced: true } }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    await ui.press({ key: 'help' })
+    await ui.unmount()
+  }
+
+  expect(await sent).toBe('Help')
+  expect(opened).toEqual([])
+})
+
+// The work line is a button above the prompt too: the app's own, with its words as the label, no children, plain or
+// variant, and no box of its own around it, the icon beside it in the row.
+test("the work line's button is the app's own, with its words as the label and no box around it", async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  workFolder(on, () => JSON.stringify({ pid: 4242, started: clock.now(), jobs: 3 }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3000)
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const work = await ui.find({ key: 'work' })
+    const props = work!.props as { label?: string; plain?: true; variant?: string }
+    expect(props.label).toBe('fabrik doing 3 jobs')
+    expect(props.plain).toBeUndefined()
+    expect(props.variant).toBeUndefined()
+    expect(work!.children ?? []).toHaveLength(0)
+    expect((await ui.findAll({ type: 'Box' })).length).toBe(1)
+    await ui.unmount()
+  }
+})
+
+// A folder with fabrik's agent whose lock file reads as lock() at each look, and whose writes are kept in written.
+function workFolder(on: On, lock: () => string, written: Record<string, string> = {}): Record<string, string> {
+  on('fs.read', (_, e) => {
+    if (e.path === '/.claude/settings.json') {
+      return { value: JSON.stringify({ agent: 'fabrik:assistant' }) }
+    }
+    if (e.path === '/.fabrik-work.json') {
+      return { value: lock() }
+    }
+    throw new Error(`ENOENT: ${e.path}`)
+  })
+  on('fs.write', (_, e) => {
+    written[e.path] = e.text
+
+    return { value: undefined }
+  })
+
+  return written
+}
+
+// While fabrik work holds its lock file in the folder, the row says how many jobs fabrik is doing, and once the lock goes,
+// or is older than a run can be, the line goes too.
+test('the row says "fabrik doing N jobs" while fabrik work holds its lock file', async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  let lock = ''
+  workFolder(on, () => lock)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const line = async () => ((await ui.find({ key: 'work' }))?.props as { label?: string } | undefined)?.label ?? ''
+    lock = ''
+    await clock.advance(3000)
+    expect(await line()).toBe('')
+
+    lock = JSON.stringify({ pid: 4242, started: clock.now(), jobs: 1 })
+    await clock.advance(3000)
+    expect(await line()).toBe('fabrik doing 1 job')
+
+    lock = JSON.stringify({ pid: 4242, started: clock.now(), jobs: 3 })
+    await clock.advance(3000)
+    expect(await line()).toBe('fabrik doing 3 jobs')
+
+    lock = JSON.stringify({ pid: 4242, started: clock.now() - 11 * 60 * 1000, jobs: 3 })
+    await clock.advance(3000)
+    expect(await line()).toBe('')
+    expect((await ui.find({ key: 'dashboard' })) !== undefined).toBe(true)
+    await ui.unmount()
+  }
+})
+
+// A press on the line opens the work pane, which names each kind of job waiting, the jobs done since the run started,
+// and has a Stop button that writes the file fabrik work looks for before each job.
+test('a press on the line opens the work pane, and its Stop button asks fabrik work to stop', async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+
+    return { value: { isPlaced: true } }
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text))
+
+    return { value: undefined }
+  })
+  const written = workFolder(on, () =>
+    JSON.stringify({ pid: 4242, started: clock.now(), started_at: '7:35 pm', jobs: 195, kinds: { embed: 150, match: 45 }, done: 2, failed: 0 }),
+  )
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3000)
+
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await band.press({ key: 'work' })
+  expect(opened).toEqual(['fabrik-work'])
+  await band.unmount()
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const pane = await $.ui.mount({
+      plugin: 'fabrik',
+      component: 'Pane',
+      requestId: 'fabrik-work',
+      surface,
+      props: { title: 'fabrik at work', isFocused: false, bodyColumns: 70, placement: 'dock' },
+    } as never)
+    const text = (await pane.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+    expect(text).toContain('Getting files ready for search')
+    expect(text).toContain('150')
+    expect(text).toContain('Matching records across your systems')
+    expect(text).toContain('Done since 7:35 pm: 2')
+    expect(text).toContain('Left: 195')
+    await pane.press({ key: 'stop' })
+    await pane.unmount()
+  }
+  expect(Object.keys(written)).toEqual(['/.fabrik-work.stop'])
+  expect(toasts[0]).toContain('fabrik will stop')
+})

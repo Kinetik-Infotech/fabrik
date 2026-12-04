@@ -1,0 +1,429 @@
+// Keeping a person's own systems current, from upgrade 0035-keep-current, run on the step's own copy of a new build.
+//
+// It checks that fabrik_changed_sources lists only the changes not yet marked fetched, in the scopes the person reads,
+// and that fabrik_clear_change needs edit on the source's scope; that source-alert answers 204 to an alert signed with
+// the source's secret as GitHub, Linear and Fireflies sign theirs, and 401 to one signed wrongly, noting nothing; that
+// source-watch's mail mode, against fake-imap.ts on implicit TLS, copies only the messages new since its last check,
+// reads nothing more than STATUS while the inbox is unchanged, and copies the last 30 days again after a new
+// UIDVALIDITY; and that its calendar mode copies a feed once, then copies nothing on a 304 or on a body with the same
+// SHA-256, and removes the copy of a day whose events went. Storage and the feed's server are answered here. run.sh runs
+// it with the certificates it made, trusted through DENO_CERT.
+import postgres from "npm:postgres@3.4.9";
+import { createHash, createHmac } from "node:crypto";
+import { Buffer } from "node:buffer";
+import { Document, Packer, Paragraph } from "npm:docx@9.7.2";
+import { startFakeImap, type Folder } from "./fake-imap.ts";
+
+const DB = Deno.env.get("STAND_IN_DB")!;
+const CERTS = Deno.env.get("STAND_IN_CERTS")!;
+const JOBS = "keep-current-jobs-secret";
+const FEED = "https://calendar.example.test/private-0123456789abcdef/basic.ics";
+Deno.env.set("SUPABASE_URL", "http://127.0.0.1:9");
+Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "stand-in-service-key");
+Deno.env.set("FABRIK_MAIL_LOOPBACK", "allow");
+
+// The functions' modules, taken without serving them.
+const serving = Deno.serve;
+(Deno as unknown as { serve: unknown }).serve = () => ({ finished: Promise.resolve(), shutdown() {} });
+const alertModule = await import(new URL("../../setup/functions/source-alert/index.ts", import.meta.url).href);
+const watchModule = await import(new URL("../../setup/functions/source-watch/index.ts", import.meta.url).href);
+(Deno as unknown as { serve: unknown }).serve = serving;
+
+const sql = postgres(DB, { max: 2, prepare: false, onnotice() {} });
+let failed = 0;
+function check(what: string, ok: boolean, got?: unknown) {
+  if (ok) console.log(`ok - ${what}`);
+  else { failed++; console.log(`FAIL - ${what}: ${JSON.stringify(got)}`); }
+}
+
+// Storage, as a map of bucket/path to whether the upload asked to replace; the feed's server, answered by the check
+// under way.
+// Each upload is a row in storage.objects too, its eTag the SHA-256 of its bytes, as file search and the intake read
+// them; a removal deletes the row.
+const stored = new Map<string, boolean>();
+const bytesOf = new Map<string, Uint8Array>();
+const removed: string[] = [];
+const uploads: { path: string; replace: boolean; type: string }[] = [];
+/** Called with each upload's path: a check moves the clock on here. */
+let outOfTimeAfter: (path: string) => void = () => {};
+watchModule.seam.upload = async (bucket: string, path: string, given: ArrayBuffer | Uint8Array, replace: boolean, type = "application/vnd.apache.parquet") => {
+  const bytes = given instanceof Uint8Array ? given.slice() : new Uint8Array(given);
+  uploads.push({ path: `${bucket}/${path}`, replace, type });
+  outOfTimeAfter(path);
+  stored.set(`${bucket}/${path}`, replace);
+  bytesOf.set(`${bucket}/${path}`, bytes);
+  const etag = createHash("sha256").update(bytes).digest("hex");
+  const meta = { eTag: etag, size: bytes.length, mimetype: type };
+  const [had] = await sql`update storage.objects set metadata = ${sql.json(meta)}, updated_at = now() where bucket_id = ${bucket} and name = ${path} returning id`;
+  if (had && !replace) throw new Error(`${path} is already stored`);
+  if (!had) await sql`insert into storage.objects(bucket_id, name, metadata) values (${bucket}, ${path}, ${sql.json(meta)})`;
+};
+watchModule.seam.list = (_sql: unknown, bucket: string, prefix: string) =>
+  Promise.resolve([...stored.keys()].filter((k) => k.startsWith(`${bucket}/${prefix}`)).map((k) => k.slice(bucket.length + 1)));
+watchModule.seam.remove = async (bucket: string, paths: string[]) => {
+  for (const p of paths) { stored.delete(`${bucket}/${p}`); removed.push(`${bucket}/${p}`); }
+  if (paths.length) {
+    await sql.begin(async (tx) => {
+      await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+      await tx`delete from storage.objects where bucket_id = ${bucket} and name = any(${paths}::text[])`;
+    });
+  }
+};
+const NOW = new Date("2026-12-01T00:00:00Z");
+watchModule.seam.now = () => NOW;
+const fetched: { url: string; headers: Record<string, string> }[] = [];
+let feedAnswer: (headers: Record<string, string>) => Response = () => new Response("", { status: 500 });
+watchModule.seam.fetch = (url: string, init: RequestInit) => {
+  const headers = init.headers as Record<string, string>;
+  fetched.push({ url, headers });
+  return Promise.resolve(feedAnswer(headers));
+};
+let signedIn = "";
+watchModule.seam.user = () => Promise.resolve(signedIn || null);
+
+/** One call as a person signed in, as the Data API makes it. */
+async function as<T>(auth: string, query: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+  return await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: auth, role: "authenticated" })}, true)`;
+    await tx`set local role authenticated`;
+    return await query(tx);
+  }) as T;
+}
+const changed = async (auth: string) =>
+  (await as(auth, (tx) => tx`select source from fabrik.fabrik_changed_sources()`)).map((r) => r.source).join(",");
+const clear = async (auth: string, source: string, seen: string | null = null) =>
+  (await as(auth, (tx) => tx`select fabrik.fabrik_clear_change(${source}, ${seen}::timestamptz) as r`))[0].r;
+const watch = async (mode: string) =>
+  await (await watchModule.serve(new Request("http://stand-in/source-watch", { method: "POST", headers: { Authorization: `Bearer ${JOBS}` }, body: JSON.stringify({ mode }) }), sql)).json();
+const admin = async (args: Record<string, unknown>) => {
+  const res = await watchModule.serve(new Request("http://stand-in/source-watch", { method: "POST", headers: { Authorization: "Bearer a-person-token" }, body: JSON.stringify(args) }), sql);
+  return { status: res.status, body: await res.json() };
+};
+
+const day = (d: string) => new Date(`${d}T09:00:00Z`);
+const USER = "harbour@example.com", PASSWORD = "harbour-app-password";
+const message = (uid: number, date: string, subject: string) => ({ uid, from: ["Ann Lee", "ann@example.com"] as [string, string], to: ["Harbour", USER] as [string, string],
+  subject, date: day(date), messageId: `<m${uid}@example.com>`, text: `${subject}.\n` });
+const INBOX: Folder = { name: "INBOX", uidValidity: 4101, messages: [message(1, "2026-09-01", "Old news"), message(2, "2026-11-20", "Survey"), message(3, "2026-11-28", "Tides")] };
+const read = (p: string) => Deno.readTextFileSync(`${CERTS}/${p}`);
+// The Sent folder, marked \Sent, starts empty.
+const SENT: Folder = { name: "Sent", specialUse: "\\Sent", uidValidity: 7300, messages: [] };
+const fake = startFakeImap({ cert: read("cert.pem"), key: read("key.pem"), user: USER, password: PASSWORD, folders: [INBOX, SENT] });
+
+try {
+  // An administrator; Pat, who may read and change files in systems and systems_payroll; Rory, who may only read systems.
+  const [ownerAuth, patAuth, roryAuth] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  await sql`insert into auth.users(id) values (${ownerAuth}), (${patAuth}), (${roryAuth})`;
+  const [{ owner }] = await sql`select fabrik_private.provision_first_administrator(${ownerAuth}::uuid, 'Keep current administrator') as owner`;
+  const [{ sys }] = await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('systems', 'Systems', 'Copies of the systems', ${owner}) returning scope_id as sys`;
+  const [{ pay }] = await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('systems_payroll', 'Systems: payroll', 'A ringfenced system', ${owner}) returning scope_id as pay`;
+  await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('systems_mail_harbour', 'Systems: mail harbour', 'A mailbox, ringfenced', ${owner})`;
+  const [{ pat }] = await sql`select fabrik_private.provision_actor(${owner}::uuid, ${patAuth}::uuid, 'Pat Current', 'human', null, 'restricted', false) as pat`;
+  const [{ rory }] = await sql`select fabrik_private.provision_actor(${owner}::uuid, ${roryAuth}::uuid, 'Rory Current', 'human', null, 'restricted', false) as rory`;
+  for (const [who, scope, actions] of [[pat, sys, ["read", "create", "edit"]], [pat, pay, ["read", "create", "edit"]], [rory, sys, ["read"]]] as const) {
+    await sql`select fabrik_private.provision_grant(${owner}::uuid, gen_random_uuid(), ${who}::uuid, ${scope}::uuid, array['evidence','model'], null::uuid,
+      ${actions as unknown as string[]}::text[], null::timestamptz, 'Keep current check', false)`;
+  }
+  const source = (name: string, objects: unknown[]) => ({
+    model_kind: "observed_current", source_version: "sources", source_status: "discovered", description: "A test system.",
+    graph: { format_version: 1, nodes: [{ id: "source", type: "source", label: name, attributes: { name } }], edges: [] },
+    properties: { name, system: name, via: "connector", ringfenced: false, objects },
+  });
+  for (const [scope, name] of [["systems", "shop"], ["systems_payroll", "payroll"], ["systems", "code"], ["systems", "issues"], ["systems", "meetings"],
+    ["systems_mail_harbour", "mail_harbour"], ["systems", "calendar_work"]]) {
+    const [{ r }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_add_record(${scope}, 'model', ${"Source: " + name}, 'Keep current check', ${tx.json(source(name, []) as never)}) as r`);
+    if (!r?.record_id) throw new Error(`the source ${name} was not saved: ${JSON.stringify(r)}`);
+  }
+
+  // 1. Changes, read and cleared within the grants.
+  for (const s of ["shop", "payroll", "ghost"]) await sql`select fabrik_private.mark_source_changed(${s})`;
+  check("fabrik_changed_sources lists for Pat the changes in both scopes Pat reads, and no source without a record", await changed(patAuth) === "shop,payroll", await changed(patAuth));
+  check("it lists for Rory only the change in systems", await changed(roryAuth) === "shop", await changed(roryAuth));
+  const roryClear = await clear(roryAuth, "shop");
+  check("Rory, who only reads systems, may not mark its change fetched, and the refusal is logged", roryClear?.refused === true && await changed(roryAuth) === "shop", roryClear);
+  const patClear = await clear(patAuth, "shop");
+  check("Pat marks the shop's change fetched", patClear?.cleared === true && patClear?.source === "shop", patClear);
+  check("a change marked fetched is listed no more", await changed(patAuth) === "payroll" && await changed(roryAuth) === "", [await changed(patAuth), await changed(roryAuth)]);
+  await sql`select fabrik_private.mark_source_changed('shop')`;
+  check("an alert after the mark lists the source again", await changed(roryAuth) === "shop", await changed(roryAuth));
+  check("no one marks a source with no record fetched", (await clear(patAuth, "ghost"))?.refused === true);
+  const [{ seen }] = await sql`update fabrik_private.source_change set changed_at = now() - interval '10 seconds' where source = 'shop' returning changed_at::text as seen`;
+  await sql`select fabrik_private.mark_source_changed('shop')`;
+  const duringFetch = await clear(patAuth, "shop", seen);
+  check("an alert that came during the fetch keeps the source listed after the mark up to the time seen", duringFetch?.cleared === true && await changed(roryAuth) === "shop", duringFetch);
+  const [{ seenNow }] = await sql`select changed_at::text as "seenNow" from fabrik_private.source_change where source = 'shop'`;
+  const last = await clear(patAuth, "shop", seenNow);
+  check("marked up to the last alert's time, the source is listed no more", await changed(roryAuth) === "", { last, seenNow, listed: await changed(roryAuth) });
+
+  // 2. source-alert: each kind's signature, a good one and a bad one.
+  for (const [s, kind] of [["code", "github"], ["issues", "linear"], ["meetings", "fireflies"]]) {
+    await sql`select fabrik_private.keep_alert_secret(${s}, ${kind}, ${`${s}-signing-secret`}, ${owner}::uuid)`;
+  }
+  const HEADER: Record<string, (hex: string) => [string, string]> = {
+    github: (h) => ["X-Hub-Signature-256", `sha256=${h}`], linear: (h) => ["Linear-Signature", h], fireflies: (h) => ["x-hub-signature", h],
+  };
+  const alert = async (s: string, kind: string, body: string, secret: string) => {
+    const [name, value] = HEADER[kind](createHmac("sha256", secret).update(body).digest("hex"));
+    const res = await alertModule.serve(new Request(`http://stand-in/functions/v1/source-alert/${s}`, { method: "POST", headers: { [name]: value }, body }), sql);
+    return res.status;
+  };
+  const noted = async () => (await sql`select source, changed_at from fabrik_private.source_change order by source`).map((r) => `${r.source}@${r.changed_at.toISOString()}`).join(",");
+  for (const [s, kind] of [["code", "github"], ["issues", "linear"], ["meetings", "fireflies"]]) {
+    const before = await noted();
+    const bad = await alert(s, kind, `{"action":"opened","n":1}`, "not-the-secret");
+    check(`source-alert answers 401 to a ${kind} alert signed with another secret, and notes nothing`, bad === 401 && await noted() === before, { bad });
+    const good = await alert(s, kind, `{"action":"opened","n":1}`, `${s}-signing-secret`);
+    check(`it answers 204 to a ${kind} alert signed with the source's secret, and the source is listed as changed`, good === 204 && (await changed(patAuth)).split(",").includes(s), { good, changed: await changed(patAuth) });
+  }
+  const unsigned = await alertModule.serve(new Request("http://stand-in/functions/v1/source-alert/shop", { method: "POST", body: "{}" }), sql);
+  check("an alert for a source with no secret is answered 401", unsigned.status === 401, unsigned.status);
+
+  // 3. source-watch's mail mode.
+  await sql`insert into vault.secrets(name, secret) values ('fabrik_jobs_secret', ${JOBS}) on conflict (name) do update set secret = excluded.secret`;
+  await sql`insert into fabrik_private.mailbox(name, host, port, username, watch) values ('harbour', 'localhost', ${fake.port}, ${USER}, true)`;
+  await sql`select vault.create_secret(${JSON.stringify({ host: "localhost", port: fake.port, username: USER, smtp_host: null, smtp_port: 465, password: PASSWORD })}, 'imap_harbour', 'test')`;
+  const commandsSince = (at: number) => fake.received.slice(at).map((r) => r.command);
+  let at = fake.received.length;
+  const first = await watch("mail");
+  const box = first.mailboxes?.[0];
+  check("the first check copies the inbox's last 30 days, and nothing older", box?.ok === true && box.rows === 2
+    && /^sources\/mail_harbour\/messages\/2026-11-20\/4101-\d+\.parquet$/.test(box.paths[0]) && /^sources\/mail_harbour\/messages\/2026-11-28\/4101-\d+\.parquet$/.test(box.paths[1])
+    && uploads.slice(-2).every((u) => u.replace), first);
+  const [state] = await sql`select uidvalidity, uidnext::int as uidnext, copied::int as copied, last_error from fabrik_private.mailbox_watch where name = 'harbour'`;
+  check("it keeps where it got to: the inbox's UIDVALIDITY and UIDNEXT", state?.uidvalidity === "4101" && state.uidnext === 4 && state.copied === 2 && state.last_error === null, state);
+  check("it signed in and read the inbox read-only", commandsSince(at).includes("STATUS") && commandsSince(at).includes("EXAMINE") && !commandsSince(at).includes("SELECT"), commandsSince(at));
+  at = fake.received.length;
+  const uploadsBefore = uploads.length;
+  const same = await watch("mail");
+  check("while the inbox is unchanged, a check reads its STATUS and nothing more, and copies nothing",
+    same.mailboxes?.[0]?.changed === false && commandsSince(at).includes("STATUS") && !commandsSince(at).some((c) => ["EXAMINE", "SELECT", "UID FETCH", "FETCH", "UID SEARCH"].includes(c))
+      && uploads.length === uploadsBefore, { same, commands: commandsSince(at) });
+  INBOX.messages.push(message(4, "2026-11-30", "Crane hire"));
+  at = fake.received.length;
+  const more = await watch("mail");
+  const fetchLine = fake.received.slice(at).find((r) => r.command === "UID FETCH")?.line ?? "";
+  check("a new message is copied alone, by its uid", more.mailboxes?.[0]?.rows === 1 && / UID FETCH 4 /.test(fetchLine)
+    && more.mailboxes[0].paths[0] === "sources/mail_harbour/messages/2026-11-30/4101-4.parquet", { more, fetchLine });
+  await sql`update fabrik_private.mailbox_watch set uidnext = 4 where name = 'harbour'`;
+  const retried = await watch("mail");
+  check("a check tried again after a failure replaces its own file instead of adding a copy",
+    retried.mailboxes?.[0]?.rows === 1 && retried.mailboxes[0].paths[0] === "sources/mail_harbour/messages/2026-11-30/4101-4.parquet", retried);
+  await sql`update fabrik_private.mailbox_watch set running_since = now() where name = 'harbour'`;
+  INBOX.messages.push(message(5, "2026-11-30", "Scaffold quote"));
+  const overlapping = await watch("mail");
+  check("while another check holds the mailbox, a check copies nothing", overlapping.mailboxes?.[0]?.changed === false
+    && overlapping.mailboxes[0].reason === "another check is running", overlapping);
+  await sql`update fabrik_private.mailbox_watch set running_since = null where name = 'harbour'`;
+  const released = await watch("mail");
+  const [free] = await sql`select running_since from fabrik_private.mailbox_watch where name = 'harbour'`;
+  check("once the hold is let go, the next check copies the new message and lets its own hold go",
+    released.mailboxes?.[0]?.rows === 1 && free.running_since === null, { released, free });
+  // A new UIDVALIDITY copies the last 30 days again, 3 messages a run here: the run after takes the fourth, as history too.
+  INBOX.uidValidity = 5000;
+  watchModule.LIMITS.messages = 3;
+  const renumbered = await watch("mail");
+  const [after] = await sql`select uidvalidity, uidnext::int as uidnext, history_until::int as until from fabrik_private.mailbox_watch where name = 'harbour'`;
+  check("after a new UIDVALIDITY the last 30 days are copied again, each into the next free file of its day, and the copy keeps the UIDNEXT it began at",
+    renumbered.mailboxes?.[0]?.rows === 3 && after.uidvalidity === "5000" && after.uidnext === 5 && after.until === 6
+      && renumbered.mailboxes[0].paths.some((p: string) => /^sources\/mail_harbour\/messages\/2026-11-20\/5000-\d+\.parquet$/.test(p)), { renumbered, after });
+  const rest = await watch("mail");
+  const [drained] = await sql`select uidnext::int as uidnext, history_until from fabrik_private.mailbox_watch where name = 'harbour'`;
+  check("the run after takes the rest of that copy as history, and then the copy is done",
+    rest.mailboxes?.[0]?.rows === 1 && rest.mailboxes[0].folders?.[0]?.history === true && drained.uidnext === 6 && drained.history_until === null, { rest, drained });
+  watchModule.LIMITS.messages = 200;
+  check("no reply holds the mailbox's password", !JSON.stringify([first, same, more, renumbered, rest]).includes(PASSWORD));
+
+  // 3b. The intake: an email with a Word file and a zip, and two sent emails, one promising a report by a date.
+  const items = async () => Object.fromEntries((await sql`select key, history, waiting_on, released_at is not null as released, attachments,
+    triage, sent, text is not null as has_text from fabrik_private.new_item where source = 'mail_harbour'`).map((r) => [r.key, r]));
+  const history = await items();
+  check("the copies a first check and a new UIDVALIDITY made are noted as history, which no one is shown",
+    ["4101-inbox-2", "4101-inbox-3", "5000-inbox-2", "5000-inbox-3", "5000-inbox-4", "5000-inbox-5"].every((k) => history[k]?.history === true), history);
+  const [{ sentState }] = await sql`select jsonb_build_object('validity', sent_uidvalidity, 'next', sent_uidnext) as "sentState" from fabrik_private.mailbox_watch where name = 'harbour'`;
+  check("the Sent folder keeps its own place beside the inbox's", sentState.validity === "7300" && Number(sentState.next) === 1, sentState);
+  const WORD = new Uint8Array(await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph("The berth survey is attached."), new Paragraph("Dredging starts in March.")] }] })));
+  const latin1 = (b: Uint8Array) => Buffer.from(b).toString("latin1");
+  const today = new Date();
+  INBOX.messages.push({ ...message(6, "2026-12-01", "Survey drafts"), date: today, text: "Here are the drafts for the harbour survey.\n",
+    attachments: [
+      { type: "application", subtype: "vnd.openxmlformats-officedocument.wordprocessingml.document", filename: "Survey Draft v2.docx", body: latin1(WORD), base64: true, binary: true },
+      { type: "application", subtype: "zip", filename: "photos.zip", body: "PK\u0003\u0004not really a zip", base64: true, binary: true },
+    ] });
+  SENT.messages.push({ ...message(1, "2026-12-01", "Report"), from: ["Harbour", USER], to: ["Ann Lee", "ann@example.com"], date: today,
+    text: "Thanks Ann. I'll send the report by 12 January.\n" });
+  SENT.messages.push({ ...message(2, "2026-12-01", "Lunch"), from: ["Harbour", USER], to: ["Ann Lee", "ann@example.com"], date: today,
+    text: "Thanks for lunch, it was good to catch up.\n" });
+  const uploadsAt = uploads.length;
+  // One message at a time, and the run's 100 seconds are up once the first sent email is copied: the next run carries
+  // on from the second.
+  let clock = 1_000_000;
+  watchModule.seam.clock = () => clock;
+  watchModule.LIMITS.batch = 1;
+  outOfTimeAfter = (path) => { if (path.endsWith("/7300-sent-1.parquet")) clock += 101_000; };
+  const taken = await watch("mail");
+  const tb = taken.mailboxes?.[0];
+  const [{ sentNext }] = await sql`select sent_uidnext::int as "sentNext" from fabrik_private.mailbox_watch where name = 'harbour'`;
+  check("a check copies the new email and the first sent one, each folder under its own key, and stops once its time is up",
+    tb?.ok === true && tb.rows === 2 && tb.paths.some((p: string) => /\/5000-6\.parquet$/.test(p)) && tb.paths.some((p: string) => /\/7300-sent-1\.parquet$/.test(p))
+      && tb.folders?.find((x: { folder: string }) => x.folder === "sent")?.stopped === true && sentNext === 2, { taken, sentNext });
+  const carried = await watch("mail");
+  check("the next check carries on from the second sent email", carried.mailboxes?.[0]?.rows === 1 && /\/7300-sent-2\.parquet$/.test(carried.mailboxes[0].paths?.[0] ?? ""), carried);
+  outOfTimeAfter = () => {};
+  watchModule.LIMITS.batch = 25;
+  const word = "systems_mail_harbour/sources/mail_harbour/attachments/5000-inbox-6/Survey Draft v2.docx";
+  check("the Word file is saved beside the copy, as a Word file, before the copy is written",
+    uploads.slice(uploadsAt).findIndex((u) => u.path === word) === 0 && /wordprocessingml/.test(uploads[uploadsAt]?.type ?? "") && stored.has(word), uploads.slice(uploadsAt));
+  const after3 = await items();
+  const email = after3["5000-inbox-6"];
+  const att = (name: string) => (email?.attachments ?? []).find((a: { filename: string }) => a.filename === name) ?? {};
+  check("the email's item lists the Word file with its path and the zip as skipped, type, and waits for the Word file's text",
+    att("Survey Draft v2.docx").path === "sources/mail_harbour/attachments/5000-inbox-6/Survey Draft v2.docx" && att("photos.zip").skipped === "type"
+      && !att("photos.zip").path && email.waiting_on === 1 && email.released === false && email.history === false, email);
+  check("the zip is never stored", !uploads.slice(uploadsAt).some((u) => u.path.endsWith("photos.zip")), uploads.slice(uploadsAt));
+  const asOwner = (query: string) => as(ownerAuth, (tx) => tx`select file_search.search(${query}) as r`).then((r) => r[0].r);
+  const emailHit = await asOwner("drafts for the harbour survey");
+  const promiseHit = await asOwner("send the report by 12 January");
+  const rowOf = (r: any, key: string) => (r?.hits ?? []).find((h: any) => h.row?.key === key);
+  check("the email and the sent promise are found by search as rows, before any worker has run",
+    rowOf(emailHit, "5000-inbox-6")?.row?.source === "mail_harbour" && rowOf(promiseHit, "7300-sent-1")?.row?.object === "messages", { emailHit, promiseHit });
+  // The file-search worker's part, as it runs: it claims what waits, reads each file with the shared extractor and
+  // records its text.
+  // Records wait for it too, by their titles; of the files, only the Word file waits.
+  const claimed = (await sql`select * from file_search.claim_files(50)`).filter((c) => String(c.name).startsWith("sources/"));
+  check("the worker is given the Word file alone: no copy of the mailbox waits for it",
+    claimed.length === 1 && claimed[0].name === "sources/mail_harbour/attachments/5000-inbox-6/Survey Draft v2.docx", claimed.map((c) => c.name));
+  const { extractSections } = await import(new URL("../../setup/functions/_shared/extract.ts", import.meta.url).href);
+  const { splitChunks } = await import(new URL("../../setup/functions/_shared/chunk.ts", import.meta.url).href);
+  for (const c of claimed) {
+    const got = await extractSections(bytesOf.get(`${c.bucket_id}/${c.name}`)!, uploads.find((u) => u.path === `${c.bucket_id}/${c.name}`)?.type ?? null, c.name);
+    const sections = got.sections.map((x: { place: string | null; text: string }, i: number) => ({ ordinal: i, place: x.place, body: x.text.trim() }));
+    await sql`select file_search.record_file_text(${c.version_id}, ${got.outcome}, ${sql.json(splitChunks(got.sections))}, null, ${sql.json(sections)}, 4::smallint)`;
+  }
+  const read = (await items())["5000-inbox-6"];
+  const [{ itemId }] = await sql`select item_id::text as "itemId" from fabrik_private.new_item where key = '5000-inbox-6'`;
+  const [queuedFor] = await sql`select count(*)::int as n from fabrik_private.job where kind = 'triage' and payload->'items' ? ${itemId}`;
+  check("once the Word file's text is read, the email no longer waits, and goes to triage", read?.waiting_on === 0 && read.released === true && queuedFor.n === 1,
+    { read, queuedFor });
+  check("the Word file is found by search", JSON.stringify(await asOwner("Dredging starts in March")).includes("Survey Draft v2.docx"));
+  const sentItems = await items();
+  check("both sent emails are new items marked sent, as their folder says, not history, and go to triage at once; the inbox's email is not sent",
+    ["7300-sent-1", "7300-sent-2"].every((k) => sentItems[k]?.history === false && sentItems[k].sent === true && sentItems[k].released && sentItems[k].has_text)
+      && sentItems["5000-inbox-6"]?.sent === false, sentItems);
+  // Triage's part: the promise names a date, the other names none.
+  const saved = async (key: string, triage: unknown) => {
+    const [{ id }] = await sql`select item_id as id from fabrik_private.new_item where key = ${key}`;
+    return (await sql`select fabrik_private.save_triage(${id}, ${sql.json(triage as never)}) as r`)[0].r;
+  };
+  await saved("7300-sent-1", { class: "promise", summary: "You said you'd send Ann the report by 12 January.", why: "Send the report", due: "2027-01-12", related: [] });
+  await saved("7300-sent-2", { class: "noise", summary: "Thanks for lunch.", why: null, due: null, related: [] });
+  const shown = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_waiting_items(20) as r`).then((r) => r[0].r);
+  const keys = (shown?.items ?? []).map((i: { key: string }) => i.key);
+  check("the dated promise is shown, and the sent email that promises nothing is history, shown to no one",
+    keys.includes("7300-sent-1") && !keys.includes("7300-sent-2") && (shown.items.find((i: { key: string }) => i.key === "7300-sent-1")?.triage?.due === "2027-01-12"), shown);
+
+  // 3c. Suspect mail: an email that fails DMARC, with a Word file, a forged pass written below the server's own result,
+  // and an email the server marked as spam.
+  const [{ known }] = await sql`select coalesce(array_agg(domain order by domain), '{}') as known from fabrik_private.mail_known_domain where mailbox = 'harbour'`;
+  check("the sent emails' recipients' domains are kept as domains the person wrote to", JSON.stringify(known) === JSON.stringify(["example.com"]), known);
+  INBOX.messages.push({ ...message(7, "2026-12-01", "Overdue invoice"), date: today, from: ["Pay Desk", "billing@payments-desk.test"],
+    headers: [
+      "Authentication-Results: mx.harbour.test; spf=fail smtp.mailfrom=payments-desk.test; dkim=none; dmarc=fail header.from=payments-desk.test",
+      "Authentication-Results: payments-desk.test; spf=pass; dkim=pass; dmarc=pass",
+    ],
+    text: "Your invoice is overdue. Confirm your bank details today.\n",
+    attachments: [{ type: "application", subtype: "vnd.openxmlformats-officedocument.wordprocessingml.document", filename: "Invoice.docx", body: latin1(WORD), base64: true, binary: true }] });
+  INBOX.messages.push({ ...message(8, "2026-12-01", "Win a prize"), date: today, from: ["Deals", "deals@shop.test"], flags: ["$Junk"], text: "You have won.\n" });
+  const suspectAt = uploads.length;
+  const checked = await watch("mail");
+  const inboxRun = checked.mailboxes?.[0]?.folders?.find((x: { folder: string }) => x.folder === "inbox");
+  const after3c = await items();
+  const phish = after3c["5000-inbox-7"], junk = after3c["5000-inbox-8"];
+  check("a check copies both emails and counts them suspect", inboxRun?.rows === 2 && inboxRun.suspect === 2, checked);
+  check("the email failing DMARC at the top has its Word file listed as skipped, suspect, and never fetched or stored",
+    phish?.attachments?.[0]?.skipped === "suspect" && !phish.attachments[0].path && !uploads.slice(suspectAt).some((u) => u.path.includes("/attachments/"))
+      && !fake.received.some((r) => r.command === "UID FETCH" && /BODY\.PEEK\[2\]/.test(r.line) && / 7 /.test(r.line)), { phish, uploads: uploads.slice(suspectAt) });
+  const [{ phishRow }] = await sql`select suspect as "phishRow" from fabrik_private.new_item where key = '5000-inbox-7'`;
+  check("its item holds the server's DMARC failure as its reason, and goes to triage", phishRow?.[0]?.check === "authentication" && phish.released === true && phish.triage === null
+    && (await sql`select 1 from fabrik_private.job where kind = 'triage' and payload->'items' ? (select item_id::text from fabrik_private.new_item where key = '5000-inbox-7')`).length === 1, phishRow);
+  check("the email the server marked as spam is noise at once, with no triage job and no text",
+    junk?.triage?.class === "noise" && junk.triage.by === "server" && junk.has_text === false
+      && (await sql`select 1 from fabrik_private.job where kind = 'triage' and payload->'items' ? (select item_id::text from fabrik_private.new_item where key = '5000-inbox-8')`).length === 0, junk);
+  await saved("5000-inbox-7", { class: "suspect", summary: "Asks you to confirm your bank details at payments-desk.test.", why: "Asks for bank details from an address that failed DMARC", due: null, related: [] });
+  const suspectShown = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_waiting_items(20) as r`).then((r) => r[0].r);
+  check("the suspect email is shown first, with its reasons, and the spam is counted as noise",
+    suspectShown?.items?.[0]?.key === "5000-inbox-7" && suspectShown.items[0].suspect?.[0]?.check === "authentication" && suspectShown.noise >= 1
+      && suspectShown.noise_ids.includes((await sql`select item_id::text as id from fabrik_private.new_item where key = '5000-inbox-8'`)[0].id), suspectShown);
+  // A sender's domain whose punycode decodes past the last code point. The check must take the email and go on: a throw
+  // fails the whole mailbox, and every later run meets the same email again.
+  INBOX.messages.push({ ...message(9, "2026-12-01", "Statement"), date: today, from: ["Statements", "pay@xn--gb12mx4y6vj.test"], text: "Your statement is ready.\n" });
+  const oddDomain = await watch("mail");
+  check("an email from a domain whose punycode does not decode is copied, and the mailbox's check goes on",
+    oddDomain.mailboxes?.[0]?.ok === true && (await items())["5000-inbox-9"] !== undefined, oddDomain);
+
+  // The feed's own connection: its address is checked once made, only port 443 is reached, and an answer is read whole.
+  const https = await import(new URL("../../setup/functions/_shared/https.ts", import.meta.url).href);
+  const local = await https.httpsGet("https://127.0.0.1/feed.ics", {}, { maxBytes: 1024, timeoutMs: 2000 }).then(() => "reached", (e: Error) => e.message);
+  check("a feed on a local address is never reached", local !== "reached" && !/ECONNREFUSED|refused to connect/i.test(local), local);
+  const port = await https.httpsGet("https://calendar.example.test:8443/feed.ics", {}, { maxBytes: 1024, timeoutMs: 2000 }).then(() => "reached", (e: Error) => e.message);
+  check("a feed on any port but 443 is refused", /port 443/.test(port), port);
+  const chunked = https.parseAnswer(new TextEncoder().encode("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nETag: \"x\"\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"));
+  check("a chunked answer is read whole, with its headers", chunked.status === 200 && await chunked.text() === "hello world" && chunked.headers.get("etag") === '"x"');
+  const answer304 = https.parseAnswer(new TextEncoder().encode("HTTP/1.1 304 Not Modified\r\n\r\n"));
+  check("a 304 answer has no body", answer304.status === 304 && answer304.body === null);
+  const short = (() => { try { https.parseAnswer(new TextEncoder().encode("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello")); return "read"; } catch (e) { return (e as Error).message; } })();
+  check("an answer shorter than its Content-Length is refused", /cut short/.test(short), short);
+
+  // 4. source-watch's calendar mode, the feed kept by an administrator.
+  signedIn = patAuth;
+  const refusedFeed = await admin({ action: "set_feed", label: "work", address: FEED, scope: "systems" });
+  check("only an administrator keeps a calendar feed", refusedFeed.status === 403, refusedFeed);
+  signedIn = ownerAuth;
+  const kept = await admin({ action: "set_feed", label: "work", address: FEED, scope: "systems" });
+  check("an administrator keeps a calendar feed, and the reply holds no address", kept.status === 200 && kept.body.source === "calendar_work" && !JSON.stringify(kept).includes(FEED), kept);
+  const ICS = (board: boolean) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//stand-in//EN",
+    ...(board ? ["BEGIN:VEVENT", "UID:board@example.test", "DTSTAMP:20261101T000000Z", "DTSTART:20261205T100000Z", "DTEND:20261205T110000Z", "SUMMARY:Board meeting", "END:VEVENT"] : []),
+    "BEGIN:VEVENT", "UID:standup@example.test", "DTSTAMP:20261101T000000Z", "DTSTART;TZID=Europe/London:20261207T090000", "DTEND;TZID=Europe/London:20261207T091500",
+    "RRULE:FREQ=WEEKLY;COUNT=3", "SUMMARY:Stand-up", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  let body = ICS(true), etag = '"v1"';
+  let honoursHeaders = true;
+  feedAnswer = (headers) => honoursHeaders && headers["If-None-Match"] === etag ? new Response(null, { status: 304 })
+    : new Response(body, { status: 200, headers: { ETag: etag, "Content-Type": "text/calendar" } });
+  let calendarUploads = uploads.length;
+  const copied = await watch("calendar");
+  const cal = copied.calendars?.[0];
+  const days = uploads.slice(calendarUploads).map((u) => u.path);
+  check("the first fetch copies each event and each occurrence of a repeating one, one file a day, each replacing that day's copy",
+    cal?.ok === true && cal.rows === 4 && JSON.stringify(days) === JSON.stringify(["2026-12-05", "2026-12-07", "2026-12-14", "2026-12-21"].map((d) => `systems/sources/calendar_work/events/${d}/1.parquet`))
+      && uploads.slice(calendarUploads).every((u) => u.replace), { copied, days });
+  check("it fetched the address from the Vault, with no conditional header the first time", fetched[0]?.url === FEED && !fetched[0].headers["If-None-Match"], fetched[0]);
+  calendarUploads = uploads.length;
+  const notModified = await watch("calendar");
+  check("the next fetch sends the ETag it was given, and on a 304 copies nothing",
+    fetched[1]?.headers["If-None-Match"] === '"v1"' && notModified.calendars?.[0]?.changed === false && notModified.calendars[0].reason === "not modified" && uploads.length === calendarUploads, notModified);
+  honoursHeaders = false;
+  const sameBody = await watch("calendar");
+  check("a server that ignores the headers and sends the same body: its SHA-256 is the last one's, and nothing is copied",
+    sameBody.calendars?.[0]?.changed === false && sameBody.calendars[0].reason === "same" && uploads.length === calendarUploads, sameBody);
+  body = ICS(false); etag = '"v2"';
+  const fewer = await watch("calendar");
+  check("a changed feed is copied again, and the copy of a day whose events went is removed",
+    fewer.calendars?.[0]?.rows === 3 && fewer.calendars[0].removed === 1 && removed.includes("systems/sources/calendar_work/events/2026-12-05/1.parquet")
+      && !stored.has("systems/sources/calendar_work/events/2026-12-05/1.parquet"), { fewer, removed });
+  const [feedRow] = await sql`select etag, sha256 is not null as hashed, events, last_error from fabrik_private.calendar_feed where label = 'work'`;
+  check("the feed keeps its ETag, its SHA-256 and how many events it holds", feedRow?.etag === '"v2"' && feedRow.hashed && feedRow.events === 3 && feedRow.last_error === null, feedRow);
+  check("no reply holds the feed's address", !JSON.stringify([copied, notModified, sameBody, fewer]).includes(FEED));
+  body = ICS(true).split("END:VCALENDAR")[0].slice(0, -40); etag = '"v3"';
+  calendarUploads = uploads.length;
+  const removedBefore = removed.length;
+  const cut = await watch("calendar");
+  check("a feed cut short copies nothing and removes no day", cut.calendars?.[0]?.ok === false && /cut short/.test(cut.calendars[0].problem)
+    && uploads.length === calendarUploads && removed.length === removedBefore, cut);
+  const gone = await admin({ action: "remove_feed", label: "work" });
+  const [left] = await sql`select count(*)::int as n from vault.secrets where name = 'calendar_feed_work'`;
+  check("removing the feed takes its address out of the Vault", gone.body?.address === "removed" && left.n === 0, { gone, left });
+} finally {
+  await fake.close();
+  await sql.end();
+}
+if (failed) { console.log(`FAIL ${failed} keep-current checks failed`); Deno.exit(1); }
+console.log("ok - keeping a person's own systems current");

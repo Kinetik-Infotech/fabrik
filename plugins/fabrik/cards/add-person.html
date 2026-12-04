@@ -1,0 +1,110 @@
+<style>
+[hidden] { display: none !important; }
+.ap-form { display: grid; gap: 10px; }
+.ap-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.ap-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.ap-gen { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--muted); }
+.ap-gen label { display: inline-flex; gap: 6px; align-items: center; }
+.ap-steps { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.ap-done { color: var(--done); }
+.ap-message { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: text; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Add person</h2></div>
+  <div id="fk-body">
+    <p class="fk-sub">Type the first password here, never in the chat.</p>
+    <p><b id="ap-who"></b></p>
+    <div id="ap-plan"><p class="fk-sub">When you press Add, fabrik will:</p>
+    <ul class="ap-steps" id="ap-steps"></ul></div>
+    <form class="ap-form" id="ap-form" autocomplete="off">
+      <div id="ap-password">
+        <label>First password<input id="ap-pw" type="password" autocomplete="new-password" spellcheck="false"></label>
+        <div class="ap-gen"><button type="button" class="fk-btn" id="ap-generate">Generate</button>
+          <label><input id="ap-reveal" type="checkbox"> Show</label>
+          <button type="button" class="fk-btn" id="ap-copy-pw">Copy</button></div>
+      </div>
+      <div><button class="fk-btn" id="ap-add" type="submit">Add</button></div>
+    </form>
+    <p id="ap-said" aria-live="polite"></p>
+    <div id="ap-next" hidden>
+      <p class="fk-sub" id="ap-to"></p>
+      <pre class="ap-message" id="ap-message"></pre>
+      <div class="ap-gen"><button type="button" class="fk-btn" id="ap-copy">Copy message</button><span id="ap-copied" aria-live="polite"></span></div>
+      <p class="fk-sub" id="ap-pw-note"></p>
+    </div>
+  </div>
+</div>
+<script>
+// The Add person card. It shows what fabrik will do for the person show_add_person names: their sign-in, their access and
+// their access template. The administrator types or generates the person's first password here, and Add calls person_add
+// with it. The card then shows the message to send the person. The password goes straight to fabrik through
+// card_call, and the card tells Claude nothing. Each call sends the pass show_add_person gave the card in its result's
+// _meta, which Claude never sees.
+var LOWER = "abcdefghijkmnopqrstuvwxyz", UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ", DIGITS = "23456789";
+var ASKED = {}, PASS = "", NEEDS = true;
+// A random whole number below n, from crypto.getRandomValues, with no bias.
+function below(n) {
+  var limit = Math.floor(4294967296 / n) * n, x = new Uint32Array(1);
+  do { crypto.getRandomValues(x); } while (x[0] >= limit);
+  return x[0] % n;
+}
+// A password of 20 letters and digits, with at least one of each kind, easy to read out.
+function generate() {
+  var sets = [LOWER, UPPER, DIGITS], all = sets.join(""), out = [];
+  sets.forEach(function (s) { out.push(s[below(s.length)]); });
+  while (out.length < 20) out.push(all[below(all.length)]);
+  for (var i = out.length - 1; i > 0; i--) { var j = below(i + 1), t = out[i]; out[i] = out[j]; out[j] = t; }
+  return out.join("");
+}
+// Copies text. A card's frame may refuse the clipboard, so it tries the clipboard, then the older copy command, and
+// otherwise selects the element given, so the person presses Command-C. Gives what happened, as a promise.
+function copyText(text, el) {
+  function older() {
+    var t = document.createElement("textarea"); t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select(); var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(t);
+    if (ok) return "copied";
+    if (el) { var r = document.createRange(); r.selectNodeContents(el); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    return "selected";
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return "copied"; }, older);
+  } catch (e) {}
+  return Promise.resolve(older());
+}
+function copied(how) { $("ap-copied").textContent = how === "copied" ? "Copied." : "Selected. Press Command-C (Ctrl-C) to copy it."; }
+function say(text, refused) { var p = $("ap-said"); p.className = refused ? "fk-refused" : "ap-done"; p.textContent = text; }
+
+$("ap-generate").addEventListener("click", function () { $("ap-pw").value = generate(); $("ap-reveal").checked = true; $("ap-pw").type = "text"; });
+$("ap-reveal").addEventListener("change", function () { $("ap-pw").type = $("ap-reveal").checked ? "text" : "password"; });
+$("ap-copy-pw").addEventListener("click", function () { $("ap-pw").select(); copyText($("ap-pw").value, null).then(function (how) { if (how !== "copied") say("Press Command-C (Ctrl-C) to copy the password.", false); }); });
+$("ap-copy").addEventListener("click", function () { copyText($("ap-message").textContent, $("ap-message")).then(copied); });
+$("ap-form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var pw = $("ap-pw").value;
+  if (NEEDS && pw.length < 8) { say("Type or generate a first password of at least 8 characters.", true); return; }
+  $("ap-add").disabled = true;
+  say("Adding…", false);
+  var args = { name: ASKED.name, email: ASKED.email, access: ASKED.access, pass: PASS };
+  if (ASKED.template) args.template = ASKED.template;
+  if (NEEDS) args.password = pw;
+  card.call("person_add", args).then(function (r) {
+    if (!r || r.isError) { say("Not added: " + (textOf(r) || "fabrik gave nothing back."), true); $("ap-add").disabled = false; return; }
+    var d = r.structuredContent || {};
+    say(textOf(r).split("\n\n")[0], false);
+    $("ap-form").hidden = true; $("ap-plan").hidden = true;
+    $("ap-to").textContent = "Send " + (ASKED.name || "them") + " this message, by email or chat:";
+    $("ap-message").textContent = d.message || "";
+    $("ap-pw-note").textContent = d.password === "kept" ? "They keep the password they have."
+      : "Give them the first password yourself, by phone or in person, not in the message. Setup has them choose their own.";
+    $("ap-next").hidden = false;
+  }, function (e) { say("Not added: " + (e && e.message || e), true); $("ap-add").disabled = false; });
+});
+onResult(function (given, meta) {
+  ASKED = given; PASS = meta.pass || ""; NEEDS = given.password !== false;
+  $("ap-who").textContent = (given.name || "") + " · " + (given.email || "");
+  $("ap-steps").innerHTML = (given.steps || []).map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("");
+  $("ap-password").hidden = !NEEDS;
+});
+</script>

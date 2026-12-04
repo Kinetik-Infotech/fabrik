@@ -1,0 +1,58 @@
+/* fabrik's sign-in pages, in fabrik.tech's look: paper and navy, with gold for the key colour. Fraunces for headings,
+   Inter for text, rounded corners. The fonts ship beside this file. */
+@font-face{font-family:'Fraunces';font-style:normal;font-weight:400 600;font-display:swap;src:url('/fonts/Fraunces-400-600-normal.woff2') format('woff2')}
+@font-face{font-family:'Inter';font-style:normal;font-weight:300 600;font-display:swap;src:url('/fonts/Inter-300-600-normal.woff2') format('woff2')}
+:root {
+  --page: #F6F1E7; --card: #FFFFFF; --ink: #1B2433; --muted: #545F70; --rule: rgba(27,36,51,.18);
+  --key: #E3A82B; --glow: #FBE7B0; --btn: #1B2433; --btn-hover: #2E3B52; --btn-ink: #FFFFFF; --refused: #b3261e;
+  --font: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  --serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #111827; --card: #1A2333; --ink: #F6F1E7; --muted: #B9C1CD; --rule: rgba(246,241,231,.2);
+    --key: #F0BE4C; --glow: rgba(240,190,76,.14); --btn: #F0BE4C; --btn-hover: #F6CF73; --btn-ink: #111827; --refused: #ff8a80;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { display: flex; flex-direction: column; min-height: 100vh; color: var(--ink); font: 17px/1.6 var(--font); -webkit-font-smoothing: antialiased;
+  background: radial-gradient(60% 50% at 20% 0%, var(--glow), transparent 70%), var(--page); }
+header { display: flex; align-items: center; gap: 12px; padding: 24px 40px; }
+header img { width: 36px; height: 36px; }
+header span { font: 600 24px/1 var(--serif); letter-spacing: -0.01em; }
+main { flex: 1; width: 100%; padding: 32px 40px 56px; }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 20px; padding: 32px; box-shadow: 0 1px 2px rgba(27,36,51,.04), 0 12px 32px rgba(27,36,51,.06); }
+.tag { display: block; margin: 0 0 12px; color: var(--muted); font: 500 14px/1.4 var(--font); }
+h1 { margin: 0 0 16px; font: 600 clamp(1.8rem, 4vw, 2.6rem)/1.1 var(--serif); letter-spacing: -0.02em; }
+p { margin: 0 0 16px; }
+.lead { margin-bottom: 24px; font-weight: 300; font-size: 19px; }
+ul.terms { list-style: none; margin: 0 0 24px; padding: 0; border-top: 1px solid var(--rule); }
+ul.terms li { padding: 12px 0 12px 28px; border-bottom: 1px solid var(--rule); position: relative; }
+ul.terms li::before { content: ""; position: absolute; left: 4px; top: 21px; width: 10px; height: 10px; border-radius: 50%; background: var(--key); }
+form { max-width: 480px; }
+label { display: block; margin: 0 0 16px; color: var(--muted); font: 500 14px/1.2 var(--font); }
+input { display: block; width: 100%; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: 17px/1.2 var(--font); }
+.field { margin: 0 0 16px; }
+.field label { margin: 0; }
+.pw { display: flex; gap: 8px; margin-top: 8px; }
+.pw input { flex: 1; min-width: 0; margin-top: 0; }
+.pw button.reveal { min-width: 88px; padding: 0 16px; }
+button:focus-visible { outline: 3px solid var(--key); outline-offset: 2px; }
+input:focus-visible { outline: 3px solid var(--key); outline-offset: 0; border-color: var(--ink); }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+button { min-width: 160px; padding: 14px 24px; border: 1px solid var(--btn); border-radius: 999px; cursor: pointer; background: var(--btn); color: var(--btn-ink); font: 600 15px/1 var(--font); }
+button:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+button:disabled { opacity: 0.55; cursor: default; }
+button.quiet { background: transparent; color: var(--ink); border-color: var(--rule); }
+button.quiet:hover { background: transparent; border-color: var(--ink); }
+.who { margin: 20px 0 0; font-size: 14px; color: var(--muted); }
+.who a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--key); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+#note { margin: 16px 0 0; font-size: 15px; }
+#note:empty { display: none; }
+#note.refused { color: var(--refused); }
+footer { padding: 18px 40px; color: var(--muted); font: 400 14px/1.4 var(--font); }
+header, main, footer { width: 100%; max-width: 640px; margin-inline: auto; }
+@media (max-width: 640px) { header, footer { padding-left: 16px; padding-right: 16px; } main { padding: 16px 16px 32px; } .card { padding: 24px 20px; } }

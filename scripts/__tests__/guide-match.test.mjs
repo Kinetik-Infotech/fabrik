@@ -1,0 +1,67 @@
+// The guide tool finds a guide from the person's own words, whatever they call the thing they ask about.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readGuides } from "../../setup/build.mjs";
+import { alsoCalled, findGuide } from "../../setup/functions/fabrik-apps/guide-match.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const GUIDES = readGuides();
+const topicOf = (q) => findGuide(q, GUIDES)?.guide.topic ?? null;
+
+// How people ask, and the guide each one needs.
+const ASKED = {
+  "Set up my Living Memory": "connected-systems",
+  "set up living memory": "connected-systems",
+  "Make fabrik remember everything my apps hold": "connected-systems",
+  "Can you sync my CRM?": "connected-systems",
+  "Back up my apps": "connected-systems",
+  "Pull in my Xero": "connected-systems",
+  "Keep a copy of my Shopify orders": "connected-systems",
+  "Connect my systems": "connected-systems",
+  "Build me a data lake": "connected-systems",
+  "Remember this meeting": "records-and-scopes",
+  "Make a note of what Sam decided": "records-and-scopes",
+  "Where's my vault?": "password-vault",
+  "Store my API keys": "password-vault",
+  "Do my VAT return": "making-tax-digital",
+  "What did Priya say on WhatsApp?": "more-plugins",
+  "Put a chatbot on my website": "website-chat",
+  "Invite a colleague": "adding-a-person",
+  "Write posts that sound like me": "importing",
+  "Catch up on the news on LinkedIn": "browsers",
+  "Compare prices for a new laptop": "browsers",
+  "What's my to do list?": "projects-and-tasks",
+  "Is fabrik on the latest version?": "setup-and-upgrades",
+  "I forgot my password": "forgotten-password",
+  "How much does it cost?": "costs-and-limits",
+  "Something went wrong": "getting-help",
+  "Call yourself Ada": "what-fabrik-is",
+  // Questions the guide tool answered before other names, which must not move.
+  "How do I add my calendar?": "other-connectors",
+  "How do I set up a mailbox?": "email",
+  "How do I upload a file?": "files-and-search",
+  "How do I use fabrik with Claude?": "claude-apps",
+  "What is the weather in Paris?": null,
+};
+
+test("each way of asking finds the guide it needs", () => {
+  const wrong = Object.entries(ASKED).filter(([q, t]) => topicOf(q) !== t).map(([q, t]) => `${q}: ${topicOf(q)}, not ${t}`);
+  assert.deepEqual(wrong, []);
+});
+
+test("every guide gives other names under its title, and no name is given to two guides", () => {
+  const seen = new Map();
+  for (const g of GUIDES) {
+    const names = alsoCalled(g.text);
+    assert.ok(names.length > 0, `${g.topic} gives no other names`);
+    assert.match(g.text, /^# .+\n\n<!-- Also called: /, `${g.topic}'s other names are not the line under its title`);
+    for (const n of names) {
+      assert.ok(!seen.has(n), `"${n}" is given to ${seen.get(n)} and ${g.topic}`);
+      seen.set(n, g.topic);
+      assert.equal(topicOf(n), g.topic, `"${n}" finds ${topicOf(n)}, not ${g.topic}`);
+    }
+  }
+});

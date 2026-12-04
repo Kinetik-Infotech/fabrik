@@ -1,0 +1,42 @@
+{
+  "name": "fabrik",
+  "owner": {
+    "name": "Joel Smalley"
+  },
+  "metadata": {
+    "description": "fabrik: a knowledge base for a single person, kept in their own Supabase project.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "fabrik",
+      "description": "Lets a person work in their own fabrik knowledge base, in their own Supabase project: records, files and their search, boards, graphs and printed PDFs.",
+      "source": "./plugins/fabrik"
+    },
+    {
+      "name": "cloudflare",
+      "description": "Publishes files from your computer to Cloudflare Pages and sets DNS records, from a folder you name, with no token creation.",
+      "source": "./plugins/cloudflare"
+    },
+    {
+      "name": "humanizer",
+      "description": "Writing rules and checks so what you send reads as a person wrote it, not a machine.",
+      "source": "./plugins/humanizer"
+    },
+    {
+      "name": "whatsapp",
+      "description": "Reads your WhatsApp messages and saves each chat in your private fabrik scope, so Claude finds them in every app. It links as a device by a code you type on your phone, and never sends, replies or marks a message read, because Meta bans numbers that send automated messages.",
+      "source": "./plugins/whatsapp"
+    },
+    {
+      "name": "animator",
+      "description": "Turns a recipe request into an animated, narrated recipe video you can cook along to, with a printable recipe card. It's the plugin behind animated.recipes.",
+      "source": "./plugins/animator"
+    },
+    {
+      "name": "trip-agent",
+      "description": "A trip planner that works like a travel agent across the desk. It learns your taste from pairs of hotel photos, then suggests countries, hotels and flights one at a time. It's the plugin behind tripagent.me.",
+      "source": "./plugins/trip-agent"
+    }
+  ]
+}

@@ -1,0 +1,253 @@
+<style>
+/* The home card: a greeting panel, stat tiles, tabs and a scrolling list of the person's open tasks. Text and background
+ * are the host's, so the card reads in light and dark mode; fabrik's kit gives the amber, the fonts and the icons. */
+.hc {
+  --hc-surface: var(--soft);
+  --hc-rule: var(--line);
+  --hc-figure: var(--fk-accent-text);
+  container-type: inline-size; min-width: 0; display: grid; gap: 14px; padding: 6px 0 12px;
+}
+.hc * { box-sizing: border-box; }
+.hc-top { background: var(--hc-surface); border-left: 3px solid var(--fk-accent); border-radius: 0 var(--radius) var(--radius) 0; padding: 14px 18px; display: grid; gap: 6px; }
+.hc-top .fk-head { align-items: center; justify-content: space-between; flex-wrap: nowrap; }
+.hc-top .fk-head h2 { font-size: clamp(22px, 7cqw, 34px); line-height: 1.1; font-weight: 700; flex: 1 1 auto; min-width: 0; }
+.hc-top .fk-logo { order: 2; height: 30px; max-width: 40%; }
+.hc-day { margin: 0; font-size: 15px; color: var(--muted); }
+.hc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; }
+.hc-tiles:empty { display: none; }
+.hc-tile { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; align-items: start; background: var(--hc-surface); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+.hc-tile .fk-ic { grid-row: span 3; }
+.hc-tile b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
+.hc-tile span { font-size: 13px; color: var(--muted); }
+.hc-tile .fk-btn { justify-self: start; margin-top: 4px; }
+.hc-waiting { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.hc-waiting:empty { display: none; }
+.hc-waiting li { display: flex; gap: 8px; align-items: baseline; font-size: 14px; overflow-wrap: anywhere; }
+.hc-waiting .fk-dot { transform: translateY(-1px); }
+.hc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.hc-stat { background: var(--hc-surface); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+.hc-stat b { display: block; font: 700 34px/1 var(--fk-heading-font); color: var(--hc-figure); }
+.hc-stat span { display: block; margin-top: 6px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.hc-tabs { display: flex; flex-wrap: wrap; gap: 0 20px; border-bottom: 1px solid var(--hc-rule); }
+.hc-tab { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 0 0 8px; cursor: pointer; }
+.hc-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fk-accent); }
+.hc-tab i { font-style: normal; margin-left: 6px; color: var(--muted); }
+.hc-rows { background: var(--hc-surface); border-radius: var(--radius); padding: 2px 14px; max-height: 360px; overflow-y: auto; }
+.hc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; width: 100%; padding: 11px 0; text-align: left; background: none; border: 0; border-top: 1px solid var(--hc-rule); cursor: pointer; }
+.hc-row:first-child { border-top: 0; }
+.hc-row:hover b { text-decoration: underline; }
+.hc-row b { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.hc-row small { display: block; margin-top: 3px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.hc-none { margin: 0; padding: 12px 0; color: var(--muted); }
+.hc-tag { font-size: 12px; font-weight: 600; line-height: 1; padding: 5px 10px; border-radius: 999px; white-space: nowrap; }
+.hc-tag.late { background: light-dark(#fde4e1, #4d1d18); color: light-dark(#9b1c11, #ffb3a8); }
+.hc-tag.today { background: light-dark(#fff0d1, #4a3410); color: light-dark(#7d4b00, #ffd488); }
+.hc-tag.doing { background: light-dark(#e0edff, #15324f); color: light-dark(#0a4a8f, #a8d0ff); }
+.hc-tag.paused { background: light-dark(#ebebeb, #3a3a3a); color: light-dark(#454545, #dadada); }
+.hc-tag.pending { background: light-dark(#e3f3e8, #1b3a24); color: light-dark(#1f5f35, #aee3bd); }
+.hc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.hc .fk-btn { padding: 6px 14px; font-weight: 600; }
+.hc-box { display: grid; gap: 10px; background: var(--hc-surface); border-radius: var(--radius); padding: 14px 16px; }
+.hc-box[hidden] { display: none; }
+.hc-box h3 { margin: 0; font: 700 17px/1.3 var(--fk-heading-font); overflow-wrap: anywhere; }
+.hc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.hc-facts dt { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.hc-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hc-box label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.hc-in { font-size: 14px; background: transparent; border: 1px solid var(--hc-rule); border-radius: var(--radius); padding: 7px 10px; width: 100%; }
+.hc-ask { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.hc-said { margin: 0; overflow-wrap: anywhere; }
+.hc-said:empty { display: none; }
+@container (max-width: 420px) {
+  .hc-row { grid-template-columns: minmax(0, 1fr); }
+  .hc-row .hc-tag { justify-self: start; }
+  .hc-stat { padding: 10px; }
+  .hc-stat b { font-size: 26px; }
+  .hc-stat span { font-size: 11px; letter-spacing: .02em; }
+  .hc-top { padding: 12px 14px; }
+}
+</style>
+<section class="hc" id="fk-body">
+  <div class="hc-top">
+    <div class="fk-head"><h2 id="hc-title">Your tasks</h2></div>
+    <p class="hc-day" id="hc-day"></p>
+  </div>
+  <div class="hc-tiles" id="hc-tiles"></div>
+  <ul class="hc-waiting" id="hc-sources"></ul>
+  <div class="hc-stats" id="hc-stats"></div>
+  <div>
+    <div class="hc-tabs" role="tablist" id="hc-tabs"></div>
+    <div class="hc-rows" id="hc-rows"><p class="hc-none">Reading your tasks…</p></div>
+  </div>
+  <div class="hc-acts">
+    <button type="button" class="fk-btn" data-act="new">New task</button>
+    <button type="button" class="fk-btn" data-act="logins">Logins</button>
+  </div>
+  <div class="hc-box" id="hc-box" hidden></div>
+</section>
+<script>
+// The home card's code. home_state gives the person's name, the day, the counts and the rows, and the tabs pick which
+// rows show. A row's Open reads the task with home_task. Start, Pause and Complete ask first on the card, and Yes saves
+// with home_task_state, which refuses a task changed since the card read it. New task saves with home_task_create.
+// Board and Logins ask Claude for the board card and the Login card, as the person's own message, and the New tile's
+// button asks for what's new. Board names the
+// project by its record id alone: a title is anyone's writing, and would reach Claude as the person's words.
+var home = null, tab = "all", openTask = null;
+var PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9 .&'_-]{0,39}$/;
+var TABS = [["all", "Yours", "open"], ["late", "Overdue", "overdue"], ["week", "This week", "week"]];
+var STATE_NAMES = { pending: "Pending", in_progress: "In progress", paused: "Paused", completed: "Completed", cancelled: "Cancelled" };
+// What each state offers: the button's name, the state it saves, and the question Yes answers.
+var MOVES = {
+  pending: [["Start", "in_progress", "Start"], ["Complete", "completed", "Complete"]],
+  in_progress: [["Pause", "paused", "Pause"], ["Complete", "completed", "Complete"]],
+  paused: [["Start", "in_progress", "Start"], ["Complete", "completed", "Complete"]]
+};
+legibleAccent(document.documentElement, "--fk-accent-text", "var(--fg)");
+
+function shownRows() {
+  return home.rows.filter(function (r) { return tab === "all" || (tab === "late" ? r.tone === "late" : r.week); });
+}
+function drawRows() {
+  var rows = shownRows(), none = { all: "You have no open tasks.", late: "Nothing is overdue.", week: "Nothing else is due this week." }[tab];
+  $("hc-rows").innerHTML = rows.length ? rows.map(function (r) {
+    return '<button type="button" class="hc-row" data-open="' + esc(r.record_id) + '"><span><b>' + esc(r.title) + "</b><small>" + esc(r.line) + "</small></span>" +
+      '<span class="hc-tag ' + esc(r.tone) + '">' + esc(r.tag) + "</span></button>";
+  }).join("") : '<p class="hc-none">' + esc(none) + "</p>";
+}
+function drawHome(h) {
+  home = h;
+  $("hc-title").textContent = h.title || "Your tasks";
+  $("hc-day").textContent = h.day;
+  // The New tile, while items wait that the person hasn't been shown; a tile for each system Data mapper has read,
+  // opening its page; then what waits for the person, each after a dot.
+  $("hc-tiles").innerHTML = newTile(h.news) + (h.tiles || []).map(function (t) {
+    var name = String(t.system).toLowerCase();
+    return '<div class="hc-tile">' + icon(t.icon) + "<b>fabrik learned your " + esc(name) + "</b><span>" +
+      esc(counted(t.labels, "label") + " from " + Number(t.rows || 0).toLocaleString("en-GB") + " " + t.object) + "</span>" +
+      (PLAIN_NAME.test(t.system) ? '<button type="button" class="fk-btn" data-learned="' + esc(t.system) + '">See what it learned</button>' : "") + "</div>";
+  }).join("");
+  $("hc-sources").innerHTML = (h.sources || []).map(function (line) { return '<li><i class="fk-dot"></i><span>' + esc(line) + "</span></li>"; }).join("");
+  $("hc-stats").innerHTML = [["open", "Open"], ["overdue", "Overdue"], ["week", "Due this week"]].map(function (c) {
+    return '<div class="hc-stat"><b>' + esc(h.counts[c[0]]) + "</b><span>" + esc(c[1]) + "</span></div>";
+  }).join("");
+  $("hc-tabs").innerHTML = TABS.map(function (t) {
+    return '<button type="button" class="hc-tab" role="tab" data-tab="' + t[0] + '" aria-selected="' + (t[0] === tab) + '">' + esc(t[1]) + "<i>" + esc(h.counts[t[2]]) + "</i></button>";
+  }).join("");
+  drawRows();
+}
+// The New tile: how many items wait, that look like phishing, to act on, promised and to know, with the noise counted.
+// Its button asks Claude.
+function newTile(n) {
+  if (!n || !n.total) return "";
+  var parts = [n.suspect ? n.suspect + (n.suspect === 1 ? " looks" : " look") + " like phishing" : "", n.action ? n.action + " to act on" : "", n.promise ? counted(n.promise, "promise") : "", n.know ? n.know + " to know" : "",
+    n.noise ? n.noise + " noise" : ""].filter(Boolean);
+  var line = parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0];
+  return '<div class="hc-tile" id="hc-new">' + icon("message") + "<b>" + esc((n.more ? n.total + " or more" : n.total) + " new item" + (n.total === 1 && !n.more ? "" : "s")) +
+    "</b><span>" + esc(line) + '</span><button type="button" class="fk-btn" data-act="news">Show what\u2019s new</button></div>';
+}
+function load() {
+  return readFirst("home_state", {}).then(drawHome, function (e) { failed($("hc-rows"), e); });
+}
+
+var box = function () { return $("hc-box"); };
+function show(html) { var b = box(); b.innerHTML = html; b.hidden = false; return b; }
+function close() { var b = box(); b.hidden = true; b.innerHTML = ""; openTask = null; }
+function said(text, refused) { var p = box().querySelector(".hc-said"); if (p) { p.className = "hc-said" + (refused ? " fk-refused" : ""); p.textContent = text; } }
+
+function drawTask(t) {
+  openTask = t;
+  var moves = MOVES[t.state] || [];
+  var facts = [["Project", t.project], ["Scope", t.scope], ["Due", t.due ? day(t.due) : ""], ["State", STATE_NAMES[t.state] || t.state],
+    ["Description", t.description], ["Done when", t.completion_requirements]].filter(function (f) { return f[1]; });
+  show("<h3>" + esc(t.title) + '</h3><dl class="hc-facts">' + facts.map(function (f) { return "<dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" +
+    '<div class="hc-acts">' + moves.map(function (m) { return '<button type="button" class="fk-btn" data-move="' + m[1] + '">' + esc(m[0]) + "</button>"; }).join("") +
+    (t.project_id ? '<button type="button" class="fk-btn" data-act="board">Board</button>' : "") +
+    '<button type="button" class="fk-btn" data-act="close">Close</button></div><div class="hc-confirm"></div><p class="hc-said"></p>');
+}
+function open(id) {
+  show('<p class="hc-said">Opening the task…</p>');
+  read("home_task", { record_id: id }).then(drawTask, function (e) { show('<p class="hc-said fk-refused"></p>'); said(e.message, true); });
+}
+// Start, Pause and Complete ask first. Complete takes a note of how the task was done, which fabrik keeps with it.
+function confirmMove(to) {
+  var m = (MOVES[openTask.state] || []).filter(function (x) { return x[1] === to; })[0];
+  var c = box().querySelector(".hc-confirm");
+  c.innerHTML = '<p class="hc-ask">' + esc(m[2] + " “" + openTask.title + "”?") + "</p>" +
+    (to === "completed" ? '<label>How it was done <textarea class="hc-in" name="note" rows="2" maxlength="2000"></textarea></label>' : "") +
+    '<div class="hc-acts"><button type="button" class="fk-btn" data-yes="' + to + '">Yes</button><button type="button" class="fk-btn" data-no="1">No</button></div>';
+}
+function move(to, el) {
+  var args = { record_id: openTask.record_id, version_id: openTask.version_id, to: to };
+  var note = box().querySelector("[name=note]");
+  if (note && note.value.trim()) args.note = note.value.trim();
+  [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = true; });
+  card.call("home_task_state", args).then(function (r) {
+    if (!r || r.isError) {
+      [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = false; });
+      box().querySelector(".hc-confirm").innerHTML = "";
+      return said(textOf(r) || "fabrik gave nothing back.", true);
+    }
+    drawTask(r.structuredContent);
+    said(textOf(r));
+    load();
+  }, function (e) {
+    [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = false; });
+    box().querySelector(".hc-confirm").innerHTML = "";
+    said(e.message, true);
+  });
+}
+function newTask() {
+  openTask = null;
+  var b = show("<h3>New task</h3>" +
+    '<label>Title <input class="hc-in" name="title" maxlength="500"></label>' +
+    '<label>Due day <input class="hc-in" name="due" type="date"></label>' +
+    '<label>Description <textarea class="hc-in" name="description" rows="2" maxlength="4000"></textarea></label>' +
+    '<div class="hc-acts"><button type="button" class="fk-btn" data-act="save">Save</button><button type="button" class="fk-btn" data-act="close">Close</button></div><p class="hc-said"></p>');
+  b.querySelector("[name=title]").focus();
+}
+function saveTask(el) {
+  var b = box(), v = { title: b.querySelector("[name=title]").value.trim() };
+  var due = b.querySelector("[name=due]").value, d = b.querySelector("[name=description]").value.trim();
+  if (!v.title) return said("Give the task a title.", true);
+  if (due) v.due = due;
+  if (d) v.description = d;
+  el.disabled = true;
+  card.call("home_task_create", v).then(function (r) {
+    el.disabled = false;
+    if (!r || r.isError) return said(textOf(r) || "fabrik gave nothing back.", true);
+    b.querySelector("[name=title]").value = "";
+    b.querySelector("[name=description]").value = "";
+    b.querySelector("[name=due]").value = "";
+    said(textOf(r));
+    load();
+  }, function (e) { el.disabled = false; said(e.message, true); });
+}
+// Board and Logins are other cards: the card asks Claude for them as the person. Where Claude takes no message from a
+// card, it says what to type.
+function askClaude(text) {
+  if (!box().querySelector(".hc-said")) show('<p class="hc-said"></p>');
+  var done = function () { said("Asked Claude: " + text); }, typed = function () { said("Type this to Claude: " + text); };
+  if (!card.ask) return typed();
+  card.ask(text).then(done, typed);
+}
+
+$("fk-body").addEventListener("click", function (e) {
+  var el = e.target && e.target.closest ? e.target.closest("button") : null;
+  if (!el) return;
+  if (el.dataset.tab) { if (home) { tab = el.dataset.tab; drawHome(home); } return; }
+  if (el.dataset.open) return open(el.dataset.open);
+  if (el.dataset.move) return confirmMove(el.dataset.move);
+  if (el.dataset.yes) return move(el.dataset.yes, el);
+  if (el.dataset.no) { box().querySelector(".hc-confirm").innerHTML = ""; return; }
+  var act = el.dataset.act;
+  if (act === "close") return close();
+  if (act === "new") return newTask();
+  if (act === "save") return saveTask(el);
+  if (act === "board" && /^[0-9a-f-]{36}$/i.test(openTask.project_id || "")) return askClaude("Show the board for the project with record id " + openTask.project_id + ".");
+  if (act === "logins") return askClaude("Show my shared logins.");
+  if (act === "news") return askClaude("Show what's new.");
+  // A system's page, named by the system's name only where that is a plain name, as it reaches Claude as the person's words.
+  if (el.dataset.learned && PLAIN_NAME.test(el.dataset.learned)) return askClaude("Show what fabrik learned from my " + el.dataset.learned + ".");
+});
+onResult(function () { load(); });
+</script>
