@@ -1795,7 +1795,7 @@ try {
   const conn: Record<string, unknown> = {};
   const connCard = await openCard(ownerToken, "show_connections_setup", {});
   await until(() => connCard.doc.getElementById("cs-state")?.textContent === "Connections are off.", "connections shown as off", connCard);
-  conn.offShown = { text: connCard.text(), offHidden: connCard.doc.getElementById("cs-off")?.hidden, uri: connCard.uri, result: connCard.result };
+  conn.offShown = { text: connCard.text(), offHidden: connCard.doc.getElementById("cs-saved")?.hidden, uri: connCard.uri, result: connCard.result };
   const ownerPass = connCard.result?._meta?.pass;
   // The glossary's classes are made plain terms while the key is saved, as a project whose glossary setup left empty: the card
   // then says connections wait for a class, and so do show_connections_setup and a search. They are made classes again after.
@@ -1808,7 +1808,7 @@ try {
   connCard.doc.getElementById("cs-form").dispatchEvent(new connCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
   await until(() => (connCard.doc.getElementById("cs-said")?.textContent ?? "").startsWith("Connected"), "the key saved", connCard);
   conn.saved = { said: connCard.doc.getElementById("cs-said")?.textContent, state: connCard.doc.getElementById("cs-state")?.textContent,
-    keyField: connCard.doc.getElementById("cs-key")?.value, offHidden: connCard.doc.getElementById("cs-off")?.hidden,
+    formHidden: connCard.doc.getElementById("cs-form")?.hidden, keyField: connCard.doc.getElementById("cs-key")?.value, offHidden: connCard.doc.getElementById("cs-saved")?.hidden,
     calls: readerCalls.slice(callsBefore), called: [...connCard.called], vault: await vaultKey(), anthropic: anthropicKeys.at(-1) === ANTHROPIC_KEY };
   const waitingShow = await tool(ownerToken, "show_connections_setup", {});
   const waitingSearch = await tool(ownerToken, "search", { query: "quayside" });
@@ -1823,7 +1823,7 @@ try {
   try {
     downCard = await openCard(ownerToken, "show_connections_setup", {});
     await until(() => (downCard!.doc.getElementById("cs-state")?.textContent ?? "").startsWith("fabrik couldn't ask Anthropic"), "the card open with Anthropic down", downCard);
-    conn.down = { state: downCard.doc.getElementById("cs-state")?.textContent, offHidden: downCard.doc.getElementById("cs-off")?.hidden,
+    conn.down = { state: downCard.doc.getElementById("cs-state")?.textContent, offHidden: downCard.doc.getElementById("cs-saved")?.hidden,
       save: downCard.doc.getElementById("cs-save")?.textContent, result: downCard.result?.structuredContent?.state };
   } finally { anthropicDown = false; await downCard?.close(); }
   // An administrator who hasn't given their second factor is told so, and a sign-in Auth can't confirm is told to sign in again.
@@ -1879,7 +1879,7 @@ try {
   check("the card's Save sends the typed key to graph-reader's set_key as the owner, through card_call, and graph-reader keeps it in the Vault once Anthropic takes it; with no class in the glossary, the card says connections wait for one",
     (conn.saved as any).said === "Connected, but fabrik reads no part until the glossary has a class. Tell Claude connections are on, and ask it to propose the glossary's classes."
       && (conn.saved as any).state === connections.SAID.waiting && (conn.saved as any).keyField === ""
-      && (conn.saved as any).offHidden === false && JSON.stringify((conn.saved as any).calls) === JSON.stringify([{ action: "set_key", user: owner }])
+      && (conn.saved as any).offHidden === false && (conn.saved as any).formHidden === true && JSON.stringify((conn.saved as any).calls) === JSON.stringify([{ action: "set_key", user: owner }])
       && (conn.saved as any).called.includes("card_call connections-setup/connections_setup_save") && (conn.saved as any).vault === ANTHROPIC_KEY && (conn.saved as any).anthropic === true,
     conn.saved);
   check("with the key kept and no class in the glossary, show_connections_setup gives the waiting state, and tells Claude to propose classes",
@@ -2882,7 +2882,7 @@ try {
   const secretOf = async (name: string) => (await sql`select secret from vault.secrets where name = ${name}`)[0]?.secret ?? null;
   const paCard = await openCard(ownerToken, "show_public_agent_setup", { page: "https://fabrik-chat-standin.pages.dev" });
   await until(() => paCard.doc.getElementById("pa-state")?.textContent === "The public agent has no Anthropic API key.", "the public agent card shown", paCard);
-  const paShown = { agents: paCard.doc.getElementById("pa-agents")?.textContent, host: paCard.doc.getElementById("pa-host")?.textContent, text: paCard.text(), offHidden: paCard.doc.getElementById("pa-off")?.hidden, uri: paCard.uri, data: paCard.result?.structuredContent };
+  const paShown = { agents: paCard.doc.getElementById("pa-agents")?.textContent, host: paCard.doc.getElementById("pa-host")?.textContent, text: paCard.text(), offHidden: paCard.doc.getElementById("pa-saved")?.hidden, uri: paCard.uri, data: paCard.result?.structuredContent };
   const paPass = paCard.result?._meta?.pass;
   paCard.doc.getElementById("pa-key").value = ANTHROPIC_KEY;
   paCard.doc.getElementById("pa-secret").value = TURNSTILE;
@@ -2893,7 +2893,7 @@ try {
   const paSaved = { state: paCard.doc.getElementById("pa-state")?.textContent, turnstile: paCard.doc.getElementById("pa-turnstile")?.textContent,
     sitekeyText: paCard.doc.getElementById("pa-sitekey")?.textContent,
     sitekey: (await sql`select turnstile_sitekey from fabrik_private.public_agent_setting`)[0]?.turnstile_sitekey,
-    fields: [paCard.doc.getElementById("pa-key")?.value, paCard.doc.getElementById("pa-secret")?.value, paCard.doc.getElementById("pa-sitekey-in")?.value], offHidden: paCard.doc.getElementById("pa-off")?.hidden,
+    fields: [paCard.doc.getElementById("pa-key")?.value, paCard.doc.getElementById("pa-secret")?.value, paCard.doc.getElementById("pa-sitekey-in")?.value], formHidden: paCard.doc.getElementById("pa-form")?.hidden, offHidden: paCard.doc.getElementById("pa-saved")?.hidden,
     calls: agentCalls.slice(paBefore), key: await secretOf("public_agent_anthropic_key"), secret: await secretOf("turnstile_secret"), connectionsKey: await secretOf("anthropic_api_key") };
   const paWrong = await tool(ownerToken, "card_call", { card: "public-agent-setup", name: "public_agent_setup_save", arguments: { secret: "0x4AAAAAAAstandin-wrong-secret-0000", pass: paPass } });
   const paNoPass = await tool(ownerToken, "card_call", { card: "public-agent-setup", name: "public_agent_off", arguments: {} });
@@ -2946,7 +2946,7 @@ try {
   check("the card's Save sends the three keys to public-agent as the owner, which keeps the two secret ones in the Vault apart from the connections key, and the site key in the settings",
     paSaved.state === "The public agent's Anthropic API key works." && paSaved.turnstile === "The Turnstile secret key is saved." && paSaved.fields.join("") === ""
       && paSaved.sitekeyText === "The Turnstile site key is saved." && paSaved.sitekey === SITEKEY
-      && paSaved.offHidden === false && JSON.stringify(paSaved.calls) === JSON.stringify([{ action: "set_key", user: owner }, { action: "set_turnstile", user: owner }])
+      && paSaved.offHidden === false && paSaved.formHidden === true && JSON.stringify(paSaved.calls) === JSON.stringify([{ action: "set_key", user: owner }, { action: "set_turnstile", user: owner }])
       && paSaved.key === ANTHROPIC_KEY && paSaved.secret === TURNSTILE && paSaved.connectionsKey === null, paSaved);
   check("a Turnstile secret key Cloudflare refuses is not kept, and Save and Turn off without this card's pass are refused",
     said(paWrong) === "Cloudflare refused the secret key. Nothing was kept." && await secretOf("turnstile_secret") === TURNSTILE

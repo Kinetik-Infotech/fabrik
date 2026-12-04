@@ -130,6 +130,35 @@ export async function sendingChecks(e: Env) {
     check("the card for a saved mailbox that only reads fills in the sending server of its reading server's provider",
       JSON.stringify(offered) === JSON.stringify({ host: "mail.privateemail.com", smtp_host: "mail.privateemail.com", smtp_port: "465" }), offered);
 
+    // ---- A saved mailbox opens on its status block, and a new one on the form ----
+    const click = (c: any, id: string) => c.doc.getElementById(id).dispatchEvent(new c.w.MouseEvent("click", { bubbles: true, cancelable: true }) as never);
+    const watchNow = async () => v(await tool(ownerToken, "show_mail_setup", { name: "drafts" }))?.watch;
+    const statusCard = await e.openCard(ownerToken, "show_mail_setup", { name: "drafts" });
+    for (let i = 0; i < 500 && statusCard.value("ms-username") !== USER; i++) await new Promise((r) => setTimeout(r, 10));
+    const cardOpened = { status: statusCard.doc.getElementById("ms-status").hidden, form: statusCard.doc.getElementById("ms-form").hidden,
+      boxes: statusCard.doc.querySelectorAll('input[type="checkbox"]').length, button: statusCard.doc.getElementById("ms-watch").textContent,
+      pressed: statusCard.doc.getElementById("ms-watch").getAttribute("aria-pressed"), name: statusCard.doc.getElementById("ms-status-name").textContent, before: await watchNow() };
+    click(statusCard, "ms-watch");
+    for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").textContent !== "Keep current: on"; i++) await new Promise((r) => setTimeout(r, 10));
+    const turnedOn = { button: statusCard.doc.getElementById("ms-watch").textContent, pressed: statusCard.doc.getElementById("ms-watch").getAttribute("aria-pressed"), watch: await watchNow() };
+    click(statusCard, "ms-watch");
+    for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").textContent !== "Keep current: off"; i++) await new Promise((r) => setTimeout(r, 10));
+    const turnedOff = { button: statusCard.doc.getElementById("ms-watch").textContent, watch: await watchNow() };
+    click(statusCard, "ms-edit");
+    const editOpen = { form: statusCard.doc.getElementById("ms-form").hidden, host: statusCard.value("ms-host"), password: statusCard.value("ms-password") };
+    statusCard.close();
+    const blank = await e.openCard(ownerToken, "show_mail_setup", {});
+    for (let i = 0; i < 100 && blank.value("ms-port") !== "993"; i++) await new Promise((r) => setTimeout(r, 10));
+    const newCard = { status: blank.doc.getElementById("ms-status").hidden, form: blank.doc.getElementById("ms-form").hidden };
+    blank.close();
+    check("the card for a saved mailbox opens on its status block with the form closed, no checkbox and the Keep current button off",
+      cardOpened.status === false && cardOpened.form === true && cardOpened.boxes === 0 && cardOpened.button === "Keep current: off" && cardOpened.pressed === "false"
+        && cardOpened.name === "drafts" && cardOpened.before === false, cardOpened);
+    check("pressing Keep current turns keeping current on, shown pressed, and pressing it again turns it off",
+      turnedOn.button === "Keep current: on" && turnedOn.pressed === "true" && turnedOn.watch === true && turnedOff.button === "Keep current: off" && turnedOff.watch === false, { turnedOn, turnedOff });
+    check("Edit settings opens the form with the saved host and an empty password", editOpen.form === false && editOpen.host === "localhost" && editOpen.password === "", editOpen);
+    check("the card for no saved mailbox opens on the form with no status block", newCard.status === true && newCard.form === false, newCard);
+
     // ---- A draft ----
     const MESSAGE = { mailbox: "send", to: ["Ann Lee <ann@example.com>"], cc: ["bob@example.com"], bcc: ["carol@example.com"],
       subject: "Invoice KIN-2026-002", body: "Hello Ann,\n\nThe invoice for October is attached.\n",

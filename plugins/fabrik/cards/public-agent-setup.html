@@ -38,9 +38,12 @@
         <input id="pa-secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <div class="pa-buttons">
         <button class="fk-btn" id="pa-save" type="submit">Save</button>
-        <button class="fk-btn" id="pa-off" type="button" hidden>Turn off</button>
       </div>
     </form>
+    <div class="pa-buttons" id="pa-saved" hidden>
+      <button class="fk-btn" id="pa-edit" type="button">Edit keys</button>
+      <button class="fk-btn" id="pa-off" type="button">Turn off</button>
+    </div>
     <p id="pa-said" aria-live="polite"></p>
   </div>
 </div>
@@ -49,7 +52,7 @@
 // and site key, and lists the agents with the state of each one's KNOWLEDGE.md and INSTRUCTIONS.md, from
 // show_public_agent_setup's result. Save calls public_agent_setup_save with whichever keys
 // are typed, each kept only once Anthropic or Cloudflare takes it. Turn off calls public_agent_off, which removes the Anthropic
-// API key. Both send the pass from the result's _meta, which the model never sees.
+// API key. Once the Anthropic API key is saved, the form closes behind Edit keys. Both send the pass from the result's _meta, which the model never sees.
 var SAID = {}, PASS = "";
 function showAgents(agents, said) {
   var list = $("pa-agents");
@@ -66,7 +69,10 @@ function showState(key, turnstile, sitekey) {
   $("pa-state").textContent = SAID[key] || "";
   $("pa-turnstile").textContent = turnstile === "set" ? "The Turnstile secret key is saved." : turnstile === "missing" ? "The Turnstile secret key isn't saved yet." : "";
   $("pa-sitekey").textContent = sitekey === "set" ? "The Turnstile site key is saved." : sitekey === "missing" ? "The Turnstile site key isn't saved yet." : "";
-  $("pa-off").hidden = key === "missing";
+  var missing = key === "missing";
+  $("pa-saved").hidden = missing;
+  $("pa-edit").hidden = false;
+  $("pa-form").hidden = !missing;
 }
 function say(text, refused) { var p = $("pa-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
 function busy(on) { $("pa-save").disabled = on; $("pa-off").disabled = on; }
@@ -87,6 +93,7 @@ $("pa-form").addEventListener("submit", function (e) {
     } else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
   }, function (e) { say("Not kept: " + (e && e.message || e), true); }).then(function () { busy(false); });
 });
+$("pa-edit").addEventListener("click", function () { $("pa-form").hidden = false; $("pa-edit").hidden = true; $("pa-key").focus(); });
 $("pa-off").addEventListener("click", function () {
   busy(true);
   card.call("public_agent_off", { pass: PASS }).then(function (r) {

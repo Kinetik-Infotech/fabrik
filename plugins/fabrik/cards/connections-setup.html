@@ -14,9 +14,12 @@
         <input id="cs-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required></label>
       <div class="cs-buttons">
         <button class="fk-btn" id="cs-save" type="submit">Save</button>
-        <button class="fk-btn" id="cs-off" type="button" hidden>Turn off</button>
       </div>
     </form>
+    <div class="cs-buttons" id="cs-saved" hidden>
+      <button class="fk-btn" id="cs-edit" type="button">Change key</button>
+      <button class="fk-btn" id="cs-off" type="button">Turn off</button>
+    </div>
     <p id="cs-said" aria-live="polite"></p>
   </div>
 </div>
@@ -24,14 +27,17 @@
 // The connections card: it shows whether connections are on, in the words show_connections_setup's result gives. Save
 // calls connections_setup_save with the key typed here, which fabrik keeps only once Anthropic takes it, and the card then
 // shows connected or the reason. Connected with no class in the glossary shows the waiting state, since fabrik then
-// reads no part. Turn off calls connections_off, which removes the key. When Anthropic didn't answer, the
+// reads no part. A saved key shows the state line with Change key and Turn off, and the key form opens on Change key. Turn off calls connections_off, which removes the key. When Anthropic didn't answer, the
 // card says why and offers both. Both send the pass show_connections_setup gave the card in its result's _meta, which
 // the model never sees.
 var SAID = {}, PASS = "";
 function showState(state, problem) {
   $("cs-state").textContent = (SAID[state] || "") + (problem ? " " + problem : "");
-  $("cs-off").hidden = state === "off";
-  $("cs-save").textContent = state === "off" ? "Save" : "Save a new key";
+  var off = state === "off";
+  $("cs-saved").hidden = off;
+  $("cs-edit").hidden = false;
+  $("cs-form").hidden = !off;
+  $("cs-save").textContent = off ? "Save" : "Save a new key";
 }
 function say(text, refused) { var p = $("cs-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
 function busy(on) { $("cs-save").disabled = on; $("cs-off").disabled = on; }
@@ -50,6 +56,7 @@ $("cs-form").addEventListener("submit", function (e) {
     else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
   }, function (e) { say("Not kept: " + (e && e.message || e), true); }).then(function () { busy(false); });
 });
+$("cs-edit").addEventListener("click", function () { $("cs-form").hidden = false; $("cs-edit").hidden = true; $("cs-key").focus(); });
 $("cs-off").addEventListener("click", function () {
   busy(true);
   card.call("connections_off", { pass: PASS }).then(function (r) {

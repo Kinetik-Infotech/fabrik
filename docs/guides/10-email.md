@@ -15,6 +15,8 @@ Ask Claude to set up a mailbox. It shows the mail setup card. On the card, type 
 
 You can also type a signature. Claude adds it under every email it writes.
 
+A mailbox that is already set up opens on its name and address. The card says whether fabrik keeps it current. The Keep current button turns that on or off, and it turns amber while it is on. Edit settings opens the form with the saved settings. The password field is empty, and Save needs the app password again.
+
 ## An HTML signature
 
 A signature can be an HTML file, with your logo, links and fonts. Give Claude the file and ask it to use it as the mailbox's signature. Claude shows you the signature and sets it once you approve.

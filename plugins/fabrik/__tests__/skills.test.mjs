@@ -258,6 +258,12 @@ test("the routine skills and their references pass the humanizer's checks", () =
   for (const file of ["tools.md", "execution-and-authority.md"]) assert.ok(existsSync(join(SKILLS, "design", "references", file)), file);
 });
 
+test("the paragraph the email guide gives the status block passes the humanizer's checks", () => {
+  const paragraph = read(join(ROOT, "docs", "guides", "10-email.md")).split("\n").find((l) => l.includes("The Keep current button"));
+  assert.ok(paragraph, "the email guide has no status block paragraph");
+  assert.deepEqual(check(paragraph), []);
+});
+
 test("each guide a skill names is one of fabrik's guides", () => {
   const guides = readGuides();
   const topics = new Set(guides.map((g) => g.topic));
