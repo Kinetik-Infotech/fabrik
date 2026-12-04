@@ -42,6 +42,8 @@ button, select, input { font: inherit; color: inherit; }
 .fk-btn { padding: 3px 12px; border: 1px solid var(--fk-accent); border-radius: var(--radius); background: transparent; color: var(--fk-accent-text); cursor: pointer; }
 .fk-btn:hover, .fk-item:hover { background: var(--soft); }
 .fk-btn:disabled { opacity: .5; cursor: default; }
+.fk-btn[aria-pressed="true"] { background: var(--fk-key); color: var(--fk-key-ink); border-color: var(--fk-key); }
+input[type="checkbox"] { accent-color: var(--fk-key); }
 .fk-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; background: transparent; cursor: pointer; min-width: 0; }
 .fk-item b { font: 600 15px/1.25 var(--fk-heading-font); overflow-wrap: anywhere; }
 .fk-item.gap { border-style: dashed; }
@@ -52,6 +54,7 @@ button, select, input { font: inherit; color: inherit; }
 .fk-badge.blocked { color: var(--late); }
 .fk-panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--soft); display: grid; gap: 6px; }
 .fk-panel[hidden] { display: none; }
+.fk [hidden] { display: none !important; }
 .fk-panel h3 { margin: 0; font: 600 17px/1.25 var(--fk-heading-font); overflow-wrap: anywhere; }
 .fk-panel p { margin: 0; }
 .fk-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }

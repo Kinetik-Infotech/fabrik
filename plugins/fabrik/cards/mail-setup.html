@@ -3,12 +3,24 @@
 .ms-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
 .ms-form input, .ms-form textarea { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
 .ms-form .fk-btn { justify-self: start; }
-.ms-switch { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--muted); }
+.ms-status { display: grid; gap: 6px; }
+.ms-status p { margin: 0; }
+.ms-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>
 <div class="fk">
   <div class="fk-head"><h2>Mailbox</h2></div>
   <div id="fk-body">
     <p class="fk-sub">Claude reads this mailbox. It drafts, sends and moves to Trash only what you approve. Type the password here, not in the chat.</p>
+    <div class="ms-status" id="ms-status" hidden>
+      <p><b id="ms-status-name"></b> <span class="fk-sub" id="ms-status-address"></span></p>
+      <p id="ms-state"></p>
+      <p class="fk-sub">When fabrik keeps a mailbox current, it copies new mail every 5 minutes, without your computer. It copies each message's sender, recipients, subject, date and first 64 KB of text, never an attachment, to a scope of its own.</p>
+      <div class="ms-buttons">
+        <button class="fk-btn" id="ms-watch" type="button" aria-pressed="false"></button>
+        <button class="fk-btn" id="ms-edit" type="button">Edit settings</button>
+      </div>
+      <p id="ms-watch-said" aria-live="polite"></p>
+    </div>
     <form class="ms-form" id="ms-form" autocomplete="off">
       <label>Name: a short name for this mailbox, such as work, in lowercase letters, digits, _ and -
         <input id="ms-name" autocapitalize="off" spellcheck="false" required></label>
@@ -31,11 +43,6 @@
       <button class="fk-btn" id="ms-save" type="submit">Save</button>
     </form>
     <p id="ms-said" aria-live="polite"></p>
-    <div id="ms-keep" hidden>
-      <label class="ms-switch"><input type="checkbox" id="ms-watch"> Keep this mailbox current: fabrik copies new mail every 5 minutes, without your computer.
-        It copies each message's sender, recipients, subject, date and first 64 KB of text, never an attachment, to a scope of its own.</label>
-      <p id="ms-watch-said" aria-live="polite"></p>
-    </div>
   </div>
 </div>
 <script>
@@ -43,8 +50,8 @@
 // in to the IMAP server, and to the SMTP server when one is given, and saves the mailbox only if that works. The card
 // shows connected, or what went wrong. For a provider Claude has no connector for, the reading server is filled in from
 // the domain of the address the person types or Claude fills in, and the sending server from the reading server, as
-// long as they have typed no host of their own. Once a mailbox is saved, the switch below the form calls mail_watch_set,
-// which keeps the mailbox current, or stops.
+// long as they have typed no host of their own. A mailbox already saved opens on a status block, with its form closed
+// behind Edit settings, and the Keep current button calls mail_watch_set, which keeps the mailbox current, or stops.
 var READING = {
   "icloud.com": "imap.mail.me.com", "me.com": "imap.mail.me.com", "mac.com": "imap.mail.me.com", "yahoo.com": "imap.mail.yahoo.com",
   "aol.com": "imap.aol.com", "gmx.com": "imap.gmx.com", "gmx.net": "imap.gmx.net", "gmx.de": "imap.gmx.net", "mail.com": "imap.mail.com",
@@ -90,19 +97,28 @@ $("ms-form").addEventListener("submit", function (e) {
   $("ms-save").disabled = true;
   say("Signing in to the mailbox…", false);
   card.call("mail_setup_save", args).then(function (r) {
-    if (r && !r.isError) { $("ms-password").value = ""; SAVED = args.name; $("ms-keep").hidden = false; say("Connected. Tell Claude the mailbox is set up.", false); }
+    if (r && !r.isError) { $("ms-password").value = ""; SAVED = args.name; ADDRESS = args.address || args.username; showStatus(); say("Connected. Tell Claude the mailbox is set up.", false); }
     else say("Not saved: " + (textOf(r) || "fabrik gave nothing back."), true);
   }, function (e) { say("Not saved: " + (e && e.message || e), true); }).then(function () { $("ms-save").disabled = false; });
 });
-var SAVED = "", PASS = "";
-$("ms-watch").addEventListener("change", function () {
-  var box = $("ms-watch"), on = box.checked, p = $("ms-watch-said");
-  box.disabled = true;
+var SAVED = "", PASS = "", ADDRESS = "", WATCH = false;
+function showStatus() {
+  $("ms-status").hidden = false;
+  $("ms-status-name").textContent = SAVED;
+  $("ms-status-address").textContent = ADDRESS;
+  $("ms-state").textContent = WATCH ? "fabrik keeps this mailbox current." : "fabrik does not keep this mailbox current.";
+  $("ms-watch").textContent = WATCH ? "Keep current: on" : "Keep current: off";
+  $("ms-watch").setAttribute("aria-pressed", WATCH ? "true" : "false");
+}
+$("ms-edit").addEventListener("click", function () { $("ms-form").hidden = false; $("ms-edit").hidden = true; $("ms-name").focus(); });
+$("ms-watch").addEventListener("click", function () {
+  var btn = $("ms-watch"), on = !WATCH, p = $("ms-watch-said");
+  btn.disabled = true;
   p.className = ""; p.textContent = on ? "Turning it on…" : "Turning it off…";
   card.call("mail_watch_set", { name: SAVED, on: on, pass: PASS }).then(function (r) {
-    if (r && !r.isError) p.textContent = on ? "fabrik keeps this mailbox current. Its first copy comes within 5 minutes." : "fabrik no longer copies this mailbox. Its copies stay.";
-    else { box.checked = !on; p.className = "fk-refused"; p.textContent = "Not changed: " + (textOf(r) || "fabrik gave nothing back."); }
-  }, function (e) { box.checked = !on; p.className = "fk-refused"; p.textContent = "Not changed: " + (e && e.message || e); }).then(function () { box.disabled = false; });
+    if (r && !r.isError) { WATCH = on; showStatus(); p.textContent = on ? "fabrik keeps this mailbox current. Its first copy comes within 5 minutes." : "fabrik no longer copies this mailbox. Its copies stay."; }
+    else { p.className = "fk-refused"; p.textContent = "Not changed: " + (textOf(r) || "fabrik gave nothing back."); }
+  }, function (e) { p.className = "fk-refused"; p.textContent = "Not changed: " + (e && e.message || e); }).then(function () { btn.disabled = false; });
 });
 onResult(function (given, meta) {
   PASS = (meta && meta.pass) || "";
@@ -115,8 +131,10 @@ onResult(function (given, meta) {
   // servers stand, and a mailbox that only reads gets its provider's sending server from its reading server.
   if (given.saved) {
     SAVED = given.name || "";
-    $("ms-keep").hidden = false;
-    $("ms-watch").checked = given.watch === true;
+    ADDRESS = given.address || given.username || "";
+    WATCH = given.watch === true;
+    showStatus();
+    $("ms-form").hidden = true;
     fill("ms-host", given.saved.host);
     typed["ms-host"] = true;
     if (given.saved.smtp_host) {

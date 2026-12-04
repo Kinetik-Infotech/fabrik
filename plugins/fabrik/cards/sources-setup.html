@@ -3,6 +3,7 @@
 .ss-source { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; }
 .ss-source form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ss-source input, .ss-source select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; flex: 1 1 200px; }
+.ss-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .ss-source code { font-size: 12px; word-break: break-all; }
 .fk h3 { margin: 14px 0 4px; font-size: 14px; }
 </style>
@@ -36,9 +37,9 @@ function draw() {
     var objects = (s.objects || []).map(function (o) { return o.name; }).join(", ");
     return '<div class="ss-source"><b>' + esc(s.system || s.source) + '</b><span class="fk-sub">' +
       esc([s.source, "kept in " + s.scope, objects ? "copies " + objects : "", s.hosted ? "hosted pulls on" : "hosted pulls off"].filter(Boolean).join(" · ")) + "</span>" +
-      '<form data-source="' + i + '" autocomplete="off"><input type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
-      esc(s.system || s.source) + ' API key" required><button class="fk-btn" type="submit">' + (s.hosted ? "Save a new key" : "Save and turn on") + "</button>" +
-      (s.hosted ? '<button class="fk-btn" type="button" data-off="' + i + '">Turn off</button>' : "") + "</form></div>";
+      (s.hosted ? '<div class="ss-row"><button class="fk-btn" type="button" data-edit="' + i + '">Change key</button><button class="fk-btn" type="button" data-off="' + i + '">Turn off</button></div>' : "") +
+      '<form data-source="' + i + '" autocomplete="off"' + (s.hosted ? " hidden" : "") + '><input type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
+      esc(s.system || s.source) + ' API key" required><button class="fk-btn" type="submit">' + (s.hosted ? "Save a new key" : "Save and turn on") + "</button></form></div>";
   }).join("") + "</div>";
 }
 function when(t) { return t ? new Date(t).toLocaleString() : ""; }
@@ -123,6 +124,12 @@ $("fk-body").addEventListener("submit", function (e) {
   }, function (err) { say("Not kept: " + (err && err.message || err), true); });
 });
 $("fk-body").addEventListener("click", function (e) {
+  var edit = e.target && e.target.closest ? e.target.closest("[data-edit]") : null;
+  if (edit) {
+    var box = edit.closest(".ss-source"), f = box.querySelector("form");
+    f.hidden = false; edit.hidden = true; f.querySelector("input").focus();
+    return;
+  }
   var t = e.target && e.target.closest ? e.target.closest("[data-off]") : null;
   if (!t) return;
   var s = ITEMS[Number(t.getAttribute("data-off"))];
