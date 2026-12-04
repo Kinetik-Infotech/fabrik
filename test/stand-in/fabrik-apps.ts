@@ -2100,15 +2100,12 @@ try {
   await until(() => shownOn(lgCard).includes(firstPassword), "the password shown", lgCard);
   lgCard.press(lgCard.doc.querySelector("[data-change]"));
   await until(() => !!lgCard.doc.getElementById("lg-change-password"), "the change form", lgCard);
-  // A typed password holding the service's name is weak: the card says so, and Save asks before it saves.
+  // A typed password holding the service's name is weak: the card says so, and Save keeps it on the first press.
   const secondPassword = "Stand-in second password 7Q";
   setValue(lgCard, "lg-change-password", secondPassword);
   lgCard.doc.getElementById("lg-change-password").dispatchEvent(new lgCard.w.Event("input", { bubbles: true }));
   await until(() => /Weak: it holds the service or username/.test(String(lgCard.doc.getElementById("lg-change-strength")?.textContent)), "the weak password rated", lgCard);
-  lgCard.press(lgCard.doc.querySelector('[data-save="change"]'));
-  await until(() => shownOn(lgCard).includes("Save this weak password?") && lgCard.doc.querySelector('[data-save="change"]')?.textContent === "Save anyway", "the weak password asked about", lgCard);
-  lg.weakAsked = { saved: shownOn(lgCard).includes("is saved."), changedAt: (await lockedRows()).map((r) => r.f) };
-  setValue(lgCard, "lg-change-password", secondPassword);
+  lg.weakLine = String(lgCard.doc.getElementById("lg-change-strength")?.textContent);
   lgCard.press(lgCard.doc.querySelector('[data-save="change"]'));
   await until(() => shownOn(lgCard).includes("The new password for Stand-in portal is saved."), "the password changed", lgCard);
   lg.changed = { secrets: await loginSecrets(), rows: await lockedRows() };
@@ -2453,8 +2450,8 @@ try {
     (lg.scopes as string[]).includes("General") && (lg.added as any).length === 24 && (lg.added as any).secrets.length === 0
       && (lg.added as any).rows.length === 1 && (lg.added as any).rows[0].f.startsWith("v1.") && (lg.added as any).rows[0].no_secret === true
       && noPassword((lg.added as any).rows) && (lg.added as any).called.includes("card_call login/vault_call"), lg.added);
-  check("a typed weak password is rated weak, Save asks \"Save this weak password?\" and saves only on the second press",
-    (lg.weakAsked as any).saved === false && (lg.changed as any).rows.length === 1, lg.weakAsked);
+  check("a typed weak password is rated weak, says it can still be saved, and Save keeps it on the first press",
+    /^Weak: .*You can still save it\.$/.test(lg.weakLine as string) && (lg.changed as any).rows.length === 1, lg.weakLine);
   check("Generate with Words gives five hyphenated words, one capital and one digit, and says its bits",
     /^([A-Za-z]+[0-9]?-){4}[A-Za-z]+[0-9]?$/.test((lg.words as any).password) && ((lg.words as any).password.match(/[0-9]/g) ?? []).length === 1
       && (lg.words as any).line === "Generated: about 55 bits." && (lg.words as any).bits === "Words: about 55 bits." && (lg.words as any).countShown === true, lg.words);

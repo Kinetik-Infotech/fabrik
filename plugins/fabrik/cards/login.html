@@ -1,17 +1,33 @@
 <style>
+/* The Login card in the help card's look: a top panel with an amber edge, each login a rounded tile with a lock, the
+ * kit's amber for the main button. Text and background are the host's, so it reads in light and dark mode. */
+.lg { container-type: inline-size; min-width: 0; display: grid; gap: 12px; padding: 6px 0 12px; }
+.lg * { box-sizing: border-box; }
+.lg-top { background: var(--soft); border-left: 3px solid var(--fk-accent); border-radius: 0 var(--radius) var(--radius) 0; padding: 14px 18px; display: grid; gap: 6px; }
+.lg-top h2 { margin: 0; font: 700 clamp(22px, 7cqw, 34px)/1.1 var(--fk-serif); letter-spacing: -.01em; }
+.lg-lead { margin: 0; font-size: 15px; color: var(--muted); }
 .lg-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .lg-bar input { flex: 1 1 220px; }
-.lg input, .lg select, .lg textarea { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.lg input, .lg select, .lg textarea { padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.lg input:focus-visible, .lg select:focus-visible, .lg textarea:focus-visible, .lg button:focus-visible { outline: 2px solid var(--fk-accent); outline-offset: 1px; }
 .lg textarea { min-height: 3em; resize: vertical; }
-.lg-login { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 8px; }
-.lg-login.open { border-color: var(--fk-accent); }
-.lg-name { all: unset; cursor: pointer; display: grid; gap: 2px; min-width: 0; }
-.lg-name b { font-weight: 600; overflow-wrap: anywhere; }
+.lg .fk-btn { padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--fg); }
+.lg .fk-btn:hover { background: var(--soft); }
+.lg .fk-btn.main, .lg .lg-nav > .fk-btn:first-child[data-save], .lg .lg-nav > .fk-btn:first-child[data-unlock], .lg .lg-nav > .fk-btn:first-child[data-make] { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); font-weight: 600; }
+.lg .fk-btn:disabled { opacity: .5; cursor: default; }
+.lg-login { background: var(--soft); border-radius: 14px; padding: 12px 14px; display: grid; gap: 10px; min-width: 0; }
+.lg-login.open { box-shadow: inset 0 0 0 1.5px var(--fk-accent); }
+.lg-name { all: unset; cursor: pointer; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 12px; align-items: center; min-width: 0; }
+.lg-name:focus-visible { outline: 2px solid var(--fk-accent); outline-offset: 2px; border-radius: 8px; }
+.lg-name .fk-ic { grid-row: span 2; }
+.lg-name b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
+.lg-name:hover b { text-decoration: underline; }
+.lg-name .fk-sub { overflow-wrap: anywhere; }
 .lg-secret { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.lg-secret code, .lg-key { font-family: ui-monospace, Consolas, "Roboto Mono", monospace; padding: 3px 8px; border-radius: var(--radius); background: var(--soft); overflow-wrap: anywhere; flex: 1 1 200px; }
-.lg-key { display: block; font-size: 15px; padding: 8px 10px; user-select: all; }
+.lg-secret code, .lg-key { font-family: ui-monospace, Consolas, "Roboto Mono", monospace; padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--fk-blue) 14%, transparent); overflow-wrap: anywhere; flex: 1 1 200px; }
+.lg-key { display: block; font-size: 15px; padding: 10px 12px; user-select: all; }
 .lg-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 16px; }
-.lg-fields label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.lg-fields label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
 .lg-fields .wide { grid-column: 1 / -1; }
 .lg-fields label.lg-tick { display: flex; gap: 6px; align-items: center; justify-self: start; }
 .lg-gen { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--muted); }
@@ -19,19 +35,23 @@
 .lg-gen input[type="number"] { width: 5.5em; }
 .lg-nav { display: flex; flex-wrap: wrap; gap: 8px; }
 .lg-done { color: var(--done); }
-.lg-warn { color: var(--fk-accent); }
+.lg-warn { color: var(--fk-accent-text); }
+.lg-hint { color: var(--due); }
 .lg-about p { margin: 6px 0; }
+@container (max-width: 420px) { .lg-top { padding: 12px 14px; } .lg-login { padding: 10px 12px; } }
 @media print {
   body * { visibility: hidden; }
   .lg-print, .lg-print * { visibility: visible; }
   .lg-print { position: absolute; left: 0; top: 0; right: 0; }
 }
 </style>
-<div class="fk lg">
-  <div class="fk-head"><h2>Logins</h2></div>
-  <p class="fk-sub">Type a password here, never in the chat. Passwords are locked in this window before fabrik keeps them.</p>
+<section class="lg">
+  <div class="lg-top">
+    <div class="fk-head"><h2>Logins</h2></div>
+    <p class="lg-lead">Type a password here, never in the chat. Passwords are locked in this window before fabrik keeps them.</p>
+  </div>
   <div id="fk-body"><p class="fk-sub">Loading…</p></div>
-</div>
+</section>
 <script>
 /*VAULT_CRYPTO*/
 /*WORDLIST*/
@@ -243,10 +263,9 @@ function secretRow(id, label, value, when) {
     '</button><button type="button" class="fk-btn" data-copy="' + esc(id) + '">Copy</button></div></div>';
 }
 function passwordFields(prefix) {
-  var line = strengthLine[prefix] || { text: "", cls: "fk-sub" }, weak = form && form.askWeak;
+  var line = strengthLine[prefix] || { text: "", cls: "fk-sub" };
   return '<label class="wide">Password<input id="lg-' + prefix + '-password" type="password" autocomplete="new-password" spellcheck="false"></label>' +
     '<p class="wide ' + line.cls + '" id="lg-' + prefix + '-strength" aria-live="polite">' + esc(line.text) + "</p>" +
-    (weak ? '<p class="wide lg-warn">This password is weak: ' + esc(form.weakReason) + ". Save this weak password?</p>" : "") +
     '<div class="wide lg-gen"><button type="button" class="fk-btn" data-generate="' + prefix + '">Generate</button>' +
     '<label>Kind <select id="lg-' + prefix + '-kind"><option value="characters">Random characters</option><option value="words">Words</option></select></label>' +
     '<label id="lg-' + prefix + '-length-label">Length <input id="lg-' + prefix + '-length" type="number" min="12" max="64" value="24"></label>' +
@@ -278,12 +297,11 @@ function contextOf(prefix) {
 // The line under a password: what a typed one is worth, or that it was generated.
 function checkStrength(prefix) {
   var pw = valueOf("lg-" + prefix + "-password"), el = $("lg-" + prefix + "-strength");
-  if (form) { form.askWeak = false; form.weakOk = false; }
   if (!pw) strengthLine[prefix] = { text: "", cls: "fk-sub" };
   else if (generated[prefix] && generated[prefix].password === pw) strengthLine[prefix] = { text: "Generated: about " + generated[prefix].bits + " bits.", cls: "lg-done" };
   else {
     var r = P.strength(pw, contextOf(prefix));
-    strengthLine[prefix] = r.rating === "weak" ? { text: "Weak: " + r.reason + ".", cls: "lg-warn" }
+    strengthLine[prefix] = r.rating === "weak" ? { text: "Weak: " + r.reason + ". You can still save it.", cls: "lg-hint" }
       : r.rating === "fair" ? { text: "Fair: about " + r.bits + " bits. A longer one is stronger.", cls: "fk-sub" }
       : { text: "Strong: about " + r.bits + " bits.", cls: "lg-done" };
   }
@@ -298,11 +316,11 @@ function addForm() {
     '<label>Username<input id="lg-add-username" autocomplete="off" spellcheck="false"></label>' +
     '<label class="wide">Notes<textarea id="lg-add-notes"></textarea></label>' +
     passwordFields("add") + '</div><div class="lg-nav"><button type="button" class="fk-btn" data-save="add"' + (busy ? " disabled" : "") +
-    ">" + (form && form.askWeak ? "Save anyway" : "Save") + '</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div></div>';
+    ">Save" + '</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div></div>';
 }
 function loginRow(l) {
   var o = opened[l.login_id], id = l.login_id, html = '<div class="lg-login' + (o ? " open" : "") + '"><button type="button" class="lg-name" data-open="' + esc(id) + '">' +
-    "<b>" + esc(l.service) + '</b><span class="fk-sub">' + esc(l.username) + (l.web_address ? " · " + esc(l.web_address) : "") +
+    icon("lock") + "<b>" + esc(l.service) + '</b><span class="fk-sub">' + esc(l.username) + (l.web_address ? " · " + esc(l.web_address) : "") +
     " · " + (l.private ? "Private" : esc(l.scope_name)) + "</span></button>";
   if (l.change_asked_at) html += '<p class="lg-warn">Someone who could open this login has lost access to it. Change its password.</p>';
   if (o) {
@@ -318,7 +336,7 @@ function loginRow(l) {
     if (l.keeps && o.ready) {
       if (form && form.kind === "change" && form.id === id) {
         html += '<div class="lg-fields">' + passwordFields("change") + '</div><div class="lg-nav"><button type="button" class="fk-btn" data-save="change"' +
-          (busy ? " disabled" : "") + ">" + (form.askWeak ? "Save anyway" : "Save") + '</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div>';
+          (busy ? " disabled" : "") + ">Save" + '</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div>';
       } else if (form && form.kind === "remove" && form.id === id) {
         html += "<p>Remove the login for " + esc(l.service) + ", " + esc(l.username) + ', with its password and previous password?</p><div class="lg-nav">' +
           '<button type="button" class="fk-btn" data-remove="' + esc(id) + '"' + (busy ? " disabled" : "") + '>Remove</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div>';
@@ -603,10 +621,6 @@ async function save(kind) {
   if (busy) return;
   var password = valueOf("lg-" + kind + "-password");
   if (!password) { problem = "Type or generate the password first."; draw(); return; }
-  var typed = !(generated[kind] && generated[kind].password === password), r = typed ? P.strength(password, contextOf(kind)) : null;
-  if (r && r.rating === "weak" && !form.weakOk) {
-    form.askWeak = true; form.weakOk = true; form.weakReason = r.reason; problem = ""; draw(); return;
-  }
   busy = true; problem = ""; note = ""; draw();
   var item = await V.makeItemKey(), args, saved;
   if (kind === "add") {
