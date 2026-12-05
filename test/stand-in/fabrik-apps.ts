@@ -3025,6 +3025,18 @@ try {
     ["records", "board", "graph"].every((c) => cardAt(metaOf(`show_${c}`)?.resourceUri, c))
       && records.resource?.mimeType === "text/html;profile=mcp-app" && records.resource?.text.includes('var CARD = "records"'),
     { meta: ["records", "board", "graph"].map((c) => metaOf(`show_${c}`)), resource: records.resource?.mimeType });
+  // Claude may read a card's address listed before an update landed, or the plain one a connection made before addresses
+  // named a serial: each serves the card's current page, the same as the address listed now.
+  const cardUris = listedTools.map((t) => t._meta?.ui?.resourceUri).filter((u): u is string => typeof u === "string");
+  const nowAt = String(metaOf("show_records")?.resourceUri);
+  const readAt = async (uri: string) => (await mcp(ownerToken, "resources/read", { uri })).body?.result?.contents?.[0];
+  const [plainRead, earlierRead, nowRead] = [await readAt("ui://fabrik-apps/records.html"), await readAt("ui://fabrik-apps/v1/records.html"), await readAt(nowAt)];
+  check("every tool that names a card names it at the one serial of the pages served, and the plain address and an earlier serial's serve the same page as it",
+    cardUris.length >= 3 && cardUris.every((u) => /^ui:\/\/fabrik-apps\/v\d+\/[a-z-]+\.html$/.test(u)) && new Set(cardUris.map((u) => u.split("/")[3])).size === 1
+      && nowAt !== "ui://fabrik-apps/v1/records.html" && typeof nowRead?.text === "string" && nowRead.text.includes('var CARD = "records"')
+      && plainRead?.text === nowRead.text && plainRead?.uri === "ui://fabrik-apps/records.html"
+      && earlierRead?.text === nowRead.text && earlierRead?.uri === "ui://fabrik-apps/v1/records.html",
+    { cardUris, nowAt, plain: plainRead?.uri, earlier: earlierRead?.uri ?? earlierRead });
   check("card_page, card_call and the cards' own tools are kept from the model; the show_ tools are not",
     ["card_page", "card_call", "card_find_records", "card_record", "card_view"].every((n) => JSON.stringify(metaOf(n)?.visibility) === '["app"]')
       && ["show_records", "show_board", "show_graph"].every((n) => metaOf(n)?.visibility === undefined),
