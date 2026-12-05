@@ -53,6 +53,9 @@ export type IntakeOpts = {
   /** The reasons each row, by its key, is suspect, as _shared/suspect.ts finds them. A suspect row's attachments are not
    * fetched, and a row the server marked spam is noted as noise, with no triage. */
   suspect?: Map<string, SuspectReason[]>;
+  /** true when the server fetched the rows from the system itself, as source-watch and source-pull do. A fetched row
+   * replaces a row a person gave with the same key. */
+  fetched?: boolean;
 };
 
 export type IntakeResult = {
@@ -235,7 +238,7 @@ export async function intake(sql: Sql, scope: string, source: string, object: st
     out.indexed += Number(r?.chunks ?? 0);
     out.reused += Number(r?.reused ?? 0);
     const items = itemsOf(group, t.sections, spec, keyField, opts.suspect);
-    const [{ n }] = await sql`select fabrik_private.note_new_items(${scope}, ${source}, ${object}, ${sql.json(items as never)}, ${opts.history}) as n`;
+    const [{ n }] = await sql`select fabrik_private.note_new_items(${scope}, ${source}, ${object}, ${sql.json(items as never)}, ${opts.history}, ${opts.fetched === true}) as n`;
     out.noted += Number(n?.noted ?? 0);
     out.history += Number(n?.history ?? 0);
     out.queued += Number(n?.queued ?? 0);

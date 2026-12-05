@@ -198,7 +198,7 @@ async function pull(sql: postgres.Sql) {
     // Rows only fill in the past until the object's history is done: in its source record, or by a hosted pull's page
     // with no next one, which finish_hosted_job marks. That page's own rows are history too.
     const got = await intake(sql, s.scope, sourceName, objectName, rows, {
-      history: s.history_done !== true, system: s.system, key: s.key ?? undefined, date: s.date ?? null, upload: seam.upload,
+      history: s.history_done !== true, fetched: true, system: s.system, key: s.key ?? undefined, date: s.date ?? null, upload: seam.upload,
       path: async (day) => {
         const taken = (await seam.list(sql, s.scope, `${folder}${day}/`)).map((p) => Number(/\/(\d+)\.parquet$/.exec(p)?.[1] ?? 0));
         return `${folder}${day}/${Math.max(0, ...taken) + 1}.parquet`;

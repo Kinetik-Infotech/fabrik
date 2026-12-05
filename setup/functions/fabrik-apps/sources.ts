@@ -103,7 +103,7 @@ const takeRows = tool({
   description: "Take one page of a source's rows into fabrik, as a session's pull gets them from a connector, an export or a site. " +
     `Give the source, the object and at most ${TAKE_ROWS} rows, each as the system gives it, with every field. Each row holds the object's key field, as the source record names it, or key. ` +
     "fabrik writes the rows as Parquet to sources/<source>/<object>/<yyyy-mm-dd>/<n>.parquet in the source's scope, records the text of an object with text fields for search, " +
-    "and notes each new row for triage. Set history true while the object's history_done is false, so no one is shown rows that only fill in the past. " +
+    "and notes each new row for triage. It refuses a mailbox's or a calendar feed's source, which fabrik copies itself. Set history true while the object's history_done is false, so no one is shown rows that only fill in the past. " +
     "An email's attachments are listed on its row as attachments, each with filename, mime_type and size. Save each one file search reads, of 20 MB or less, first, " +
     "with mail_save_attachment to the folder fabrik_attachment_folder gives for the source and the row's key, then the file name, and give that path on the attachment; such saves are part of the copy and need no approval of their own. " +
     "Gives rows, paths, indexed, the chunks recorded for search, noted, the new items, history, the items no one is shown, and queued, the items sent to triage. " +

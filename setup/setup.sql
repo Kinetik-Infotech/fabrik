@@ -12724,6 +12724,7 @@ create table if not exists fabrik_private.new_item (
  released_at timestamptz,
  triage_failed_at timestamptz,
  suspect jsonb check (suspect is null or jsonb_typeof(suspect)='array'),
+ fetched boolean not null default false,
  constraint new_item_file check ((object_id is null)=(version_id is null))
 );
 create unique index if not exists new_item_row on fabrik_private.new_item(scope_id, source, object, key) where object_id is null;
@@ -12780,15 +12781,18 @@ revoke all on function fabrik_private.item_line(text,integer) from public, anon,
 -- text, attachments, sent, suspect, spam}], attachments [{filename, size, mime_type, path or skipped}], sent true for an
 -- email the person sent, suspect the reasons a mailbox's check found it suspect, [{check, why}], and spam true when the
 -- server marked it spam. Who it is from and its title keep one line of 200 characters, and each reason one of 240. A
--- row the server marked spam is triaged as noise at once, and goes to no triage job. A row already noted is left as it is.
+-- row the server marked spam is triaged as noise at once, and goes to no triage job. p_fetched is true when the server
+-- fetched the rows from the system itself, and false when a person gave them. A row already noted is left as it is,
+-- unless it was given and this one was fetched: then this one replaces it, is triaged again, and is shown again.
 -- Each saved attachment whose text file search has already taken, or cannot take, is marked read, and the item waits
 -- for the others. A row is history when p_history is true or its date is more than 7 days ago, and keeps no text. Every
 -- other row is ready for triage once nothing waits, and one triage job takes those. Only the intake calls it, with the
--- hosted functions' own login. Returns how many it noted, how many of those are history, how many went to triage, and
--- the triage job.
-create or replace function fabrik_private.note_new_items(p_scope text, p_source text, p_object text, p_items jsonb, p_history boolean)
+-- hosted functions' own login. Returns how many it noted, how many of those are history, how many replaced a given
+-- row, how many went to triage, and the triage job.
+create or replace function fabrik_private.note_new_items(p_scope text, p_source text, p_object text, p_items jsonb, p_history boolean,
+ p_fetched boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare sid uuid; noted integer; old integer; ready uuid[]; job uuid;
+declare sid uuid; noted integer; old integer; ready uuid[]; replaced uuid[]; job uuid;
 begin
  select s.scope_id into sid from fabrik.scope s where s.code=p_scope;
  if sid is null then raise exception 'No scope has the code %', p_scope using errcode='22023'; end if;
@@ -12819,19 +12823,26 @@ begin
    coalesce(p_history, false) or coalesce(c.item_date<now()-interval '7 days', false) as history from checked c),
  added as (
   insert into fabrik_private.new_item(scope_id, source, object, key, item_date, label, text, attachments, history, sent, waiting_on, released_at,
-   suspect, triage)
+   suspect, triage, fetched)
   select sid, lower(btrim(p_source)), btrim(p_object), m.key, m.item_date, m.label, case when not m.history and not m.spam then m.text end, m.attachments,
    m.history, m.sent, m.waiting_on, case when m.waiting_on=0 or m.spam then now() end, m.suspect,
    case when m.spam then jsonb_build_object('class', 'noise', 'summary', 'The mail server marked it as spam.', 'why', null, 'due', null,
-    'related', '[]'::jsonb, 'triaged_at', now(), 'by', 'server') end
+    'related', '[]'::jsonb, 'triaged_at', now(), 'by', 'server') end, coalesce(p_fetched, false)
   from marked m
-  on conflict (scope_id, source, object, key) where object_id is null do nothing
-  returning item_id, history, released_at, triage)
- select count(*), count(*) filter (where a.history),
-  coalesce(array_agg(a.item_id order by a.item_id) filter (where not a.history and a.released_at is not null and a.triage is null), '{}')
- into noted, old, ready from added a;
+  on conflict (scope_id, source, object, key) where object_id is null do update set
+   item_date=excluded.item_date, copied_at=now(), label=excluded.label, text=excluded.text, attachments=excluded.attachments,
+   history=excluded.history, sent=excluded.sent, waiting_on=excluded.waiting_on, released_at=excluded.released_at,
+   suspect=excluded.suspect, triage=excluded.triage, triage_failed_at=null, fetched=true
+  where not new_item.fetched and excluded.fetched
+  returning item_id, history, released_at, triage, xmax<>0 as replaced)
+ select count(*) filter (where not a.replaced), count(*) filter (where a.history and not a.replaced),
+  coalesce(array_agg(a.item_id order by a.item_id) filter (where not a.history and a.released_at is not null and a.triage is null), '{}'),
+  coalesce(array_agg(a.item_id order by a.item_id) filter (where a.replaced), '{}')
+ into noted, old, ready, replaced from added a;
+ -- A replaced row is new to everyone, so each person who was shown the given one is shown it again.
+ delete from fabrik_private.item_notice n where n.item_id=any(replaced);
  job:=fabrik_private.queue_triage(sid, ready);
- return jsonb_build_object('noted', noted, 'history', old, 'queued', cardinality(ready), 'job_id', job);
+ return jsonb_build_object('noted', noted, 'history', old, 'replaced', cardinality(replaced), 'queued', cardinality(ready), 'job_id', job);
 end $$;
 
 -- Keeps what triage says of an item: its class, a summary of one line of 160 characters, why, one line of 240, the
@@ -12915,7 +12926,7 @@ begin
  update fabrik_private.job set lane=want where kind='triage' and state='waiting' and lane<>want;
  return n;
 end $$;
-revoke all on function fabrik_private.queue_triage(uuid,uuid[]), fabrik_private.note_new_items(text,text,text,jsonb,boolean),
+revoke all on function fabrik_private.queue_triage(uuid,uuid[]), fabrik_private.note_new_items(text,text,text,jsonb,boolean,boolean),
  fabrik_private.save_triage(uuid,jsonb), fabrik_private.release_items() from public, anon, authenticated;
 
 -- A triage job that failed for good marks each of its items still untriaged, so no one waits for them, and no session
@@ -13019,8 +13030,9 @@ end $$;
 
 -- ---- A person's side. ----
 
--- Notes the rows of one object of a source as new items, as the intake does for the person: only a person who may read
--- and change files in the source's scope; a refusal is logged. Answers as fabrik_private.note_new_items does.
+-- Checks that the person may give a source's rows, as take_rows does before it takes them: only a person who may read
+-- and change files in the source's scope, and not a mailbox's or a calendar feed's source, which fabrik copies itself.
+-- Items come only from a source's copy, so a list of items that is not empty is refused. A refusal is logged. Answers as fabrik_private.note_new_items does.
 create or replace function fabrik.fabrik_note_new_items(p_source text, p_object text, p_items jsonb, p_history boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare s jsonb;
@@ -13032,7 +13044,14 @@ begin
   or not ((s->>'scope')=any(array(select fabrik_storage.usable_buckets('edit')))) then
   return fabrik_private.log_refusal('fabrik_note_new_items', 'Refused: no source by that name is in a scope where you may change files', s->>'scope', 'model', null);
  end if;
- return fabrik_private.note_new_items(s->>'scope', s->>'source', p_object, p_items, p_history);
+ if exists (select 1 from fabrik_private.mailbox m where 'mail_'||replace(m.name, '-', '_')=s->>'source')
+  or exists (select 1 from fabrik_private.calendar_feed f where f.source=s->>'source') then
+  return fabrik_private.log_refusal('fabrik_note_new_items', 'Refused: fabrik copies this source itself', s->>'scope', 'model', null);
+ end if;
+ if jsonb_typeof(coalesce(p_items, '[]'::jsonb))<>'array' or jsonb_array_length(coalesce(p_items, '[]'::jsonb))>0 then
+  return fabrik_private.log_refusal('fabrik_note_new_items', 'Refused: new items come from a source''s copy', s->>'scope', 'model', null);
+ end if;
+ return fabrik_private.note_new_items(s->>'scope', s->>'source', p_object, '[]'::jsonb, p_history);
 end $$;
 
 -- Up to p_limit triaged items, at most 50, in the scopes the person reads, copied since their read there began, that
@@ -13142,7 +13161,7 @@ grant execute on function fabrik.fabrik_note_new_items(text,text,jsonb,boolean),
  fabrik.fabrik_attachment_folder(text,text) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope
