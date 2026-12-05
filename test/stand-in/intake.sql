@@ -156,12 +156,13 @@ begin
  raise notice 'ok - a row noted before is left alone, history and 8-day-old rows go to no one, and 5 rows go to one session triage job: %', to_jsonb(j)->'payload';
 end $t$;
 
--- A person who may only read the scope saves no triage. Pat saves none before claiming the triage job, then claims it
+-- A person who may only read the scope saves no triage, nor does the administrator, who holds no triage job. Pat saves
+-- none before claiming the triage job, then claims it
 -- and saves it, and the text is cleared. Pat saves no item her job doesn't name, none once her claim has lapsed, and
 -- none twice. An email the person sent is a promise, with its due date, or noise, which is history; a promise for any
 -- other item is refused, whatever its key.
 do $t$
-declare got jsonb; bad record; held uuid;
+declare got jsonb; bad record; held uuid; claimed timestamptz;
 begin
  got:=pg_temp.as_person('rory', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
  if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Rory, who may only read systems, saved triage', got); end if;
@@ -170,16 +171,20 @@ begin
   perform pg_temp.fail('Pat saved triage with no triage job claimed', got); end if;
  got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_claim_job('session', array['triage'])$q$);
  held:=(got->'job'->>'job_id')::uuid;
+ claimed:=(select claimed_at from fabrik_private.job where job_id=held);
  if held is null or not (select payload->'items' ? (select id::text from intake_check.item where k='k-know') from fabrik_private.job where job_id=held) then
   perform pg_temp.fail('Pat did not claim the triage job', got); end if;
  got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-attached')));
- if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Pat saved triage for an item her job does not name', got); end if;
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%holding the item''s triage job%' then
+  perform pg_temp.fail('Pat saved triage for an item her job does not name', got); end if;
  update fabrik_private.job set claimed_at=clock_timestamp()-interval '11 minutes' where job_id=held;
  got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
- if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Pat saved triage once her claim had lapsed', got); end if;
- update fabrik_private.job set claimed_at=clock_timestamp() where job_id=held;
- got:=pg_temp.as_person('rory', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
- if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Rory saved triage on a job Pat holds', got); end if;
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%holding the item''s triage job%' then
+  perform pg_temp.fail('Pat saved triage once her claim had lapsed', got); end if;
+ update fabrik_private.job set claimed_at=claimed where job_id=held;
+ got:=pg_temp.as_person('admin', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%holding the item''s triage job%' then
+  perform pg_temp.fail('the administrator, who may change files in systems, saved triage on a job Pat holds', got); end if;
  begin
   perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"summary": "No class"}')$q$, (select id from intake_check.item where k='k-know')));
   perform pg_temp.fail('triage with no class was saved', 'no refusal'::text);
@@ -201,7 +206,7 @@ begin
   ('100-sent-2', '{"class": "promise", "summary": "The report by 12 January.", "why": "You promised the report", "due": "2027-01-12"}')) x(k, t);
  if exists (select 1 from fabrik_private.new_item where triage is not null and text is not null) then
   perform pg_temp.fail('triage left an item''s text', (select jsonb_agg(key) from fabrik_private.new_item where triage is not null and text is not null)); end if;
-  got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "noise", "summary": "Again."}')$q$, (select id from intake_check.item where k='k-know')));
+ got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "noise", "summary": "Again."}')$q$, (select id from intake_check.item where k='k-know')));
  if got->>'refused' is distinct from 'true' or (select triage->>'class' from fabrik_private.new_item where key='k-know')<>'know' then
   perform pg_temp.fail('Pat changed a triage already saved', got); end if;
  if not (select history from fabrik_private.new_item where key='100-sent-1') or (select history from fabrik_private.new_item where key='100-sent-2') then
@@ -494,6 +499,55 @@ begin
  if got->>'refused' is distinct from 'true' or got->>'problem' not like '%copies this source itself%' then
   perform pg_temp.fail('Pat could give rows for a calendar feed fabrik copies', got); end if;
  raise notice 'ok - a fetched row replaces a given one and is triaged and shown again; a given row never replaces a fetched one; a person gives no items, and no rows for a source fabrik copies';
+end $t$;
+
+-- A triage job fails for good while its claimant saves one of its items. fabrik_finish_job holds the job, then marks
+-- its items, so the save holds the job before the item, or the two wait on each other. B holds the job as the failing
+-- finish does, A saves beside it, then B fails the job. A is refused, as the job no longer holds, and neither deadlocks.
+-- The race runs as supabase_admin, since dblink connects for a superuser alone without a password.
+create extension dblink schema intake_check;
+do $t$
+declare sid uuid:=(select scope_id from fabrik.scope where code='systems'); x uuid; j uuid;
+begin
+ insert into fabrik_private.new_item(scope_id, source, object, key, text, released_at) values (sid, 'mail_box', 'messages', 'k-race', 'Racing.', now())
+ returning item_id into x;
+ insert into fabrik_private.job(lane, kind, scope_id, payload, priority, state, attempts, claimed_by, claimed_at)
+ values ('session', 'triage', sid, jsonb_build_object('items', jsonb_build_array(x)), 4, 'claimed', 5,
+  (select actor from intake_check.who where k='pat'), clock_timestamp()) returning job_id into j;
+ insert into intake_check.item values ('k-race', x), ('job-race', j);
+end $t$;
+do $t$
+declare conn text; a_got jsonb; problem text; x uuid:=(select id from intake_check.item where k='k-race');
+ j uuid:=(select id from intake_check.item where k='job-race');
+begin
+ conn:=format('dbname=%s host=%s port=%s user=postgres', current_database(),
+  split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'));
+ perform intake_check.dblink_connect('a', conn);
+ perform intake_check.dblink_connect('b', conn);
+ perform intake_check.dblink_exec(c, 'begin') from unnest(array['a','b']) c;
+ perform 1 from intake_check.dblink('b', format('select 1 from fabrik_private.job where job_id=%L for update', j)) as t(n int);
+ perform intake_check.dblink_exec('a', format('set local request.jwt.claims = %L',
+  jsonb_build_object('sub', (select auth from intake_check.who where k='pat'), 'role', 'authenticated')::text));
+ perform intake_check.dblink_exec('a', 'set local role authenticated');
+ perform intake_check.dblink_send_query('a', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, x));
+ perform pg_sleep(0.3);
+ begin
+  perform intake_check.dblink_exec('b', format('update fabrik_private.job set state=%L, finished_at=clock_timestamp() where job_id=%L', 'failed', j));
+  perform intake_check.dblink_exec('b', 'commit');
+ exception when others then problem:='the failing finish: '||sqlerrm;
+ end;
+ begin
+  select g into a_got from intake_check.dblink_get_result('a') as t(g jsonb);
+  perform 1 from intake_check.dblink_get_result('a') as t(g jsonb);
+  perform intake_check.dblink_exec('a', 'commit');
+ exception when others then problem:=coalesce(problem||'; ', '')||'the save: '||sqlerrm;
+ end;
+ perform intake_check.dblink_disconnect(c) from unnest(array['a','b']) c;
+ if problem is not null then perform pg_temp.fail('a save beside a failing triage job', problem); end if;
+ if a_got->>'refused' is distinct from 'true' or (select triage from fabrik_private.new_item where item_id=x) is not null
+  or (select triage_failed_at from fabrik_private.new_item where item_id=x) is null then
+  perform pg_temp.fail('a save beside a failing triage job landed, or the item was not marked failed', a_got); end if;
+ raise notice 'ok - a save beside its triage job failing for good waits for the job, is refused, and the item is marked failed';
 end $t$;
 
 do $$ begin raise notice 'PASS: intake'; end $$;
