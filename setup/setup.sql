@@ -12949,8 +12949,10 @@ revoke all on function fabrik_private.triage_failed() from public, anon, authent
 create or replace trigger triage_failed after update of state on fabrik_private.job
  for each row when (new.kind='triage' and new.state='failed' and old.state<>'failed') execute function fabrik_private.triage_failed();
 
--- A file whose text file search took is a new item, holding the text of the sections its previous version lacked; a
--- file with no new section is none. These are history, shown to no one: a WhatsApp chat's first save; a file under
+-- A file whose text file search took is a new item. A file's first version holds its whole text. A later version holds
+-- only the lines it added since the version before, in order, compared by count, and is marked added; a later version
+-- that added no line is none. A later version of a WhatsApp chat is titled by the chat's name and the count of its added
+-- messages. These are history, shown to no one: a WhatsApp chat's first save; a file under
 -- files/<label>/, a watched folder's, stored within 10 minutes of that folder's first file, as its first scan is; and
 -- each file once its scope has taken 20 files' items in the last 10 minutes. A copy of a connected system, a Parquet
 -- file under sources/, is noted by the intake, and the files of a sessions scope and of plugins, reference and guides
@@ -12962,6 +12964,7 @@ create or replace trigger triage_failed after update of state on fabrik_private.
 create or replace function fabrik_private.file_new_items() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 declare sid uuid; is_first boolean; t text; i fabrik_private.new_item; r record; hist boolean; changed_at timestamptz; folder text; began timestamptz;
+ prev uuid; added integer; chat text; item_label jsonb;
 begin
  if new.object_id is null then return new; end if;
  select s.scope_id into sid from fabrik.scope s where s.code=new.bucket_id and s.code not like 'sessions\_%' and s.code not in ('plugins','reference','guides');
@@ -12995,11 +12998,30 @@ begin
   if new.state<>'extracted' or (starts_with(new.name, 'sources/') and lower(new.name) like '%.parquet') then return new; end if;
   is_first:=not exists (select 1 from file_search.file_version v where v.object_id=new.object_id and v.version_id<>new.version_id
    and v.queued_at<new.queued_at);
-  select left(string_agg(x.body, E'\n\n' order by x.ordinal), 100000) into t from file_search.section x
-  where x.version_id=new.version_id and md5(x.body) not in (select md5(p.body) from file_search.section p
-   where p.version_id=(select v.version_id from file_search.file_version v where v.object_id=new.object_id and v.version_id<>new.version_id
-    and v.queued_at<new.queued_at and exists (select 1 from file_search.section y where y.version_id=v.version_id)
-    order by v.queued_at desc limit 1));
+  select v.version_id into prev from file_search.file_version v where v.object_id=new.object_id and v.version_id<>new.version_id
+   and v.queued_at<new.queued_at and exists (select 1 from file_search.section y where y.version_id=v.version_id)
+  order by v.queued_at desc limit 1;
+  item_label:=jsonb_build_object('title', fabrik_private.item_line(regexp_replace(new.name, '^.*/', ''), 200));
+  if prev is null then
+   select left(string_agg(x.body, E'\n\n' order by x.ordinal), 100000) into t from file_search.section x where x.version_id=new.version_id;
+  else
+   -- Each line the version before lacks: a line it held n times is passed over the first n times it comes here.
+   with now_lines as (select z.l, x.ordinal, z.n, row_number() over (partition by z.l order by x.ordinal, z.n) as k
+     from file_search.section x cross join lateral regexp_split_to_table(x.body, E'\n') with ordinality z(l, n)
+     where x.version_id=new.version_id and btrim(z.l)<>''),
+    before as (select z.l, count(*) as c from file_search.section x cross join lateral regexp_split_to_table(x.body, E'\n') z(l)
+     where x.version_id=prev and btrim(z.l)<>'' group by z.l)
+   select left(string_agg(a.l, E'\n' order by a.ordinal, a.n), 100000), count(*) filter (where a.l ~ '^- ')
+   into t, added
+   from now_lines a left join before b on b.l=a.l where a.k>coalesce(b.c, 0);
+   item_label:=item_label||'{"added": true}'::jsonb;
+   if starts_with(new.name, 'whatsapp/') then
+    select substring(x.body from '^#[ ]+([^\n]*)') into chat from file_search.section x
+    where x.version_id=new.version_id and x.body ~ '^#[ ]' order by x.ordinal limit 1;
+    item_label:=item_label||jsonb_build_object('title', fabrik_private.item_line(added||case when added=1 then ' new message in ' else ' new messages in ' end
+     ||coalesce(nullif(btrim(chat), ''), regexp_replace(new.name, '^.*/', '')), 200));
+   end if;
+  end if;
   if coalesce(btrim(t), '')='' then return new; end if;
   hist:=is_first and starts_with(new.name, 'whatsapp/');
   folder:=substring(new.name from '^files/[^/]+/');
@@ -13015,7 +13037,7 @@ begin
   end if;
   insert into fabrik_private.new_item(scope_id, source, object, key, object_id, version_id, item_date, label, text, history, released_at)
   values (sid, 'files', new.bucket_id, new.name, new.object_id, new.version_id, now(),
-   jsonb_build_object('title', fabrik_private.item_line(regexp_replace(new.name, '^.*/', ''), 200)), case when not hist then t end, hist, now())
+   item_label, case when not hist then t end, hist, now())
   on conflict (object_id, version_id) where object_id is not null do nothing
   returning * into i;
   if i.item_id is not null and not i.history then perform fabrik_private.queue_triage(sid, array[i.item_id]); end if;
@@ -13142,8 +13164,8 @@ begin
 end $$;
 
 -- The untriaged items of p_item_ids, as a session's triage reads them, in scopes where the person may read and change
--- files: each one's scope, source, object, key, who it is from, its title, date, whether the person sent it, its text,
--- attachments, and the reasons a mailbox's check found it suspect, or null. An item that is
+-- files: each one's scope, source, object, key, who it is from, its title, date, whether the person sent it, whether its
+-- text is only the lines a file added, its text, attachments, and the reasons a mailbox's check found it suspect, or null. An item that is
 -- triaged, history, or in another scope is left out.
 create or replace function fabrik.fabrik_get_new_items(p_item_ids uuid[]) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
@@ -13153,7 +13175,8 @@ begin
  b:=array(select fabrik_storage.usable_buckets('read') intersect select fabrik_storage.usable_buckets('edit'));
  return jsonb_build_object('items', coalesce((select jsonb_agg(jsonb_build_object('item_id', n.item_id, 'scope', s.code, 'source', n.source,
    'object', n.object, 'key', n.key, 'from', n.label->>'from', 'title', n.label->>'title', 'item_date', coalesce(n.item_date, n.copied_at),
-   'sent', n.sent, 'text', n.text, 'attachments', n.attachments, 'suspect', n.suspect) order by n.copied_at, n.item_id)
+   'sent', n.sent, 'added', coalesce(n.label->'added'='true'::jsonb, false), 'text', n.text, 'attachments', n.attachments, 'suspect', n.suspect)
+   order by n.copied_at, n.item_id)
   from fabrik_private.new_item n join fabrik.scope s on s.scope_id=n.scope_id
   where n.item_id=any(coalesce(p_item_ids, '{}')) and n.triage is null and not n.history and s.code=any(b)), '[]'::jsonb));
 end $$;
@@ -13177,7 +13200,7 @@ grant execute on function fabrik.fabrik_note_new_items(text,text,jsonb,boolean),
  fabrik.fabrik_attachment_folder(text,text) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

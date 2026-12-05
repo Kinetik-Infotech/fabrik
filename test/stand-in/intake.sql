@@ -293,23 +293,45 @@ begin
  raise notice 'ok - reading the attachment releases its email to triage, 30 minutes release it anyway, and the Anthropic key moves triage to the hosted lane';
 end $t$;
 
--- A WhatsApp chat's first save is history; its second is a new item holding only the new day.
+-- A WhatsApp chat's first save is history; its second is a new item holding only the new day; a third, adding two
+-- messages to that day, holds those two lines alone, titled by the chat's name and their count; a fourth that adds
+-- nothing is no item.
 do $t$
-declare obj uuid; ver uuid; t text;
+declare obj uuid; ver uuid; t text; n fabrik_private.new_item;
+ day1 text:=E'# Harbour\n<!-- wa-chat:harbour -->\n\n## 2026-12-01\n\n- 06:00 **Sam:** Boats in at six. <!-- wa:1 -->';
+ day2 text:=E'## 2026-12-02\n\n- 08:00 **Sam:** Nets mended. <!-- wa:2 -->';
+ day2more text:=E'## 2026-12-02\n\n- 08:00 **Sam:** Nets mended. <!-- wa:2 -->\n- 09:00 **Ana:** Tide at ten. <!-- wa:3 -->\n- 09:05 **Sam:** 👍 <!-- wa:4 -->';
 begin
  insert into storage.objects(bucket_id, name, metadata) values ('systems', 'whatsapp/harbour.md', '{"eTag": "w1"}') returning id into obj;
  select version_id into ver from file_search.file_version where object_id=obj;
- perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six.", "section": 0}]',
-  null, '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six."}]');
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1, 'section', 0)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1)));
  if not (select history from fabrik_private.new_item where version_id=ver) then perform pg_temp.fail('a chat''s first save is not history', ver); end if;
  update storage.objects set metadata='{"eTag": "w2"}', updated_at=now() where id=obj;
  select version_id into ver from file_search.file_version where object_id=obj and content_tag='w2';
- perform file_search.record_file_text(ver, 'extracted', '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six.", "section": 0},
-  {"ordinal": 1, "place": "2026-12-02", "body": "## 2026-12-02\nNets mended.", "section": 1}]',
-  null, '[{"ordinal": 0, "place": "2026-12-01", "body": "## 2026-12-01\nBoats in at six."}, {"ordinal": 1, "place": "2026-12-02", "body": "## 2026-12-02\nNets mended."}]');
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Harbour › 2026-12-02', 'body', day2, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1), jsonb_build_object('ordinal', 1, 'place', 'Harbour › 2026-12-02', 'body', day2)));
  select text into t from fabrik_private.new_item where version_id=ver and not history;
- if t is distinct from E'## 2026-12-02\nNets mended.' then perform pg_temp.fail('the chat''s second save holds other than the new day', t); end if;
- raise notice 'ok - a chat''s first save is history, and its second is an item holding only the new day';
+ if t is distinct from E'## 2026-12-02\n- 08:00 **Sam:** Nets mended. <!-- wa:2 -->' then perform pg_temp.fail('the chat''s second save holds other than the new day', t); end if;
+ update storage.objects set metadata='{"eTag": "w3"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='w3';
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Harbour › 2026-12-02', 'body', day2more, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1), jsonb_build_object('ordinal', 1, 'place', 'Harbour › 2026-12-02', 'body', day2more)));
+ select * into n from fabrik_private.new_item where version_id=ver and not history;
+ if n.text is distinct from E'- 09:00 **Ana:** Tide at ten. <!-- wa:3 -->\n- 09:05 **Sam:** 👍 <!-- wa:4 -->'
+  or n.label is distinct from '{"title": "2 new messages in Harbour", "added": true}'::jsonb then
+  perform pg_temp.fail('the chat''s third save holds other than its two new messages, or another title', to_jsonb(n)); end if;
+ if not pg_temp.as_person('pat', format('select fabrik.fabrik_get_new_items(array[%L]::uuid[])', n.item_id))->'items'->0->'added'='true'::jsonb then
+  perform pg_temp.fail('fabrik_get_new_items does not say the item holds added lines', pg_temp.as_person('pat', format('select fabrik.fabrik_get_new_items(array[%L]::uuid[])', n.item_id))); end if;
+ update storage.objects set metadata='{"eTag": "w4"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='w4';
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Harbour › 2026-12-02', 'body', day2more, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Harbour', 'body', day1), jsonb_build_object('ordinal', 1, 'place', 'Harbour › 2026-12-02', 'body', day2more)));
+ if exists (select 1 from fabrik_private.new_item where version_id=ver) then perform pg_temp.fail('a save that added nothing is an item', ver); end if;
+ raise notice 'ok - a chat''s first save is history, its second holds only the new day, its third only its two new messages titled by their count, and a fourth adding nothing is no item';
 end $t$;
 
 -- An email whose key holds a slash has its attachment saved under the key cleaned and hashed, as the intake's

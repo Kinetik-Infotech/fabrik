@@ -49,7 +49,7 @@ Deno.env.set("SUPABASE_DB_URL", DB);
 let handler: ((req: Request) => Promise<Response>) | undefined;
 const serve = Deno.serve;
 (Deno as unknown as { serve: unknown }).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown() {} }; };
-const { seam, baseName } = await import(FUNCTION.href);
+const { seam, baseName, itemMessage, ADDED_LINE } = await import(FUNCTION.href);
 (Deno as unknown as { serve: unknown }).serve = serve;
 seam.client = () => ({
   messages: {
@@ -70,6 +70,11 @@ const call = async (bearer: string, body: Record<string, unknown>) => {
 try {
   check("a file's name loses its folder, extension and version", baseName("contracts/Supply Agreement Draft v5.docx") === "Supply Agreement Draft"
     && baseName("Plan_v2.1.pdf") === "Plan" && baseName("Notes (2).md") === "Notes", [baseName("contracts/Supply Agreement Draft v5.docx"), baseName("Plan_v2.1.pdf")]);
+  const chatItem = (label: Record<string, unknown>) => itemMessage({ item_id: "i", scope_id: "s", bucket: "b", source: "files", object: "b",
+    key: "whatsapp/harbour.md", label, item_date: "2026-12-05", text: "- 09:00 **Sam:** Nets mended.", attachments: [], triage: null, history: false, sent: false }, [], []);
+  const addedAsk = chatItem({ title: "1 new message in Harbour", added: true });
+  check("an item holding a file's added lines tells triage to summarise those alone, and another item does not",
+    addedAsk.endsWith(`\n\n${ADDED_LINE}`) && addedAsk.includes("title: 1 new message in Harbour") && !chatItem({ title: "harbour.md" }).includes(ADDED_LINE), addedAsk);
 
   // An administrator, the systems scope, Data mapper, the business's key and the jobs' secret.
   const h = crypto.randomUUID();
