@@ -1,6 +1,8 @@
 <style>
 .ss-list { display: grid; gap: 8px; }
-.ss-source { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; }
+.ss-source { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 12px; align-items: start; }
+.ss-source > .fk-ic { grid-row: span 4; }
+.ss-source > :not(.fk-ic) { grid-column: 2; }
 .ss-source form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ss-source input, .ss-source select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; flex: 1 1 200px; }
 .ss-row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -29,13 +31,32 @@
 // the sources that send alerts, kept with sources_alert_save and removed with sources_alert_remove, with the pass too.
 var PASS = "", ITEMS = [], FEEDS = [], ALERTS = [], RECEIVER = "";
 var KINDS = { github: "GitHub", linear: "Linear", fireflies: "Fireflies" };
+/** The icons a source may take, each by the words that pick it, tried in turn; the first that fits a source wins. */
+var SOURCE_ICONS = [
+  [/mail|message|inbox|chat|slack|whatsapp|fireflies|meeting/, "message"],
+  [/calendar|event/, "calendar"],
+  [/shop|store|order|product/, "shop"],
+  [/bank|account|book|invoice|payment|xero|quickbooks|stripe/, "bank"],
+  [/contact|people|person|customer|crm/, "people"],
+  [/stock|warehouse|inventory|sku/, "item"],
+  [/file|drive|folder|document|notion/, "folder"],
+  [/note|github|linear|issue|ticket/, "note"]
+];
+/** A source's icon, from the words in its names and its objects' names; the dot where none fits. */
+function sourceIcon(words) {
+  var text = words.filter(Boolean).join(" ").toLowerCase();
+  for (var i = 0; i < SOURCE_ICONS.length; i++) if (SOURCE_ICONS[i][0].test(text)) return SOURCE_ICONS[i][1];
+  return "dot";
+}
+/** The words a source's icon is picked by: its name, its system's name and its objects' names. */
+function wordsOf(s) { return [s.source, s.system].concat((s.objects || []).map(function (o) { return o.name; })); }
 
 function say(text, refused) { var p = $("ss-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
 function draw() {
   if (!ITEMS.length) { $("fk-body").innerHTML = '<p class="fk-sub">fabrik has no source yet. Ask Claude to find your systems.</p>'; return; }
   $("fk-body").innerHTML = '<div class="ss-list">' + ITEMS.map(function (s, i) {
     var objects = (s.objects || []).map(function (o) { return o.name; }).join(", ");
-    return '<div class="ss-source"><b>' + esc(s.system || s.source) + '</b><span class="fk-sub">' +
+    return '<div class="ss-source">' + icon(sourceIcon(wordsOf(s))) + '<b>' + esc(s.system || s.source) + '</b><span class="fk-sub">' +
       esc([s.source, "kept in " + s.scope, objects ? "copies " + objects : "", s.hosted ? "hosted pulls on" : "hosted pulls off"].filter(Boolean).join(" · ")) + "</span>" +
       (s.hosted ? '<div class="ss-row"><button class="fk-btn" type="button" data-edit="' + i + '">Change key</button><button class="fk-btn" type="button" data-off="' + i + '">Turn off</button></div>' : "") +
       '<form data-source="' + i + '" autocomplete="off"' + (s.hosted ? " hidden" : "") + '><input type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
@@ -45,10 +66,10 @@ function draw() {
 function when(t) { return t ? new Date(t).toLocaleString() : ""; }
 function drawFeeds() {
   $("ss-feeds").innerHTML = FEEDS.map(function (f, i) {
-    return '<div class="ss-source"><b>' + esc(f.label) + '</b><span class="fk-sub">' + esc([f.source, "kept in " + f.scope,
+    return '<div class="ss-source">' + icon("calendar") + '<b>' + esc(f.label) + '</b><span class="fk-sub">' + esc([f.source, "kept in " + f.scope,
       f.last_copy ? f.events + " events, copied " + when(f.last_copy) : "not copied yet", f.last_error ? "last check: " + f.last_error : ""].filter(Boolean).join(" · ")) +
       '</span><form><button class="fk-btn" type="button" data-feed-off="' + i + '">Remove</button></form></div>';
-  }).join("") + '<div class="ss-source"><b>Add a calendar</b><form id="ss-feed-form" autocomplete="off">' +
+  }).join("") + '<div class="ss-source">' + icon("calendar") + '<b>Add a calendar</b><form id="ss-feed-form" autocomplete="off">' +
     '<input id="ss-feed-label" placeholder="Label, such as work" autocapitalize="off" spellcheck="false" required pattern="[a-z][a-z0-9_]{0,39}" title="Lower-case letters, digits and _, starting with a letter">' +
     '<input id="ss-feed-address" type="password" autocomplete="new-password" spellcheck="false" placeholder="The calendar\'s private address" required>' +
     '<input id="ss-feed-scope" placeholder="Scope, such as systems_calendar_work" autocapitalize="off" spellcheck="false" title="systems, or a scope of its own that only those you give a grant read">' +
@@ -61,10 +82,10 @@ function drawFeeds() {
 }
 function drawAlerts() {
   $("ss-alerts").innerHTML = ALERTS.map(function (a, i) {
-    return '<div class="ss-source"><b>' + esc(a.source) + '</b><span class="fk-sub">' + esc([KINDS[a.kind] || a.kind,
+    return '<div class="ss-source">' + icon(sourceIcon([a.source, a.kind])) + '<b>' + esc(a.source) + '</b><span class="fk-sub">' + esc([KINDS[a.kind] || a.kind,
       a.last_alert ? "last alert " + when(a.last_alert) : "no alert yet"].join(" · ")) + '</span><span class="fk-sub">Send its alerts to <code>' +
       esc(RECEIVER + a.source) + '</code></span><form><button class="fk-btn" type="button" data-alert-off="' + i + '">Remove</button></form></div>';
-  }).join("") + '<div class="ss-source"><b>Add alerts</b><form id="ss-alert-form" autocomplete="off">' +
+  }).join("") + '<div class="ss-source">' + icon("note") + '<b>Add alerts</b><form id="ss-alert-form" autocomplete="off">' +
     '<input id="ss-alert-source" placeholder="Source, such as github" autocapitalize="off" spellcheck="false" required pattern="[a-z][a-z0-9_]{0,62}" title="Lower-case letters, digits and _, starting with a letter">' +
     '<select id="ss-alert-kind">' + Object.keys(KINDS).map(function (k) { return '<option value="' + k + '">' + KINDS[k] + "</option>"; }).join("") + "</select>" +
     '<input id="ss-alert-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Signing secret" required minlength="8">' +
