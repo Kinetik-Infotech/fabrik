@@ -2758,7 +2758,8 @@ try {
 
   // ---- calendar: every calendar the person may read, one list. One copied through a connector holds Google's rows,
   // one holds a feed's; an event both hold is one, naming both; a cancelled event and one outside the window are left
-  // out; a row taken again gives its newer summary. Naming one calendar reads that one alone. ----
+  // out; a row taken again gives its newer summary, though its date puts it in an older day folder. Naming one calendar
+  // reads that one alone. ----
   const calendarSource = (name: string, key: string) => tool(ownerToken, "save_record", { scope: "Systems", kind: "model", title: `Source: ${name}`, reason: "calendar check",
     fields: { model_kind: "observed_current", source_version: "sources", source_status: "discovered", description: "A calendar.",
       graph: { format_version: 1, nodes: [{ id: "source", type: "source", label: name, attributes: { name } }], edges: [] },
@@ -2773,7 +2774,7 @@ try {
     g("h-4", "Next month", "2027-01-11T10:00:00Z", "2027-01-11T11:00:00Z"),
     { id: "h-5", summary: "Holiday", start: { date: "2026-12-11" }, end: { date: "2026-12-12" }, status: "confirmed", updated: "2026-12-01T09:00:00Z" },
   ] });
-  const homeAgain = await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", rows: [g("h-2", "Dentist, moved", "2026-12-10T09:00:00Z", "2026-12-10T09:30:00Z", { updated: "2026-12-02T09:00:00Z" })] });
+  const homeAgain = await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", rows: [g("h-2", "Dentist, moved", "2026-12-10T09:00:00Z", "2026-12-10T09:30:00Z", { updated: "2026-11-25T09:00:00Z" })] });
   const officeTaken = await tool(ownerToken, "take_rows", { source: "calendar_office", object: "events", history: true, rows: [
     { key: "u-1", uid: "u-1", start: "2026-12-07T13:00:00Z", end: "2026-12-07T14:00:00Z", all_day: false, summary: "Weekly review", location: "Room 2", status: "CONFIRMED", attendees: JSON.stringify([{ email: "bo@example.test" }]), updated: "2026-12-01T09:00:00Z" },
     { key: "u-2|20261209", uid: "u-2", start: "2026-12-09T15:00:00Z", end: "2026-12-09T16:00:00Z", all_day: false, summary: "Stand-up", status: "CONFIRMED", attendees: "[]", updated: "2026-12-01T09:00:00Z" },
@@ -2795,6 +2796,21 @@ try {
       && notOne?.isError === true && (notOne?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ").includes("calendar_home, calendar_office")
       && (calOutsider?.structuredContent?.events ?? []).length === 0 && !JSON.stringify(calOutsider).includes("Weekly review"),
     { officeOnly: officeOnly?.structuredContent, notOne, outsider: calOutsider?.structuredContent ?? calOutsider });
+  // A feed calendar busier than one read gives: its events copied after the week's still leave the week's in the answer.
+  const feedSaved = await tool(ownerToken, "save_record", { scope: "Systems", kind: "model", title: "Source: calendar_feed", reason: "calendar check",
+    fields: { model_kind: "observed_current", source_version: "sources", source_status: "discovered", description: "A calendar.",
+      graph: { format_version: 1, nodes: [{ id: "source", type: "source", label: "calendar_feed", attributes: { name: "calendar_feed" } }], edges: [] },
+      properties: { name: "calendar_feed", system: "Calendar", via: "feed", ringfenced: false, objects: [{ name: "events", key: "key", date: "start" }] } } });
+  if (!ok(feedSaved)) throw new Error(`The feed calendar source was not saved: ${JSON.stringify(feedSaved)}`);
+  const feedRow = (n: number, summary: string, at: string) => ({ key: `f-${n}`, uid: `f-${n}`, start: at, end: new Date(Date.parse(at) + 3_600_000).toISOString(), all_day: false, summary, status: "CONFIRMED", attendees: "[]" });
+  const later = Array.from({ length: 1001 }, (_, i) => feedRow(i + 2, `Later ${i}`, new Date(Date.parse("2027-02-01T09:00:00Z") + (i % 20) * 86_400_000).toISOString()));
+  const feedTakes = [await tool(ownerToken, "take_rows", { source: "calendar_feed", object: "events", history: true, rows: [feedRow(1, "Feed meeting", "2026-12-08T11:00:00.000Z")] })];
+  for (let at = 0; at < later.length; at += 500) feedTakes.push(await tool(ownerToken, "take_rows", { source: "calendar_feed", object: "events", rows: later.slice(at, at + 500) }));
+  const feedWeek = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12", sources: ["calendar_feed"] });
+  check("calendar reads a feed's week from its days alone, so a feed with more than 1,000 events copied after the week's still gives the week's",
+    feedTakes.every(ok) && JSON.stringify((feedWeek?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Feed meeting"])
+      && !(feedWeek?.structuredContent?.calendars ?? []).some((c: { truncated?: string }) => c.truncated),
+    feedWeek?.structuredContent ?? feedWeek);
   const calTools = (((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[]);
   const calDescribed = String(calTools.find((t) => t.name === "calendar")?.description ?? "");
   check("a calendar question goes to calendar, never a calendar connector: its description and the instructions say so",

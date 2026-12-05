@@ -4,7 +4,7 @@
 // folder here, and fabrik's functions a stand-in that records each call.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +36,10 @@ function folderStorage() {
       };
       walk(prefix.replace(/\/$/, ""));
       return out;
+    },
+    /** Each file as { path, taken }, taken being when it was last written, as Storage gives updated_at. */
+    async listed(bucket, prefix) {
+      return (await this.list(bucket, prefix)).map(path => ({ path, taken: statSync(join(root, bucket, path)).mtime.toISOString() }));
     },
     async upload(bucket, path, bytes) {
       const file = join(root, bucket, path);
@@ -300,6 +304,25 @@ test("fabrik query gives each key's newest row, every row with versions all, and
     // The older row's old name finds nothing: its key's newest row replaced it.
     const old = await runQuery({ source: "shop", object: "customers", columns: ["id"], filters: [{ column: "name", op: "=", value: "Teodor Quillfeather" }] }, { call, storage });
     assert.deepEqual(old.rows, []);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
+});
+
+test("fabrik query gives a key's row copied last, though its date moved it to an earlier day's folder", async () => {
+  const { storage } = await copies();
+  const { call } = fabrik();
+  const work = mkdtempSync(join(tmpdir(), "fabrik-moved-"));
+  try {
+    // The first copies were written a day ago; the row taken again now dates from a day before its first copy's.
+    const day = new Date(Date.now() - 86_400_000);
+    for (const path of await storage.list("systems", "sources/shop/customers/")) utimesSync(join(storage.root, "systems", path), day, day);
+    const first = readFileSync(SHOP, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).find(r => r.id === "c-2");
+    const again = join(work, "again.jsonl");
+    writeFileSync(again, JSON.stringify({ ...first, name: "Teodor Moved", created: "2026-02-20T09:00:00Z" }) + "\n");
+    const taken = await toParquet({ source: "shop", object: "customers", files: [again] }, { call, storage });
+    assert.equal(taken.ok, true, taken.problem);
+    const latest = await runQuery({ source: "shop", object: "customers", columns: ["id", "name"], filters: [{ column: "id", op: "=", value: "c-2" }] }, { call, storage });
+    assert.equal(latest.ok, true, latest.problem);
+    assert.deepEqual(latest.rows, [{ id: "c-2", name: "Teodor Moved" }]);
   } finally { rmSync(storage.root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
 });
 

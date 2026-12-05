@@ -80,6 +80,8 @@ const queryCopies = tool({
 /** The most events the calendar tool gives. */
 const MOST_EVENTS = 500;
 const DAY_MS = 86_400_000;
+/** The most days before a calendar question's window that a feed's event may begin and still be on in it. */
+const EARLIEST = 35;
 
 const calendar = tool({
   name: "calendar",
@@ -109,7 +111,14 @@ const calendar = tool({
     if (unknown.length) return refused(`${unknown.join(", ")} is not a calendar fabrik keeps for you. The calendars: ${all.map((c) => c.source).join(", ")}.`);
     const chosen = named.length ? all.filter((c) => named.includes(c.source)) : all;
     const read = await Promise.all(chosen.map(async (c) => {
-      const got = await hosted(ctx, "source-query", { source: c.source, object: "events", limit: 1000 });
+      // A feed's start is ISO text, so its days outside the window are left unread. An event that began up to
+      // EARLIEST days before the window may still be on in it. A connector's start is the system's own object, so its
+      // rows are read whole.
+      const window = c.via === "feed" ? { filters: [
+        { column: "start", op: ">=", value: new Date(start - EARLIEST * DAY_MS).toISOString() },
+        { column: "start", op: "<", value: new Date(end).toISOString() },
+      ] } : {};
+      const got = await hosted(ctx, "source-query", { source: c.source, object: "events", limit: 1000, ...window });
       return { ...c, ok: got.body?.ok === true, rows: (got.body?.rows ?? []) as Record<string, unknown>[], truncated: Boolean(got.body?.truncated),
         problem: got.body?.ok === true ? null : String(got.body?.problem ?? `source-query answered ${got.status}.`), last_copy: got.body?.last_copy ?? c.last_copy };
     }));

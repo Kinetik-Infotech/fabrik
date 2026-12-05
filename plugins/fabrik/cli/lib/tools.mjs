@@ -406,6 +406,7 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
   /**
    * Storage as the signed-in person, for the device jobs and fabrik query, which read and write a source's copies:
    *  - list(bucket, prefix): the path of every file under the folder prefix, in its subfolders too, in name order.
+   *  - listed(bucket, prefix): the same files as { path, taken }, taken being when the file was last written.
    *  - sign(bucket, paths): a signed address for each path, valid for an hour, in the same order.
    *  - download(bucket, path): the file's bytes, up to 1 GB.
    *  - upload(bucket, path, bytes, contentType): puts a new file there; a file already there is never replaced.
@@ -413,6 +414,9 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
    */
   const storage = {
     async list(bucket, prefix = "") {
+      return (await storage.listed(bucket, prefix)).map(f => f.path);
+    },
+    async listed(bucket, prefix = "") {
       if (!STORAGE_BUCKET.test(String(bucket))) throw new Error(`Not a bucket name: ${bucket}`);
       const session = await access();
       if (!session.ok) throw new Error(session.problem);
@@ -429,7 +433,7 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
           for (const one of body ?? []) {
             const path = folder ? `${folder}/${one.name}` : one.name;
             // Supabase lists a subfolder as an entry with no id.
-            if (one.id === null) await walk(path); else files.push(path);
+            if (one.id === null) await walk(path); else files.push({ path, taken: one.updated_at ?? one.created_at ?? null });
           }
           if ((body ?? []).length < STORAGE_PAGE) break;
         }

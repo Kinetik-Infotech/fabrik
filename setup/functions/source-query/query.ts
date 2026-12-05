@@ -16,7 +16,7 @@ export type Query = {
   order: { column: string; desc?: boolean }[]; limit: number; versions: "latest" | "all";
 };
 /** A file to read: its size and a reader of its bytes from start up to end. */
-export type Copy = { path: string; day: string | null; byteLength: number; slice: (start: number, end?: number) => Promise<ArrayBuffer> };
+export type Copy = { path: string; day: string | null; byteLength: number; taken?: string | null; slice: (start: number, end?: number) => Promise<ArrayBuffer> };
 type Row = Record<string, unknown>;
 
 /** A query checked against its shape, or a throw naming what is wrong. */
@@ -128,8 +128,17 @@ export class TooLarge extends Error {}
 
 /** A copy's file number in its day folder: 3 for .../2026-12-05/3.parquet. */
 const fileNo = (path: string) => Number(/\/(\d+)\.parquet$/.exec(path)?.[1] ?? 0);
-/** Newest first: the later day, then within a day the higher file number, as take_rows numbers each new file. */
+/** Latest day first: the later day folder, then within a day the higher file number, as take_rows numbers each new file. */
 export const newestFirst = (a: Copy, b: Copy) => (b.day ?? "").localeCompare(a.day ?? "") || fileNo(b.path) - fileNo(a.path) || b.path.localeCompare(a.path);
+/**
+ * Latest copy first: the file written last, then as newestFirst. A day folder is the day of a row's date field, not of
+ * its copy, so a row whose date moved, such as an event moved to an earlier day, has its newest version in an older folder.
+ */
+export const takenFirst = (a: Copy, b: Copy) => {
+  const ta = a.taken ? Date.parse(a.taken) : NaN, tb = b.taken ? Date.parse(b.taken) : NaN;
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return tb - ta;
+  return newestFirst(a, b);
+};
 
 /**
  * Answers a checked query from an object's copies. date names the object's date field, so day folders outside a
@@ -151,8 +160,9 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     if (read.bytes > LIMITS.bytes) throw new TooLarge(`The query would read more than ${LIMITS.bytes / 1024 / 1024} MB; source-query reads at most that.`);
     return buf;
   } });
-  // Newest first, so a query with no order and a limit gives the latest rows, and the first row of a key is its newest.
-  const sorted = [...copies].sort(newestFirst).map((c) => ({ copy: c, wanted: dayCouldPass(c.day, date, q.filters) }));
+  // Latest day first, so a query with no order and a limit gives the latest rows. With latest, the file copied last
+  // comes first instead, so the first row of a key is its newest version.
+  const sorted = [...copies].sort(latest ? takenFirst : newestFirst).map((c) => ({ copy: c, wanted: dayCouldPass(c.day, date, q.filters) }));
   // With latest, a newer file outside the filters still holds keys that replace older rows: its keys are read, its rows are not.
   const lastWanted = sorted.map((s) => s.wanted).lastIndexOf(true);
   const visit = sorted.filter((s, i) => s.wanted || (latest && i < lastWanted));

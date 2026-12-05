@@ -48,10 +48,20 @@ export function objectFolder(scope, object) {
   return `${String(scope.folder ?? `sources/${scope.source}/`).replace(/\/*$/, "/")}${object}/`;
 }
 
-/** A copy's place, newest first: the later day folder, then the higher file number in it, as take_rows numbers them. */
+/** A copy's place, latest day first: the later day folder, then the higher file number in it, as take_rows numbers them. */
 export function newestFirst(a, b) {
   const day = p => /\/(\d{4}-\d{2}-\d{2})\/[^/]+$/.exec(p)?.[1] ?? "", no = p => Number(/\/(\d+)\.parquet$/.exec(p)?.[1] ?? 0);
   return day(b).localeCompare(day(a)) || no(b) - no(a) || b.localeCompare(a);
+}
+
+/**
+ * Copies, as { path, taken }, latest copy first: the file written last, then as newestFirst. A day folder is the day of a
+ * row's date field, not of its copy, so a row whose date moved has its newest version in an older folder.
+ */
+export function takenFirst(a, b) {
+  const ta = a.taken ? Date.parse(a.taken) : NaN, tb = b.taken ? Date.parse(b.taken) : NaN;
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return tb - ta;
+  return newestFirst(a.path, b.path);
 }
 
 /**
@@ -60,7 +70,9 @@ export function newestFirst(a, b) {
  * replaces the one before; a row with no key is kept.
  */
 export async function openCopies(db, storage, scope, object, view = "src", { key = null } = {}) {
-  const paths = (await storage.list(scope.bucket, objectFolder(scope, object))).filter(p => p.endsWith(".parquet"));
+  const listed = (storage.listed ? await storage.listed(scope.bucket, objectFolder(scope, object))
+    : (await storage.list(scope.bucket, objectFolder(scope, object))).map(path => ({ path, taken: null }))).filter(f => f.path.endsWith(".parquet"));
+  const paths = listed.map(f => f.path);
   if (!paths.length) return { files: 0, paths };
   const readable = await db.readable(storage, scope.bucket, paths);
   const all = `read_parquet(${literals(readable)}, union_by_name = true, filename = 'fabrik_file')`;
@@ -70,7 +82,7 @@ export async function openCopies(db, storage, scope, object, view = "src", { key
     return { files: paths.length, paths };
   }
   const local = new Map(paths.map((p, i) => [p, readable[i]]));
-  const ranks = [...paths].sort(newestFirst).map((p, i) => `(${literal(local.get(p))}, ${i})`).join(", ");
+  const ranks = [...listed].sort(takenFirst).map((f, i) => `(${literal(local.get(f.path))}, ${i})`).join(", ");
   const k = ident(key);
   await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, fabrik_rank) FROM (
     SELECT r.*, k.fabrik_rank FROM ${all} r JOIN (VALUES ${ranks}) k(fabrik_path, fabrik_rank) ON r.fabrik_file = k.fabrik_path)
