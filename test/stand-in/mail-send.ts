@@ -136,14 +136,14 @@ export async function sendingChecks(e: Env) {
     const statusCard = await e.openCard(ownerToken, "show_mail_setup", { name: "drafts" });
     for (let i = 0; i < 500 && statusCard.value("ms-username") !== USER; i++) await new Promise((r) => setTimeout(r, 10));
     const cardOpened = { status: statusCard.doc.getElementById("ms-status").hidden, form: statusCard.doc.getElementById("ms-form").hidden,
-      boxes: statusCard.doc.querySelectorAll('input[type="checkbox"]').length, button: statusCard.doc.getElementById("ms-watch").textContent,
-      pressed: statusCard.doc.getElementById("ms-watch").getAttribute("aria-pressed"), name: statusCard.doc.getElementById("ms-status-name").textContent, before: await watchNow() };
+      boxes: statusCard.doc.querySelectorAll('input[type="checkbox"]').length, role: statusCard.doc.getElementById("ms-watch").getAttribute("role"),
+      checked: statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked"), name: statusCard.doc.getElementById("ms-status-name").textContent, before: await watchNow() };
     click(statusCard, "ms-watch");
-    for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").textContent !== "Keep current: on"; i++) await new Promise((r) => setTimeout(r, 10));
-    const turnedOn = { button: statusCard.doc.getElementById("ms-watch").textContent, pressed: statusCard.doc.getElementById("ms-watch").getAttribute("aria-pressed"), watch: await watchNow() };
+    for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked") !== "true"; i++) await new Promise((r) => setTimeout(r, 10));
+    const turnedOn = { checked: statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked"), watch: await watchNow() };
     click(statusCard, "ms-watch");
-    for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").textContent !== "Keep current: off"; i++) await new Promise((r) => setTimeout(r, 10));
-    const turnedOff = { button: statusCard.doc.getElementById("ms-watch").textContent, watch: await watchNow() };
+    for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked") !== "false"; i++) await new Promise((r) => setTimeout(r, 10));
+    const turnedOff = { checked: statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked"), watch: await watchNow() };
     click(statusCard, "ms-edit");
     const editOpen = { form: statusCard.doc.getElementById("ms-form").hidden, host: statusCard.value("ms-host"), password: statusCard.value("ms-password") };
     statusCard.close();
@@ -151,11 +151,11 @@ export async function sendingChecks(e: Env) {
     for (let i = 0; i < 100 && blank.value("ms-port") !== "993"; i++) await new Promise((r) => setTimeout(r, 10));
     const newCard = { status: blank.doc.getElementById("ms-status").hidden, form: blank.doc.getElementById("ms-form").hidden };
     blank.close();
-    check("the card for a saved mailbox opens on its status block with the form closed, no checkbox and the Keep current button off",
-      cardOpened.status === false && cardOpened.form === true && cardOpened.boxes === 0 && cardOpened.button === "Keep current: off" && cardOpened.pressed === "false"
+    check("the card for a saved mailbox opens on its status block with the form closed, no checkbox and the keep current switch off",
+      cardOpened.status === false && cardOpened.form === true && cardOpened.boxes === 0 && cardOpened.role === "switch" && cardOpened.checked === "false"
         && cardOpened.name === "drafts" && cardOpened.before === false, cardOpened);
-    check("pressing Keep current turns keeping current on, shown pressed, and pressing it again turns it off",
-      turnedOn.button === "Keep current: on" && turnedOn.pressed === "true" && turnedOn.watch === true && turnedOff.button === "Keep current: off" && turnedOff.watch === false, { turnedOn, turnedOff });
+    check("the keep current switch turns keeping current on, shown checked, and turns it off again",
+      turnedOn.checked === "true" && turnedOn.watch === true && turnedOff.checked === "false" && turnedOff.watch === false, { turnedOn, turnedOff });
     check("Edit settings opens the form with the saved host and an empty password", editOpen.form === false && editOpen.host === "localhost" && editOpen.password === "", editOpen);
     check("the card for no saved mailbox opens on the form with no status block", newCard.status === true && newCard.form === false, newCard);
 
