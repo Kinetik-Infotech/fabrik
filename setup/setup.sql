@@ -12783,7 +12783,8 @@ revoke all on function fabrik_private.item_line(text,integer) from public, anon,
 -- server marked it spam. Who it is from and its title keep one line of 200 characters, and each reason one of 240. A
 -- row the server marked spam is triaged as noise at once, and goes to no triage job. p_fetched is true when the server
 -- fetched the rows from the system itself, and false when a person gave them. A row already noted is left as it is,
--- unless it was given and this one was fetched: then this one replaces it, is triaged again, and is shown again.
+-- unless it was given and this one was fetched: then this one replaces it under a new id, is triaged again, and is
+-- shown again.
 -- Each saved attachment whose text file search has already taken, or cannot take, is marked read, and the item waits
 -- for the others. A row is history when p_history is true or its date is more than 7 days ago, and keeps no text. Every
 -- other row is ready for triage once nothing waits, and one triage job takes those. Only the intake calls it, with the
@@ -12802,6 +12803,13 @@ begin
  if exists (select 1 from jsonb_array_elements(p_items) x where jsonb_typeof(x)<>'object' or coalesce(btrim(x->>'key'), '')=''
    or (x ? 'attachments' and jsonb_typeof(x->'attachments') not in ('array','null'))) then
   raise exception 'Each new item names its key, and its attachments are a list' using errcode='22023'; end if;
+ -- A given row a fetched one replaces takes a new id, so a triage of the given row still under way saves nothing on
+ -- it, and each person who was shown the given row is shown the fetched one.
+ if coalesce(p_fetched, false) then
+  delete from fabrik_private.item_notice n using fabrik_private.new_item i
+  where n.item_id=i.item_id and i.scope_id=sid and i.source=lower(btrim(p_source)) and i.object=btrim(p_object) and i.object_id is null
+   and not i.fetched and i.key in (select x->>'key' from jsonb_array_elements(p_items) x);
+ end if;
  with given as (
   select distinct on (x->>'key') x->>'key' as key, (x->>'date')::timestamptz as item_date, x->>'text' as text,
    jsonb_strip_nulls(jsonb_build_object('from', fabrik_private.item_line(x->>'from', 200), 'title', fabrik_private.item_line(x->>'title', 200))) as label,
@@ -12830,7 +12838,7 @@ begin
     'related', '[]'::jsonb, 'triaged_at', now(), 'by', 'server') end, coalesce(p_fetched, false)
   from marked m
   on conflict (scope_id, source, object, key) where object_id is null do update set
-   item_date=excluded.item_date, copied_at=now(), label=excluded.label, text=excluded.text, attachments=excluded.attachments,
+   item_id=gen_random_uuid(), item_date=excluded.item_date, copied_at=now(), label=excluded.label, text=excluded.text, attachments=excluded.attachments,
    history=excluded.history, sent=excluded.sent, waiting_on=excluded.waiting_on, released_at=excluded.released_at,
    suspect=excluded.suspect, triage=excluded.triage, triage_failed_at=null, fetched=true
   where not new_item.fetched and excluded.fetched
@@ -12839,8 +12847,6 @@ begin
   coalesce(array_agg(a.item_id order by a.item_id) filter (where not a.history and a.released_at is not null and a.triage is null), '{}'),
   coalesce(array_agg(a.item_id order by a.item_id) filter (where a.replaced), '{}')
  into noted, old, ready, replaced from added a;
- -- A replaced row is new to everyone, so each person who was shown the given one is shown it again.
- delete from fabrik_private.item_notice n where n.item_id=any(replaced);
  job:=fabrik_private.queue_triage(sid, ready);
  return jsonb_build_object('noted', noted, 'history', old, 'replaced', cardinality(replaced), 'queued', cardinality(ready), 'job_id', job);
 end $$;

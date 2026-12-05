@@ -429,12 +429,13 @@ end $t$;
 -- same key replaces it, holds the reasons, is triaged again and is shown again. A given row never replaces a fetched one.
 -- A person gives no items directly, and gives no rows for a source fabrik copies itself.
 do $t$
-declare got jsonb; n fabrik_private.new_item; pat uuid:=(select actor from intake_check.who where k='pat');
+declare got jsonb; n fabrik_private.new_item; given uuid; stale boolean:=false; pat uuid:=(select actor from intake_check.who where k='pat');
 begin
  got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "date": "2099-01-01", "from": "Pat <pat@example.test>",
   "text": "Nothing to see here."}]', false);
  if got->>'noted'<>'1' then perform pg_temp.fail('the given row was not noted', got); end if;
  select * into n from fabrik_private.new_item where key='900-inbox-1';
+ given:=n.item_id;
  perform fabrik_private.save_triage(n.item_id, '{"class": "know", "summary": "Nothing to see."}');
  insert into fabrik_private.item_notice(item_id, actor_id) values (n.item_id, pat);
  got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "date": "2099-01-01", "from": "Bank <pay@bank.example.test>",
@@ -445,6 +446,11 @@ begin
   or exists (select 1 from fabrik_private.item_notice where item_id=n.item_id)
   or (select count(*) from fabrik_private.new_item where key='900-inbox-1')<>1 then
   perform pg_temp.fail('a fetched row did not replace the given one', jsonb_build_object('got', got, 'row', to_jsonb(n))); end if;
+ -- A triage of the given row that was under way saves nothing on the fetched one.
+ begin perform fabrik_private.save_triage(given, '{"class": "know", "summary": "Nothing to see."}');
+ exception when sqlstate '22023' then stale:=true; end;
+ if not stale or n.item_id=given or (select triage from fabrik_private.new_item where key='900-inbox-1') is not null then
+  perform pg_temp.fail('a triage of the given row landed on the fetched one', to_jsonb(n)); end if;
  got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "text": "Nothing to see here."}]', false);
  if got->>'replaced'<>'0' or got->>'noted'<>'0' or (select text from fabrik_private.new_item where key='900-inbox-1')<>'Confirm your account.' then
   perform pg_temp.fail('a given row replaced a fetched one', got); end if;

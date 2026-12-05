@@ -6,8 +6,9 @@
 -- row replaces a given row with the same key: its text, attachments and suspect reasons are the fetched row's, it is
 -- triaged again, and each person is shown it again. Every other repeat is left as it is. fabrik_note_new_items no longer
 -- takes items, and refuses a mailbox's or a calendar feed's source, which fabrik copies itself: a person gives a
--- source's rows with take_rows, which calls it first. The same text
--- is in setup.sql. Safe to run twice. Run as the postgres login.
+-- source's rows with take_rows, which calls it first. A
+-- replaced row takes a new id, so a triage of the given row still under way saves nothing on it. The same text is in
+-- setup.sql. Safe to run twice. Run as the postgres login.
 
 alter table fabrik_private.new_item add column if not exists fetched boolean not null default false;
 
@@ -25,6 +26,13 @@ begin
  if exists (select 1 from jsonb_array_elements(p_items) x where jsonb_typeof(x)<>'object' or coalesce(btrim(x->>'key'), '')=''
    or (x ? 'attachments' and jsonb_typeof(x->'attachments') not in ('array','null'))) then
   raise exception 'Each new item names its key, and its attachments are a list' using errcode='22023'; end if;
+ -- A given row a fetched one replaces takes a new id, so a triage of the given row still under way saves nothing on
+ -- it, and each person who was shown the given row is shown the fetched one.
+ if coalesce(p_fetched, false) then
+  delete from fabrik_private.item_notice n using fabrik_private.new_item i
+  where n.item_id=i.item_id and i.scope_id=sid and i.source=lower(btrim(p_source)) and i.object=btrim(p_object) and i.object_id is null
+   and not i.fetched and i.key in (select x->>'key' from jsonb_array_elements(p_items) x);
+ end if;
  with given as (
   select distinct on (x->>'key') x->>'key' as key, (x->>'date')::timestamptz as item_date, x->>'text' as text,
    jsonb_strip_nulls(jsonb_build_object('from', fabrik_private.item_line(x->>'from', 200), 'title', fabrik_private.item_line(x->>'title', 200))) as label,
@@ -53,7 +61,7 @@ begin
     'related', '[]'::jsonb, 'triaged_at', now(), 'by', 'server') end, coalesce(p_fetched, false)
   from marked m
   on conflict (scope_id, source, object, key) where object_id is null do update set
-   item_date=excluded.item_date, copied_at=now(), label=excluded.label, text=excluded.text, attachments=excluded.attachments,
+   item_id=gen_random_uuid(), item_date=excluded.item_date, copied_at=now(), label=excluded.label, text=excluded.text, attachments=excluded.attachments,
    history=excluded.history, sent=excluded.sent, waiting_on=excluded.waiting_on, released_at=excluded.released_at,
    suspect=excluded.suspect, triage=excluded.triage, triage_failed_at=null, fetched=true
   where not new_item.fetched and excluded.fetched
@@ -62,8 +70,6 @@ begin
   coalesce(array_agg(a.item_id order by a.item_id) filter (where not a.history and a.released_at is not null and a.triage is null), '{}'),
   coalesce(array_agg(a.item_id order by a.item_id) filter (where a.replaced), '{}')
  into noted, old, ready, replaced from added a;
- -- A replaced row is new to everyone, so each person who was shown the given one is shown it again.
- delete from fabrik_private.item_notice n where n.item_id=any(replaced);
  job:=fabrik_private.queue_triage(sid, ready);
  return jsonb_build_object('noted', noted, 'history', old, 'replaced', cardinality(replaced), 'queued', cardinality(ready), 'job_id', job);
 end $$;
