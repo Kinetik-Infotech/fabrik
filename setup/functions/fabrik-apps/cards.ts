@@ -49,8 +49,16 @@ export const SHELL_VERSION = 1;
 /** The cards, by the name each shell gives card_page. */
 export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question"] as const;
 export type Card = typeof CARD_NAMES[number];
-/** A card's address. */
-export const cardUri = (card: Card) => `ui://fabrik-apps/${card}.html`;
+/** A card's address. Given the serial of the pages served, the address names it, so Claude fetches a card's page again
+ * after each update instead of drawing the copy it kept. */
+export const cardUri = (card: Card, serial?: number) => serial === undefined ? `ui://fabrik-apps/${card}.html` : `ui://fabrik-apps/v${serial}/${card}.html`;
+/** A tool's _meta with its card's address naming the serial of the pages served. */
+// deno-lint-ignore no-explicit-any
+export function versionedMeta(meta: any, serial: number): any {
+  const uri = meta?.ui?.resourceUri;
+  const m = typeof uri === "string" ? uri.match(/^ui:\/\/fabrik-apps\/([a-z-]+)\.html$/) : null;
+  return m ? { ...meta, ui: { ...meta.ui, resourceUri: cardUri(m[1] as Card, serial) } } : meta;
+}
 /** The _meta of a tool only a card calls, which Claude keeps from the model. */
 export const forCard = { ui: { visibility: ["app"] } };
 
@@ -423,12 +431,15 @@ export const CARD_TOOLS: Tool[] = [showRecords, showBoard, showGraph, cardPage, 
 const CARD_META = { ui: { csp: { resourceDomains: [] as string[] } } };
 
 /** Adds each card's address, which serves its shell with the card's current page in it. */
-export function registerCards(server: McpServer) {
+export function registerCards(server: McpServer, serial?: number) {
   for (const card of CARD_NAMES) {
-    const uri = cardUri(card);
-    server.registerResource(`${card}-card`, uri, { mimeType: CARD_TYPE, _meta: CARD_META }, async () => {
-      const page = brandedPage((await pagesNow())[card], card);
-      return { contents: [{ uri, mimeType: CARD_TYPE, text: shell(card, page), _meta: CARD_META }] };
-    });
+    // The plain address stays for a connection made before addresses named a serial.
+    for (const uri of serial === undefined ? [cardUri(card)] : [cardUri(card), cardUri(card, serial)]) {
+      const name = uri === cardUri(card) ? `${card}-card` : `${card}-card-v${serial}`;
+      server.registerResource(name, uri, { mimeType: CARD_TYPE, _meta: CARD_META }, async () => {
+        const page = brandedPage((await pagesNow())[card], card);
+        return { contents: [{ uri, mimeType: CARD_TYPE, text: shell(card, page), _meta: CARD_META }] };
+      });
+    }
   }
 }
