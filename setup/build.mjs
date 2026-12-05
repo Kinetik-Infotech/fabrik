@@ -100,7 +100,7 @@ export const FUNCTIONS = [
   { name: "source-watch", verify_jwt: false, files: ["index.ts"], shared: [...IMAP, ...INTAKE, ...ICAL, "https.ts"] },
   { name: "source-alert", verify_jwt: false, files: ["index.ts"] },
   { name: "source-query", verify_jwt: true, files: ["index.ts", "query.ts"] },
-  { name: "fabrik-apps", verify_jwt: false, files: ["index.ts", "tool.ts", "cards.ts", "card.ts", "brand.ts", "brand-core.mjs", "ported.ts", "memory.ts", "work.ts", "workflows.ts", "contacts.ts", "voice.ts", "mail.ts", "mail-send.ts", "guides.ts", "guide-match.ts", "served.ts", "skills.ts", "functions.ts", "humanizer-checks.mjs", "annotations.ts", "connections.ts", "sources.ts", "public-agent.ts", "logins.ts", "home.ts", "help.ts", "show-card.ts", "people.ts", "content.ts", "content-serial.ts", "upgrade-key.ts"], content: ["card.ts", "guides.ts", "content-serial.ts"], shared: [...new Set([...EXTRACT, ...IMAP, ...INTAKE])] },
+  { name: "fabrik-apps", verify_jwt: false, files: ["index.ts", "tool.ts", "cards.ts", "card.ts", "brand.ts", "brand-core.mjs", "ported.ts", "memory.ts", "work.ts", "workflows.ts", "contacts.ts", "voice.ts", "mail.ts", "mail-send.ts", "guides.ts", "guide-match.ts", "served.ts", "skills.ts", "functions.ts", "humanizer-checks.mjs", "annotations.ts", "connections.ts", "sources.ts", "calendar.ts", "public-agent.ts", "logins.ts", "home.ts", "help.ts", "show-card.ts", "people.ts", "content.ts", "content-serial.ts", "upgrade-key.ts"], content: ["card.ts", "guides.ts", "content-serial.ts"], shared: [...new Set([...EXTRACT, ...IMAP, ...INTAKE])] },
 ];
 
 export const USAGE = `Usage: node build.mjs approve --ref <project reference> --folder <setup folder> [--reset]
