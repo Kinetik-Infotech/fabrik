@@ -35,7 +35,7 @@
 // a plan's activities from fabrik_get_progress, every page of the plan's scope at one save number, as the board and
 // graph skills read them; a model record from fabrik_show_record; or, for a board with no record, the person's newest
 // records.
-import type { McpServer } from "npm:@modelcontextprotocol/server@2.4.0";
+import { type McpServer, ResourceTemplate } from "npm:@modelcontextprotocol/server@2.4.0";
 import { z } from "npm:zod@4.3.6";
 import { markHtml } from "./brand.ts";
 import { CARDS } from "./card.ts";
@@ -49,8 +49,16 @@ export const SHELL_VERSION = 1;
 /** The cards, by the name each shell gives card_page. */
 export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question"] as const;
 export type Card = typeof CARD_NAMES[number];
-/** A card's address. */
-export const cardUri = (card: Card) => `ui://fabrik-apps/${card}.html`;
+/** A card's address. Given the serial of the pages served, the address names it, so Claude fetches a card's page again
+ * after each update instead of drawing the copy it kept. */
+export const cardUri = (card: Card, serial?: number) => serial === undefined ? `ui://fabrik-apps/${card}.html` : `ui://fabrik-apps/v${serial}/${card}.html`;
+/** A tool's _meta with its card's address naming the serial of the pages served. */
+// deno-lint-ignore no-explicit-any
+export function versionedMeta(meta: any, serial: number): any {
+  const uri = meta?.ui?.resourceUri;
+  const m = typeof uri === "string" ? uri.match(/^ui:\/\/fabrik-apps\/([a-z-]+)\.html$/) : null;
+  return m ? { ...meta, ui: { ...meta.ui, resourceUri: cardUri(m[1] as Card, serial) } } : meta;
+}
 /** The _meta of a tool only a card calls, which Claude keeps from the model. */
 export const forCard = { ui: { visibility: ["app"] } };
 
@@ -423,12 +431,19 @@ export const CARD_TOOLS: Tool[] = [showRecords, showBoard, showGraph, cardPage, 
 const CARD_META = { ui: { csp: { resourceDomains: [] as string[] } } };
 
 /** Adds each card's address, which serves its shell with the card's current page in it. */
-export function registerCards(server: McpServer) {
+export function registerCards(server: McpServer, serial?: number) {
   for (const card of CARD_NAMES) {
-    const uri = cardUri(card);
-    server.registerResource(`${card}-card`, uri, { mimeType: CARD_TYPE, _meta: CARD_META }, async () => {
+    const read = async (uri: string) => {
       const page = brandedPage((await pagesNow())[card], card);
       return { contents: [{ uri, mimeType: CARD_TYPE, text: shell(card, page), _meta: CARD_META }] };
-    });
+    };
+    // The plain address stays for a connection made before addresses named a serial.
+    server.registerResource(`${card}-card`, cardUri(card), { mimeType: CARD_TYPE, _meta: CARD_META }, () => read(cardUri(card)));
+    if (serial === undefined) continue;
+    server.registerResource(`${card}-card-v${serial}`, cardUri(card, serial), { mimeType: CARD_TYPE, _meta: CARD_META }, () => read(cardUri(card, serial)));
+    // An address naming another serial serves the current page too: Claude may read a card listed before an update
+    // landed, or one drawn in an earlier conversation, and a card that is not found draws nothing.
+    server.registerResource(`${card}-card-any`, new ResourceTemplate(`ui://fabrik-apps/v{serial}/${card}.html`, { list: undefined }),
+      { mimeType: CARD_TYPE, _meta: CARD_META }, (uri) => read(uri.href));
   }
 }

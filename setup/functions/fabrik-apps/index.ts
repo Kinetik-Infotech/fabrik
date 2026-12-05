@@ -55,7 +55,7 @@ import { withOAuthProtectedResource, withSupabase } from "npm:@supabase/server@1
 import { z } from "npm:zod@4.3.6";
 import { annotationsOf } from "./annotations.ts";
 import { allScopes, answer, call, type Ctx, type Fabrik, type Project, refused, type Result, scopeOf, type Tool, tool, VERSION } from "./tool.ts";
-import { CARD_TOOLS, registerCards } from "./cards.ts";
+import { CARD_TOOLS, registerCards, versionedMeta } from "./cards.ts";
 import { UPLOAD_LIMIT, uploadFile } from "./ported.ts";
 import { MEMORY_TOOLS } from "./memory.ts";
 import { WORK_TOOLS } from "./work.ts";
@@ -666,7 +666,7 @@ export function strictInput(t: Tool) {
 /** Adds each tool to the server, each run with the request's context. The SDK types its callback by the inputSchema
  * of each call to registerTool, which a loop over tools of different inputs cannot give, so the callback is cast.
  * The SDK still validates the arguments against the tool's strict input before calling it. */
-export function register(server: McpServer, ctx: Ctx, tools: Tool[] = TOOLS, id?: Identity) {
+export function register(server: McpServer, ctx: Ctx, tools: Tool[] = TOOLS, id?: Identity, serial?: number) {
   for (const t of tools) {
     const hints = annotationsOf(t.name);
     if (!hints) {
@@ -680,7 +680,7 @@ export function register(server: McpServer, ctx: Ctx, tools: Tool[] = TOOLS, id?
     server.registerTool(t.name, {
       // After the business, the description names the skill to read before the tool, as a call.
       ...hints, description: (named ? descriptionStart(named) : "") + skillFirst(t.name) + t.description, inputSchema: strictInput(t),
-      ...(t.meta ? { _meta: t.meta } : {}),
+      ...(t.meta ? { _meta: serial === undefined ? t.meta : versionedMeta(t.meta, serial) } : {}),
     }, (async (args: unknown) => {
       const r = await t.run(ctx, args as never);
       // deno-lint-ignore no-explicit-any
@@ -728,10 +728,12 @@ Deno.serve(
         if (read.bytes) hidden = hiddenCalled(new TextDecoder().decode(read.bytes));
         req = new Request(req, { body: read.bytes ?? read.stream });
       }
+      // The serial of the pages served, which each card's address names. content() keeps it for a short while.
+      const serial = (await content()).serial;
       const handler = createMcpHandler(() => {
         const server = new McpServer(SERVER_INFO, { instructions: instructionsFor(id) });
-        register(server, ctx, [...TOOLS, ...hidden], id);
-        registerCards(server);
+        register(server, ctx, [...TOOLS, ...hidden], id, serial);
+        registerCards(server, serial);
         // The skills read no records, so every person gets them, as guide gives every guide.
         SKILLS_EXTENSION.attach(server);
         return server;

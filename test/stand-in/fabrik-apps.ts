@@ -50,6 +50,9 @@ import { Window } from "npm:happy-dom@20.0.10";
 import Anthropic from "npm:@anthropic-ai/sdk@0.137.0";
 import { withoutAlso } from "../../setup/functions/fabrik-apps/guide-match.ts";
 
+/** Whether a card address is the card named, at the serial of the pages served. */
+const cardAt = (uri: unknown, card: string) => typeof uri === "string" && new RegExp(`^ui://fabrik-apps/v\\d+/${card}\\.html$`).test(uri);
+
 const DB = Deno.env.get("STAND_IN_DB")!;
 const FUNCTION = new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url);
 const SEARCH = new URL("../../setup/functions/file-search/index.ts", import.meta.url);
@@ -1874,7 +1877,7 @@ try {
   const connPage = await tool(ownerToken, "card_page", { card: "connections-setup", shell: 1 });
   if (OBSERVE) console.log("== connections", JSON.stringify({ conn, onAgain, connWrong, notAKey, readerShow, readerSave, readerOff, connCross, connListed }, null, 1));
   check("show_connections_setup, opened as Claude opens it, draws the connections card at its own address, saying connections are off, with no Turn off",
-    conn.offShown && (conn.offShown as any).uri === "ui://fabrik-apps/connections-setup.html" && (conn.offShown as any).offHidden === true
+    conn.offShown && cardAt((conn.offShown as any).uri, "connections-setup") && (conn.offShown as any).offHidden === true
       && (conn.offShown as any).result?.structuredContent?.state === "off", conn.offShown);
   check("the card's Save sends the typed key to graph-reader's set_key as the owner, through card_call, and graph-reader keeps it in the Vault once Anthropic takes it; with no class in the glossary, the card says connections wait for one",
     (conn.saved as any).said === "Connected, but fabrik reads no part until the glossary has a class. Tell Claude connections are on, and ask it to propose the glossary's classes."
@@ -1922,7 +1925,7 @@ try {
   check("Claude lists the connections tools after every mail tool", order.indexOf("show_connections_setup") > Math.max(order.indexOf("mail_reply"), order.indexOf("mail_send"), order.indexOf("show_mail_setup")),
     order.slice(Math.max(0, order.indexOf("show_mail_setup") - 1), order.indexOf("connections_off") + 1));
   check("connections_setup_save and connections_off are app-only, and show_connections_setup names the card",
-    connListed.length === 3 && connListed.every((t: any) => t.name === "show_connections_setup" ? t._meta?.ui?.resourceUri === "ui://fabrik-apps/connections-setup.html"
+    connListed.length === 3 && connListed.every((t: any) => t.name === "show_connections_setup" ? cardAt(t._meta?.ui?.resourceUri, "connections-setup")
       : JSON.stringify(t._meta?.ui?.visibility) === JSON.stringify(["app"])), connListed.map((t: any) => [t.name, t._meta]));
   // An answer from graph-reader the connections tools don't name, such as a failed run, reaches the person as a fixed
   // reason, never in graph-reader's words, so neither a key nor what failed inside it is passed on.
@@ -2445,7 +2448,7 @@ try {
   if (OBSERVE) console.log("== logins", JSON.stringify({ lg, lgBad: lgBad.map(said), lgCross, holding: holding.map((t) => t.slice(0, 200)) }, null, 1));
   const noPassword = (rows: { f: string }[]) => rows.every((r) => ![firstPassword, secondPassword, legacyPassword].some((p) => r.f.includes(p)));
   check("show_logins, opened as Claude opens it, draws the Login card at its own address; the owner sets up their vault with a Secret Key, which makes the recovery key, and has Add login",
-    (lg.empty as any).uri === "ui://fabrik-apps/login.html" && (lg.empty as any).add === true && (lg.empty as any).secretKey === true && lg.recovery === 1, { empty: lg.empty, recovery: lg.recovery });
+    cardAt((lg.empty as any).uri, "login") && (lg.empty as any).add === true && (lg.empty as any).secretKey === true && lg.recovery === 1, { empty: lg.empty, recovery: lg.recovery });
   check("the card offers General among the scopes, and the owner's Save keeps the generated password, 24 characters, locked, with nothing in Vault",
     (lg.scopes as string[]).includes("General") && (lg.added as any).length === 24 && (lg.added as any).secrets.length === 0
       && (lg.added as any).rows.length === 1 && (lg.added as any).rows[0].f.startsWith("v1.") && (lg.added as any).rows[0].no_secret === true
@@ -2542,7 +2545,7 @@ try {
       && JSON.stringify((lg.removed as any).events) === JSON.stringify(["login_added", "login_opened", "login_changed", "login_shared", "login_opened", "login_opened", "login_removed"]),
     lg.removed);
   check("logins_list, login_open, login_save, login_remove, vault_call and login_pass are app-only, and show_logins names the card",
-    lgListed.length === 7 && lgListed.every((t: any) => t.name === "show_logins" ? t._meta?.ui?.resourceUri === "ui://fabrik-apps/login.html"
+    lgListed.length === 7 && lgListed.every((t: any) => t.name === "show_logins" ? cardAt(t._meta?.ui?.resourceUri, "login")
       : JSON.stringify(t._meta?.ui?.visibility) === JSON.stringify(["app"])), lgListed.map((t: any) => [t.name, t._meta]));
   check("no answer the connector gave holds a password the card locked, and the Vault login's only in login_open's answer to the owner's card as it moved",
     holding.length === 0 && holdingLegacy.length > 0 && holdingLegacy.every((t) => t.includes('"login_id"') && t.includes('"previous_password"')),
@@ -2826,7 +2829,7 @@ try {
       && said(ap.notEmail as Answer) === "dana; rm -rf ~ isn't an email address fabrik takes." && ap.refusedCalls === 0,
     { notAdmin: said(ap.notAdmin as Answer), noTemplate: said(ap.noTemplate as Answer), notEmail: said(ap.notEmail as Answer), calls: ap.refusedCalls });
   check("show_add_person draws the Add person card at its own address, lists what fabrik will do, asks for a first password, and gives Claude the message whose prompt has --new-password",
-    shownAp.uri === "ui://fabrik-apps/add-person.html" && shownAp.passwordShown === true && shownAp.data?.steps?.length === 3
+    cardAt(shownAp.uri, "add-person") && shownAp.passwordShown === true && shownAp.data?.steps?.length === 3
       && shownAp.said.includes("the one message to send") && String(shownAp.data?.message).includes(`\n\n${PROMPT}\n\n`)
       && shownAp.data?.command === `${people.FABRIK} setup ${COMMAND} --new-password` && typeof apPass === "string" && !JSON.stringify(shownAp.data).includes(apPass), shownAp);
   check("Add makes the Supabase Auth user with the card's generated password, a restricted human actor approved by the owner, and the template's one grant, then shows the message",
@@ -2940,7 +2943,7 @@ try {
   await paAgain.close();
   if (OBSERVE) console.log("== public agent", JSON.stringify({ paAgents, paCreate, paStarting, paInstructionsSave, paInstructionsGet, paSecond, paChange, paPage, paList, paAgentsMd, paRemove, paShown, paSaved, paWrong, paNoPass, paOtherCard, paSave, paGet, paSettings, paReader, paOff }, null, 1));
   check("show_public_agent_setup draws the public agent card at its own address, saying there's no key, no Turnstile secret key and no agent, with no Turn off",
-    paShown.uri === "ui://fabrik-apps/public-agent-setup.html" && paShown.offHidden === true && paShown.text.includes("The Turnstile secret key isn't saved yet.")
+    cardAt(paShown.uri, "public-agent-setup") && paShown.offHidden === true && paShown.text.includes("The Turnstile secret key isn't saved yet.")
       && paShown.agents === "No public agent yet. Ask Claude to add one." && paShown.text.includes("The Turnstile site key isn't saved yet.")
       && paShown.host === "fabrik-chat-standin.pages.dev" && paShown.data?.address === `http://127.0.0.1:${api.addr.port}/functions/v1/public-agent`, paShown);
   check("the card's Save sends the three keys to public-agent as the owner, which keeps the two secret ones in the Vault apart from the connections key, and the site key in the settings",
@@ -3019,9 +3022,21 @@ try {
   const brandCore = Deno.readTextFileSync(new URL("../../setup/functions/fabrik-apps/brand-core.mjs", import.meta.url));
 
   check("each card's address serves its shell as an MCP App, and each show_ tool names its card's address",
-    ["records", "board", "graph"].every((c) => metaOf(`show_${c}`)?.resourceUri === `ui://fabrik-apps/${c}.html`)
+    ["records", "board", "graph"].every((c) => cardAt(metaOf(`show_${c}`)?.resourceUri, c))
       && records.resource?.mimeType === "text/html;profile=mcp-app" && records.resource?.text.includes('var CARD = "records"'),
     { meta: ["records", "board", "graph"].map((c) => metaOf(`show_${c}`)), resource: records.resource?.mimeType });
+  // Claude may read a card's address listed before an update landed, or the plain one a connection made before addresses
+  // named a serial: each serves the card's current page, the same as the address listed now.
+  const cardUris = listedTools.map((t) => t._meta?.ui?.resourceUri).filter((u): u is string => typeof u === "string");
+  const nowAt = String(metaOf("show_records")?.resourceUri);
+  const readAt = async (uri: string) => (await mcp(ownerToken, "resources/read", { uri })).body?.result?.contents?.[0];
+  const [plainRead, earlierRead, nowRead] = [await readAt("ui://fabrik-apps/records.html"), await readAt("ui://fabrik-apps/v1/records.html"), await readAt(nowAt)];
+  check("every tool that names a card names it at the one serial of the pages served, and the plain address and an earlier serial's serve the same page as it",
+    cardUris.length >= 3 && cardUris.every((u) => /^ui:\/\/fabrik-apps\/v\d+\/[a-z-]+\.html$/.test(u)) && new Set(cardUris.map((u) => u.split("/")[3])).size === 1
+      && nowAt !== "ui://fabrik-apps/v1/records.html" && typeof nowRead?.text === "string" && nowRead.text.includes('var CARD = "records"')
+      && plainRead?.text === nowRead.text && plainRead?.uri === "ui://fabrik-apps/records.html"
+      && earlierRead?.text === nowRead.text && earlierRead?.uri === "ui://fabrik-apps/v1/records.html",
+    { cardUris, nowAt, plain: plainRead?.uri, earlier: earlierRead?.uri ?? earlierRead });
   check("card_page, card_call and the cards' own tools are kept from the model; the show_ tools are not",
     ["card_page", "card_call", "card_find_records", "card_record", "card_view"].every((n) => JSON.stringify(metaOf(n)?.visibility) === '["app"]')
       && ["show_records", "show_board", "show_graph"].every((n) => metaOf(n)?.visibility === undefined),
@@ -3242,7 +3257,7 @@ try {
   await helpCard.close();
   const helpScript = pageOf("help").script as string;
   check("show_help draws the help card: its header, and a tile with an icon, a label and a line for each thing the person can do",
-    helpSeen.uri === "ui://fabrik-apps/help.html" && helpSeen.title === "What you can do with fabrik" && helpSeen.lead.length > 0
+    cardAt(helpSeen.uri, "help") && helpSeen.title === "What you can do with fabrik" && helpSeen.lead.length > 0
       && helpSeen.tiles.length === 13 && helpSeen.tiles.every(([label, says, drawn]) => label && says && drawn) && !helpSeen.logo, helpSeen);
   check("a press on each tile sends that tile's request to Claude as the person, and the page holds every request",
     helpSeen.asked.length === 13 && new Set(helpSeen.asked).size === 13 && helpSeen.asked.includes("What is outstanding?")
@@ -3292,7 +3307,7 @@ try {
   if (OBSERVE) console.log(`== showCard\n${JSON.stringify(shownCard, null, 1)}`);
   await qCard.close(); await lCard.close(); await nCard.close();
   check("show_card gives a question card's data in _meta.card_data and its question in the result, and the card draws it with no call: its title, its question in the band, its rows, its footer and fabrik's mark",
-    shownCard.q.uri === "ui://fabrik-apps/question.html" && JSON.stringify(shownCard.q.data) === JSON.stringify(QUESTION) && shownCard.q.struct?.question === QUESTION.question && shownCard.q.struct?.count === 3
+    cardAt(shownCard.q.uri, "question") && JSON.stringify(shownCard.q.data) === JSON.stringify(QUESTION) && shownCard.q.struct?.question === QUESTION.question && shownCard.q.struct?.count === 3
       && shownCard.q.title === QUESTION.title && shownCard.q.band === `?${QUESTION.question}` && shownCard.q.first === "Clients3f9c2a1e" && shownCard.q.foot === `Read from fabrik at ${QUESTION.drawn_at} for Test Person`
       && shownCard.q.called.length === 0 && shownCard.q.mark && /Ask its question in the next-step box/.test(shownCard.q.said), shownCard.q);
   check("a value from the data that holds markup is shown as text on the question card, never as a tag",

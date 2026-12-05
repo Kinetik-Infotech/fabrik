@@ -44,6 +44,9 @@ import * as XLSX from "../../setup/functions/_shared/vendor/sheetjs-0.20.3/xlsx.
 import { Buffer } from "node:buffer";
 import { zipSync } from "npm:fflate@0.8.2";
 
+/** Whether a card address is the card named, at the serial of the pages served. */
+const cardAt = (uri: unknown, card: string) => typeof uri === "string" && new RegExp(`^ui://fabrik-apps/v\\d+/${card}\\.html$`).test(uri);
+
 const DB = Deno.env.get("STAND_IN_DB")!;
 const CERTS = Deno.env.get("STAND_IN_CERTS")!;
 const FUNCTION = new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url);
@@ -691,7 +694,7 @@ try {
   check("show_mail_setup given a host by the model refuses it, saying it does not take host",
     hostGiven?.isError === true && /does not take host/.test(hostGiven?.content?.[0]?.text ?? ""), hostGiven);
   check("show_mail_setup gives the model the card's address, and the card shows the name and username given and port 993, and an empty IMAP and SMTP host",
-    JSON.stringify(setupMeta) === JSON.stringify([["show_mail_setup", { ui: { resourceUri: "ui://fabrik-apps/mail-setup.html" } }], ["mail_setup_save", { ui: { visibility: ["app"] } }]])
+    setupMeta.length === 2 && setupMeta[0][0] === "show_mail_setup" && cardAt((setupMeta[0][1] as any)?.ui?.resourceUri, "mail-setup") && JSON.stringify(setupMeta[1]) === JSON.stringify(["mail_setup_save", { ui: { visibility: ["app"] } }])
       && JSON.stringify(setup.result?.structuredContent) === JSON.stringify({ card: "mail-setup", name: "quay", port: 993, username: USER, address: null, signature: null })
       && JSON.stringify(prefilled) === JSON.stringify({ name: "quay", host: "", port: "993", username: USER, smtp_host: "" }), { setupMeta, shown: setup.result, prefilled });
   check("a username at a provider the card knows, filled in by show_mail_setup, fills in that provider's IMAP and SMTP hosts and port",
