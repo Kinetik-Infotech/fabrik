@@ -156,13 +156,30 @@ begin
  raise notice 'ok - a row noted before is left alone, history and 8-day-old rows go to no one, and 5 rows go to one session triage job: %', to_jsonb(j)->'payload';
 end $t$;
 
--- A person who may only read the scope saves no triage; Pat saves it, and the text is cleared. An email the person sent
--- is a promise, with its due date, or noise, which is history; a promise for any other item is refused, whatever its key.
+-- A person who may only read the scope saves no triage. Pat saves none before claiming the triage job, then claims it
+-- and saves it, and the text is cleared. Pat saves no item her job doesn't name, none once her claim has lapsed, and
+-- none twice. An email the person sent is a promise, with its due date, or noise, which is history; a promise for any
+-- other item is refused, whatever its key.
 do $t$
-declare got jsonb; bad record;
+declare got jsonb; bad record; held uuid;
 begin
  got:=pg_temp.as_person('rory', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
  if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Rory, who may only read systems, saved triage', got); end if;
+ got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%holding the item''s triage job%' then
+  perform pg_temp.fail('Pat saved triage with no triage job claimed', got); end if;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_claim_job('session', array['triage'])$q$);
+ held:=(got->'job'->>'job_id')::uuid;
+ if held is null or not (select payload->'items' ? (select id::text from intake_check.item where k='k-know') from fabrik_private.job where job_id=held) then
+  perform pg_temp.fail('Pat did not claim the triage job', got); end if;
+ got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-attached')));
+ if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Pat saved triage for an item her job does not name', got); end if;
+ update fabrik_private.job set claimed_at=clock_timestamp()-interval '11 minutes' where job_id=held;
+ got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
+ if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Pat saved triage once her claim had lapsed', got); end if;
+ update fabrik_private.job set claimed_at=clock_timestamp() where job_id=held;
+ got:=pg_temp.as_person('rory', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "know", "summary": "x"}')$q$, (select id from intake_check.item where k='k-know')));
+ if got->>'refused' is distinct from 'true' then perform pg_temp.fail('Rory saved triage on a job Pat holds', got); end if;
  begin
   perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"summary": "No class"}')$q$, (select id from intake_check.item where k='k-know')));
   perform pg_temp.fail('triage with no class was saved', 'no refusal'::text);
@@ -184,9 +201,12 @@ begin
   ('100-sent-2', '{"class": "promise", "summary": "The report by 12 January.", "why": "You promised the report", "due": "2027-01-12"}')) x(k, t);
  if exists (select 1 from fabrik_private.new_item where triage is not null and text is not null) then
   perform pg_temp.fail('triage left an item''s text', (select jsonb_agg(key) from fabrik_private.new_item where triage is not null and text is not null)); end if;
+  got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_save_triage(%L, '{"class": "noise", "summary": "Again."}')$q$, (select id from intake_check.item where k='k-know')));
+ if got->>'refused' is distinct from 'true' or (select triage->>'class' from fabrik_private.new_item where key='k-know')<>'know' then
+  perform pg_temp.fail('Pat changed a triage already saved', got); end if;
  if not (select history from fabrik_private.new_item where key='100-sent-1') or (select history from fabrik_private.new_item where key='100-sent-2') then
   perform pg_temp.fail('a sent email''s history is wrong', (select jsonb_agg(jsonb_build_object(key, history)) from fabrik_private.new_item where key like '%-sent-%')); end if;
- raise notice 'ok - only Pat saves triage, a triage with no class is refused, the text is cleared, a sent email is a dated promise or noise and history, and only a sent email is a promise';
+ raise notice 'ok - only Pat, holding the item''s triage job, saves its triage once, a triage with no class is refused, the text is cleared, a sent email is a dated promise or noise and history, and only a sent email is a promise';
 end $t$;
 
 -- Pat is shown action and promise first, then know, newest first, with the noise counted; once marked, Pat is shown

@@ -215,7 +215,7 @@ Each row is noted once, by its key. A row fabrik fetched itself, such as an emai
   2. Reads each item with `fabrik_get_new_items`, `p_item_ids` set to those ids. Each gives its scope, source, object, key, who it is from, its title, date, `sent`, text and attachments. `suspect` lists what the mailbox's check found suspect in an email, each with its `why`, or is `null`.
   3. Reads each saved attachment's text with `fabrik_get_file_parts`, with `p_scope` the item's scope and `p_file` the attachment's `path`. An attachment with no parts yet is still being read.
   4. Finds the files the item may update. It calls `search` in the item's scope with each attachment's name, its extension and version taken off, such as "Supply Agreement Draft" for "Supply Agreement Draft v5.docx".
-  5. Saves each item with `fabrik_save_triage`, `p_item_id` the item and `p_triage` `{"class", "summary", "why", "due", "related"}`.
+  5. Saves each item with `fabrik_save_triage`, `p_item_id` the item and `p_triage` `{"class", "summary", "why", "due", "related"}`. It saves only the items in the job it claimed, within 10 minutes of the claim, and each item once.
   6. Calls `fabrik_finish_job` with `p_result` `{"triaged"}`, or with `p_error` naming each item it couldn't save.
 - **Evidence:** each item's saved class, and the job's result.
 
