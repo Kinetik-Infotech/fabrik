@@ -218,6 +218,7 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   const resource = (await mcp(token, "resources/read", { uri }))?.contents?.[0];
   const w = new Window({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
   const called: string[] = [];
+  let pageAsked = 0;
   // deno-lint-ignore no-explicit-any
   const host: any = {};
   const send = (m: Record<string, unknown>) => setTimeout(() => w.dispatchEvent(new w.MessageEvent("message", { data: m, source: host }) as never), 0);
@@ -227,7 +228,9 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     let reply: unknown = {};
     if (m.method === "ui/initialize") reply = { protocolVersion: "2026-01-26", hostContext: { theme: "dark" } };
     if (m.method === "tools/call") {
-      called.push(m.params.name === "card_call" ? `card_call ${m.params.arguments?.card}/${m.params.arguments?.name}` : m.params.name);
+      // The shell asks card_page for its page each time the card opens; a test counts the page's own calls.
+      if (m.params.name === "card_page") pageAsked++;
+      else called.push(m.params.name === "card_call" ? `card_call ${m.params.arguments?.card}/${m.params.arguments?.name}` : m.params.name);
       reply = await mcp(token, "tools/call", m.params);
     }
     send({ jsonrpc: "2.0", id: m.id, result: reply });

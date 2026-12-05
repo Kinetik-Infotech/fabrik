@@ -353,6 +353,7 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   const resource = (await mcp(token, "resources/read", { uri })).body?.result?.contents?.[0];
   const w = new Window({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
   const called: string[] = [];
+  let pageAsked = 0;
   // deno-lint-ignore no-explicit-any
   const host: any = {};
   // Each text the card sends Claude as the person, with ui/message. Where a test sets host.refuse, Claude takes none.
@@ -368,7 +369,9 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     let answer: unknown = {};
     if (m.method === "ui/initialize") answer = { protocolVersion: "2026-01-26", hostContext: { theme: "dark" } };
     if (m.method === "tools/call") {
-      called.push(m.params.name === "card_call" ? `card_call ${m.params.arguments?.card}/${m.params.arguments?.name}` : m.params.name);
+      // The shell asks card_page for its page each time the card opens; a test counts the page's own calls.
+      if (m.params.name === "card_page") pageAsked++;
+      else called.push(m.params.name === "card_call" ? `card_call ${m.params.arguments?.card}/${m.params.arguments?.name}` : m.params.name);
       answer = (await mcp(token, "tools/call", m.params)).body?.result;
     }
     send({ jsonrpc: "2.0", id: m.id, result: answer });
@@ -386,7 +389,7 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     if (!el) throw new Error("There is nothing there to press.");
     el.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }) as never);
   };
-  return { w, doc, host, uri, resource, result, called, asked, text, press, close: () => w.happyDOM.close() };
+  return { w, doc, host, uri, resource, result, called, asked, text, press, pageAsked: () => pageAsked, close: () => w.happyDOM.close() };
 }
 
 try {
@@ -1670,6 +1673,8 @@ try {
   const rows = () => [...records.doc.querySelectorAll("#fk-body [data-open] b")].map((b) => b.textContent ?? "");
   await until(() => rows().length > 0, "a list of records", records);
   const firstRows = rows(), firstCalled = records.called.join(", ");
+  check("a card's address serves the shell with no page, and the card asks card_page for its page once as it opens",
+    /PAGE = null/.test(records.resource.text) && records.pageAsked() === 1, { page: /PAGE = null/.test(records.resource.text), asked: records.pageAsked() });
   shows(records, "show_records quayside");
   records.press([...records.doc.querySelectorAll("#fk-body [data-open]")].find((b) => b.querySelector("b")?.textContent === NOTE) ?? null);
   await until(() => panel(records).includes(SUMMARY), "the note's fields in the panel", records);

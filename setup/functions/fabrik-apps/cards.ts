@@ -2,11 +2,11 @@
 // MCP App that Claude draws in the conversation. show_records, show_board, show_graph, mail.ts's show_mail_setup and
 // connections.ts's show_connections_setup show them.
 //
-// Each card's address, ui://fabrik-apps/<card>.html, serves the shell with the card's current page in it: its style, its
-// body and its script, made from the signed content bundle fabrik update sends, as content.ts reads it, or else from
+// Each card's address, ui://fabrik-apps/<card>.html, serves the shell, which asks card_page for the card's current page
+// each time the card opens: its style, its body and its script, made from the signed content bundle fabrik update sends, as content.ts reads it, or else from
 // card.ts, which make-card.ts writes from plugins/fabrik/cards. The shell speaks the MCP Apps protocol to Claude over
-// postMessage: ui/initialize, the host's style variables and theme, and the card's height. It draws the page at once. A
-// shell served without a page, as an earlier connector served it, calls card_page with its card's name and its version.
+// postMessage: ui/initialize, the host's style variables and theme, and the card's height. It calls card_page with
+// its card's name and its version, and draws the page card_page gives.
 // The tools that show records, a board, a graph or the home card give the card's first data in their result's _meta,
 // which Claude passes to the card and keeps from the model, so the card draws it with no call of its own.
 // It holds each notification Claude sends before the page is drawn, such as the tool's result, and passes each to the page once it is drawn, in order. Every button on a page calls card_call,
@@ -136,7 +136,7 @@ function draw(page) {
   drawn = true;
   held.splice(0).forEach(deliver);
 }
-// The card's address carries its page, so it draws at once. A shell without one asks card_page for it.
+// A shell served without a page asks card_page for the current one. An older shell may carry its page, and draws it.
 if (PAGE) draw(PAGE);
 else ready.then(function () { return ask("tools/call", { name: "card_page", arguments: { card: CARD, shell: SHELL } }); }).then(function (r) {
   var page = r && !r.isError && r.structuredContent;
@@ -433,10 +433,9 @@ const CARD_META = { ui: { csp: { resourceDomains: [] as string[] } } };
 /** Adds each card's address, which serves its shell with the card's current page in it. */
 export function registerCards(server: McpServer, serial?: number) {
   for (const card of CARD_NAMES) {
-    const read = async (uri: string) => {
-      const page = brandedPage((await pagesNow())[card], card);
-      return { contents: [{ uri, mimeType: CARD_TYPE, text: shell(card, page), _meta: CARD_META }] };
-    };
+    // The shell carries no page: it asks card_page for the current one each time the card opens, since Claude keeps
+    // the shell it read at an address.
+    const read = async (uri: string) => ({ contents: [{ uri, mimeType: CARD_TYPE, text: shell(card), _meta: CARD_META }] });
     // The plain address stays for a connection made before addresses named a serial.
     server.registerResource(`${card}-card`, cardUri(card), { mimeType: CARD_TYPE, _meta: CARD_META }, () => read(cardUri(card)));
     if (serial === undefined) continue;
