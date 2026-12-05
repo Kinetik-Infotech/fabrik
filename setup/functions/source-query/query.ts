@@ -13,7 +13,7 @@ export type Filter = { column: string; op: string; value: unknown };
 export type Total = { fn: string; column?: string };
 export type Query = {
   source: string; object: string; columns: string[]; filters: Filter[]; group: string[]; totals: Total[];
-  order: { column: string; desc?: boolean }[]; limit: number;
+  order: { column: string; desc?: boolean }[]; limit: number; versions: "latest" | "all";
 };
 /** A file to read: its size and a reader of its bytes from start up to end. */
 export type Copy = { path: string; day: string | null; byteLength: number; slice: (start: number, end?: number) => Promise<ArrayBuffer> };
@@ -47,7 +47,9 @@ export function checkQuery(q: any): Query {
   const limit = q.limit === undefined ? MOST_ROWS : Number(q.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > MOST_ROWS) fail(`limit is a whole number from 1 to ${MOST_ROWS}.`);
   if ((group.length || totals.length) && columns.some((c) => !group.includes(c))) fail("With group or totals, the answer's columns are the group's fields and the totals.");
-  return { source: q.source, object: q.object, columns, filters, group, totals, order, limit };
+  const versions = q.versions ?? "latest";
+  if (versions !== "latest" && versions !== "all") fail("versions is latest or all.");
+  return { source: q.source, object: q.object, columns, filters, group, totals, order, limit, versions };
 }
 
 /** A value made comparable: a number stays one, a date or time becomes its ISO text, a big integer a number. */
@@ -124,59 +126,104 @@ const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
 export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, rows: 500_000 };
 export class TooLarge extends Error {}
 
+/** A copy's file number in its day folder: 3 for .../2026-12-05/3.parquet. */
+const fileNo = (path: string) => Number(/\/(\d+)\.parquet$/.exec(path)?.[1] ?? 0);
+/** Newest first: the later day, then within a day the higher file number, as take_rows numbers each new file. */
+export const newestFirst = (a: Copy, b: Copy) => (b.day ?? "").localeCompare(a.day ?? "") || fileNo(b.path) - fileNo(a.path) || b.path.localeCompare(a.path);
+
 /**
  * Answers a checked query from an object's copies. date names the object's date field, so day folders outside a
- * filter on it are skipped. Returns the rows, at most q.limit, and what was read.
+ * filter on it are skipped. key names its key field: with q.versions latest, each key gives only its row from the
+ * newest file, whatever the filters, so a row taken again replaces the one before. A field is the object's when any
+ * file holds it; a file without it gives null. Returns the rows, at most q.limit, and what was read.
  */
-export async function answerQuery(q: Query, copies: Copy[], date: string | null) {
+export async function answerQuery(q: Query, copies: Copy[], date: string | null, key: string | null = null) {
   const read = { files: 0, files_skipped: 0, blocks: 0, blocks_skipped: 0, bytes: 0, rows_scanned: 0 };
   const grouped = q.group.length > 0 || q.totals.length > 0;
   const wanted = new Set<string>([...q.columns, ...q.group, ...q.filters.map((f) => f.column), ...q.totals.flatMap((t) => t.column ? [t.column] : [])]);
   const out: Row[] = [];
   const groups = new Map<string, { keys: Row; acc: { n: number; sum: number; min: unknown; max: unknown; count: number }[] }>();
-  let fields: string[] | null = null;
-  const picked = copies.filter((c) => dayCouldPass(c.day, date, q.filters));
-  read.files_skipped = copies.length - picked.length;
-  if (picked.length > LIMITS.files) throw new TooLarge(`The query would read ${picked.length} files; source-query reads at most ${LIMITS.files}.`);
-  // Newest day first, so a query with no order and a limit gives the latest rows.
-  picked.sort((a, b) => (b.day ?? "").localeCompare(a.day ?? "") || b.path.localeCompare(a.path));
-  const counted: Copy[] = picked.map((c) => ({ ...c, slice: async (s: number, e?: number) => {
+  const latest = q.versions !== "all" && Boolean(key);
+  const seen = new Set<string>();
+  const counter = (c: Copy): Copy => ({ ...c, slice: async (s: number, e?: number) => {
     const buf = await c.slice(s, e);
     read.bytes += buf.byteLength;
     if (read.bytes > LIMITS.bytes) throw new TooLarge(`The query would read more than ${LIMITS.bytes / 1024 / 1024} MB; source-query reads at most that.`);
     return buf;
-  } }));
-  files: for (const raw of counted) {
-    // Each byte range is fetched once, though the metadata and a block may both need it.
-    const file = cachedAsyncBuffer(raw);
-    const metadata = await parquetMetadataAsync(file);
-    const names = metadata.schema.slice(1).map((s: any) => s.name as string);
-    fields ??= names;
-    for (const f of [...wanted]) if (!names.includes(f) && !fields.includes(f)) throw new Error(`${f} is not a field of ${q.object}. Its fields: ${names.join(", ")}.`);
+  } });
+  // Newest first, so a query with no order and a limit gives the latest rows, and the first row of a key is its newest.
+  const sorted = [...copies].sort(newestFirst).map((c) => ({ copy: c, wanted: dayCouldPass(c.day, date, q.filters) }));
+  // With latest, a newer file outside the filters still holds keys that replace older rows: its keys are read, its rows are not.
+  const lastWanted = sorted.map((s) => s.wanted).lastIndexOf(true);
+  const visit = sorted.filter((s, i) => s.wanted || (latest && i < lastWanted));
+  read.files_skipped = copies.length - visit.length;
+  if (visit.length > LIMITS.files) throw new TooLarge(`The query would read ${visit.length} files; source-query reads at most ${LIMITS.files}.`);
+  const opened = [];
+  for (const v of visit) {
+    const file = cachedAsyncBuffer(counter(v.copy));
+    opened.push({ ...v, file, metadata: await parquetMetadataAsync(file) });
+  }
+  const namesOf = (m: any) => m.schema.slice(1).map((s: any) => s.name as string) as string[];
+  const fields = [...new Set(opened.flatMap((o) => namesOf(o.metadata)))];
+  const unknown = [...wanted].filter((f) => !fields.includes(f));
+  if (unknown.length) {
+    // A field held only by a file the filters skip is still a field.
+    const others = sorted.filter((s) => !visit.includes(s));
+    for (const o of others) {
+      if (!unknown.length) break;
+      const names = namesOf(await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy))));
+      for (const n of names) if (!fields.includes(n)) fields.push(n);
+      unknown.splice(0, unknown.length, ...unknown.filter((f) => !names.includes(f)));
+    }
+    if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${fields.join(", ")}.`);
+  }
+  const keyOf = (row: Row) => { const k = row[key!]; return k === null || k === undefined ? null : String(plain(k)); };
+  files: for (const o of opened) {
+    const { file, metadata } = o;
+    const names = namesOf(metadata);
+    const keyHere = latest && names.includes(key!);
     read.files++;
     let rowStart = 0;
     for (const rg of metadata.row_groups) {
       const rows = Number(rg.num_rows);
-      const skip = q.filters.some((f) => {
+      const skip = !o.wanted || q.filters.some((f) => {
         const col = rg.columns.find((c: any) => c.meta_data?.path_in_schema?.join(".") === f.column);
         const st = col?.meta_data?.statistics;
+        // A file without the field gives null, which passes no filter.
+        if (!names.includes(f.column)) return true;
         return st && !couldPass(st.min_value ?? st.min, st.max_value ?? st.max, f);
       });
-      if (skip) { read.blocks_skipped++; rowStart += rows; continue; }
+      if (skip) {
+        read.blocks_skipped++;
+        // Its rows are not shown, but its keys are newer than every older file's.
+        if (keyHere) for (const r of await parquetReadObjects({ file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[]) {
+          const k = keyOf(r);
+          if (k !== null) seen.add(k);
+        }
+        rowStart += rows;
+        continue;
+      }
       read.blocks++;
       read.rows_scanned += rows;
       if (read.rows_scanned > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
-      const columns = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n)) : undefined;
-      const block = await parquetReadObjects({ file, metadata, columns, rowStart, rowEnd: rowStart + rows }) as Row[];
+      const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
+      const block = await parquetReadObjects({ file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
       rowStart += rows;
       for (const row of block) {
+        if (keyHere) {
+          const k = keyOf(row);
+          if (k !== null) {
+            if (seen.has(k)) continue;
+            seen.add(k);
+          }
+        }
         if (!q.filters.every((f) => passes(row[f.column], f))) continue;
         if (!grouped) {
-          out.push(q.columns.length ? Object.fromEntries(q.columns.map((c) => [c, plain(row[c])])) : Object.fromEntries(Object.entries(row).map(([k, v]) => [k, plain(v)])));
+          out.push(q.columns.length ? Object.fromEntries(q.columns.map((c) => [c, plain(row[c] ?? null)])) : Object.fromEntries(Object.entries(row).map(([k, v]) => [k, plain(v)])));
           if (!q.order.length && out.length > q.limit) break files;
           continue;
         }
-        const keys = Object.fromEntries(q.group.map((g) => [g, plain(row[g])]));
+        const keys = Object.fromEntries(q.group.map((g) => [g, plain(row[g] ?? null)]));
         const id = JSON.stringify(keys);
         let g = groups.get(id);
         if (!g) groups.set(id, g = { keys, acc: q.totals.map(() => ({ n: 0, sum: 0, min: undefined, max: undefined, count: 0 })) });

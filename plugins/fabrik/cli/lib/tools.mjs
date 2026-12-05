@@ -3,7 +3,7 @@
 // `check_plugins`, which compares the plugins installed from the fabrik marketplace with
 // the newest release in the Plugins scope, with cli/releases.mjs, changes nothing, and gives what the
 // session's folder holds, as session-folder.mjs reads it; and `copy_to_agent_folder`, which copies a file
-// into the agent folder. The MCP server and the fabrik plugin's terminal command both make them with createTools, from
+// into the agent folder; and `take_rows_file`, which takes a file's rows into fabrik through the connector. The MCP server and the fabrik plugin's terminal command both make them with createTools, from
 // the same settings.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,6 +34,8 @@ export const LOGIN_IN_CLAUDE = "A shared login's password is opened, typed and g
 export const loginFunction = fn => LOGIN_FUNCTIONS.includes(String(fn ?? "").trim().toLowerCase().replaceAll('"', "").replace(/^[a-z_][a-z0-9_]*\./, ""));
 // The largest file copy_to_agent_folder copies.
 const MAX_COPY_BYTES = 50 * 1024 * 1024;
+// The most rows the connector's take_rows takes in one call.
+const TAKE_ROWS = 500;
 // A bucket's name, as Storage takes it, and how many entries storage.list asks for at a time.
 const STORAGE_BUCKET = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const STORAGE_PAGE = 1000;
@@ -143,6 +145,22 @@ export const TOOLS = [
     name: "check_plugins",
     description: "Compare the plugins installed on this computer from the fabrik marketplace with the newest release in the business's Plugins scope in fabrik, signed in as the person. It reads the newest release with a MANIFEST that carries Kinetik's signature and whose plugin.json files match it, and changes nothing in fabrik or on the computer. Returns the release, and behind: each installed plugin whose version is lower than the release's, with both versions. With behind empty, or no release in the scope, the reply says nothing about plugins. Also returns sessionFolder, the session's folder: its full path, hasActorFile, hasAgentSetting and agent, madeBySetup, isAgentFolder and connected. A disconnected folder setup made also gives earlier: the agent, the email and the project its earlier sessions had, and reconnect: the command that connects it again. uploadProblems holds the last lines of the folder's sessions/upload-problems.log written since its last upload.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "take_rows_file",
+    description: "Take a page of a source's rows into fabrik from a file, as the signed-in person, through the fabrik-apps connector's take_rows, so no row is retyped. The file is JSON: a page a connector gave, such as Google Calendar's list_events answer, that Claude Code saved as a tool result for this session, or a file directly inside the agent folder. list names the rows' list inside it, such as events; the file itself, or its events, rows or items, when left out. Sends the rows in calls of at most 500, every field as the file holds it, and stops at the first refusal. Returns the rows taken, the paths, indexed, noted and history, summed over the calls.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", description: "The source, as fabrik_list_sources gives it, such as calendar." },
+        object: { type: "string", description: "The source's object, such as events." },
+        rows_file: { type: "string", description: "The file's full path." },
+        list: { type: "string", description: "The rows' list in the file, as dotted names, such as events or data.items." },
+        history: { type: "boolean", description: "true while the object's history_done is false. false when left out." },
+      },
+      required: ["source", "object", "rows_file"],
+      additionalProperties: false,
+    },
   },
   {
     name: "copy_to_agent_folder",
@@ -558,6 +576,60 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     return { ok: true, release: null, behind: [], reply: `The Plugins scope shows ${email} no release, so the plugins stay as installed from Kinetik's public marketplace. ${none}` };
   }
 
+  /** The rows a file holds, from a file directly inside the agent folder or a tool result Claude Code saved: { ok, rows }. */
+  function rowsFileRows(file, list) {
+    if (!isAbsolute(String(file ?? ""))) return { ok: false, problem: "rows_file must be a full path." };
+    let stat, real;
+    try { stat = lstatSync(file); real = realpathSync.native(file); } catch { return { ok: false, problem: `No such file: ${file}` }; }
+    if (stat.isSymbolicLink() || !stat.isFile()) return { ok: false, problem: `${file} is not a file.` };
+    if (stat.size > MAX_COPY_BYTES) return { ok: false, problem: `${file} is ${stat.size} bytes, over the ${MAX_COPY_BYTES}-byte limit.` };
+    const sep = real.includes("\\") ? "\\" : "/";
+    const parent = real.slice(0, real.lastIndexOf(sep));
+    const agent = folderPath(agentFolder), config = folderPath(configDir);
+    const inAgent = agent !== null && parent === agent;
+    const rel = config !== null && real.startsWith(config + sep) ? real.slice(config.length + 1).split(sep) : [];
+    const inResults = rel.length === 5 && rel[0] === "projects" && rel[3] === "tool-results";
+    if (!inAgent && !inResults) return { ok: false, problem: `${file} is neither directly inside the agent folder nor a tool result Claude Code saved. Save the page there first.` };
+    let value;
+    try { value = JSON.parse(readFileSync(real, "utf8")); } catch (err) { return { ok: false, problem: `${file} is not JSON: ${err instanceof Error ? err.message : err}` }; }
+    // A tool result Claude Code saved may hold the tool's content blocks: the page is the first text block.
+    if (Array.isArray(value) && value[0]?.type === "text" && typeof value[0].text === "string") {
+      try { value = JSON.parse(value[0].text); } catch { return { ok: false, problem: `${file} holds text, not a JSON page.` }; }
+    }
+    let rows = value;
+    if (list) for (const part of String(list).replace(/^\./, "").split(".").filter(Boolean)) rows = rows?.[part];
+    else if (!Array.isArray(value)) rows = value?.events ?? value?.rows ?? value?.items;
+    if (!Array.isArray(rows)) {
+      const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).join(", ") : "";
+      return { ok: false, problem: `${list ? `${list} in ${file}` : file} is not a list of rows.${keys ? ` The file holds: ${keys}. Name the list with list.` : ""}` };
+    }
+    if (rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))) return { ok: false, problem: "Each row is a JSON object." };
+    return { ok: true, rows };
+  }
+
+  /** A file's rows taken into fabrik through the connector's take_rows, 500 at a time, as the person. */
+  async function takeRowsFile(args) {
+    const got = rowsFileRows(args.rows_file, args.list);
+    if (!got.ok) return got;
+    if (!got.rows.length) return { ok: true, result: { rows: 0, calls: 0, paths: [] } };
+    const session = await access();
+    if (!session.ok) return session;
+    const sum = { rows: 0, calls: 0, paths: [], indexed: 0, noted: 0, history: 0 };
+    for (let at = 0; at < got.rows.length; at += TAKE_ROWS) {
+      const page = got.rows.slice(at, at + TAKE_ROWS);
+      const out = await connectorTool(session.url, session.key, session.token, "take_rows",
+        { source: String(args.source ?? ""), object: String(args.object ?? ""), rows: page, ...(args.history === undefined ? {} : { history: args.history === true || args.history === "true" }) });
+      if (!out.ok) return { ok: false, problem: `Rows ${at + 1} to ${at + page.length} were refused: ${out.problem}`, taken: sum };
+      let answer;
+      try { answer = JSON.parse(out.text); } catch { answer = {}; }
+      sum.calls++;
+      sum.rows += Number(answer.rows ?? page.length);
+      for (const path of answer.paths ?? []) if (!sum.paths.includes(path)) sum.paths.push(path);
+      for (const k of ["indexed", "noted", "history"]) sum[k] += Number(answer[k] ?? 0);
+    }
+    return { ok: true, result: sum };
+  }
+
   /** Copies a file, not a link or a folder, from a full path into a new file directly inside the agent folder. */
   function copyIn(source, newFile) {
     if (!isAbsolute(String(source ?? ""))) return { ok: false, problem: "source_file must be a full path." };
@@ -592,6 +664,7 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
         return asContent({ ...await checkPlugins(), ...(folder ? { sessionFolder: folder } : {}) });
       }
       if (name === "copy_to_agent_folder") return asContent(copyIn(args?.source_file, args?.new_file));
+      if (name === "take_rows_file") return asContent(await takeRowsFile(args ?? {}));
       return asContent({ ok: false, problem: `No such tool: ${name}` });
     } catch (err) {
       return asContent({ ok: false, problem: `${name} failed: ${err instanceof Error ? err.message : String(err)}` });

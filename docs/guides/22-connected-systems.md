@@ -19,6 +19,12 @@ Claude asks one question first: which systems hold data only some people should 
 
 fabrik copies every record of every system, with every field, as the app gives it. It starts with the newest and works back through the history, then fetches only what's new or changed. The copies are kept in your project's Storage, in the system's scope, so that scope's grants decide who reads them. They're Parquet files, an open format for tables that most data tools read.
 
+When a record is copied again, the newer copy replaces the older one in every answer. Ask for every version when you want to see what changed.
+
+## Your week
+
+Ask about your week, a meeting or when you're free, and Claude answers from every calendar fabrik keeps, in one list. It names each calendar and when it was last copied. A meeting in two calendars shows once. Name a calendar to hear about that one alone. A calendar copied through a connector is only as recent as its last copy. When that copy is more than a day old, Claude offers to copy it again first.
+
 ## The data dictionary
 
 From the copies, fabrik works out what each field means, which glossary term it is, and which records in two systems are the same thing. It saves these on its own, under the name Data mapper, and tells you what it saved. Anything it's less sure of waits for you on one card per system. Ask Claude to correct anything that's wrong. Each correction is a new version, so the earlier one is kept.

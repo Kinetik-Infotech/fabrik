@@ -64,7 +64,7 @@ A connector can be called only by Claude, so a connector's pulls run in the pers
   1. Calls `fabrik_claim_job` with `p_lane` `session` and `p_kinds` `["pull"]`. The job's `payload` names the `source` and the `object`.
   2. Calls the connector's list tool page by page, newest first, from the object's `cursor`. It keeps every field as the system gives it.
   3. For an email, saves each attachment with `mail_save_attachment` to `<folder><filename>` in the source's scope, before the rows are taken. `<folder>` is what `fabrik_attachment_folder` gives, with `p_source` the source and `p_key` the row's key. It is `sources/<source>/attachments/<key>/`, with each character of the key other than a letter, a digit, `_`, `.` or `-` written as `_`. A key that cleaning changes, or one over 200 characters or only dots, is cut to 190 characters. Then `-` and the first 8 hex digits of the key's SHA-256 are added. It saves an attachment of a type file search reads, such as PDF, Word, Excel, Markdown or plain text, of 20 MB or less. It sets `path` on the row's attachment, or `skipped`: `type` or `size`. These saves need no approval of their own: the person approved the copy when the source was set up.
-  4. Calls the connector's `take_rows` with the `source`, the `object`, the page's `rows` and `history`. `history` is true while the object's `history_done` is false. fabrik writes the Parquet copy, records the rows' text for search and notes each new row for triage. `take_rows` refuses a mailbox's or a calendar feed's source, which fabrik copies itself.
+  4. Hands the page to fabrik as the system gave it, with every field, and `history` true while the object's `history_done` is false. In Claude Code, the fabrik plugin's `take_rows_file` takes a page the connector saved to a file. It takes `source`, `object`, `history`, `rows_file`, the file's full path, and `list`, the rows' list in it, such as `events`. It never retypes a row. Elsewhere, it calls the connector's `take_rows` with the `source`, the `object`, the page's `rows` and `history`. Each page is small enough to pass whole, such as 50 calendar events. fabrik writes the Parquet copy, records the rows' text for search and notes each new row for triage. `take_rows` refuses a mailbox's or a calendar feed's source, which fabrik copies itself.
   5. Calls `fabrik_finish_job` with `p_result` `{"rows", "cursor"}`. It saves the cursor, the rows and the date of the last copy in the source record's object. That is a new version, saved with `save_record`.
   6. Queues a `profile` job for the object with `fabrik_add_source_job`, so a computer profiles the new copy.
 - **Evidence:** the job's `job_id`, the rows taken and the paths `take_rows` gives.
@@ -175,6 +175,18 @@ A ringfenced system's term or field is approved as a new version of its own reco
   3. Answers from the rows, naming the system and the date of the last copy, such as "From the shop, as last copied on 30 November".
   4. When `query_copies` answers `too_large`, queues the query as a `query` job with `fabrik_add_source_job`, and says the answer comes once a computer has run it.
 - **Evidence:** the query, and the answer's `row_count` and `last_copy`.
+
+A row taken again with the same key replaces the one before: `query_copies` gives each key's newest row. `versions` `all` gives every row a copy took, for a question about what changed.
+
+### Calendar questions
+
+- **Person:** asks about their events, meetings, free time or week.
+- **Agent:**
+  1. Calls the connector's `calendar` with `from` and `to`. It leaves `sources` out, so every calendar fabrik keeps is read, unless the person names one calendar.
+  2. A calendar copied through a connector may have a `last_copy` older than a day. Then it offers to copy it again first, as section 3 says, and calls `calendar` again.
+  3. Answers from the events `calendar` gives, naming each calendar and its last copy. An event two calendars hold is one event naming both.
+  4. Never answers from a calendar connector's own list or search tools.
+- **Evidence:** the `calendar` call, and its `calendars` with each one's `last_copy`.
 
 ## 10. The entity card
 

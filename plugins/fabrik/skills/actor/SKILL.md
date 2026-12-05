@@ -203,6 +203,7 @@ own. The actor's permissions, and the person's approval of each upload, decide w
 | `mail_download_attachment` | downloads one email attachment from a mailbox set up in fabrik into a new file directly in the agent folder, as "Downloading an email attachment" describes |
 | `read_file` | reads one file in the agent folder or in a folder within it, and gives the agent its content, or lists a folder there, as "Reading a file" describes |
 | `copy_to_agent_folder` | copies one file from a folder added to the session when it started into a new file directly in the agent folder, for an upload or a page tool, as "A folder added to the session" describes |
+| `take_rows_file` | takes a page of a source's rows into fabrik from a JSON file, through the connector's `take_rows`, 500 rows a call, so no row is retyped. The file is a tool result Claude Code saved for this session, such as a Google Calendar page, or a file directly in the agent folder. `list` names the rows' list in it, such as `events`. It stops at the first refusal and gives it |
 | `check_plugins` | at the start of a session: each plugin installed from the fabrik marketplace that is behind the newest release in the Plugins scope, and what the session's folder holds, as "Connect a folder again" describes. It changes nothing |
 
 The connector's `upload_file` and `read_file` take and give a file's content in the call itself, for a file in a scope.

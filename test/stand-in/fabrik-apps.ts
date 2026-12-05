@@ -149,6 +149,8 @@ const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
       if (code === "42501") return Response.json({ statusCode: "403", error: "Unauthorized", message: "new row violates row-level security policy" }, { status: 400 });
       throw err;
     }
+    // source-query reads a copy take_rows wrote from here, as Storage serves it.
+    copiesHeld.set(`${bucket}/${name}`, body);
     return Response.json({ Key: `${bucket}/${name}`, Id: crypto.randomUUID() });
   }
   // Storage's list of one folder, as the token's user, so fabrik's storage rules decide what it holds. A folder is an
@@ -2691,6 +2693,20 @@ try {
   check("a second page that day is a second file, and a page taken as history is shown to no one",
     JSON.stringify(v(deskAgain)?.paths) === JSON.stringify([`sources/mail_desk/messages/${deskDay}/2.parquet`]) && v(deskAgain)?.history === 1, v(deskAgain) ?? deskAgain);
 
+  // ---- One row per key: a row taken again replaces the one before in query_copies, versions all gives both, and a
+  // field only an older file holds is still a field, as a repeating event's originalStartTime is. ----
+  const deskRetake = await tool(ownerToken, "take_rows", { source: "mail_desk", object: "messages", rows: [{ ...deskRow, subject: "Quay lights, again", cc: "rota@example.test" }] });
+  const deskLater = await tool(ownerToken, "take_rows", { source: "mail_desk", object: "messages", rows: [{ ...deskRow, key: "41-inbox-9", subject: "Rota" }] });
+  const deskLatest = await tool(ownerToken, "query_copies", { source: "mail_desk", object: "messages", columns: ["key", "subject", "cc"], filters: [{ column: "key", op: "=", value: "41-inbox-7" }] });
+  const deskAll = await tool(ownerToken, "query_copies", { source: "mail_desk", object: "messages", columns: ["subject"], filters: [{ column: "key", op: "=", value: "41-inbox-7" }], order: [{ column: "subject" }], versions: "all" });
+  const deskOld = await tool(ownerToken, "query_copies", { source: "mail_desk", object: "messages", columns: ["key"], filters: [{ column: "subject", op: "=", value: "Quay lights" }] });
+  const deskCount = await tool(ownerToken, "query_copies", { source: "mail_desk", object: "messages", totals: [{ fn: "count" }] });
+  check("query_copies gives a key's newest row, with a field only that file holds, though the newest file lacks it; versions all gives both; the replaced row's old value finds only the other message that holds it",
+    ok(deskRetake) && ok(deskLater) && JSON.stringify(deskLatest?.structuredContent?.rows) === JSON.stringify([{ key: "41-inbox-7", subject: "Quay lights, again", cc: "rota@example.test" }])
+      && JSON.stringify(deskAll?.structuredContent?.rows?.map((r: { subject: string }) => r.subject)) === JSON.stringify(["Quay lights", "Quay lights, again"])
+      && JSON.stringify(deskOld?.structuredContent?.rows) === JSON.stringify([{ key: "41-inbox-8" }]) && deskCount?.structuredContent?.rows?.[0]?.count === 3,
+    { latest: deskLatest?.structuredContent ?? deskLatest, all: deskAll?.structuredContent ?? deskAll, old: deskOld?.structuredContent, count: deskCount?.structuredContent });
+
   // ---- Data mapper's page, opened as Claude opens it: what Data mapper learned from the shop, kept on its source
   // record's properties.learned, with a label holding markup. The value goes to the card in structuredContent alone,
   // and shows there as text. Only a plain question, label or system name becomes a button that speaks for the person,
@@ -2739,6 +2755,51 @@ try {
   check("the learned card's page loads no font from the web, and carries Fraunces inline",
     ok(learnedPage) && !JSON.stringify(v(learnedPage)).includes("fonts.googleapis.com") && v(learnedPage)?.style.includes("src: url(data:font/woff2;base64,"),
     v(learnedPage)?.style?.slice(0, 200));
+
+  // ---- calendar: every calendar the person may read, one list. One copied through a connector holds Google's rows,
+  // one holds a feed's; an event both hold is one, naming both; a cancelled event and one outside the window are left
+  // out; a row taken again gives its newer summary. Naming one calendar reads that one alone. ----
+  const calendarSource = (name: string, key: string) => tool(ownerToken, "save_record", { scope: "Systems", kind: "model", title: `Source: ${name}`, reason: "calendar check",
+    fields: { model_kind: "observed_current", source_version: "sources", source_status: "discovered", description: "A calendar.",
+      graph: { format_version: 1, nodes: [{ id: "source", type: "source", label: name, attributes: { name } }], edges: [] },
+      properties: { name, system: "Google Calendar", via: "connector", ringfenced: false, objects: [{ name: "events", key, date: "updated" }] } } });
+  const homeSaved = await calendarSource("calendar_home", "id"), officeSaved = await calendarSource("calendar_office", "key");
+  if (!ok(homeSaved) || !ok(officeSaved)) throw new Error(`The calendar sources were not saved: ${JSON.stringify([homeSaved, officeSaved])}`);
+  const g = (id: string, summary: string, start: string, end: string, extra = {}) => ({ id, summary, start: { dateTime: start, timeZone: "Europe/London" }, end: { dateTime: end }, status: "confirmed", updated: "2026-12-01T09:00:00Z", ...extra });
+  const homeTaken = await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", history: true, rows: [
+    g("h-1", "Weekly review", "2026-12-07T13:00:00Z", "2026-12-07T14:00:00Z", { attendees: [{ email: "ann@example.test", responseStatus: "accepted" }] }),
+    g("h-2", "Dentist", "2026-12-08T09:00:00Z", "2026-12-08T09:30:00Z"),
+    g("h-3", "Called off", "2026-12-09T10:00:00Z", "2026-12-09T11:00:00Z", { status: "cancelled" }),
+    g("h-4", "Next month", "2027-01-11T10:00:00Z", "2027-01-11T11:00:00Z"),
+    { id: "h-5", summary: "Holiday", start: { date: "2026-12-11" }, end: { date: "2026-12-12" }, status: "confirmed", updated: "2026-12-01T09:00:00Z" },
+  ] });
+  const homeAgain = await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", rows: [g("h-2", "Dentist, moved", "2026-12-10T09:00:00Z", "2026-12-10T09:30:00Z", { updated: "2026-12-02T09:00:00Z" })] });
+  const officeTaken = await tool(ownerToken, "take_rows", { source: "calendar_office", object: "events", history: true, rows: [
+    { key: "u-1", uid: "u-1", start: "2026-12-07T13:00:00Z", end: "2026-12-07T14:00:00Z", all_day: false, summary: "Weekly review", location: "Room 2", status: "CONFIRMED", attendees: JSON.stringify([{ email: "bo@example.test" }]), updated: "2026-12-01T09:00:00Z" },
+    { key: "u-2|20261209", uid: "u-2", start: "2026-12-09T15:00:00Z", end: "2026-12-09T16:00:00Z", all_day: false, summary: "Stand-up", status: "CONFIRMED", attendees: "[]", updated: "2026-12-01T09:00:00Z" },
+  ] });
+  const week = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
+  const weekEvents = (week?.structuredContent?.events ?? []) as { summary: string; sources: string[]; start: string; all_day: boolean; location: string | null; attendees: string[] }[];
+  check("calendar reads every calendar fabrik keeps into one list, earliest first: an event both hold is one naming both, a cancelled event and one outside the week are left out, and a row taken again gives its newer summary",
+    ok(homeTaken) && ok(homeAgain) && ok(officeTaken)
+      && JSON.stringify(weekEvents.map((e) => e.summary)) === JSON.stringify(["Weekly review", "Stand-up", "Dentist, moved", "Holiday"])
+      && JSON.stringify(weekEvents[0]?.sources) === JSON.stringify(["calendar_home", "calendar_office"]) && weekEvents[0]?.location === "Room 2"
+      && JSON.stringify(weekEvents[0]?.attendees) === JSON.stringify(["ann@example.test", "bo@example.test"]) && weekEvents[3]?.all_day === true
+      && JSON.stringify((week?.structuredContent?.calendars ?? []).map((c: { source: string }) => c.source).sort()) === JSON.stringify(["calendar_home", "calendar_office"]),
+    week?.structuredContent ?? week);
+  const officeOnly = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12", sources: ["calendar_office"] });
+  const notOne = await tool(ownerToken, "calendar", { sources: ["calendar_nowhere"] });
+  const calOutsider = await tool(outsiderToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
+  check("calendar reads one calendar alone when it is named, refuses one fabrik doesn't keep by naming those it does, and gives a person who reads none no event",
+    JSON.stringify((officeOnly?.structuredContent?.events ?? []).map((e: { summary: string; sources: string[] }) => `${e.summary}:${e.sources.join("+")}`)) === JSON.stringify(["Weekly review:calendar_office", "Stand-up:calendar_office"])
+      && notOne?.isError === true && (notOne?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ").includes("calendar_home, calendar_office")
+      && (calOutsider?.structuredContent?.events ?? []).length === 0 && !JSON.stringify(calOutsider).includes("Weekly review"),
+    { officeOnly: officeOnly?.structuredContent, notOne, outsider: calOutsider?.structuredContent ?? calOutsider });
+  const calTools = (((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[]);
+  const calDescribed = String(calTools.find((t) => t.name === "calendar")?.description ?? "");
+  check("a calendar question goes to calendar, never a calendar connector: its description and the instructions say so",
+    calDescribed.includes("in place of a calendar connector's own list or search tools") && connector.INSTRUCTIONS.includes("call calendar") && connector.INSTRUCTIONS.includes("never a calendar connector"),
+    calDescribed);
 
   // ---- The Add person card, opened as Claude opens it: the owner adds a member of staff with a template, and the card's
   // generated password goes to Supabase Auth alone. Adding the same email again makes no second person: it gives the

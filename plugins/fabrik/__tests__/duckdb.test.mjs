@@ -281,6 +281,28 @@ test("fabrik query answers from the copies, names the system and the last copy, 
   } finally { rmSync(storage.root, { recursive: true, force: true }); }
 });
 
+test("fabrik query gives each key's newest row, every row with versions all, and a field only a later file holds", async () => {
+  const { storage } = await copies();
+  const { call } = fabrik();
+  const work = mkdtempSync(join(tmpdir(), "fabrik-again-"));
+  try {
+    const first = readFileSync(SHOP, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).find(r => r.id === "c-2");
+    const again = join(work, "again.jsonl");
+    writeFileSync(again, JSON.stringify({ ...first, name: "Teodor Quillfeather-Hale", tier: "gold" }) + "\n");
+    const taken = await toParquet({ source: "shop", object: "customers", files: [again] }, { call, storage });
+    assert.equal(taken.ok, true, taken.problem);
+    const latest = await runQuery({ source: "shop", object: "customers", columns: ["id", "name", "tier"], filters: [{ column: "id", op: "=", value: "c-2" }] }, { call, storage });
+    assert.equal(latest.ok, true, latest.problem);
+    assert.deepEqual(latest.rows, [{ id: "c-2", name: "Teodor Quillfeather-Hale", tier: "gold" }]);
+    const all = await runQuery({ source: "shop", object: "customers", columns: ["name"], filters: [{ column: "id", op: "=", value: "c-2" }],
+      order: [{ column: "name" }], versions: "all" }, { call, storage });
+    assert.deepEqual(all.rows.map(r => r.name), ["Teodor Quillfeather", "Teodor Quillfeather-Hale"]);
+    // The older row's old name finds nothing: its key's newest row replaced it.
+    const old = await runQuery({ source: "shop", object: "customers", columns: ["id"], filters: [{ column: "name", op: "=", value: "Teodor Quillfeather" }] }, { call, storage });
+    assert.deepEqual(old.rows, []);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
+});
+
 test("fabrik query refuses a source whose scope the person may not read, and opens no file", async () => {
   const storage = folderStorage();
   const f = fabrik();

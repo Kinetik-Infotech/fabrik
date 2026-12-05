@@ -18,9 +18,9 @@ export const QUERY_USAGE = `Usage: node fabrik.mjs query <query as JSON, or @fil
 
 query answers a question from one object of a source's copies, with DuckDB on this computer. The query is
 { "source", "object", "columns"?, "filters"?: [{ "column", "op", "value" }], "group"?, "totals"?: [{ "fn", "column"? }],
-"order"?: [{ "column", "desc"? }], "limit"? }.
+"order"?: [{ "column", "desc"? }], "limit"?, "versions"? }.
 
-op is one of = != < <= > >= in contains between; in takes a list and
+versions is latest, each key's newest row, when left out, or all, every row a copy took. op is one of = != < <= > >= in contains between; in takes a list and
 between a list of two. fn is one of count sum min max avg. limit is at most 1000, and 1000 when left out.`;
 
 export const TO_PARQUET_USAGE = `Usage: node fabrik.mjs to-parquet --source <source> --object <object> <file.jsonl> ... [--date <field>] [--key <field>] [--project <ref> --email <email>]
@@ -48,15 +48,33 @@ export function objectFolder(scope, object) {
   return `${String(scope.folder ?? `sources/${scope.source}/`).replace(/\/*$/, "/")}${object}/`;
 }
 
+/** A copy's place, newest first: the later day folder, then the higher file number in it, as take_rows numbers them. */
+export function newestFirst(a, b) {
+  const day = p => /\/(\d{4}-\d{2}-\d{2})\/[^/]+$/.exec(p)?.[1] ?? "", no = p => Number(/\/(\d+)\.parquet$/.exec(p)?.[1] ?? 0);
+  return day(b).localeCompare(day(a)) || no(b) - no(a) || b.localeCompare(a);
+}
+
 /**
  * The view src over one object's copies, in db: { files, paths } with the Storage paths read. An object with no copy
- * yet gives files 0 and no view.
+ * yet gives files 0 and no view. With key, each key gives only its row from the newest file, so a row taken again
+ * replaces the one before; a row with no key is kept.
  */
-export async function openCopies(db, storage, scope, object, view = "src") {
+export async function openCopies(db, storage, scope, object, view = "src", { key = null } = {}) {
   const paths = (await storage.list(scope.bucket, objectFolder(scope, object))).filter(p => p.endsWith(".parquet"));
   if (!paths.length) return { files: 0, paths };
   const readable = await db.readable(storage, scope.bucket, paths);
-  await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * FROM read_parquet(${literals(readable)}, union_by_name = true)`);
+  const all = `read_parquet(${literals(readable)}, union_by_name = true, filename = 'fabrik_file')`;
+  const fields = key ? (await db.all(`SELECT column_name FROM (DESCRIBE SELECT * FROM ${all})`)).map(f => f.column_name) : [];
+  if (!key || !fields.includes(key)) {
+    await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file) FROM ${all}`);
+    return { files: paths.length, paths };
+  }
+  const local = new Map(paths.map((p, i) => [p, readable[i]]));
+  const ranks = [...paths].sort(newestFirst).map((p, i) => `(${literal(local.get(p))}, ${i})`).join(", ");
+  const k = ident(key);
+  await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, fabrik_rank) FROM (
+    SELECT r.*, k.fabrik_rank FROM ${all} r JOIN (VALUES ${ranks}) k(fabrik_path, fabrik_rank) ON r.fabrik_file = k.fabrik_path)
+    QUALIFY ${k} IS NULL OR row_number() OVER (PARTITION BY ${k} ORDER BY fabrik_rank) = 1`);
   return { files: paths.length, paths };
 }
 
@@ -90,7 +108,9 @@ export function checkQuery(q) {
   if (!Array.isArray(order) || order.some(o => !o || typeof o.column !== "string")) fail("order is a list of { column, desc }.");
   const limit = q.limit === undefined ? MOST_ROWS : Number(q.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > MOST_ROWS) fail(`limit is a whole number from 1 to ${MOST_ROWS}.`);
-  return { source: q.source, object: q.object, columns, filters, group, totals, order, limit };
+  const versions = q.versions ?? "latest";
+  if (versions !== "latest" && versions !== "all") fail("versions is latest or all.");
+  return { source: q.source, object: q.object, columns, filters, group, totals, order, limit, versions };
 }
 
 /** A total's name in the answer, such as count or sum_amount. */
@@ -149,7 +169,8 @@ export async function runQuery(query, { call, storage, db: given, open = openDat
   try { scope = await sourceScope(call, q.source); } catch (err) { return { ok: false, ...(err.refused ? { refused: true } : {}), problem: err.message }; }
   const db = given ?? await open();
   try {
-    const copies = await openCopies(db, storage, scope, q.object);
+    const own = (scope.objects ?? []).find(o => o?.name === q.object) ?? {};
+    const copies = await openCopies(db, storage, scope, q.object, "src", { key: q.versions === "all" ? null : scope.via === "feed" ? "key" : own.key ?? null });
     const said = { system: scope.system ?? q.source, source: q.source, object: q.object, last_copy: lastCopy(scope, q.object) };
     if (!copies.files) return { ok: true, ...said, rows: [], row_count: 0, note: `${said.system} has no copy of ${q.object} yet.` };
     const fields = await db.all("SELECT column_name, column_type FROM (DESCRIBE src)");

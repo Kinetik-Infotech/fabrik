@@ -183,7 +183,7 @@ export const SKILL_OF: Readonly<Record<string, string>> = Object.freeze({
   show_board: "board", show_graph: "graph", show_home: "outstanding",
   get_reference: "reference", save_term: "reference", save_relation_type: "reference",
   check_text: "writing", guide: "support", show_help: "support", show_connections_setup: "connections",
-  query_copies: "sources", take_rows: "sources", show_entity: "sources", show_learned: "sources", show_sources_setup: "sources",
+  query_copies: "sources", calendar: "sources", take_rows: "sources", show_entity: "sources", show_learned: "sources", show_sources_setup: "sources",
   project_create: "projects", project_get: "projects", project_list: "projects", project_update: "projects",
   project_complete: "projects", task_create: "projects", task_get: "projects", task_list: "projects", task_ready: "projects",
   task_update: "projects", task_complete: "projects",
