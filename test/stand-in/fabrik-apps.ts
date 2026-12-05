@@ -1673,8 +1673,17 @@ try {
   const rows = () => [...records.doc.querySelectorAll("#fk-body [data-open] b")].map((b) => b.textContent ?? "");
   await until(() => rows().length > 0, "a list of records", records);
   const firstRows = rows(), firstCalled = records.called.join(", ");
+  const shellHasPage = /id="fk-body"|fk-head/.test(records.resource.text);
   check("a card's address serves the shell with no page, and the card asks card_page for its page once as it opens",
-    /PAGE = null/.test(records.resource.text) && records.pageAsked() === 1, { page: /PAGE = null/.test(records.resource.text), asked: records.pageAsked() });
+    !shellHasPage && records.pageAsked() === 1, { shellHasPage, asked: records.pageAsked() });
+  // No other step opens the sources card: it draws from card_page's page and show_sources_setup's result like the rest.
+  const srcCard = await openCard(ownerToken, "show_sources_setup", {});
+  await until(() => !/Reading fabrik/.test(srcCard.doc.getElementById("fk-body")?.textContent ?? "Reading fabrik"), "the sources card's list", srcCard);
+  const sourcesDrawn = { body: (srcCard.doc.getElementById("fk-body")?.textContent ?? "").slice(0, 120), asked: srcCard.pageAsked(), called: srcCard.called.join(", "),
+    admin: srcCard.doc.getElementById("ss-more")?.hidden === false };
+  await srcCard.close();
+  check("the sources card asks card_page once and draws show_sources_setup's result, an administrator's feeds and alerts among it, with no call of its own",
+    sourcesDrawn.asked === 1 && sourcesDrawn.called === "" && sourcesDrawn.body.length > 0 && sourcesDrawn.admin, sourcesDrawn);
   shows(records, "show_records quayside");
   records.press([...records.doc.querySelectorAll("#fk-body [data-open]")].find((b) => b.querySelector("b")?.textContent === NOTE) ?? null);
   await until(() => panel(records).includes(SUMMARY), "the note's fields in the panel", records);

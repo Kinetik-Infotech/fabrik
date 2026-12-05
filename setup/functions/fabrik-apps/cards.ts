@@ -136,27 +136,23 @@ function draw(page) {
   drawn = true;
   held.splice(0).forEach(deliver);
 }
-// A shell served without a page asks card_page for the current one. An older shell may carry its page, and draws it.
-if (PAGE) draw(PAGE);
-else ready.then(function () { return ask("tools/call", { name: "card_page", arguments: { card: CARD, shell: SHELL } }); }).then(function (r) {
+// The shell carries no page: it asks card_page for the current one each time the card opens.
+ready.then(function () { return ask("tools/call", { name: "card_page", arguments: { card: CARD, shell: SHELL } }); }).then(function (r) {
   var page = r && !r.isError && r.structuredContent;
   if (!page) { shellLine(((r && r.content) || []).map(function (c) { return c.text || ""; }).join(" ") || "fabrik gave no card."); return; }
   draw(page);
 }).catch(function (e) { shellLine("fabrik could not open the card: " + e.message); });
 `;
 
-/** JSON that is safe inside a script element. */
-const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
-/** The page a card's address serves: the bridge, the card's name and, given one, the card's page, which it draws at once.
- * Without a page, it asks card_page for it. */
-export function shell(card: Card, page?: Page): string {
+/** The page a card's address serves: the bridge and the card's name. It asks card_page for the card's page. */
+export function shell(card: Card): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style id="card-style">
 body { margin: 0; padding: 0 4px; font-family: var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, CanvasText); background: transparent; }
 </style></head><body><p id="card-shell">Opening the card…</p>
 <script>
 "use strict";
-var CARD = ${JSON.stringify(card)}, SHELL = ${SHELL_VERSION}, VERSION = ${JSON.stringify(VERSION)}, PAGE = ${page ? scriptJson(page) : "null"};
+var CARD = ${JSON.stringify(card)}, SHELL = ${SHELL_VERSION}, VERSION = ${JSON.stringify(VERSION)};
 ${BRIDGE}</script></body></html>`;
 }
 
@@ -430,7 +426,7 @@ export const CARD_TOOLS: Tool[] = [showRecords, showBoard, showGraph, cardPage, 
 /** A card's _meta: it loads nothing from the web. Its font is inline, in the kit. */
 const CARD_META = { ui: { csp: { resourceDomains: [] as string[] } } };
 
-/** Adds each card's address, which serves its shell with the card's current page in it. */
+/** Adds each card's address, which serves its shell. The shell asks card_page for the card's current page. */
 export function registerCards(server: McpServer, serial?: number) {
   for (const card of CARD_NAMES) {
     // The shell carries no page: it asks card_page for the current one each time the card opens, since Claude keeps
