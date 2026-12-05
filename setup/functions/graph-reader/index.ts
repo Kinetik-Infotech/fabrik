@@ -298,7 +298,7 @@ const triageSchema = (sent: boolean) => ({
 });
 
 type Item = {
-  item_id: string; scope_id: string; bucket: string; source: string; object: string; key: string; label: Record<string, string>;
+  item_id: string; scope_id: string; bucket: string; source: string; object: string; key: string; label: Record<string, string | boolean>;
   item_date: Date | string | null; text: string | null; attachments: Record<string, unknown>[]; triage: unknown; history: boolean; sent: boolean;
   /** The reasons a mailbox's check found the email suspect, or null. */
   suspect?: { check?: string; why?: string }[] | null;
@@ -383,18 +383,23 @@ async function offeredFiles(item: Item): Promise<Related[]> {
   return [...found.values()];
 }
 
-/** The user message for one item: its source, who it is from, its title and date, its text and each attachment's, and
- * what a mailbox's check found suspect in it, in a <checks> block. */
+/** The line that tells triage an item's text is only the lines a later version of a file added. */
+export const ADDED_LINE = "This item is a later version of a file already seen. Its text holds only the lines this version added. Summarise those lines alone.";
+
+/** The user message for one item: its source, who it is from, its title and date, its text and each attachment's, what
+ * a mailbox's check found suspect in it, in a <checks> block, and, for a later version of a file, that its text is only
+ * what that version added. */
 export function itemMessage(item: Item, attachments: { name: string; state: string; text?: string }[], offered: Related[]) {
   const head = [`source: ${item.source} / ${item.object}`, item.label?.from ? `from: ${item.label.from}` : "",
-    item.label?.title ? `title: ${item.label.title}` : "", `date: ${day(item.item_date)}`].filter(Boolean).join("\n");
+    item.label?.title ? `title: ${String(item.label.title)}` : "", `date: ${day(item.item_date)}`].filter(Boolean).join("\n");
   const parts = attachments.map((a) => a.text
     ? `<attachment name="${fence(a.name).replaceAll('"', "'").replaceAll(">", "›")}">\n${fence(a.text)}\n</attachment>`
     : `<attachment name="${fence(a.name).replaceAll('"', "'").replaceAll(">", "›")}" state="${fence(a.state).replaceAll('"', "'").replaceAll(">", "›")}" />`);
   const checks = (Array.isArray(item.suspect) ? item.suspect : []).map((r) => String(r?.why ?? "")).filter(Boolean);
   return `<item>\n${fence(head)}\n\n${fence((item.text ?? "").slice(0, ITEM_TEXT))}${parts.length ? `\n\n${parts.join("\n\n")}` : ""}\n</item>` +
     (checks.length ? `\n\n<checks>\n${checks.map((c) => `- ${fence(c)}`).join("\n")}\n</checks>` : "") +
-    (offered.length ? `\n\n<files>\n${offered.map((f) => `- ${fence(f.path)}`).join("\n")}\n</files>` : "");
+    (offered.length ? `\n\n<files>\n${offered.map((f) => `- ${fence(f.path)}`).join("\n")}\n</files>` : "") +
+    (item.label?.added === true ? `\n\n${ADDED_LINE}` : "");
 }
 
 /** One item read by Claude and kept, or the reason it failed. */
