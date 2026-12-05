@@ -66,6 +66,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   card_find_records: { title: "Find records for a card", effect: "read" },
   card_record: { title: "Read a record for a card", effect: "read" },
   query_copies: { title: "Answer from a source's copies", effect: "read" },
+  calendar: { title: "Read your calendars in fabrik", effect: "read" },
   take_rows: { title: "Take a page of a source's rows", effect: "save" },
   show_entity: { title: "Show a customer, supplier or person", effect: "read" },
   show_learned: { title: "Show what fabrik learned from a system", effect: "read" },
