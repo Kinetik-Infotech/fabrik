@@ -64,7 +64,7 @@ A connector can be called only by Claude, so a connector's pulls run in the pers
   1. Calls `fabrik_claim_job` with `p_lane` `session` and `p_kinds` `["pull"]`. The job's `payload` names the `source` and the `object`.
   2. Calls the connector's list tool page by page, newest first, from the object's `cursor`. It keeps every field as the system gives it.
   3. For an email, saves each attachment with `mail_save_attachment` to `<folder><filename>` in the source's scope, before the rows are taken. `<folder>` is what `fabrik_attachment_folder` gives, with `p_source` the source and `p_key` the row's key. It is `sources/<source>/attachments/<key>/`, with each character of the key other than a letter, a digit, `_`, `.` or `-` written as `_`. A key that cleaning changes, or one over 200 characters or only dots, is cut to 190 characters. Then `-` and the first 8 hex digits of the key's SHA-256 are added. It saves an attachment of a type file search reads, such as PDF, Word, Excel, Markdown or plain text, of 20 MB or less. It sets `path` on the row's attachment, or `skipped`: `type` or `size`. These saves need no approval of their own: the person approved the copy when the source was set up.
-  4. Calls the connector's `take_rows` with the `source`, the `object`, the page's `rows` and `history`. `history` is true while the object's `history_done` is false. fabrik writes the Parquet copy, records the rows' text for search and notes each new row for triage.
+  4. Calls the connector's `take_rows` with the `source`, the `object`, the page's `rows` and `history`. `history` is true while the object's `history_done` is false. fabrik writes the Parquet copy, records the rows' text for search and notes each new row for triage. `take_rows` refuses a mailbox's or a calendar feed's source, which fabrik copies itself.
   5. Calls `fabrik_finish_job` with `p_result` `{"rows", "cursor"}`. It saves the cursor, the rows and the date of the last copy in the source record's object. That is a new version, saved with `save_record`.
   6. Queues a `profile` job for the object with `fabrik_add_source_job`, so a computer profiles the new copy.
 - **Evidence:** the job's `job_id`, the rows taken and the paths `take_rows` gives.
@@ -207,6 +207,8 @@ An alert reaches only the people whose `watch` setting is on. When an administra
 ## 13. Triage
 
 Each thing that arrives is a new item. It is a row with text that a copy takes in, such as an email, or a file's new text. Triage reads each item once. It says whether the item needs action, is worth knowing or is noise. While the business keeps its Anthropic API key for the graph reader, Supabase triages each item as it arrives. Otherwise the items wait for a session, and the changes hook's line says how many wait.
+
+Each row is noted once, by its key. A row fabrik fetched itself, such as an email from a watched mailbox, replaces one a person gave. It is then triaged and shown again.
 
 - **Agent:** on that line, starts one background subagent with the `haiku` model, and answers the person without waiting. The subagent:
   1. Calls `fabrik_claim_job` with `p_lane` `session` and `p_kinds` `["triage"]`. The payload's `items` holds the new items' ids.

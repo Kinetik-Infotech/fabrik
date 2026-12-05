@@ -356,7 +356,7 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
   // and is tried again replaces its own files instead of adding copies.
   const first = Math.min(...rows.map((r) => Number(r.uid)));
   const got = await intake(sql, scope, source, "messages", rows, {
-    history, replace: true, key: "key", date: "date", today: now.toISOString().slice(0, 10), upload: seam.upload, suspect,
+    history, fetched: true, replace: true, key: "key", date: "date", today: now.toISOString().slice(0, 10), upload: seam.upload, suspect,
     path: (day) => `sources/${source}/messages/${day}/${uidValidity}-${folder === "sent" ? "sent-" : ""}${first}.parquet`,
     attachment: async (row, att) => {
       if (!att.part) return null;
@@ -515,7 +515,7 @@ async function watchFeed(sql: postgres.Sql, f: Feed) {
     // is history: no one is shown it.
     const keyed = rows.map((r) => ({ key: r.recurrence_id ? `${r.uid}|${r.recurrence_id}` : r.uid, ...r }));
     const { paths } = await intake(sql, scope, f.source, "events", keyed, {
-      history: f.sha256 === null, replace: true, key: "key", date: "start", today: now.toISOString().slice(0, 10), upload: seam.upload,
+      history: f.sha256 === null, fetched: true, replace: true, key: "key", date: "start", today: now.toISOString().slice(0, 10), upload: seam.upload,
       path: (day) => { written.add(day); return `${folder}${day}/1.parquet`; },
     });
     // A day in the window whose events all went loses its copy; the days before the window keep theirs.

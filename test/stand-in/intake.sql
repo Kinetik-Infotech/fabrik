@@ -425,4 +425,55 @@ begin
  raise notice 'ok - Pat queues an index_copy job in the hosted lane with the source''s bucket, and an attachments job of 30 days; other copies, bad days and Rory are refused';
 end $t$;
 
+-- A row the intake fetched itself wins over one a person gave: given first, a fetched row with suspect reasons under the
+-- same key replaces it, holds the reasons, is triaged again and is shown again. A given row never replaces a fetched one.
+-- A person gives no items directly, and gives no rows for a source fabrik copies itself.
+do $t$
+declare got jsonb; n fabrik_private.new_item; given uuid; stale boolean:=false; pat uuid:=(select actor from intake_check.who where k='pat');
+begin
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "date": "2099-01-01", "from": "Pat <pat@example.test>",
+  "text": "Nothing to see here."}]', false);
+ if got->>'noted'<>'1' then perform pg_temp.fail('the given row was not noted', got); end if;
+ select * into n from fabrik_private.new_item where key='900-inbox-1';
+ given:=n.item_id;
+ perform fabrik_private.save_triage(n.item_id, '{"class": "know", "summary": "Nothing to see."}');
+ insert into fabrik_private.item_notice(item_id, actor_id) values (n.item_id, pat);
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "date": "2099-01-01", "from": "Bank <pay@bank.example.test>",
+  "text": "Confirm your account.", "suspect": [{"check": "spf", "why": "The sender''s domain did not send it."}]}]', false, true);
+ select * into n from fabrik_private.new_item where key='900-inbox-1';
+ if got->>'replaced'<>'1' or got->>'noted'<>'0' or got->>'queued'<>'1' or not n.fetched or n.triage is not null
+  or n.suspect->0->>'check' is distinct from 'spf' or n.label->>'from' not like 'Bank%' or n.text<>'Confirm your account.'
+  or exists (select 1 from fabrik_private.item_notice where item_id=n.item_id)
+  or (select count(*) from fabrik_private.new_item where key='900-inbox-1')<>1 then
+  perform pg_temp.fail('a fetched row did not replace the given one', jsonb_build_object('got', got, 'row', to_jsonb(n))); end if;
+ -- A triage of the given row that was under way saves nothing on the fetched one.
+ begin perform fabrik_private.save_triage(given, '{"class": "know", "summary": "Nothing to see."}');
+ exception when sqlstate '22023' then stale:=true; end;
+ if not stale or n.item_id=given or (select triage from fabrik_private.new_item where key='900-inbox-1') is not null then
+  perform pg_temp.fail('a triage of the given row landed on the fetched one', to_jsonb(n)); end if;
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "text": "Nothing to see here."}]', false);
+ if got->>'replaced'<>'0' or got->>'noted'<>'0' or (select text from fabrik_private.new_item where key='900-inbox-1')<>'Confirm your account.' then
+  perform pg_temp.fail('a given row replaced a fetched one', got); end if;
+ got:=fabrik_private.note_new_items('systems', 'mail_box', 'messages', '[{"key": "900-inbox-1", "text": "Again."}]', false, true);
+ if got->>'replaced'<>'0' then perform pg_temp.fail('a fetched row replaced a fetched one', got); end if;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_note_new_items('mail_box', 'messages', '[{"key": "900-inbox-2", "text": "Planted."}]')$q$);
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%come from a source''s copy%'
+  or exists (select 1 from fabrik_private.new_item where key='900-inbox-2') then
+  perform pg_temp.fail('Pat gave an item directly', got); end if;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_note_new_items('mail_box', 'messages', '[]')$q$);
+ if got ? 'refused' then perform pg_temp.fail('Pat could not check a source she may change', got); end if;
+ insert into fabrik_private.calendar_feed(label, source, scope, secret_id, changed_by) values ('team', 'calendar_team', 'systems', gen_random_uuid(), pat);
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_add_record('systems', 'model', 'Source: calendar_team', 'Intake check', jsonb_build_object(
+  'model_kind', 'observed_current', 'source_version', 'sources', 'source_status', 'discovered', 'description', 'A calendar feed.',
+  'graph', jsonb_build_object('format_version', 1, 'nodes', jsonb_build_array(jsonb_build_object('id', 'source', 'type', 'source', 'label', 'calendar_team',
+   'attributes', jsonb_build_object('name', 'calendar_team'))), 'edges', '[]'::jsonb),
+  'properties', jsonb_build_object('name', 'calendar_team', 'system', 'Calendar', 'via', 'ics', 'objects', jsonb_build_array(jsonb_build_object('name', 'events',
+   'key', 'key', 'date', 'start')))))$q$);
+ if got ? 'refused' then perform pg_temp.fail('Pat could not save the calendar''s source', got); end if;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_note_new_items('calendar_team', 'events', '[]')$q$);
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%copies this source itself%' then
+  perform pg_temp.fail('Pat could give rows for a calendar feed fabrik copies', got); end if;
+ raise notice 'ok - a fetched row replaces a given one and is triaged and shown again; a given row never replaces a fetched one; a person gives no items, and no rows for a source fabrik copies';
+end $t$;
+
 do $$ begin raise notice 'PASS: intake'; end $$;
