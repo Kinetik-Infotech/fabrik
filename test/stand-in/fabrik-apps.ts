@@ -353,6 +353,7 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   const resource = (await mcp(token, "resources/read", { uri })).body?.result?.contents?.[0];
   const w = new Window({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } } as never);
   const called: string[] = [];
+  let pageAsked = 0;
   // deno-lint-ignore no-explicit-any
   const host: any = {};
   // Each text the card sends Claude as the person, with ui/message. Where a test sets host.refuse, Claude takes none.
@@ -368,7 +369,9 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     let answer: unknown = {};
     if (m.method === "ui/initialize") answer = { protocolVersion: "2026-01-26", hostContext: { theme: "dark" } };
     if (m.method === "tools/call") {
-      called.push(m.params.name === "card_call" ? `card_call ${m.params.arguments?.card}/${m.params.arguments?.name}` : m.params.name);
+      // The shell asks card_page for its page each time the card opens; a test counts the page's own calls.
+      if (m.params.name === "card_page") pageAsked++;
+      else called.push(m.params.name === "card_call" ? `card_call ${m.params.arguments?.card}/${m.params.arguments?.name}` : m.params.name);
       answer = (await mcp(token, "tools/call", m.params)).body?.result;
     }
     send({ jsonrpc: "2.0", id: m.id, result: answer });
@@ -386,7 +389,7 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     if (!el) throw new Error("There is nothing there to press.");
     el.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }) as never);
   };
-  return { w, doc, host, uri, resource, result, called, asked, text, press, close: () => w.happyDOM.close() };
+  return { w, doc, host, uri, resource, result, called, asked, text, press, pageAsked: () => pageAsked, close: () => w.happyDOM.close() };
 }
 
 try {
@@ -1670,6 +1673,17 @@ try {
   const rows = () => [...records.doc.querySelectorAll("#fk-body [data-open] b")].map((b) => b.textContent ?? "");
   await until(() => rows().length > 0, "a list of records", records);
   const firstRows = rows(), firstCalled = records.called.join(", ");
+  const shellHasPage = /id="fk-body"|fk-head/.test(records.resource.text);
+  check("a card's address serves the shell with no page, and the card asks card_page for its page once as it opens",
+    !shellHasPage && records.pageAsked() === 1, { shellHasPage, asked: records.pageAsked() });
+  // No other step opens the sources card: it draws from card_page's page and show_sources_setup's result like the rest.
+  const srcCard = await openCard(ownerToken, "show_sources_setup", {});
+  await until(() => !/Reading fabrik/.test(srcCard.doc.getElementById("fk-body")?.textContent ?? "Reading fabrik"), "the sources card's list", srcCard);
+  const sourcesDrawn = { body: (srcCard.doc.getElementById("fk-body")?.textContent ?? "").slice(0, 120), asked: srcCard.pageAsked(), called: srcCard.called.join(", "),
+    admin: srcCard.doc.getElementById("ss-more")?.hidden === false };
+  await srcCard.close();
+  check("the sources card asks card_page once and draws show_sources_setup's result, an administrator's feeds and alerts among it, with no call of its own",
+    sourcesDrawn.asked === 1 && sourcesDrawn.called === "" && sourcesDrawn.body.length > 0 && sourcesDrawn.admin, sourcesDrawn);
   shows(records, "show_records quayside");
   records.press([...records.doc.querySelectorAll("#fk-body [data-open]")].find((b) => b.querySelector("b")?.textContent === NOTE) ?? null);
   await until(() => panel(records).includes(SUMMARY), "the note's fields in the panel", records);
