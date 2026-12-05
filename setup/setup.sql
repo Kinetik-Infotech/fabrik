@@ -12953,7 +12953,8 @@ create or replace trigger triage_failed after update of state on fabrik_private.
 -- only the lines it added since the version before, in order, compared by count, and is marked added; a later version
 -- that added no line is none. A later version of a WhatsApp chat is titled by the chat's name and the count of its added
 -- messages; a message it held before, whose sender was named since, is not added, and a version with no new message is
--- none. These are history, shown to no one: a WhatsApp chat's first save; a file under
+-- none. These are history, shown to no one: a WhatsApp chat's first save with text, even when an earlier save was
+-- never read; a file under
 -- files/<label>/, a watched folder's, stored within 10 minutes of that folder's first file, as its first scan is; and
 -- each file once its scope has taken 20 files' items in the last 10 minutes. A copy of a connected system, a Parquet
 -- file under sources/, is noted by the intake, and the files of a sessions scope and of plugins, reference and guides
@@ -12964,7 +12965,7 @@ create or replace trigger triage_failed after update of state on fabrik_private.
 -- nothing. Nothing here ever stops file search: a problem is a warning.
 create or replace function fabrik_private.file_new_items() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
-declare sid uuid; is_first boolean; t text; i fabrik_private.new_item; r record; hist boolean; changed_at timestamptz; folder text; began timestamptz;
+declare sid uuid; t text; i fabrik_private.new_item; r record; hist boolean; changed_at timestamptz; folder text; began timestamptz;
  prev uuid; added integer; chat text; item_label jsonb;
 begin
  if new.object_id is null then return new; end if;
@@ -12997,8 +12998,6 @@ begin
    return new;
   end if;
   if new.state<>'extracted' or (starts_with(new.name, 'sources/') and lower(new.name) like '%.parquet') then return new; end if;
-  is_first:=not exists (select 1 from file_search.file_version v where v.object_id=new.object_id and v.version_id<>new.version_id
-   and v.queued_at<new.queued_at);
   select v.version_id into prev from file_search.file_version v where v.object_id=new.object_id and v.version_id<>new.version_id
    and v.queued_at<new.queued_at and exists (select 1 from file_search.section y where y.version_id=v.version_id)
   order by v.queued_at desc limit 1;
@@ -13029,7 +13028,7 @@ begin
    end if;
   end if;
   if coalesce(btrim(t), '')='' then return new; end if;
-  hist:=is_first and starts_with(new.name, 'whatsapp/');
+  hist:=prev is null and starts_with(new.name, 'whatsapp/');
   folder:=substring(new.name from '^files/[^/]+/');
   if not hist and folder is not null then
    select coalesce(o.updated_at, o.created_at) into changed_at from storage.objects o where o.id=new.object_id;
@@ -13206,7 +13205,7 @@ grant execute on function fabrik.fabrik_note_new_items(text,text,jsonb,boolean),
  fabrik.fabrik_attachment_folder(text,text) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

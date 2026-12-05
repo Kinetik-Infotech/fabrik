@@ -344,6 +344,20 @@ begin
  raise notice 'ok - a chat''s first save is history, its second holds only the new day, its third only its two new messages titled by their count, a fourth only naming a sender is no item, and a fifth holds only its one new message';
 end $t$;
 
+-- A WhatsApp chat saved twice before file search read the first: the save it reads is still its first, and history.
+do $t$
+declare obj uuid; ver uuid; body text:=E'# Quay\n<!-- wa-chat:quay -->\n\n## 2026-12-01\n\n- 06:00 **Sam:** Boats in at six. <!-- wa:1 -->';
+begin
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'whatsapp/quay.md', '{"eTag": "q1"}') returning id into obj;
+ update storage.objects set metadata='{"eTag": "q2"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='q2';
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Quay', 'body', body, 'section', 0)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Quay', 'body', body)));
+ if not coalesce((select history from fabrik_private.new_item where version_id=ver), false) then
+  perform pg_temp.fail('a chat whose first save was never read is shown as new', (select to_jsonb(n) from fabrik_private.new_item n where version_id=ver)); end if;
+ raise notice 'ok - a chat whose first save file search never read is history at the save it reads';
+end $t$;
+
 -- An email whose key holds a slash has its attachment saved under the key cleaned and hashed, as the intake's
 -- attachmentFolder and fabrik_attachment_folder name it; once file search has read the attachment, that email is
 -- released to triage all the same.
