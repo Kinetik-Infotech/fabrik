@@ -8,7 +8,7 @@
 //
 // A query that would read more than query.ts's LIMITS answers too_large, and the agent queues it as a query job.
 //
-// Request: the query, as fabrik.mjs query takes it: { "source", "object", "columns"?, "filters"?, "group"?, "totals"?,
+// Request: the query, as fabrik.mjs query takes it: { "source", "object", "columns"?, "filters"?, "group"?, "totals"?, "versions"?,
 // "order"?, "limit"? }.
 // Response: { ok: true, system, source, object, last_copy, rows, row_count, truncated?, read, note }
 //       or: { ok: false, problem, refused?, too_large? }.
@@ -62,7 +62,7 @@ export async function serve(req: Request): Promise<Response> {
       const [{ scope }] = await tx`select fabrik.fabrik_query_scope(${q.source}) as scope`;
       if (!scope || scope.refused) return { scope };
       const folder = `${String(scope.folder ?? `sources/${q.source}/`).replace(/\/*$/, "/")}${q.object}/`;
-      const files = await tx`select name, (metadata->>'size')::bigint as size from storage.objects
+      const files = await tx`select name, (metadata->>'size')::bigint as size, coalesce(updated_at, created_at) as taken from storage.objects
         where bucket_id = ${scope.bucket} and name like ${folder.replace(/[\\%_]/g, "\\$&") + "%"} and name like '%.parquet'`;
       return { scope, files };
     });
@@ -72,11 +72,12 @@ export async function serve(req: Request): Promise<Response> {
     const lastCopy = own.last_copy ?? scope.last_copy ?? null;
     const said = { system: scope.system ?? q.source, source: q.source, object: q.object, last_copy: lastCopy };
     const copies: Copy[] = (found.files ?? []).map((f: any) => ({
-      path: f.name, day: DAY.exec(f.name)?.[1] ?? null, byteLength: Number(f.size),
+      path: f.name, day: DAY.exec(f.name)?.[1] ?? null, byteLength: Number(f.size), taken: f.taken ? new Date(f.taken).toISOString() : null,
       slice: (start: number, end?: number) => seam.range(token, apikey, scope.bucket, f.name, start, end ?? Number(f.size)),
     }));
     if (!copies.length) return json(200, { ok: true, ...said, rows: [], row_count: 0, note: `${said.system} has no copy of ${q.object} yet.` });
-    const got = await answerQuery(q, copies, own.date ?? null);
+    // A calendar feed keys each row as key, its event and, for an occurrence of a repeating one, its RECURRENCE-ID too.
+    const got = await answerQuery(q, copies, own.date ?? null, scope.via === "feed" ? "key" : own.key ?? null);
     return json(200, { ok: true, ...said, ...got,
       note: `From ${said.system}, ${q.object}, ${lastCopy ? `as last copied on ${String(lastCopy).slice(0, 10)}` : "with no date of its last copy"}.` });
   } catch (err) {

@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)));
 const PAGE_TOOLS = ["check_text", "copy_samples", "create_workbook", "draw_board", "draw_graph", "draw_reference", "draw_search", "draw_sop", "draw_state_machine", "edit_workbook", "embed_pictures", "print_pdf", "report_page", "run_code", "state_machine_payload"];
-const DATABASE_TOOLS = ["call_function", "check_plugins", "copy_to_agent_folder", "download_file", "list_files", "mail_download_attachment", "read_file", "rpc", "upload_file", "whoami"];
+const DATABASE_TOOLS = ["call_function", "check_plugins", "copy_to_agent_folder", "download_file", "list_files", "mail_download_attachment", "read_file", "rpc", "take_rows_file", "upload_file", "whoami"];
 const REF = "abcdefghijklmnopqrst";
 const KEY = "sb_publishable_test";
 const USER = { id: "0b6c1f5e-0000-4000-8000-000000000001", email: "auditor@example.com" };
