@@ -42,7 +42,7 @@ Five parts keep the copies of your own systems current between your requests. Ea
 - **Calendars:** for Google, Outlook.com and iCloud calendars. An administrator pastes the calendar's private address on the sources card, never in the chat. Your Supabase project checks it every 15 minutes, and copies it only when it changed. Anyone with that address can read the calendar, so reset it at the provider if it's ever shared.
 - **Change alerts:** for GitHub, Linear and Fireflies. An administrator opens the sources card, pastes the address it shows into the system's webhook settings, and types the system's signing secret on the card. When something changes, the system tells fabrik. At the start of your next turn, Claude fetches what changed in the background. An alert reaches only the people who turned on Keep my systems current.
 
-AI sorts each new item into act, know or noise as it arrives, and Claude shows them on your next turn. When a file you already have changes, its new item holds only what was added. A WhatsApp chat's reads like "2 new messages in Harbour". Mail that looks like phishing comes first, without links or attachments.
+AI sorts each new item into act, know or noise as it arrives, and Claude shows them on your next turn. When a file you already have changes, its new item holds only what was added. A WhatsApp chat's item reads like "2 new messages in Harbour". Mail that looks like phishing comes first, without links or attachments.
 
 ## What each costs
 

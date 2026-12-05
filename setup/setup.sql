@@ -12952,7 +12952,8 @@ create or replace trigger triage_failed after update of state on fabrik_private.
 -- A file whose text file search took is a new item. A file's first version holds its whole text. A later version holds
 -- only the lines it added since the version before, in order, compared by count, and is marked added; a later version
 -- that added no line is none. A later version of a WhatsApp chat is titled by the chat's name and the count of its added
--- messages. These are history, shown to no one: a WhatsApp chat's first save; a file under
+-- messages; a message it held before, whose sender was named since, is not added, and a version with no new message is
+-- none. These are history, shown to no one: a WhatsApp chat's first save; a file under
 -- files/<label>/, a watched folder's, stored within 10 minutes of that folder's first file, as its first scan is; and
 -- each file once its scope has taken 20 files' items in the last 10 minutes. A copy of a connected system, a Parquet
 -- file under sources/, is noted by the intake, and the files of a sessions scope and of plugins, reference and guides
@@ -13005,17 +13006,22 @@ begin
   if prev is null then
    select left(string_agg(x.body, E'\n\n' order by x.ordinal), 100000) into t from file_search.section x where x.version_id=new.version_id;
   else
-   -- Each line the version before lacks: a line it held n times is passed over the first n times it comes here.
+   -- Each line the version before lacks: a line it held n times is passed over the first n times it comes here. In a
+   -- WhatsApp chat, a message line whose id the version before held is an old message whose sender was named since.
    with now_lines as (select z.l, x.ordinal, z.n, row_number() over (partition by z.l order by x.ordinal, z.n) as k
      from file_search.section x cross join lateral regexp_split_to_table(x.body, E'\n') with ordinality z(l, n)
      where x.version_id=new.version_id and btrim(z.l)<>''),
     before as (select z.l, count(*) as c from file_search.section x cross join lateral regexp_split_to_table(x.body, E'\n') z(l)
-     where x.version_id=prev and btrim(z.l)<>'' group by z.l)
+     where x.version_id=prev and btrim(z.l)<>'' group by z.l),
+    seen as (select m[1] as id from file_search.section x cross join lateral regexp_matches(x.body, '<!-- wa:([A-Za-z0-9_.-]+) -->$', 'gn') m
+     where x.version_id=prev and starts_with(new.name, 'whatsapp/'))
    select left(string_agg(a.l, E'\n' order by a.ordinal, a.n), 100000), count(*) filter (where a.l ~ '^- ')
    into t, added
-   from now_lines a left join before b on b.l=a.l where a.k>coalesce(b.c, 0);
+   from now_lines a left join before b on b.l=a.l where a.k>coalesce(b.c, 0)
+    and not exists (select 1 from seen e where e.id=substring(a.l from '<!-- wa:([A-Za-z0-9_.-]+) -->$'));
    item_label:=item_label||'{"added": true}'::jsonb;
    if starts_with(new.name, 'whatsapp/') then
+    if added=0 then return new; end if;
     select substring(x.body from '^#[ ]+([^\n]*)') into chat from file_search.section x
     where x.version_id=new.version_id and x.body ~ '^#[ ]' order by x.ordinal limit 1;
     item_label:=item_label||jsonb_build_object('title', fabrik_private.item_line(added||case when added=1 then ' new message in ' else ' new messages in ' end
