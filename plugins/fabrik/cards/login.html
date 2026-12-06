@@ -50,7 +50,7 @@
     <div class="fk-head"><h2>Logins</h2></div>
     <p class="lg-lead">Type a password here, never in the chat. Passwords are locked in this window before fabrik keeps them.</p>
   </div>
-  <div id="fk-body"><p class="fk-sub">Loading…</p></div>
+  <div id="fk-body"><p class="fk-sub fk-wait">Loading…</p></div>
 </section>
 <script>
 /*VAULT_CRYPTO*/
@@ -183,7 +183,7 @@ function passphraseFields(prefix, twice) {
     '<label class="wide lg-tick"><input id="lg-' + prefix + '-pp-reveal" type="checkbox"' + (ppShown ? " checked" : "") + "> Show</label>";
 }
 function vaultScreen() {
-  if (stage === "loading") return '<p class="fk-sub">Loading…</p>';
+  if (stage === "loading") return '<p class="fk-sub fk-wait">Loading…</p>';
   if (stage === "no-recovery") return "<p>An administrator opens the Login card first, to set up the vault. Then come back here.</p>";
   if (stage === "secret-key") {
     return keyPanel("The card made your Secret Key. Keep it before you go on.", false);
@@ -325,7 +325,7 @@ function loginRow(l) {
   if (l.change_asked_at) html += '<p class="lg-warn">Someone who could open this login has lost access to it. Change its password.</p>';
   if (o) {
     if (o.error) html += '<p class="fk-refused">' + esc(o.error) + "</p>";
-    else if (!o.ready) html += '<p class="fk-sub">Opening…</p>';
+    else if (!o.ready) html += '<p class="fk-sub fk-wait">Opening…</p>';
     else {
       html += '<div><div class="fk-sub">Username</div><div class="lg-secret"><code>' + esc(l.username) + '</code><button type="button" class="fk-btn" data-copy-user="' + esc(id) + '">Copy</button></div></div>';
       html += secretRow(id, "Password", o.password, l.password_changed_at);
