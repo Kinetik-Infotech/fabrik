@@ -259,7 +259,7 @@ test("the routine skills and their references pass the humanizer's checks", () =
 });
 
 test("the paragraph the email guide gives the status block passes the humanizer's checks", () => {
-  const paragraph = read(join(ROOT, "docs", "guides", "10-email.md")).split("\n").find((l) => l.includes("The Keep current button"));
+  const paragraph = read(join(ROOT, "docs", "guides", "10-email.md")).split("\n").find((l) => l.includes("The Keep this mailbox current switch"));
   assert.ok(paragraph, "the email guide has no status block paragraph");
   assert.deepEqual(check(paragraph), []);
 });
