@@ -21,5 +21,5 @@ Load `fabrik:browse` first. Its rules hold for every step here.
 
 ## Saving
 
-7. Ask "Save the <n> sources this answer used?" with Yes and No. On Yes, save each page the answer relied on with `save-page`.
+7. Ask "Save the <n> sources this answer used?" with Yes and No. When the person presses Yes, save each page the answer relied on with `save-page`.
 8. End with the record `browse` describes, with each page read and the answer as the outcome.

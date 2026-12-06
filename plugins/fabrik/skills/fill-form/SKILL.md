@@ -23,5 +23,5 @@ Load `fabrik:browse` first. Its rules hold for every step here.
 
 7. Take a screenshot of the filled form with `computer`, and list each field with the value given and the record it came from. Ask "Submit the form on <site>?" with Yes and No.
 8. On No, submit nothing, and leave the form filled for the person.
-9. On Yes, press the form's submit button, then read the page and say what it shows, such as a thank-you message or an error.
+9. When the person presses Yes, click the form's submit button. Then read the page and say what it shows, such as a thank-you message or an error.
 10. End with the record `browse` describes, linked to the records the form was filled from.

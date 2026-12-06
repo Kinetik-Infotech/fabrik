@@ -1,7 +1,7 @@
 // These five skills lived in three trees and referred to each other by absolute path. Bundled,
 // every one of those links has to resolve inside the plugin, or a skill sends the agent to a
 // file that is not there and the rule it was pointing at goes unread.
-// Run with: node scripts/test.mjs plugins/humanizer/__tests__/humanizer.test.mjs
+// Run with: node --test
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -50,7 +50,7 @@ test("no skill refers to a path outside the plugin", () => {
   for (const file of markdownUnder(SKILLS)) {
     const text = readFileSync(file, "utf-8");
     for (const match of text.matchAll(/\/Users\/[A-Za-z0-9._-]+/g)) offenders.push(`${file} names ${match[0]}`);
-    for (const match of text.matchAll(/marketplaces\/(?!fabrik\b)[A-Za-z0-9._-]+/g)) offenders.push(`${file} names ${match[0]}`);
+    for (const match of text.matchAll(/marketplaces\/(?!agent-bench\b)[A-Za-z0-9._-]+/g)) offenders.push(`${file} names ${match[0]}`);
   }
   assert.deepEqual(offenders, []);
 });

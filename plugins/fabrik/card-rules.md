@@ -70,7 +70,7 @@ An offer to do something is a question too, and the agent asks it in the box wit
 
 In a session whose tools hold no `mcp__ccd_turn__wrap_up`, such as one in a terminal, the agent asks in its reply's last line. Where the connector has no `show_card`, the card's rows stay in the reply as text.
 
-1. A save the person has to agree to is a question with the buttons Yes and No, and the agent saves only on Yes.
+1. A save the person has to agree to is a question with Yes and No, and the agent saves only once they press Yes.
 2. A question with two named answers has a button for each, named in a few words. Getting started is offered with "Start" and "Not now".
 3. A pick from a list shows the list's choices on a question card, the best fit first. The agent offers the best fit by its name, with Yes and Other. On Other, it drops that choice and offers the next. With two left, it offers both as two buttons. With none left, it asks the person to name one.
 4. Several rows picked at once, such as the scopes a record goes in, are one set. The agent offers the set that fits best, with Yes and Other. On Other, it asks about each row in turn, with Yes and No.

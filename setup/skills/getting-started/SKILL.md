@@ -132,7 +132,7 @@ Getting started ends when one routine's design is in force. The other objectives
   1. Draws a list card, as the card rules' "The list card" says. It has one row per objective. Each row's fields are its routine and the next stage that routine needs.
   2. Offers the objective the person named as most pressing, with "Start it" and "Not now". On "Start it", it carries on at its routine's next stage.
   3. When fabrik holds no source yet, it offers to copy the systems the person has connected in Claude, with "Copy them" and "Not now". On "Copy them", it follows the `fabrik:sources` skill from its section 1.
-  4. After the first discovery, it offers the nightly scheduled task once, as the `fabrik:sources` skill's section 4 says. On Yes, it creates the task with the desktop app's `create_scheduled_task`, with the prompt "Work through fabrik's waiting jobs for up to an hour, then stop. Do only the reads and saves the jobs name."
+  4. After the first discovery, it offers the nightly scheduled task once, as the `fabrik:sources` skill's section 4 says. When the person presses Yes, it creates the task with the desktop app's `create_scheduled_task`, with the prompt "Work through fabrik's waiting jobs for up to an hour, then stop. Do only the reads and saves the jobs name."
   5. When fabrik is for a business with a website, it calls `public_agents_list`. For an administrator with no public agent, it says fabrik can put a chat box on the website. The box answers visitors from a page the person writes. It asks whether to set it up, with "Set it up" and "Not now". On "Set it up", it follows the `fabrik:public-agent` skill.
 - **Evidence:** the list card's data file.
 

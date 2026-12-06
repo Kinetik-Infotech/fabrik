@@ -20,7 +20,7 @@ Load `fabrik:browse` first. Its rules hold for every step here.
 ## Saving
 
 5. Show the person the title, the URL, the first lines of the text and the records it will link to. Ask "Save <title>?" with Yes and No.
-6. On Yes, call `ingest_document` with:
+6. When the person presses Yes, call `ingest_document` with:
    - `path`: `web/<host>/<slug>.md`. The slug is the URL's path and query, without the host. Write it in lower case, keep only the letters a to z and the digits, and put one hyphen for each run of other characters. Drop hyphens at either end, and keep at most 80 characters. A URL with no path has the slug `index`. The same URL then always gives the same file.
    - `content`: Markdown. A first line `# <title>`, then `Source: <url>` and `Read: <date>`, then the main text.
    - `title`: the title. `type`: `Web page`.
@@ -29,4 +29,4 @@ Load `fabrik:browse` first. Its rules hold for every step here.
 7. Link the saved record with `link_records`: one link with relation `mentions` to each record step 4 found.
 8. Say what was saved and what it links to. A page saved within a larger task is listed in that task's record, as `browse` says.
 
-When `ingest_document` refuses because a file is already at that path, the same URL was saved before, whatever its title was then. Say so, and ask whether to replace the saved copy, with Yes and No. On Yes, call it again with `overwrite` `true`.
+When `ingest_document` refuses because a file is already at that path, the same URL was saved before, whatever its title was then. Say so, and ask whether to replace the saved copy, with Yes and No. When the person presses Yes, call it again with `overwrite` `true`.
