@@ -143,22 +143,24 @@ const LEGEND =
 
 // "Yes" used as a noun. "Save lesson 3 with your yes" was put to a person in a
 // question, and nobody says it. People ask for approval, and a person approves.
-// The words before it are a closed list: a possessive, "one", or "on", "with",
+// The words before it are a closed list: a possessive or "whose", "one", or "on", "with",
 // "after" or "without", or "for", "get", "until" or "before" with "a", "the" or
 // "one". A capital "Yes" after them counts too: "on their Yes" and "the card's
 // Yes" make the button a thing a person gives. A button named on its own passes,
-// as in "Press Yes", "with Yes and No" or "the Yes button", and so does a quoted
-// "yes" or "type yes", which is the answer itself.
+// as in "Press Yes", "On Yes, it saves", "with Yes and Not now" or "the Yes
+// button", and so does a quoted "yes" or "type yes", which is the answer itself.
 //
 // A word and 's is a possessive, except where 's is "is": "That's yes" and "The
 // answer's yes" give the answer. "yes button" and "yes or no" name the answers.
 const YES_AS_A_NOUN = new RegExp(
   "\\b(?:" +
-    "[Yy]our|[Tt]heir|[Hh]is|[Hh]er|[Oo]ur|[Mm]y|[Ii]ts|[Oo]ne" +
+    "(?:[Yy]our|[Tt]heir|[Hh]is|[Hh]er|[Oo]ur|[Mm]y|[Ii]ts|[Ww]hose|[Oo]ne" +
     "|(?!(?:[Tt]hat|[Ii]t|[Ww]hat|[Tt]here|[Hh]ere|[Ww]ho|[Ww]here|[Hh]ow|[Ll]et|[Aa]nswer|[Rr]eply|[Rr]esponse|[Vv]ote|[Rr]esult|[Vv]erdict)['\u2019]s)\\w+['\u2019]s|\\w+s['\u2019]" +
-    "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout)(?: (?:a|the|one))?" +
-    "|(?:[Ff]or|[Gg]ets?|[Gg]ot|[Gg]etting|[Uu]ntil|[Bb]efore) (?:a|the|one)" +
-  ") [Yy]es\\b" +
+    "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout|[Ff]or|[Gg]ets?|[Gg]ot|[Gg]etting|[Uu]ntil|[Bb]efore) (?:a|the|one)" +
+    ") [Yy]es" +
+    // "On Yes" and "with Yes" name the button, so a bare preposition counts only a lower-case yes.
+    "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout) yes" +
+  ")\\b" +
   "(?![- ](?:or|and)[- ](?:(?:a|the|one) )?(?:[Nn]o|[Oo]ther)\\b|[- ][Bb]uttons?\\b)"
 );
 

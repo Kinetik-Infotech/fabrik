@@ -258,6 +258,9 @@ test("yes used as a noun is caught", () => {
     "The card's Yes sends it once.",
     "Nothing goes out without the owner's Yes.",
     "Claude goes on after your Yes.",
+    "On a yes, it saves the consent.",
+    "It never says it saved anything before the Yes.",
+    "It shows the call on the approval card, whose Yes saves it.",
   ]) assert.ok(rules(t).includes("yes-as-a-noun"), t);
   const [found] = check("Save lesson 3 with your yes").filter((x) => x.rule === "yes-as-a-noun");
   assert.match(found.at, /say approval or approve/);
@@ -283,5 +286,10 @@ test("Yes as a button and yes as an answer are not caught", () => {
     "Press the card's Yes button.",
     "It asks with Yes or No.",
     "It answers with Yes and Other.",
+    "On Yes, it calls the tool once.",
+    "It asks the question with Yes and Not now.",
+    "The person saves it from the approval card, with Yes.",
+    "After Yes, it uploads the file.",
+    "It shows the card, whose Yes button saves it.",
   ]) assert.ok(!rules(t).includes("yes-as-a-noun"), t);
 });

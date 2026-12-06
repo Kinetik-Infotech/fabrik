@@ -3,7 +3,7 @@
   "version": "0.3.3",
   "description": "Writing rules for anything a person will read.",
   "author": {
-    "name": "Joel Smalley"
+    "name": "Agent Bench"
   },
   "license": "MIT",
   "skills": "./skills/",
@@ -11,7 +11,7 @@
     "displayName": "Humanizer",
     "shortDescription": "Write so it does not read as machine-written.",
     "longDescription": "The rules every reply answers to, a catalogue of the markers that make writing read as machine-written, and a checkable subset with tests. Applies them to an explanation, a recap and a definition.",
-    "developerName": "Joel Smalley",
+    "developerName": "Agent Bench",
     "category": "Productivity",
     "capabilities": [
       "Read"

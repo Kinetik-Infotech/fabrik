@@ -286,7 +286,7 @@ const homeTask = appTool(["home"], {
 
 const homeTaskState = appTool(["home"], {
   name: "home_task_state",
-  description: "Start, pause or complete one task, as the signed-in person, only while fabrik holds the version the home card read. Called by the card's Yes after Start, Pause or Complete.",
+  description: "Start, pause or complete one task, as the signed-in person, only while fabrik holds the version the home card read. The card calls it when the person presses Yes after Start, Pause or Complete.",
   input: z.object({
     record_id: z.string().regex(UUID),
     version_id: z.string().regex(UUID),
