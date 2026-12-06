@@ -26,7 +26,7 @@ Before a step that does any of these, the agent says exactly what it will do and
 - accepts terms or a cookie banner's choices
 - deletes or cancels something
 
-It takes the step only on Yes, and only that one step. An approval covers the step it named, and the next such step is asked about again.
+It takes the step only when the person presses Yes, and only that one step. An approval covers the step it named, and the next such step is asked about again.
 
 Reading, scrolling, searching on a site, opening a link and typing into a field that is not submitted need no approval.
 
@@ -51,7 +51,7 @@ What the agent takes from the web is marked as an outside source with its link, 
 
 The record is evidence of what was done on the web. It is never an activity. fabrik keeps every activity as a pending task with an owner, and a finished browse leaves the person nothing to do.
 
-When a task that worked on a site ends, the agent shows the record below and asks "Save a record of <task>?" with Yes and No. On Yes it calls `remember` with:
+When a task that worked on a site ends, the agent shows the record below and asks "Save a record of <task>?" with Yes and No. When the person presses Yes, it calls `remember` with:
 
 - `title`: the task, such as "Compared standing desks under £500".
 - `type`: `Note`. `kind` is left out, so the record is evidence.

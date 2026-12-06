@@ -1,4 +1,4 @@
-// The humanizer plugin's checks, version 0.3.2, from its translate skill (Agent Bench, MIT licence),
+// The humanizer plugin's checks, version 0.3.3, from its translate skill (Agent Bench, MIT licence),
 // copied as the file's own header asks, unchanged below this header.
 // Replace it whole, from a newer version of the humanizer plugin.
 
@@ -149,8 +149,10 @@ const LEGEND =
 // question, and nobody says it. People ask for approval, and a person approves.
 // The words before it are a closed list: a possessive, "one", or "on", "with",
 // "after" or "without", or "for", "get", "until" or "before" with "a", "the" or
-// "one". Only a lower-case "yes" counts, so Yes as a button's name passes, and so
-// does a quoted "yes" or "type yes", which is the answer itself.
+// "one". A capital "Yes" after them counts too: "on their Yes" and "the card's
+// Yes" make the button a thing a person gives. A button named on its own passes,
+// as in "Press Yes", "with Yes and No" or "the Yes button", and so does a quoted
+// "yes" or "type yes", which is the answer itself.
 //
 // A word and 's is a possessive, except where 's is "is": "That's yes" and "The
 // answer's yes" give the answer. "yes button" and "yes or no" name the answers.
@@ -160,8 +162,8 @@ const YES_AS_A_NOUN = new RegExp(
     "|(?!(?:[Tt]hat|[Ii]t|[Ww]hat|[Tt]here|[Hh]ere|[Ww]ho|[Ww]here|[Hh]ow|[Ll]et|[Aa]nswer|[Rr]eply|[Rr]esponse|[Vv]ote|[Rr]esult|[Vv]erdict)['\u2019]s)\\w+['\u2019]s|\\w+s['\u2019]" +
     "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout)(?: (?:a|the|one))?" +
     "|(?:[Ff]or|[Gg]ets?|[Gg]ot|[Gg]etting|[Uu]ntil|[Bb]efore) (?:a|the|one)" +
-  ") yes\\b" +
-  "(?![- ](?:or|and)[- ](?:(?:a|the|one) )?no\\b|[- ]buttons?\\b)"
+  ") [Yy]es\\b" +
+  "(?![- ](?:or|and)[- ](?:(?:a|the|one) )?(?:[Nn]o|[Oo]ther)\\b|[- ][Bb]uttons?\\b)"
 );
 
 /** Whether a text uses yes as a noun, outside quotations and code. */
@@ -307,8 +309,7 @@ export function check(text) {
   // Quoted examples of the shape are citations, not the writer's own legend.
   if (LEGEND.test(withoutQuotations(text))) push("legend", LEGEND.exec(withoutQuotations(text))[0]);
   if (ELEVATION.test(text)) push("elevation", ELEVATION.exec(text)[0].trim());
-  // A quoted "your yes" is a citation of the form, not the writer's own. Case
-  // is kept, since only a lower-case "yes" counts.
+  // A quoted "your yes" is a citation of the form, not the writer's own.
   const yes = YES_AS_A_NOUN.exec(quotationsRemoved(text));
   if (yes) push("yes-as-a-noun", `${yes[0]}: say approval or approve`);
 

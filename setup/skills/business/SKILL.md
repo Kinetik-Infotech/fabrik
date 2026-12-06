@@ -97,7 +97,7 @@ The agent saves the facts together at a natural pause, as separate records, and 
   1. Builds the model's `fields`: `model_kind` `observed_current`, `source_status` `stated, confirmed by <name>`, and a `description` of two or three sentences. Its `graph` holds one `business` node and nodes of type `offer`, `customer` and `application`. An `application` node holds `essential` true for one the business can't work without, and false otherwise. Each is joined to the business node by an edge.
   2. Calls `save_record` with `preview` true, shows the person the profile, and saves it once they approve.
   3. Calls `link_records` with a `supports` link to each answer's record.
-  4. With no `Brand` record in General, asks whether fabrik should use the website's logo, colours and fonts. They go on its PDFs, decks and chat pages. The answers are Yes and Not now. On Yes, it follows the `fabrik:brand` skill, which reads the website from the profile.
+  4. With no `Brand` record in General, asks whether fabrik should use the website's logo, colours and fonts. They go on its PDFs, decks and chat pages. The answers are Yes and Not now. When the person presses Yes, it follows the `fabrik:brand` skill, which reads the website from the profile.
 - **Evidence:** the profile's `record_id` and `version_id`, and each link.
 
 A later answer is a new evidence record, and a new version of the profile with the changed facts. The agent shows the changed facts before it saves.

@@ -34,7 +34,7 @@
 // the records card, the board and the graph card's refusal, with no element made from it. card_call keeps each card to its own tools, card_page refuses an
 // old shell, and card.ts is what make-card.ts makes. A Brand record in General gives the cards its accent, fonts and logo.
 // The home card lists the open tasks assigned to the person and those they own with nobody assigned, each with its tag;
-// Start asks first and saves on Yes, and a task changed since the card read it is refused, saving nothing.
+// Start asks first and saves once the person presses Yes, and a task changed since the card read it is refused, saving nothing.
 // The connections card's Save sends the typed key to the real graph-reader's set_key with the person's sign-in, against
 // a stand-in for Anthropic's Models API. A key Anthropic refuses is not kept, and a person who isn't an administrator is
 // refused. With no class in the glossary, the card, show_connections_setup and a search say connections wait for one.

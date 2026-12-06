@@ -13,7 +13,7 @@ Outstanding shows a person what is theirs to do in fabrik. Their tasks are the o
 
 The agent calls the connector's `show_home` with no arguments, then ends the turn with no question. It adds no lead-in and says nothing about what the card holds.
 
-The card reads the person's tasks from fabrik itself, as the person. It shows their name, the day, and how many tasks are open, overdue and due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending. On the card the person opens a task, and starts, pauses or completes it after a Yes. They also open its project's board, add a task and open the Login card.
+The card reads the person's tasks from fabrik itself, as the person. It shows their name, the day, and how many tasks are open, overdue and due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending. On the card the person opens a task, and starts, pauses or completes it once they press Yes. They also open its project's board, add a task and open the Login card.
 
 The card shows a New tile when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
 

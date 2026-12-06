@@ -28,7 +28,7 @@ The agent clicks nothing that changes the site: no Like, no Accept, no Reply and
 ## Saving
 
 8. Show the items picked, with what each will be saved as, and ask "Save <n> items?" with Yes and No.
-9. On Yes, save each item with `ingest_document`, as `save-page` step 6 says, with these differences, since every item on a page shares its URL:
+9. Once they press Yes, save each item with `ingest_document`, as `save-page` step 6 says, with these differences, since every item on a page shares its URL:
    - `title`: who it is from and what it says, such as "Ann Lee: commented on your post", at most 100 characters.
    - `path`: `web/<host>/<slug>/<date>-<item slug>.md`. The slug is the page's, made as `save-page` says. The item slug is made from the title the same way, at most 60 characters, and the date is when the item happened, as year-month-day.
    - `content`: the item's text, under `# <title>`, `Source: <url>` and `Read: <date>`.

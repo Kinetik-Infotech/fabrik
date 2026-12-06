@@ -80,7 +80,7 @@ The plugin's `to-parquet` command writes Parquet for analysis on the computer al
 
 ## 4. The nightly scheduled task
 
-After the first discovery, the agent offers the scheduled task once, with Yes and Not now: "Every night at 1am, Claude can work through fabrik's waiting jobs for up to an hour. It runs only while this computer is on and the Claude app is open." On Yes, it creates the task with the desktop app's `create_scheduled_task`, with the prompt "Work through fabrik's waiting jobs for up to an hour, then stop. Do only the reads and saves the jobs name." On Not now, it doesn't offer again in that session.
+After the first discovery, the agent offers the scheduled task once, with the buttons Yes and Not now: "Every night at 1am, Claude can work through fabrik's waiting jobs for up to an hour. It runs only while this computer is on and the Claude app is open." When the person presses Yes, it creates the task with the desktop app's `create_scheduled_task`, with the prompt "Work through fabrik's waiting jobs for up to an hour, then stop. Do only the reads and saves the jobs name." On Not now, it doesn't offer again in that session.
 
 ## 5. Hosted pulls and the sources card
 
