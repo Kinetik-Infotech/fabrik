@@ -18,7 +18,7 @@ section h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); }
   <div class="fk-head"><h2 id="en-title">Customer, supplier or person</h2></div>
   <p class="en-names" id="en-names"></p>
   <div class="fk-panel" id="fk-panel" hidden></div>
-  <div id="fk-body"><p class="fk-sub">Reading fabrik…</p></div>
+  <div id="fk-body"><p class="fk-sub fk-wait">Reading fabrik…</p></div>
   <p id="en-said" aria-live="polite"></p>
 </div>
 <script>
@@ -86,7 +86,7 @@ function draw(d) {
     '<form class="en-actions" id="en-same"><input id="en-same-key" placeholder="Another record, as source/object/key" autocomplete="off" spellcheck="false">' +
     '<button class="fk-btn" type="submit">Same as…</button></form>' +
     "<section><h3 class=\"fk-hand\">Records about them</h3>" + (records ? '<div class="en-list">' + records + "</div>" : '<p class="fk-sub">No record names them yet.</p>') + "</section>" +
-    '<section><h3 class="fk-hand">Latest activity</h3><div id="en-activity"><p class="fk-sub">Reading the copies…</p></div></section>';
+    '<section><h3 class="fk-hand">Latest activity</h3><div id="en-activity"><p class="fk-sub fk-wait">Reading the copies…</p></div></section>';
   $("en-same").addEventListener("submit", function (e) {
     e.preventDefault();
     var typed = $("en-same-key").value.trim(), m = /^([a-z][a-z0-9_]*)\/([^\/\s]+)\/(.+)$/.exec(typed);
@@ -114,7 +114,7 @@ function confirm(a, b, same, reason) {
 }
 function load(entity) {
   ENTITY = entity;
-  $("fk-body").innerHTML = '<p class="fk-sub">Reading fabrik…</p>';
+  $("fk-body").innerHTML = '<p class="fk-sub fk-wait">Reading fabrik…</p>';
   read("card_entity", { entity: entity }).then(draw, function (e) { failed($("fk-body"), e); });
 }
 $("fk-body").addEventListener("click", function (e) {

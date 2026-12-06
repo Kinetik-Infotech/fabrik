@@ -37,6 +37,15 @@ button, select, input { font: inherit; color: inherit; }
 .fk > .fk-head::after, .fk-hand::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: currentColor; opacity: .55;
   -webkit-mask: var(--fk-hand) left center / 100% 6px no-repeat; mask: var(--fk-hand) left center / 100% 6px no-repeat; }
 .fk-logo { height: 24px; width: auto; max-width: 160px; object-fit: contain; align-self: center; }
+/* fabrik's mark moves with fabrik.tech's motion. It rises into place as the card opens, as the site's text rises. While
+ * the card waits on fabrik, which a .fk-wait line shows, it steps from side to side, at the pace of the site's walker.
+ * Under the pointer it lifts, as the site's cards do. Each motion uses its own property, so none undoes another. */
+@keyframes fk-mark-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes fk-mark-step { from { rotate: -7deg; } to { rotate: 7deg; } }
+.fk-head > .fk-logo { transform-origin: 50% 90%; animation: fk-mark-in .45s ease backwards; transition: translate .25s ease; }
+body:has(.fk-wait) .fk-head > .fk-logo { animation: fk-mark-in .45s ease backwards, fk-mark-step .5s ease-in-out .45s infinite alternate; }
+@media (hover: hover) { .fk-head > .fk-logo:hover { translate: 0 -3px; } }
+@media (prefers-reduced-motion: reduce) { .fk-head > .fk-logo, body:has(.fk-wait) .fk-head > .fk-logo { animation: none; transition: none; } .fk-head > .fk-logo:hover { translate: none; } }
 .fk-sub { color: var(--muted); font-size: 13px; }
 .fk-refused { color: var(--danger); overflow-wrap: anywhere; }
 .fk-btn { padding: 3px 12px; border: 1px solid var(--fk-accent); border-radius: var(--radius); background: transparent; color: var(--fk-accent-text); cursor: pointer; }
@@ -232,7 +241,7 @@ function recordHtml(r) {
 /** Opens a record in the panel: its fields and links, read now through card_record. Close hides the panel. */
 function openRecord(panel, id) {
   panel.hidden = false;
-  panel.innerHTML = '<p class="fk-sub">Opening the record…</p>';
+  panel.innerHTML = '<p class="fk-sub fk-wait">Opening the record…</p>';
   return read("card_record", { record: id }).then(function (r) { panel.innerHTML = recordHtml(r); }, function (e) { failed(panel, e); });
 }
 /** Wires a container's buttons: one with data-open opens its record in the panel, and Close closes the panel. */

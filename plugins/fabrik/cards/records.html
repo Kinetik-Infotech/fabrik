@@ -14,7 +14,7 @@
     <button class="fk-btn" id="rc-find" type="submit">Find</button>
   </form>
   <div class="fk-panel" id="fk-panel" hidden></div>
-  <div id="fk-body"><p class="fk-sub">Reading fabrik…</p></div>
+  <div id="fk-body"><p class="fk-sub fk-wait">Reading fabrik…</p></div>
   <button class="fk-btn" id="rc-more" hidden>More</button>
 </div>
 <script>
@@ -37,7 +37,7 @@ function scopesInto(list, chosen) {
 /** Finds the first page for the filters, or, with more, the next page of the last find. */
 function find(more) {
   var args = filters(), body = $("fk-body");
-  if (more) { args.cursor = page.next_cursor; args.cutoff = page.cutoff; } else body.innerHTML = '<p class="fk-sub">Reading fabrik…</p>';
+  if (more) { args.cursor = page.next_cursor; args.cutoff = page.cutoff; } else body.innerHTML = '<p class="fk-sub fk-wait">Reading fabrik…</p>';
   $("rc-find").disabled = true;
   return (more ? read : readFirst)("card_find_records", args).then(function (d) {
     page = d;
