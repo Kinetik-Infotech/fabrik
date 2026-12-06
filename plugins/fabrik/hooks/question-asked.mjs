@@ -39,7 +39,7 @@ export const PREVIEW_REASON = "You showed a save's preview as a table in the rep
 
 export const CARD_REASON = "Your reply describes a card, which the person sees for themselves. Leave out each sentence about the card " +
   "or about your own steps, and say only what changed and what you need from them.";
-export const YES_REASON = "You wrote yes as a noun, such as \"your yes\" or \"on the person's yes\", which nobody says. " +
+export const YES_REASON = "You wrote yes as a noun, such as \"your yes\" or \"on their Yes\", which nobody says. " +
   "Say approval or approve instead. Ask the plain question, such as \"Save lesson 3?\", and never say what pressing a button does.";
 
 export const NOT_DONE_REASON = "Your reply says what you haven't done or won't do until the person agrees, such as \"Nothing has been saved yet\". " +
