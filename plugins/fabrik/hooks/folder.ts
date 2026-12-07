@@ -129,7 +129,7 @@ export const KIND_STEPS: Record<string, [string, string][]> = {
   extract: [
     ['download', 'Download'],
     ['read', 'Read its text'],
-    ['save', 'Cut into parts'],
+    ['save', 'Split into parts'],
   ],
   embed: [
     ['model', 'Load the model'],
