@@ -1,5 +1,5 @@
 // Made by setup/build.mjs skills from plugins/fabrik/cli/lib/humanizer-checks.mjs. Run it again; do not edit.
-// The humanizer plugin's checks, version 0.3.3, from its translate skill (Agent Bench, MIT licence),
+// The humanizer plugin's checks, version 0.3.4, from its translate skill (Agent Bench, MIT licence),
 // copied as the file's own header asks, unchanged below this header.
 // Replace it whole, from a newer version of the humanizer plugin.
 
@@ -149,8 +149,8 @@ const LEGEND =
 // "Yes" used as a noun. "Save lesson 3 with your yes" was put to a person in a
 // question, and nobody says it. People ask for approval, and a person approves.
 // The words before it are a closed list: a possessive or "whose", "one", or "on", "with",
-// "after" or "without", or "for", "get", "until" or "before" with "a", "the" or
-// "one". A capital "Yes" after them counts too: "on their Yes" and "the card's
+// "after" or "without", or "for", "get", "until", "before", "need", "want",
+// "give" or "have" with "a", "the" or "one", as in "I need a yes from you". A capital "Yes" after them counts too: "on their Yes" and "the card's
 // Yes" make the button a thing a person gives. A button named on its own passes,
 // as in "Press Yes", "On Yes, it saves", "with Yes and Not now" or "the Yes
 // button", and so does a quoted "yes" or "type yes", which is the answer itself.
@@ -161,7 +161,7 @@ const YES_AS_A_NOUN = new RegExp(
   "\\b(?:" +
     "(?:[Yy]our|[Tt]heir|[Hh]is|[Hh]er|[Oo]ur|[Mm]y|[Ii]ts|[Ww]hose|[Oo]ne" +
     "|(?!(?:[Tt]hat|[Ii]t|[Ww]hat|[Tt]here|[Hh]ere|[Ww]ho|[Ww]here|[Hh]ow|[Ll]et|[Aa]nswer|[Rr]eply|[Rr]esponse|[Vv]ote|[Rr]esult|[Vv]erdict)['\u2019]s)\\w+['\u2019]s|\\w+s['\u2019]" +
-    "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout|[Ff]or|[Gg]ets?|[Gg]ot|[Gg]etting|[Uu]ntil|[Bb]efore) (?:a|the|one)" +
+    "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout|[Ff]or|[Gg]ets?|[Gg]ot|[Gg]etting|[Uu]ntil|[Bb]efore|[Nn]eeds?|[Nn]eeded|[Nn]eeding|[Ww]ants?|[Ww]anted|[Ww]anting|[Gg]ives?|[Gg]ave|[Gg]iving|[Hh]ave|[Hh]as|[Hh]ad|[Hh]aving) (?:a|the|one)" +
     ") [Yy]es" +
     // "On Yes" and "with Yes" name the button, so a bare preposition counts only a lower-case yes.
     "|(?:[Oo]n|[Ww]ith|[Aa]fter|[Ww]ithout) yes" +
