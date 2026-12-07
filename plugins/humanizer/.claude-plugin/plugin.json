@@ -1,7 +1,7 @@
 {
   "name": "humanizer",
   "description": "Writing rules for anything a person will read. It catalogues the markers that make prose read as machine-written, with a checkable subset and tests. Skills apply them to an explanation, a recap and a definition.",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "author": {
     "name": "Agent Bench"
   },
