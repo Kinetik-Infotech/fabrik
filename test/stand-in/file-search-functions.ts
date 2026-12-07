@@ -14,6 +14,9 @@ import { PDFDocument, StandardFonts } from "npm:pdf-lib@1.17.1";
 // SheetJS 0.20.3, kept in _shared/vendor; _shared/vendor/sheetjs-0.20.3/SHA256SUMS records its files.
 // @deno-types="../../setup/functions/_shared/vendor/sheetjs-0.20.3/types/index.d.ts"
 import * as XLSX from "../../setup/functions/_shared/vendor/sheetjs-0.20.3/xlsx.mjs";
+import { strToU8, zipSync } from "npm:fflate@0.8.2";
+import { CHUNKER, extractSections, readForSearch, splitChunks } from "../../setup/functions/file-search-worker/text.ts";
+import { extractWaiting } from "../../plugins/fabrik/cli/extract.mjs";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const FUNCTIONS = new URL("../../setup/functions/", import.meta.url);
@@ -50,6 +53,14 @@ const stockBytes = new Uint8Array(XLSX.write(stockBook, { type: "array", bookTyp
 const steps = Array.from({ length: 8 }, (_, i) =>
   `${i + 1}. Step ${i + 1} of seeing rows${i === 4 ? ", where you choose the zanzibar schema" : ""}. ${"Then carry on reading the table. ".repeat(8)}`);
 const guideText = `# Guide\n\nWhat this guide covers.\n\n## Seeing rows\n\n${steps.join("\n\n")}\n\n## Logs\n\nOpen the logs.\n\n## Long\n\n${"Quartermaster notes run on. ".repeat(400)}\n`;
+
+// A Word file with two paragraphs, made as Word saves one: the least of the parts mammoth reads.
+const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const wordBytes = zipSync({
+  "[Content_Types].xml": strToU8(`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`),
+  "_rels/.rels": strToU8(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`),
+  "word/document.xml": strToU8(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>Terms of business for lettings.</w:t></w:r></w:p><w:p><w:r><w:t>${"The deposit is held in a protection scheme. ".repeat(60)}</w:t></w:r></w:p></w:body></w:document>`),
+});
 
 // Supabase's Storage and Auth, as far as the functions use them. A token is a user's id.
 // A delete runs as the user, as Storage's does, so the project's own rules decide it.
@@ -131,6 +142,20 @@ const supabase = Deno.serve({ port: 0, onListen() {} }, async (req) => {
       return Response.json({ statusCode: "403", error: "Unauthorized", message: (err as Error).message }, { status: 400 });
     }
   }
+  // A download as the person, as the fabrik command's storage.download makes it: served only when fabrik's storage rules
+  // let the person read the file.
+  const asPerson = path.match(/^\/storage\/v1\/object\/authenticated\/([^/]+)\/(.+)$/);
+  if (asPerson && req.method === "GET" && users.has(token)) {
+    const [bucket, name] = [asPerson[1], decodeURIComponent(asPerson[2])];
+    const mayRead = await storageSql.begin(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: token, role: "authenticated" })}, true)`;
+      await tx`set local role authenticated`;
+      return (await tx`select 1 from storage.objects where bucket_id = ${bucket} and name = ${name}`).length > 0;
+    });
+    const held = uploaded.get(`${bucket}/${name}`);
+    if (!mayRead || !held) return Response.json({ statusCode: "404", error: "not_found", message: "Object not found" }, { status: 400 });
+    return new Response(held.body, { headers: { "Content-Type": held.type } });
+  }
   const kept = object && uploaded.get(`${object[1]}/${decodeURIComponent(object[2])}`);
   if (kept && req.method === "GET" && auth === `Bearer ${STORAGE_KEY}`) return new Response(kept.body, { headers: { "Content-Type": kept.type } });
   return new Response("Not found", { status: 404 });
@@ -190,7 +215,13 @@ storageSql = postgres(DB, { max: 1, prepare: false, onnotice() {} });
 // Each call is served by an instance of its own, unless it names one.
 const workIn = (worker: (req: Request) => Promise<Response>, secret: string, job: string, call?: number) =>
   worker(new Request("http://function/", { method: "POST", headers: { Authorization: `Bearer ${secret}` }, body: JSON.stringify({ job, call }) }));
-const work = async (secret: string, job: string, call?: number) => workIn(await load("file-search-worker"), secret, job, call);
+// The worker reads a file only once it has waited worker_wait() for a computer, so an extract run first moves every
+// waiting file an hour back.
+const aged = () => sql`update file_search.file_version set queued_at = queued_at - interval '61 minutes' where state = 'waiting' and queued_at > clock_timestamp() - interval '61 minutes'`;
+const work = async (secret: string, job: string, call?: number) => {
+  if (job === "extract") await aged();
+  return workIn(await load("file-search-worker"), secret, job, call);
+};
 /** A token whose claims hold the user and aal2, as Supabase gives a sign-in that gave a code. */
 const coded = (user: string) => `h.${btoa(JSON.stringify({ sub: user, role: "authenticated", aal: "aal2" })).replace(/=+$/, "")}.s`;
 const askWith = (token: string, body: Record<string, unknown>) =>
@@ -200,6 +231,24 @@ const purgeAs = (token: string, bucket: string, file: string) =>
   purge(new Request("http://function/", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ bucket, file }) }));
 
 try {
+  // The person's computer reads with file-search-worker's own reader and chunker, bundled by scripts/make-reader.mjs.
+  // Each file here is read by both, and cut into the same sections and chunks, by the same chunker.
+  const bundled = await import("../../plugins/fabrik/cli/lib/reader.mjs");
+  const xlsxBytes = new Uint8Array(XLSX.write(stockBook, { type: "array", bookType: "xlsx" }));
+  const both = [["prices.pdf", "application/pdf", bytes], ["catalogue.pdf", "application/pdf", catalogueBytes],
+    ["terms.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", wordBytes],
+    ["stock.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsxBytes],
+    ["stock.ods", "application/vnd.oasis.opendocument.spreadsheet", stockBytes], ["guide.md", "text/markdown", new TextEncoder().encode(guideText)]] as const;
+  const differ = [];
+  for (const [name, type, data] of both) {
+    const byWorker = await readForSearch(data.slice(), type, name);
+    const byComputer = await bundled.readForSearch(data.slice(), type, name);
+    console.log(`    | ${name}: worker ${byWorker.outcome}, ${byWorker.sections.length} sections, ${byWorker.chunks.length} chunks; computer ${byComputer.outcome}, ${byComputer.sections.length} sections, ${byComputer.chunks.length} chunks; same ${JSON.stringify(byWorker) === JSON.stringify(byComputer)}`);
+    if (JSON.stringify(byWorker) !== JSON.stringify(byComputer) || byWorker.outcome !== "extracted" || byWorker.chunks.length === 0) differ.push({ name, byWorker, byComputer });
+  }
+  check("a PDF, a Word file, two workbooks and a Markdown guide are read and cut alike by the worker and by the computer's bundle, with the same chunker",
+    differ.length === 0 && bundled.CHUNKER === CHUNKER, differ);
+
   const admin = crypto.randomUUID(), reader = crypto.randomUUID(), outsider = crypto.randomUUID();
   await sql`insert into auth.users(id) values (${admin}), (${reader}), (${outsider})`;
   users.add(reader); users.add(outsider); users.add(admin);
@@ -800,26 +849,22 @@ try {
   check("the worker's embed job takes a part whose text was taken over an hour ago, and its vector leaves claimed_by empty",
     jobAfter.chunks?.embedded === 1 && late?.state === "embedded" && late.claimed_by === null && late.claimed_at === null, { jobAfter, late });
 
-  // upload_file waits for the worker to take the file's text, then makes its vectors on this computer.
+  // upload_file reads the file's text on this computer, with the worker's own reader, then makes its vectors here, and
+  // the hosted worker is asked for nothing.
   await Deno.writeTextFile(`${home}/postage.md`, "# Postage\n\nPostage on a parcel to the islands is charged at cost.\n");
-  const uploading = fabrikCommand("writer@firm.example", ["upload_file", "bucket=embed_test", "path=postage.md", "file=postage.md"]).output();
-  let textTaken = false;
-  for (let tries = 0; tries < 100 && !textTaken; tries++) {
-    await new Promise((r) => setTimeout(r, 200));
-    if ((await sql`select 1 from file_search.file_version where bucket_id = 'embed_test' and name = 'postage.md'`).length) {
-      await work(SECRET, "extract");
-      textTaken = (await sql`select 1 from file_search.file_version where bucket_id = 'embed_test' and name = 'postage.md' and state = 'extracted'`).length > 0;
-    }
-  }
-  const upload = await uploading;
+  const [{ extractRunsBefore }] = await sql`select count(*)::int as "extractRunsBefore" from file_search.worker_call where job = 'extract'`;
+  const upload = await fabrikCommand("writer@firm.example", ["upload_file", "bucket=embed_test", "path=postage.md", "file=postage.md"]).output();
   const uploadText = decoder.decode(upload.stdout);
   console.log(uploadText.trimEnd().split("\n").map((line) => `    | ${line}`).join("\n"));
   const uploadAnswer = (() => { try { return JSON.parse(uploadText); } catch { return null; } })();
   const postage = await partsOf("postage.md");
-  check("upload_file waits for the file's text, makes its vectors on this computer, and says so, with the runtime it used",
-    upload.code === 0 && textTaken && uploadAnswer?.search?.state === "embedded" && uploadAnswer.search.vectors > 0 && uploadAnswer.search.runtime === "stand-in"
+  const [postageVersion] = await sql`select state, read_by from file_search.file_version where bucket_id = 'embed_test' and name = 'postage.md' order by queued_at desc limit 1`;
+  const [{ extractRunsAfter }] = await sql`select count(*)::int as "extractRunsAfter" from file_search.worker_call where job = 'extract'`;
+  check("upload_file reads the file's text on this computer, makes its vectors there, and says so, with the runtime it used, with no call to the worker",
+    upload.code === 0 && postageVersion?.state === "extracted" && postageVersion.read_by === "device" && extractRunsAfter === extractRunsBefore
+      && uploadAnswer?.search?.state === "embedded" && uploadAnswer.search.vectors > 0 && uploadAnswer.search.runtime === "stand-in"
       && postage.length > 0 && postage.every((p) => p.state === "embedded" && p.claimed_by === writerActor),
-    { code: upload.code, stderr: decoder.decode(upload.stderr), uploadAnswer, postage });
+    { code: upload.code, stderr: decoder.decode(upload.stderr), uploadAnswer, postageVersion, extractRunsBefore, extractRunsAfter, postage });
 
   // The job queue: a file whose text is taken gets an embed job, which `node fabrik.mjs work`, the command the Stop hook
   // starts after each turn, claims and finishes on the computer of a person who may change files in the scope. A person
@@ -840,6 +885,175 @@ try {
       && writerWork.code === 0 && /Ran [1-9]\d* jobs .* 0 failed/.test(writerWork.text) && afterWriter?.state === "done" && afterWriter.claimed_by === writerActor
       && rota.length > 0 && rota.every((p) => p.state === "embedded" && p.claimed_by === writerActor),
     { rotaQueued, readerWork: readerWork.text, afterReader, writerWork: writerWork.text, afterWriter, rota });
+  // Files' text read on the person's own computer. Each claim and save here is fabrik's own function, as the person,
+  // and each command is the fabrik command as the person types it.
+  const callAs = (user: string) => async (fn: string, args: Record<string, unknown>) => {
+    const c = await rpcCall(fn, args);
+    if (!c) throw new Error(`no function ${fn}`);
+    return (await asUser(user, (tx) => tx.unsafe(c.query, c.params as never[])))[0].r;
+  };
+  const refusedAs = async (user: string, fn: string, args: Record<string, unknown>) => {
+    try { await callAs(user)(fn, args); return "kept"; }
+    catch (err) { return `${(err as { code?: string }).code}: ${(err as Error).message}`; }
+  };
+  const put = async (bucket: string, name: string, body: Uint8Array, type: string, owner: string) => {
+    uploaded.set(`${bucket}/${name}`, { body, type });
+    const [{ id }] = await sql`insert into storage.objects(bucket_id, name, owner_id, metadata)
+      values (${bucket}, ${name}, ${owner}, ${sql.json({ size: body.length, mimetype: type, eTag: crypto.randomUUID() })}) returning id`;
+    return id as string;
+  };
+  const versionOf = async (bucket: string, name: string) => (await sql`select version_id, state, read_by, claimed_by, device_claims, attempts
+    from file_search.file_version where bucket_id = ${bucket} and name = ${name} order by queued_at desc limit 1`)[0];
+  const textOf = async (name: string, type: string) => {
+    const held = uploaded.get(`embed_test/${name}`)!;
+    return await readForSearch(held.body.slice(), type, name);
+  };
+
+  // A person who only reads a scope, and one with no grant on it, claim nothing there; a person who may add files
+  // claims the file, and the worker, past its wait, leaves a file a computer holds.
+  const claimsId = await put("embed_test", "claims.md", new TextEncoder().encode("# Claims\n\nThe ptarmigan account is settled each quarter.\n"), "text/markdown", writer);
+  const readerClaim = await callAs(reader)("fabrik_claim_text", { p_limit: 5 });
+  const outsiderClaim = await callAs(outsider)("fabrik_claim_text", { p_limit: 5 });
+  check("a person who may only read the scope, and one with no grant on it, claim no file's text there, and see none waiting",
+    readerClaim?.claimed?.length === 0 && readerClaim.waiting?.files === 0 && outsiderClaim?.claimed?.length === 0 && outsiderClaim.waiting?.files === 0,
+    { readerClaim, outsiderClaim });
+  const writerClaim = await callAs(writer)("fabrik_claim_text", { p_limit: 5, p_file: claimsId });
+  const workerOnHeld = await (await work(SECRET, "extract")).json();
+  const heldByComputer = await versionOf("embed_test", "claims.md");
+  check("a person who may add files claims the file's text, and the worker, past its wait, leaves the file the computer holds",
+    writerClaim?.claimed?.length === 1 && writerClaim.claimed[0].name === "claims.md" && writerClaim.claim_minutes === 10
+      && !(workerOnHeld.files ?? []).some((f: { name?: string }) => f.name === "claims.md")
+      && heldByComputer?.state === "waiting" && heldByComputer.claimed_by === writerActor && heldByComputer.device_claims === 1,
+    { writerClaim, workerOnHeld, heldByComputer });
+
+  // Text no reader gives is refused, and so is a save by anyone but the person who claimed the file.
+  const good = await textOf("claims.md", "text/markdown");
+  const save = (over: Record<string, unknown>) => ({ p_version_id: heldByComputer.version_id, p_outcome: good.outcome, p_chunks: good.chunks,
+    p_sections: good.sections, p_chunker: good.chunker, ...over });
+  const oldChunker = await refusedAs(writer, "fabrik_record_text", save({ p_chunker: CHUNKER - 1 }));
+  const longChunk = await refusedAs(writer, "fabrik_record_text", save({ p_chunks: [{ ...good.chunks[0], body: "x".repeat(2001) }] }));
+  const longPlace = await refusedAs(writer, "fabrik_record_text", save({ p_sections: [{ ...good.sections[0], place: "p".repeat(501) }] }));
+  const wordOrdinal = await refusedAs(writer, "fabrik_record_text", save({ p_chunks: [{ ...good.chunks[0], ordinal: "one" }] }));
+  let overSize = "kept";
+  try {
+    await asUser(writer, (tx) => tx`select fabrik.fabrik_record_text(${heldByComputer.version_id}::uuid, 'extracted',
+      (select jsonb_agg(jsonb_build_object('ordinal', i, 'place', 'p', 'body', repeat('x', 1990), 'section', 0)) from generate_series(1, 26000) i),
+      null, (select jsonb_agg(jsonb_build_object('ordinal', i, 'place', 'p', 'body', repeat('x', 1990))) from generate_series(1, 26000) i), ${CHUNKER}::smallint)`);
+  } catch (err) { overSize = `${(err as { code?: string }).code}: ${(err as Error).message}`; }
+  const notClaimant = await refusedAs(admin, "fabrik_record_text", save({}));
+  const stillHeld = await versionOf("embed_test", "claims.md");
+  check("text cut by an older chunker, a chunk over 2,000 characters, a place over 500, an ordinal that is not a number and text over 100 MB are refused, as is a save by anyone but the claimant",
+    /^22023: The text was cut by chunker \d+, and file search reads with chunker \d+: update the fabrik plugin/.test(oldChunker)
+      && [longChunk, longPlace, wordOrdinal, overSize].every((r) => /^22023: This is not text the reader gives/.test(r))
+      && /^42501: Refused: this file is not claimed by you/.test(notClaimant) && stillHeld?.state === "waiting",
+    { oldChunker, longChunk, longPlace, wordOrdinal, overSize, notClaimant, stillHeld });
+  const claimsKept = await callAs(writer)("fabrik_record_text", save({}));
+  const readHere = await versionOf("embed_test", "claims.md");
+  const claimsEmbed = await ran(fabrikCommand("writer@firm.example", ["embed"]));
+  const claimsFound = await (await askWith(writer, { query: "ptarmigan", bucket: "embed_test" })).json();
+  check("the claimant's text is kept as read on the computer, its vectors are made there, and a search finds it",
+    claimsKept?.state === "extracted" && claimsKept.chunks > 0 && readHere?.read_by === "device" && claimsEmbed.code === 0
+      && (await partsOf("claims.md")).every((p) => p.state === "embedded") && claimsFound.hits?.[0]?.file === "claims.md",
+    { claimsKept, readHere, claimsEmbed: claimsEmbed.text, hits: claimsFound.hits });
+
+  // A file three computers claimed and did not read is left to the worker.
+  const heldId = await put("embed_test", "held.md", new TextEncoder().encode("# Held\n\nThree computers claimed this file.\n"), "text/markdown", writer);
+  const claimsMade = [];
+  for (let n = 0; n < 4; n++) {
+    const c = await callAs(writer)("fabrik_claim_text", { p_limit: 5, p_file: heldId });
+    claimsMade.push(c?.claimed?.length ?? null);
+    await sql`update file_search.file_version set claimed_at = claimed_at - interval '11 minutes' where object_id = ${heldId} and claimed_at is not null`;
+  }
+  const waitingAfterCap = await callAs(writer)("fabrik_claim_text", { p_limit: 0 });
+  const workerOnCapped = await (await work(SECRET, "extract")).json();
+  const capped = await versionOf("embed_test", "held.md");
+  check("a file three computers claimed is claimed no more on a computer, is not counted as waiting there, and the worker reads it",
+    JSON.stringify(claimsMade) === "[1,1,1,0]" && waitingAfterCap?.waiting?.files === 0 && capped?.state === "extracted" && capped.read_by === "worker",
+    { claimsMade, waitingAfterCap, workerOnCapped, capped });
+
+  // The computer's run itself: a Word file it reads, and a file Storage no longer gives, recorded as failed.
+  await put("embed_test", "terms.docx", wordBytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", writer);
+  await put("embed_test", "gone.md", new TextEncoder().encode("gone"), "text/markdown", writer);
+  uploaded.delete("embed_test/gone.md");
+  const bundledReader = await import("../../plugins/fabrik/cli/lib/reader.mjs");
+  const run = await extractWaiting({ call: callAs(writer), reader: bundledReader,
+    download: async (bucket: string, name: string) => {
+      const held = uploaded.get(`${bucket}/${name}`);
+      if (!held) throw new Error("Object not found");
+      return held.body.slice();
+    } });
+  const terms = await versionOf("embed_test", "terms.docx");
+  const goneVersion = await versionOf("embed_test", "gone.md");
+  check("the computer's run reads the Word file, and records the file Storage no longer gives as failed, using one of its tries",
+    run.read === 1 && run.failed === 1 && terms?.state === "extracted" && terms.read_by === "device"
+      && goneVersion?.state === "waiting" && goneVersion.attempts === 1 && run.files.some((f: { problem?: string }) => /Object not found/.test(f.problem ?? "")),
+    { run, terms, goneVersion });
+  // Taken out of the way as Storage's API deletes a file, through the guard storage.protect_delete lets through.
+  await sql.begin(async (tx) => {
+    await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+    await tx`delete from storage.objects where bucket_id = 'embed_test' and name = 'gone.md'`;
+  });
+
+  // A PDF a person uploads is read and its vectors made by their own `fabrik work`, and the worker is asked for nothing.
+  const [{ extractCallsBefore }] = await sql`select count(*)::int as "extractCallsBefore" from file_search.worker_call where job = 'extract'`;
+  await asUser(writer, async (tx) => {
+    uploaded.set("embed_test/invoice.pdf", { body: bytes, type: "application/pdf" });
+    await tx`insert into storage.objects(bucket_id, name, owner_id, metadata) values ('embed_test', 'invoice.pdf', ${writer},
+      ${tx.json({ size: bytes.length, mimetype: "application/pdf", eTag: crypto.randomUUID() })})`;
+  });
+  const invoiceJobs = () => sql`select j.kind, j.state, j.claimed_by from fabrik_private.job j join storage.objects o
+    on j.dedupe_key in ('extract:' || o.id::text, 'embed:' || o.id::text) where o.bucket_id = 'embed_test' and o.name = 'invoice.pdf' order by j.kind`;
+  const queuedForInvoice = await invoiceJobs();
+  const invoiceWork = await ran(fabrikCommand("writer@firm.example", ["work"]));
+  const invoice = await versionOf("embed_test", "invoice.pdf");
+  const invoiceParts = await partsOf("invoice.pdf");
+  const doneForInvoice = await invoiceJobs();
+  const [{ extractLeft }] = await sql`select file_search.has_work('extract') as "extractLeft"`;
+  const [{ extractCallsAfter }] = await sql`select count(*)::int as "extractCallsAfter" from file_search.worker_call where job = 'extract'`;
+  check("fabrik work reads the uploaded PDF on the person's computer, makes its parts' vectors there, and leaves the worker nothing to read",
+    JSON.stringify(queuedForInvoice.map((j) => [j.kind, j.state])) === '[["extract","waiting"]]' && invoiceWork.code === 0 && /0 failed/.test(invoiceWork.text)
+      && invoice?.state === "extracted" && invoice.read_by === "device" && invoiceParts.length === 2
+      && invoiceParts.every((p) => p.state === "embedded" && p.claimed_by === writerActor)
+      && doneForInvoice.every((j) => j.state === "done" && j.claimed_by === writerActor) && doneForInvoice.length === 2
+      && extractLeft === false && extractCallsAfter === extractCallsBefore,
+    { queuedForInvoice, invoiceWork: invoiceWork.text, invoice, invoiceParts, doneForInvoice, extractLeft, extractCallsBefore, extractCallsAfter });
+
+  // With no computer, a file waits worker_wait(); then the dispatcher asks the worker, which reads it.
+  await sql`update file_search.worker_call set answered_at = clock_timestamp() where answered_at is null`;
+  await put("embed_test", "late.md", new TextEncoder().encode("# Late\n\nNo computer was on when this file came.\n"), "text/markdown", admin);
+  const [{ askedAtOnce }] = await sql`select file_search.has_work('extract') as "askedAtOnce"`;
+  const [{ callsAtOnce }] = await sql`select file_search.dispatch() as "callsAtOnce"`;
+  await sql`update file_search.file_version set queued_at = queued_at - interval '61 minutes' where bucket_id = 'embed_test' and name = 'late.md'`;
+  const [{ askedLater }] = await sql`select file_search.has_work('extract') as "askedLater"`;
+  await sql`select file_search.dispatch()`;
+  const [lateCall] = await sql`select body from net.calls order by id desc limit 1`;
+  const lateRun = await (await workIn(await load("file-search-worker"), SECRET, "extract", lateCall?.body?.call)).json();
+  const lateVersion = await versionOf("embed_test", "late.md");
+  check("a file no computer reads waits worker_wait() before the dispatcher asks the worker, which then reads it",
+    askedAtOnce === false && callsAtOnce === 0 && askedLater === true && lateCall?.body?.job === "extract"
+      && lateVersion?.state === "extracted" && lateVersion.read_by === "worker",
+    { askedAtOnce, callsAtOnce, askedLater, lateCall, lateRun, lateVersion });
+
+  // A person's own private scope, made as an administrator makes one, and their `fabrik work` reads a file there.
+  const owner = crypto.randomUUID();
+  await sql`insert into auth.users(id) values (${owner})`;
+  users.add(owner);
+  const [{ ownerActor }] = await sql`select fabrik_private.provision_actor(${actor}::uuid, ${owner}::uuid, 'Private scope owner', 'human', null, 'restricted', false) as "ownerActor"`;
+  const [{ r: ownScope }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_scope('owner_private', 'Owner private', 'A private stand-in scope', 'Stand-in', true, ${ownerActor}::text) as r`);
+  await signIn(owner, "owner@firm.example");
+  await asUser(owner, async (tx) => {
+    const body = new TextEncoder().encode("# Diary\n\nThe quinoa supplier calls on Thursdays.\n");
+    uploaded.set("owner_private/diary.md", { body, type: "text/markdown" });
+    await tx`insert into storage.objects(bucket_id, name, owner_id, metadata) values ('owner_private', 'diary.md', ${owner},
+      ${tx.json({ size: body.length, mimetype: "text/markdown", eTag: crypto.randomUUID() })})`;
+  });
+  const ownWork = await ran(fabrikCommand("owner@firm.example", ["work"]));
+  const diary = await versionOf("owner_private", "diary.md");
+  const diaryParts = await sql`select c.state, c.claimed_by from file_search.chunk c where c.version_id = ${diary?.version_id ?? null}`;
+  check("a person's own private scope, made by an administrator, is read and its vectors made by the person's own fabrik work",
+    ownScope?.is_private === true && ownWork.code === 0 && /0 failed/.test(ownWork.text) && diary?.state === "extracted" && diary.read_by === "device"
+      && diaryParts.length > 0 && diaryParts.every((p) => p.state === "embedded" && p.claimed_by === ownerActor),
+    { ownScope, ownWork: ownWork.text, diary, diaryParts });
   await Deno.remove(home, { recursive: true });
 } finally {
   await sql.end();

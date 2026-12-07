@@ -1,6 +1,6 @@
 // fabrik embed: makes file search's vectors on this computer, as the person signed in, for the parts of files in the
-// scopes where they may open files and add or change them. The hosted worker takes each file's text and
-// cuts it into parts; this makes each part's vector, and then each of its sentences', with gte-small, as
+// scopes where they may open files and add or change them. A file's text is read and cut into parts on a computer
+// first, by extract.mjs, or by the hosted worker once it has waited an hour; this makes each part's vector, and then each of its sentences', with gte-small, as
 // lib/embedding.mjs loads it, and keeps it in fabrik. The worker makes the vectors of anything left waiting an hour, and
 // of every record, whose text a scope's grant alone does not open.
 //
@@ -11,7 +11,8 @@
 // fabrik_record_embedding, or the reason it was not made. It stops when nothing waits, or after 10 minutes, once it has
 // finished the claim it holds, and says how many it made, how many failed and how many still wait. A claim lasts 10
 // minutes, so a part claimed by a run that was stopped waits again after that. upload_file runs the same code for the
-// file it uploaded, 10 parts at a time, once the worker has taken the file's text.
+// file it uploaded, 10 parts at a time, once its text is read, on this computer as extract.mjs reads it, or by the
+// worker. Before it makes vectors, fabrik embed reads the text of the files that wait in the person's scopes.
 import { asVector, DIMENSIONS, firstDownload, megabytes } from "./lib/embedding.mjs";
 
 export const EMBED_USAGE = () => `Usage: node fabrik.mjs embed [--project <ref> --email <email>]
@@ -137,10 +138,23 @@ export function describe(result) {
   return lines;
 }
 
-/** fabrik embed, as the person call signs in as. jobs(model), where given, first runs the embed jobs waiting for the
- * person, as fabrik work does, and gives { done, failed, problems, results }; a project without the job queue has none. Returns the exit
- * code. */
-export async function runEmbed({ call, loadModel, jobs = null, say = line => process.stderr.write(`${line}\n`), print = line => process.stdout.write(`${line}\n`) }) {
+/** fabrik embed, as the person call signs in as. With download(bucket, path), it first reads the text of the files
+ * that wait in the person's scopes, as extract.mjs does, so their parts can have vectors too; a project without file
+ * search's upgrade 0018-text-on-the-device leaves reading to the hosted worker. jobs(model), where given, then runs the
+ * embed jobs waiting for the person, as fabrik work does, and gives { done, failed, problems, results }; a project
+ * without the job queue has none. Returns the exit code. */
+export async function runEmbed({ call, loadModel, jobs = null, download = null, extract = null, say = line => process.stderr.write(`${line}\n`),
+  print = line => process.stdout.write(`${line}\n`) }) {
+  if (download) {
+    try {
+      const { extractWaiting, describeText } = extract ?? await import("./extract.mjs");
+      const read = await extractWaiting({ call, download });
+      if (read.read || read.failed || read.passed_over) for (const line of describeText(read)) print(line);
+    } catch (err) {
+      if (/0018-text-on-the-device|fabrik_claim_text/.test(message(err))) print("fabrik's hosted worker reads files' text: this project reads none on a computer yet.");
+      else say(`Reading files' text on this computer stopped: ${message(err)}`);
+    }
+  }
   let model;
   try { model = await loadModel({ say }); }
   catch (err) { say(`The gte-small model could not be loaded: ${message(err)}`); return 1; }

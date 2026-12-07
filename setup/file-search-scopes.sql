@@ -73,6 +73,11 @@ join fabrik.scope s on s.scope_id=r.scope_id;
 create or replace trigger file_text_jobs after update of state on file_search.file_version
  for each row when (new.state='extracted' and old.state is distinct from 'extracted') execute function fabrik_private.file_text_jobs();
 
+-- Each file that waits for its text gets an extract job, as fabrik_private.file_read_jobs says, for a person's computer
+-- to read it before file search's hosted worker.
+create or replace trigger file_read_jobs after insert or update of state on file_search.file_version
+ for each row when (new.state='waiting') execute function fabrik_private.file_read_jobs();
+
 -- Each file whose text file search takes is a new item, as fabrik_private.file_new_items says, and each saved attachment
 -- whose text it takes, or cannot, brings its email nearer to triage.
 create or replace trigger file_new_items after update of state on file_search.file_version

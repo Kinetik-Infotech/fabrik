@@ -43,7 +43,7 @@ A routine may lack a step the case needs, or hold one that is wrong for it. That
 
 Each scope's files are in its own private bucket, named after the scope's code. The connector's `upload_file` uploads a file, given in the call itself, and its `read_file` reads a file's text. Its `list_files` lists a folder of a scope's files. On a computer with the fabrik plugin, the plugin's `upload_file` and `download_file` upload a file from the agent folder and download a file into it. This skill's `references/search-results.md` covers searching them and deleting one for good. Sections 18 and 19 cover the connections in their parts.
 
-Search finds a file's parts by their words once file search has taken its text. It finds them by their meaning once each part has its vector. On a computer with the fabrik plugin, the person's computer makes the vectors. fabrik makes those still waiting after an hour itself, such as a file saved from claude.ai or the phone. It makes every record's itself, as soon as the record is saved.
+Search finds a file's parts by their words once file search has taken its text. It finds them by their meaning once each part has its vector. On a computer with the fabrik plugin, the person's computer reads each waiting file's text and makes the vectors. It uses the reader file search uses, and works only in the scopes where the person may add or change files. fabrik itself reads what still waits after an hour and makes its vectors, such as a file saved from claude.ai or the phone. It makes every record's itself, as soon as the record is saved.
 
 - **Responsible:** the agent.
 - **Person:** uploads files, and searches them.

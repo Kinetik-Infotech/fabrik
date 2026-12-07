@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { embedHandler, LOCK_FILE, noteJobs, STOP_FILE, stopAsked, onBattery, readLock, releaseLock, RUN_LIMIT_MS, runWork, takeLock, watchOn, work, workOff } from "../cli/work.mjs";
+import { embedHandler, extractHandler, LOCK_FILE, noteJobs, STOP_FILE, stopAsked, onBattery, readLock, releaseLock, RUN_LIMIT_MS, runWork, takeLock, watchOn, work, workOff } from "../cli/work.mjs";
 import { run, shouldWork } from "../hooks/session-history.mjs";
 
 const folder = () => realpathSync(mkdtempSync(join(tmpdir(), "fabrik-work-")));
@@ -267,4 +267,48 @@ test("the Stop hook, run as Claude Code runs it, returns while the run it starte
   const held = time();
   console.log(`# the Stop hook took ${Math.round(starting)} ms starting fabrik work, and ${Math.round(held)} ms with the lock held`);
   assert.ok(starting < 2000 && held < 2000);
+});
+
+/** A stand-in for fabrik's job and text functions around one file waiting for its text: the claim gives it once, as
+ * fabrik_claim_text gives a file its claimant may read, and each record is kept. */
+function waitingText(jobs) {
+  const waiting = [...jobs], finished = [], claims = [], recorded = [];
+  let given = false;
+  const call = async (fn, args) => {
+    if (fn === "fabrik_claim_job") { claims.push(args); return { job: waiting.shift() ?? null }; }
+    if (fn === "fabrik_waiting_jobs") return { waiting: [{ lane: "device", kind: "extract", jobs: waiting.length + 1 }] };
+    if (fn === "fabrik_finish_job") { finished.push(args); return { job: { job_id: args.p_job } }; }
+    if (fn === "fabrik_claim_text") {
+      if (args.p_limit === 0 || given) return { claimed: [], waiting: { files: 0, at_least: false } };
+      given = true;
+      return { claimed: [{ version_id: "version-1", file: args.p_file, bucket: "general", name: "notes/viewings.md", size: 60, mimetype: "text/markdown" }] };
+    }
+    if (fn === "fabrik_record_text") { recorded.push(args); return { version_id: args.p_version_id, chunks: args.p_chunks?.length ?? 0, state: args.p_outcome }; }
+    throw new Error(`unexpected ${fn}`);
+  };
+  return { call, finished, claims, recorded };
+}
+
+test("the extract handler reads the job's file on this computer with file search's own reader, and records its text", async () => {
+  const text = "# Viewings\n\nA viewing is confirmed by email a day before.\n";
+  const q = waitingText([{ job_id: "job-1", kind: "extract", payload: { file: "file-1" } }]);
+  const downloads = [];
+  const storage = { download: async (bucket, path) => { downloads.push(`${bucket}/${path}`); return new TextEncoder().encode(text); } };
+  const result = await work({ call: q.call, handlers: { extract: extractHandler({ storage }) }, battery: () => false });
+  assert.equal(result.done, 1);
+  assert.deepEqual(downloads, ["general/notes/viewings.md"]);
+  const { readForSearch, CHUNKER } = await import("../cli/lib/reader.mjs");
+  const expected = await readForSearch(new TextEncoder().encode(text), "text/markdown", "notes/viewings.md");
+  assert.deepEqual(q.recorded, [{ p_version_id: "version-1", p_outcome: "extracted", p_chunks: expected.chunks, p_sections: expected.sections, p_chunker: CHUNKER }]);
+  assert.equal(q.finished[0].p_result.read, 1);
+});
+
+test("the extract handler records a file it could not download as failed, with the reason, and fails the job to be tried again", async () => {
+  const q = waitingText([{ job_id: "job-1", kind: "extract", payload: { file: "file-1" } }]);
+  const storage = { download: async () => { throw new Error("Storage answered 404"); } };
+  const result = await work({ call: q.call, handlers: { extract: extractHandler({ storage }) }, battery: () => false });
+  assert.equal(result.failed, 1);
+  assert.equal(q.recorded[0].p_outcome, "failed");
+  assert.match(q.recorded[0].p_error, /not read on this computer: Storage answered 404/);
+  assert.match(q.finished[0].p_error, /Storage answered 404/);
 });

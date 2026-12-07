@@ -30,7 +30,7 @@ Search covers only what you may read, in every scope or in the one you name.
 
 Search finds a file by its words as soon as fabrik has read its text. It finds it by its meaning once each part of the text has its vector. A vector is a list of numbers that stands for what the part says.
 
-In a Code session, your computer makes the vectors. Claude makes them when it uploads a file. While you're signed in, your computer also makes waiting vectors between your turns.
+In a Code session, your computer reads each new file's text and makes its vectors. Claude does both when it uploads a file. While you're signed in, your computer also reads waiting files and makes waiting vectors between your turns. It does this only in the scopes where you may add or change files.
 
 `fabrik embed` makes any still waiting in the scopes where you may add or change files. The first `fabrik embed` downloads the model that makes them, gte-small, with what runs it, once. That's about 235 MB on Windows, Linux and an Apple silicon Mac, and 165 MB on an Intel Mac. To run it, ask Claude, or type in Terminal:
 
@@ -38,7 +38,7 @@ In a Code session, your computer makes the vectors. Claude makes them when it up
 node ~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/cli/fabrik.mjs embed
 ```
 
-A file saved from claude.ai or the phone never passes through your computer. fabrik makes its vectors itself within the hour, and search finds it by its words until then. fabrik makes a record's vectors itself, as soon as it's saved.
+A file saved from claude.ai or the phone waits for a computer to read it. The next person signed in who may add or change files in its scope reads it. If no computer reads it within the hour, fabrik reads it and makes its vectors itself. fabrik makes a record's vectors itself, as soon as it's saved.
 
 ## Connections in your files
 

@@ -1,4 +1,4 @@
--- file_search checks 1.6.0
+-- file_search checks 1.7.0
 -- File search: checks that file-search.sql works as its skill says, installed as a stored
 -- function. Install this file as postgres, after file-search.sql, then run the checks with:
 --   select file_search.run_checks();
@@ -31,7 +31,11 @@ begin
  if exists(select 1 from file_search.file_version v join storage.objects o on o.id=v.object_id where o.bucket_id='fs_check_plain') then
   raise exception 'FAIL a file outside the indexed buckets was queued'; end if;
 
- -- The worker takes the text as chunks, and records each vector as it is made.
+ -- The worker leaves a file for a computer to read until it has waited worker_wait(), then takes its text as chunks,
+ -- and records each vector as it is made.
+ if file_search.worker_wait()>interval '0' and exists(select 1 from file_search.claim_files(20) where bucket_id='fs_check') then
+  raise exception 'FAIL the worker took a file uploaded a moment ago'; end if;
+ update file_search.file_version set queued_at=queued_at-file_search.worker_wait()-interval '1 minute', attempts=0, last_attempt_at=null where object_id=obj;
  select version_id into fv from file_search.claim_files(20) where bucket_id='fs_check';
  if fv is null then raise exception 'FAIL a waiting file was not claimed'; end if;
  perform file_search.record_file_text(fv, 'extracted', jsonb_build_array(
@@ -838,4 +842,4 @@ end $checks$;
 
 revoke execute on function file_search.run_checks() from public, anon, authenticated, service_role;
 
-comment on function file_search.run_checks() is 'file_search checks 1.6.0';
+comment on function file_search.run_checks() is 'file_search checks 1.7.0';

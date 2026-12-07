@@ -91,7 +91,9 @@ const worker = await load("file-search-worker");
 const search = await load("file-search");
 
 const sql = postgres(DB, { max: 1, prepare: false, onnotice() {} });
-const work = async (job: string) => (await worker(new Request("http://function/", { method: "POST",
+// The worker reads a file only once it has waited an hour for a computer, so an extract run first moves every waiting
+// file an hour back.
+const work = async (job: string) => (job === "extract" && await sql`update file_search.file_version set queued_at = queued_at - interval '61 minutes' where state = 'waiting' and queued_at > clock_timestamp() - interval '61 minutes'`, await worker(new Request("http://function/", { method: "POST",
   headers: { Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ job }) }))).json();
 const ask = async (token: string, body: Record<string, unknown>) => (await search(new Request("http://function/", { method: "POST",
   headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }))).json();
