@@ -57,7 +57,7 @@ $("hp-tiles").innerHTML = ITEMS.map(function (item, i) {
 
 function said(text) { $("hp-said").textContent = text; }
 function askClaude(text) {
-  var done = function () { said("Asked Claude: " + text); }, typed = function () { said("Type this to Claude: " + text); };
+  var done = function () { said("It's in your message box. Press Enter to send it."); }, typed = function () { said("Type this to Claude: " + text); };
   if (!card.ask) return typed();
   card.ask(text).then(done, typed);
 }

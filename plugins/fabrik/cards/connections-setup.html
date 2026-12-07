@@ -46,23 +46,25 @@ $("cs-form").addEventListener("submit", function (e) {
   e.preventDefault();
   busy(true);
   say("Checking the key with Anthropic…", false);
+  function notKept(why) { say("Not kept: " + why, true); reported("connections_setup_save", false, why, {}); }
   card.call("connections_setup_save", { key: $("cs-key").value, pass: PASS }).then(function (r) {
     if (r && !r.isError) {
       var now = (r.structuredContent && r.structuredContent.state) || "on";
       $("cs-key").value = ""; showState(now, r.structuredContent && r.structuredContent.problem);
-      say(now === "waiting" ? "Connected, but fabrik reads no part until the glossary has a class. Tell Claude connections are on, and ask it to propose the glossary's classes."
-        : "Connected. Tell Claude connections are on.", false);
+      var line = now === "waiting" ? "Connected, but fabrik reads no part until the glossary has a class." : "Connected. Connections are on.";
+      say(line, false); reported("connections_setup_save", true, line, { state: now });
     }
-    else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (e) { say("Not kept: " + (e && e.message || e), true); }).then(function () { busy(false); });
+    else notKept(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 $("cs-edit").addEventListener("click", function () { $("cs-form").hidden = false; $("cs-edit").hidden = true; $("cs-key").focus(); });
 $("cs-off").addEventListener("click", function () {
   busy(true);
+  function notOff(why) { say("Not turned off: " + why, true); reported("connections_off", false, why, {}); }
   card.call("connections_off", { pass: PASS }).then(function (r) {
-    if (r && !r.isError) { showState("off"); say("Connections are off. The connections fabrik already keeps stay.", false); }
-    else say("Not turned off: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (e) { say("Not turned off: " + (e && e.message || e), true); }).then(function () { busy(false); });
+    if (r && !r.isError) { var line = "Connections are off. The connections fabrik already keeps stay."; showState("off"); say(line, false); reported("connections_off", true, line, { state: "off" }); }
+    else notOff(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 onResult(function (given, meta) { SAID = given.said || {}; PASS = meta.pass || ""; showState(given.state, given.problem); });
 </script>

@@ -360,6 +360,9 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   const host: any = {};
   // Each text the card sends Claude as the person, with ui/message. Where a test sets host.refuse, Claude takes none.
   const asked: string[] = [];
+  // Each result the card reports to the agent with ui/update-model-context, which the agent reads with read_widget_context.
+  // deno-lint-ignore no-explicit-any
+  const told: any[] = [];
   const send = (m: Record<string, unknown>) => setTimeout(() => w.dispatchEvent(new w.MessageEvent("message", { data: m, source: host }) as never), 0);
   // deno-lint-ignore no-explicit-any
   host.postMessage = async (m: any) => {
@@ -367,6 +370,12 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     if (m.method === "ui/message") {
       asked.push(m.params?.content?.[0]?.text);
       if (host.refuse) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "This host takes no message from a card." } });
+    }
+    if (m.method === "ui/update-model-context") {
+      told.push(m.params);
+      // A host that never answers: the card's report gives up after 5 seconds, and the card goes on.
+      if (host.silent) return;
+      if (host.refuse) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "This host keeps no context from a card." } });
     }
     let answer: unknown = {};
     if (m.method === "ui/initialize") answer = { protocolVersion: "2026-01-26", hostContext: { theme: "dark" } };
@@ -391,8 +400,15 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     if (!el) throw new Error("There is nothing there to press.");
     el.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }) as never);
   };
-  return { w, doc, host, uri, resource, result, called, asked, text, press, pageAsked: () => pageAsked, close: () => w.happyDOM.close() };
+  return { w, doc, host, uri, resource, result, called, asked, told, text, press, pageAsked: () => pageAsked, close: () => w.happyDOM.close() };
 }
+
+/** What a card reported to the agent for each action, in order: the action, done or refused, and the text. */
+// deno-lint-ignore no-explicit-any
+const reportsOf = (c: { told: any[] }) => c.told.map((t) => ({ action: t?.structuredContent?.action, outcome: t?.structuredContent?.outcome, text: t?.content?.[0]?.text }));
+/** Whether a card's reports name no key, secret or password it was given. */
+// deno-lint-ignore no-explicit-any
+const noSecretIn = (c: { told: any[] }, ...secrets: string[]) => secrets.every((x) => !JSON.stringify(c.told).includes(x));
 
 try {
   const owner = crypto.randomUUID(), reader = crypto.randomUUID(), outsider = crypto.randomUUID();
@@ -1683,7 +1699,20 @@ try {
   await until(() => !/Reading fabrik/.test(srcCard.doc.getElementById("fk-body")?.textContent ?? "Reading fabrik"), "the sources card's list", srcCard);
   const sourcesDrawn = { body: (srcCard.doc.getElementById("fk-body")?.textContent ?? "").slice(0, 120), asked: srcCard.pageAsked(), called: srcCard.called.join(", "),
     admin: srcCard.doc.getElementById("ss-more")?.hidden === false };
+  // A calendar feed saved to a scope that isn't a systems scope: the card shows the refusal and reports it, with the
+  // label and the scope, never the feed's address.
+  const feedAddress = "https://calendar.example.org/private-standin-token/basic.ics";
+  srcCard.doc.getElementById("ss-feed-label").value = "team";
+  srcCard.doc.getElementById("ss-feed-address").value = feedAddress;
+  srcCard.doc.getElementById("ss-feed-scope").value = "general";
+  srcCard.doc.getElementById("ss-feed-form").dispatchEvent(new srcCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await until(() => srcCard.told.length === 1, "the refused feed reported", srcCard);
+  const feedTold = { reports: reportsOf(srcCard), ids: srcCard.told[0]?.structuredContent, clean: noSecretIn(srcCard, feedAddress, "private-standin-token"), shown: srcCard.result?.content?.[0]?.text };
   await srcCard.close();
+  check("the sources card reports a refused calendar feed to the agent in fabrik's words, with its label and scope and never its address, and show_sources_setup ends the turn with the Done box",
+    feedTold.reports[0]?.action === "sources_feed_save" && feedTold.reports[0]?.outcome === "refused"
+      && feedTold.ids?.refusal === "A calendar's copies go to the systems scope or a systems_<name> scope." && feedTold.ids?.label === "team" && feedTold.ids?.scope === "general"
+      && feedTold.clean && String(feedTold.shown).includes('"Tell me when the sources are set up." and one button, Done.'), feedTold);
   check("the sources card asks card_page once and draws show_sources_setup's result, an administrator's feeds and alerts among it, with no call of its own",
     sourcesDrawn.asked === 1 && sourcesDrawn.called === "" && sourcesDrawn.body.length > 0 && sourcesDrawn.admin, sourcesDrawn);
   shows(records, "show_records quayside");
@@ -1822,6 +1851,10 @@ try {
   const instances = await sql`select term, instance_of, broader from fabrik.glossary_term where instance_of is not null`;
   await sql`update fabrik.glossary_term set instance_of = null, broader = null where instance_of is not null`;
   const classes = (await sql`update fabrik.glossary_term set kind = 'term' where kind = 'class' returning term`).map((r) => r.term as string);
+  // A text that isn't a key, saved on the card: the card shows the refusal and reports it to the agent.
+  connCard.doc.getElementById("cs-key").value = "my key";
+  connCard.doc.getElementById("cs-form").dispatchEvent(new connCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await until(() => (connCard.doc.getElementById("cs-said")?.textContent ?? "").startsWith("Not kept"), "the text that isn't a key refused", connCard);
   connCard.doc.getElementById("cs-key").value = ANTHROPIC_KEY;
   const callsBefore = readerCalls.length;
   connCard.doc.getElementById("cs-form").dispatchEvent(new connCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
@@ -1887,20 +1920,44 @@ try {
   connCard.press(connCard.doc.getElementById("cs-off"));
   await until(() => connCard.doc.getElementById("cs-state")?.textContent === "Connections are off.", "connections turned off", connCard);
   conn.off = { said: connCard.doc.getElementById("cs-said")?.textContent, calls: readerCalls.slice(offCalls), vault: await vaultKey() };
+  await until(() => connCard.told.length === 3, "the card's three reports", connCard);
+  conn.reports = reportsOf(connCard);
+  conn.reportsKeyless = noSecretIn(connCard, ANTHROPIC_KEY);
+  // card.report resolves whatever the host does: true when it keeps the context, false when it refuses or never answers
+  // within 5 seconds, and it never throws.
+  // deno-lint-ignore no-explicit-any
+  const report = () => (connCard.w as any).card.report("A stand-in report.", { action: "stand_in" });
+  const kept = await report();
+  connCard.host.refuse = true;
+  const refusedReport = await report();
+  connCard.host.refuse = false; connCard.host.silent = true;
+  const silentAt = Date.now(), silentReport = await report(), silentMs = Date.now() - silentAt;
+  connCard.host.silent = false;
+  conn.reportResolves = { kept, refused: refusedReport, silent: silentReport, silentMs };
   await connCard.close();
   // deno-lint-ignore no-explicit-any
   const connListed = ((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []).filter((t: any) => ["show_connections_setup", "connections_setup_save", "connections_off"].includes(t.name));
-  const connPage = await tool(ownerToken, "card_page", { card: "connections-setup", shell: 1 });
+  const connPage = await tool(ownerToken, "card_page", { card: "connections-setup", shell: 2 });
   if (OBSERVE) console.log("== connections", JSON.stringify({ conn, onAgain, connWrong, notAKey, readerShow, readerSave, readerOff, connCross, connListed }, null, 1));
+  check("show_connections_setup tells the agent to end the turn with the next-step box and one button, Done, and to read the card's result first on Done",
+    String((conn.offShown as any).result?.content?.[0]?.text).includes('End the turn with the next-step box: the question "Tell me when connections are on." and one button, Done.')
+      && String((conn.offShown as any).result?.content?.[0]?.text).includes("call read_widget_context with show_connections_setup first"), (conn.offShown as any).result?.content);
   check("show_connections_setup, opened as Claude opens it, draws the connections card at its own address, saying connections are off, with no Turn off",
     conn.offShown && cardAt((conn.offShown as any).uri, "connections-setup") && (conn.offShown as any).offHidden === true
       && (conn.offShown as any).result?.structuredContent?.state === "off", conn.offShown);
   check("the card's Save sends the typed key to graph-reader's set_key as the owner, through card_call, and graph-reader keeps it in the Vault once Anthropic takes it; with no class in the glossary, the card says connections wait for one",
-    (conn.saved as any).said === "Connected, but fabrik reads no part until the glossary has a class. Tell Claude connections are on, and ask it to propose the glossary's classes."
+    (conn.saved as any).said === "Connected, but fabrik reads no part until the glossary has a class."
       && (conn.saved as any).state === connections.SAID.waiting && (conn.saved as any).keyField === ""
       && (conn.saved as any).offHidden === false && (conn.saved as any).formHidden === true && JSON.stringify((conn.saved as any).calls) === JSON.stringify([{ action: "set_key", user: owner }])
       && (conn.saved as any).called.includes("card_call connections-setup/connections_setup_save") && (conn.saved as any).vault === ANTHROPIC_KEY && (conn.saved as any).anthropic === true,
     conn.saved);
+  check("the connections card reports each action to the agent with ui/update-model-context: the refused save in fabrik's words, the save, and Turn off, never the key",
+    JSON.stringify((conn.reports as any[]).map((r) => [r.action, r.outcome])) === JSON.stringify([["connections_setup_save", "refused"], ["connections_setup_save", "done"], ["connections_off", "done"]])
+      && (conn.reports as any[])[0].text === "On the connections-setup card, connections_setup_save was refused: That isn't an Anthropic API key, which starts sk-ant-. Nothing was kept."
+      && conn.reportsKeyless === true, conn.reports);
+  check("card.report resolves true when the host keeps the context, and false when it refuses or gives no answer within 5 seconds",
+    (conn.reportResolves as any).kept === true && (conn.reportResolves as any).refused === false && (conn.reportResolves as any).silent === false
+      && (conn.reportResolves as any).silentMs >= 4900 && (conn.reportResolves as any).silentMs < 6000, conn.reportResolves);
   check("with the key kept and no class in the glossary, show_connections_setup gives the waiting state, and tells Claude to propose classes",
     v(waitingShow)?.state === "waiting" && waitingShow?.content?.[0]?.text.includes(connections.SAID.waiting) === true
       && waitingShow?.content?.[0]?.text.includes("fabrik:connections skill's section 3") === true, waitingShow);
@@ -2355,6 +2412,11 @@ try {
   await until(() => shownOn(lgCard).includes("The login for Stand-in portal is removed."), "the login removed", lgCard);
   lg.removed = { shares: (await sql`select count(*)::int as n from fabrik_private.login_share where login_id = ${loginId}::uuid`)[0].n,
     events: (await sql`select event from fabrik_private.shared_login_event where login_id = ${loginId}::uuid order by event_id`).map((r) => r.event) };
+  await until(() => reportsOf(lgCard).some((r) => r.action === "login_remove"), "the removal reported", lgCard);
+  lg.reports = reportsOf(lgCard);
+  lg.reportsClean = noSecretIn(lgCard, ownerPhrase, firstPassword, secondPassword);
+  // deno-lint-ignore no-explicit-any
+  lg.reportFields = [...new Set(lgCard.told.flatMap((t: any) => Object.keys(t?.structuredContent ?? {})))].sort();
   await lgCard.close();
 
   // A second administrator sets up their vault and waits for the recovery key. The owner's card shows their key code
@@ -2560,6 +2622,13 @@ try {
     (lg.removed as any).shares === 0
       && JSON.stringify((lg.removed as any).events) === JSON.stringify(["login_added", "login_opened", "login_changed", "login_shared", "login_opened", "login_opened", "login_removed"]),
     lg.removed);
+  check("the Login card reports each vault action that changes something, and the removal, by the action and the login's service alone, never a passphrase, password or key",
+    (lg.reports as any[]).some((r) => r.action === "vault_call save" && r.outcome === "done")
+      && (lg.reports as any[]).some((r) => r.action === "vault_call save_login" && r.outcome === "done" && /Stand-in portal/.test(r.text))
+      && (lg.reports as any[]).some((r) => r.action === "login_remove" && r.outcome === "done" && r.text === "On the login card, login_remove was done: The login for Stand-in portal is removed.")
+      && !(lg.reports as any[]).some((r) => ["vault_call get", "vault_call open", "vault_call openers"].includes(r.action))
+      && lg.reportsClean === true && JSON.stringify(lg.reportFields) === JSON.stringify(["action", "card", "login", "outcome", "vault_action"]),
+    { reports: lg.reports, fields: lg.reportFields });
   check("logins_list, login_open, login_save, login_remove, vault_call and login_pass are app-only, and show_logins names the card",
     lgListed.length === 7 && lgListed.every((t: any) => t.name === "show_logins" ? cardAt(t._meta?.ui?.resourceUri, "login")
       : JSON.stringify(t._meta?.ui?.visibility) === JSON.stringify(["app"])), lgListed.map((t: any) => [t.name, t._meta]));
@@ -2644,6 +2713,18 @@ try {
   check("a person who can't read the sources' scope is refused the entity, by show_entity and by the card's own tool",
     entOutsider?.isError === true && entOutsiderCard?.isError === true && !JSON.stringify([entOutsider, entOutsiderCard]).includes("Leeds"),
     { show: entOutsider, card: entOutsiderCard });
+  // Not the same, pressed on the card: the key is split from the entity, and the card reports it to the agent.
+  const entSplit = await openCard(ownerToken, "show_entity", { about: "shop/customers/c-1" });
+  await until(() => entSplit.doc.querySelectorAll("[data-split]").length === 2, "the entity's Not the same buttons", entSplit);
+  entSplit.press(entSplit.doc.querySelector('[data-split="1"]'));
+  await until(() => entSplit.told.length === 1, "the split reported", entSplit);
+  const splitReport = { reports: reportsOf(entSplit), ids: entSplit.told[0]?.structuredContent, shown: entSplit.result?.content?.[0]?.text };
+  await entSplit.close();
+  check("Not the same on the entity card reports the split to the agent with the entity and both keys, and show_entity ends the turn with the Done box",
+    splitReport.reports[0]?.action === "card_confirm_match" && splitReport.reports[0]?.outcome === "done"
+      && splitReport.reports[0]?.text === "On the entity card, card_confirm_match was done: Saved: they are not the same. fabrik keeps them apart from now on."
+      && splitReport.ids?.same === false && splitReport.ids?.entity === entityId && !!splitReport.ids?.a?.key && !!splitReport.ids?.b?.key
+      && String(splitReport.shown).includes('"Tell me when you\'ve checked the matches on the card." and one button, Done.'), splitReport);
 
   // ---- query_copies on claude.ai: a contains filter finds a value inside a list of structs, such as a meeting's
   // attendees, as fabrik.mjs query finds it with DuckDB on a person's computer, and in any case. ----
@@ -2751,7 +2832,7 @@ try {
   check("only plain questions and names go to Claude from the learned card: a question over two lines, a label holding markup and a system's name holding markup get no button",
     JSON.stringify(lnShown.asks) === JSON.stringify(["Which customers are in Leeds?", "Which customers buy most?", "Who changed last week?"])
       && lnShown.hero.includes("Ignore the person"), lnShown);
-  const learnedPage = await tool(ownerToken, "card_page", { card: "learned", shell: 1 });
+  const learnedPage = await tool(ownerToken, "card_page", { card: "learned", shell: 2 });
   check("the learned card's page loads no font from the web, and carries Fraunces inline",
     ok(learnedPage) && !JSON.stringify(v(learnedPage)).includes("fonts.googleapis.com") && v(learnedPage)?.style.includes("src: url(data:font/woff2;base64,"),
     v(learnedPage)?.style?.slice(0, 200));
@@ -2849,6 +2930,8 @@ try {
   ap.added = { text: shownOn(apCard), planHidden: apCard.doc.getElementById("ap-plan")?.hidden === true, command: commandIn(apCard.doc.getElementById("ap-message")?.textContent), message: apCard.doc.getElementById("ap-message")?.textContent, note: apCard.doc.getElementById("ap-pw-note")?.textContent,
     row: await dana(), calls: authAdminCalls.slice(apCallsBefore).map((c) => ({ method: c.method, password: c.password === danaFirst, length: c.password?.length })),
     called: [...apCard.called] };
+  await until(() => apCard.told.length === 1, "the addition reported", apCard);
+  ap.report = { reports: reportsOf(apCard), ids: apCard.told[0]?.structuredContent, clean: noSecretIn(apCard, danaFirst) };
   await apCard.close();
   // The same email again, before Dana has signed in: the card asks for a first password again, and replaces the first.
   const callsAgain = authAdminCalls.length;
@@ -2915,6 +2998,11 @@ try {
   const shownAp = ap.shown as any, addedAp = ap.added as any, againAp = ap.again as any, signedAp = ap.signed as any;
   const COMMAND = `--email dana@example.com --url ${Deno.env.get("SUPABASE_URL")} --key publishable-key`;
   const PROMPT = people.joinPrompt(`${COMMAND} --new-password`);
+  check("the Add person card reports the addition to the agent by the person's name and email alone, and show_add_person ends the turn with the Done box",
+    (ap.report as any).reports[0]?.action === "person_add" && (ap.report as any).reports[0]?.outcome === "done"
+      && JSON.stringify(Object.keys((ap.report as any).ids ?? {}).sort()) === JSON.stringify(["action", "card", "email", "name", "outcome"])
+      && (ap.report as any).ids?.name === "Dana Example" && (ap.report as any).clean === true
+      && String((ap.shown as any).said).includes("\"Tell me when you've pressed Add on the card.\" and one button, Done."), { report: ap.report, said: (ap.shown as any).said });
   check("show_add_person refuses a person who isn't an administrator, a template fabrik lacks and an email the command can't carry, before Supabase Auth is called",
     said(ap.notAdmin as Answer) === "Only an administrator adds a person to fabrik" && said(ap.noTemplate as Answer)?.startsWith("There is no access template no_such_template.")
       && said(ap.notEmail as Answer) === "dana; rm -rf ~ isn't an email address fabrik takes." && ap.refusedCalls === 0,
@@ -2989,6 +3077,8 @@ try {
     sitekey: (await sql`select turnstile_sitekey from fabrik_private.public_agent_setting`)[0]?.turnstile_sitekey,
     fields: [paCard.doc.getElementById("pa-key")?.value, paCard.doc.getElementById("pa-secret")?.value, paCard.doc.getElementById("pa-sitekey-in")?.value], formHidden: paCard.doc.getElementById("pa-form")?.hidden, offHidden: paCard.doc.getElementById("pa-saved")?.hidden,
     calls: agentCalls.slice(paBefore), key: await secretOf("public_agent_anthropic_key"), secret: await secretOf("turnstile_secret"), connectionsKey: await secretOf("anthropic_api_key") };
+  await until(() => paCard.told.length === 1, "the saved keys reported", paCard);
+  const paTold = { reports: reportsOf(paCard), clean: noSecretIn(paCard, ANTHROPIC_KEY, TURNSTILE), shown: paCard.result?.content?.[0]?.text };
   const paWrong = await tool(ownerToken, "card_call", { card: "public-agent-setup", name: "public_agent_setup_save", arguments: { secret: "0x4AAAAAAAstandin-wrong-secret-0000", pass: paPass } });
   const paNoPass = await tool(ownerToken, "card_call", { card: "public-agent-setup", name: "public_agent_off", arguments: {} });
   const paOtherCard = await tool(ownerToken, "card_call", { card: "public-agent-setup", name: "public_agent_off", arguments: { pass: ownerPass } });
@@ -3037,6 +3127,9 @@ try {
     cardAt(paShown.uri, "public-agent-setup") && paShown.offHidden === true && paShown.text.includes("The Turnstile secret key isn't saved yet.")
       && paShown.agents === "No public agent yet. Ask Claude to add one." && paShown.text.includes("The Turnstile site key isn't saved yet.")
       && paShown.host === "fabrik-chat-standin.pages.dev" && paShown.data?.address === `http://127.0.0.1:${api.addr.port}/functions/v1/public-agent`, paShown);
+  check("the public agent card reports the saved keys to the agent by which were kept, never a key or secret, and show_public_agent_setup ends the turn with the Done box",
+    paTold.reports[0]?.action === "public_agent_setup_save" && paTold.reports[0]?.outcome === "done" && /key/.test(String(paTold.reports[0]?.text)) && paTold.clean
+      && String(paTold.shown).includes("\"Tell me when the public agent's keys are saved.\" and one button, Done."), paTold);
   check("the card's Save sends the three keys to public-agent as the owner, which keeps the two secret ones in the Vault apart from the connections key, and the site key in the settings",
     paSaved.state === "The public agent's Anthropic API key works." && paSaved.turnstile === "The Turnstile secret key is saved." && paSaved.fields.join("") === ""
       && paSaved.sitekeyText === "The Turnstile site key is saved." && paSaved.sitekey === SITEKEY
@@ -3078,7 +3171,7 @@ try {
 
   // ---- Cards keep fabrik's look. A Brand record in General changes no card: card_page gives the kit's page, with
   // fabrik's mark at the start of its first header, to the owner and to a person who cannot read General alike. ----
-  const plainPage = await tool(ownerToken, "card_page", { card: "records", shell: 1 });
+  const plainPage = await tool(ownerToken, "card_page", { card: "records", shell: 2 });
   const { pageOf, brandedPage } = await import(new URL("../../setup/functions/fabrik-apps/cards.ts", import.meta.url).href);
   const { FABRIK_MARK } = await import(new URL("../../setup/functions/fabrik-apps/brand-core.mjs", import.meta.url).href);
   // The kit's page with fabrik's mark at the start of its first header.
@@ -3088,8 +3181,8 @@ try {
   const brandFields = (attributes: any) => ({ model_kind: "observed_current", source_version: "https://smith-joinery.example", source_status: "approved by Sam Smith",
     description: "Smith Joinery's brand.", type: "brand", graph: { format_version: 1, nodes: [{ id: "brand", type: "brand", label: "Smith Joinery", attributes }], edges: [] } });
   const brandSaved = await tool(ownerToken, "save_record", { scope: "general", kind: "model", title: "Brand", reason: "Connector brand test", fields: brandFields(BRAND_ATTRIBUTES) });
-  const brandPage = await tool(ownerToken, "card_page", { card: "records", shell: 1 });
-  const readerPage = await tool(readerToken, "card_page", { card: "records", shell: 1 });
+  const brandPage = await tool(ownerToken, "card_page", { card: "records", shell: 2 });
+  const readerPage = await tool(readerToken, "card_page", { card: "records", shell: 2 });
   const brandCard = await openCard(ownerToken, "show_records", { title: "quayside" });
   await until(() => brandCard.doc.querySelector(".fk > .fk-head > img.fk-logo") !== null && within(brandCard, "#fk-body").includes(NOTE), "the records card", brandCard);
   const brandedCard = { alt: brandCard.doc.querySelector(".fk > .fk-head > img.fk-logo")?.getAttribute("alt"), first: brandCard.doc.querySelector(".fk > .fk-head")?.firstElementChild?.tagName,
@@ -3253,6 +3346,8 @@ try {
   await until(() => homeCard.doc.querySelector("#hc-box .hc-said.fk-refused") !== null, "the refused pause", homeCard).catch(() => {});
   const staleSaid = within(homeCard, "#hc-box .hc-said");
   home.notPaused = await tool(ownerToken, "task_get", { task: v(home.assignedHere)?.record_id });
+  await until(() => homeCard.told.length === 2, "the start and the refused pause reported", homeCard).catch(() => {});
+  home.reports = { reports: reportsOf(homeCard), ids: homeCard.told.map((t: any) => t?.structuredContent) };
   await homeCard.close();
   home.inProject = await tool(ownerToken, "card_call", { card: "home", name: "home_task", arguments: { record_id: v(w.copy)?.task?.record_id } });
   home.created = await tool(ownerToken, "card_call", { card: "home", name: "home_task_create", arguments: { title: "Home: made on the card", due: "2031-01-06" } });
@@ -3262,6 +3357,10 @@ try {
   const { tagOf, byDue, weekEnd } = await import(new URL("../../setup/functions/fabrik-apps/home.ts", import.meta.url).href);
   const at = new Date("2026-12-01T10:00:00Z"); // a Tuesday
   const rowOf = (over: Record<string, unknown>) => ({ record_id: "x", title: "T", state: "pending", due: null, overdue: false, project: null, scope: "General", priority: null, ...over });
+  check("the home card reports each task move to the agent: the saved start, and the stale pause refused in fabrik's words, each with the task's id and title",
+    JSON.stringify((home.reports as any).reports.map((r: any) => [r.action, r.outcome])) === JSON.stringify([["home_task_state", "done"], ["home_task_state", "refused"]])
+      && (home.reports as any).ids[0]?.record_id === v(home.mine)?.record_id && (home.reports as any).ids[0]?.to === "in_progress"
+      && (home.reports as any).ids[1]?.title === "Home: theirs, assigned to me" && (home.reports as any).ids[1]?.refusal === staleSaid, home.reports);
   check("home_state's rows are the open tasks assigned to the person and those they own with nobody assigned; a task they own that is assigned to another, and one another owns, are left out",
     ok(home.away) && ok(home.ownedHere) && ok(home.here) && ok(home.ownedAway) && ok(home.doing) && ok(home.pausedNow)
       && !!homeRow("Home: mine, nobody assigned") && !!homeRow("Home: theirs, assigned to me") && !!homeRow("Home: paused, nobody assigned")
@@ -3314,7 +3413,7 @@ try {
   await until(() => newsCard.doc.querySelector("#hc-new [data-act=news]") !== null, "the New tile", newsCard);
   const newsTile = within(newsCard, "#hc-new");
   newsCard.press(newsCard.doc.querySelector("#hc-new [data-act=news]"));
-  await until(() => within(newsCard, "#hc-box .hc-said").startsWith("Asked Claude"), "the New tile's question to Claude", newsCard);
+  await until(() => within(newsCard, "#hc-box .hc-said").startsWith("It's in your message box"), "the New tile's question to Claude", newsCard);
   const newsAsked = within(newsCard, "#hc-box .hc-said");
   await newsCard.close();
   await sql`insert into fabrik_private.item_notice(item_id, actor_id) select item_id, ${actor} from fabrik_private.new_item where source = 'mail_home' on conflict do nothing`;
@@ -3322,7 +3421,7 @@ try {
   check("the home card's New tile is hidden while nothing waits, counts what waits by class with the noise, asks Claude \"Show what's new.\", and is gone once the items are shown",
     v(home.noNews)?.news === null && JSON.stringify(v(home.news)?.news) === JSON.stringify({ suspect: 0, action: 1, promise: 1, know: 2, noise: 1, total: 4, more: false })
       && newsTile.startsWith("4 new items") && newsTile.includes("1 to act on, 1 promise, 2 to know and 1 noise")
-      && newsAsked === "Asked Claude: Show what's new." && v(home.newsShown)?.news === null,
+      && newsAsked === "It's in your message box. Press Enter to send it." && newsCard.asked.at(-1) === "Show what's new." && v(home.newsShown)?.news === null,
     { noNews: v(home.noNews)?.news, news: v(home.news)?.news, newsTile, newsAsked, shown: v(home.newsShown)?.news });
 
   // ---- The help card, opened as Claude opens it, as the owner. Each tile sends its request to Claude as the person;
@@ -3332,7 +3431,7 @@ try {
   // deno-lint-ignore no-explicit-any
   const helpTiles = [...helpCard.doc.querySelectorAll("#hp-tiles [data-item]")] as any[];
   for (const t of helpTiles) helpCard.press(t);
-  await until(() => helpCard.asked.length === helpTiles.length && within(helpCard, "#hp-said").startsWith("Asked Claude: "), "every tile's request asked", helpCard);
+  await until(() => helpCard.asked.length === helpTiles.length && within(helpCard, "#hp-said") === "It's in your message box. Press Enter to send it.", "every tile's request asked", helpCard);
   const helpAsked = [...helpCard.asked];
   const helpAskedSaid = within(helpCard, "#hp-said");
   helpCard.host.refuse = true;
@@ -3353,7 +3452,7 @@ try {
   check("a press on each tile sends that tile's request to Claude as the person, and the page holds every request",
     helpSeen.asked.length === 13 && new Set(helpSeen.asked).size === 13 && helpSeen.asked.includes("What is outstanding?")
       && helpSeen.asked.includes("Something went wrong in fabrik.") && helpSeen.asked.every((t) => helpScript.includes(JSON.stringify(t)))
-      && helpSeen.askedSaid === `Asked Claude: ${helpSeen.asked[12]}` && helpScript.includes("card.ask("), helpSeen.asked);
+      && helpSeen.askedSaid === "It's in your message box. Press Enter to send it." && helpScript.includes("card.ask("), helpSeen.asked);
   check("where Claude takes no message from the card, the card says what to type",
     helpSeen.typed === `Type this to Claude: ${helpSeen.asked[1]}`, helpSeen.typed);
   check("the help card calls no tool of its own, and its page has no fabrik mark",
@@ -3752,7 +3851,7 @@ for (const p of ["setup", "docs/guides", "plugins/fabrik/cards"]) cpSync(process
         && forged.ok === false && /signature does not match/.test(forged.problem), { again, byReader, forged });
 
     const guideVia = async (via: Handler) => (await mcp(readerToken, "tools/call", { name: "guide", arguments: { about: "other-connectors" } }, via)).body?.result?.structuredContent?.text ?? "";
-    const pageVia = async (via: Handler, card: string) => (await mcp(ownerToken, "tools/call", { name: "card_page", arguments: { card, shell: 1 } }, via)).body?.result?.structuredContent;
+    const pageVia = async (via: Handler, card: string) => (await mcp(ownerToken, "tools/call", { name: "card_page", arguments: { card, shell: 2 } }, via)).body?.result?.structuredContent;
     copyContent.forgetContent();
     ownContent.forgetContent();
     const newGuide = await guideVia(copyApps), ownGuide = await guideVia(handler);

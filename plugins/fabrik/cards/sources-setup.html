@@ -93,6 +93,10 @@ function drawAlerts() {
   $("ss-alert-kind").addEventListener("change", function () { var src = $("ss-alert-source"); if (!src.value || KINDS[src.value]) src.value = this.value; });
   $("ss-alert-source").value = "github";
 }
+/** Shows an action's line and tells the agent, done or refused. */
+function saidDone(action, line, ids) { say(line, false); reported(action, true, line, ids); }
+function saidNot(action, lead, why, ids) { say(lead + why, true); reported(action, false, why, ids); }
+function why(r, err) { return err ? String(err && err.message || err) : (textOf(r) || "fabrik gave nothing back."); }
 $("ss-more").addEventListener("submit", function (e) {
   e.preventDefault();
   if (e.target.id === "ss-feed-form") {
@@ -101,9 +105,9 @@ $("ss-more").addEventListener("submit", function (e) {
     card.call("sources_feed_save", { label: label, address: $("ss-feed-address").value, scope: scope, pass: PASS }).then(function (r) {
       if (r && !r.isError) {
         FEEDS = FEEDS.filter(function (f) { return f.label !== label; }).concat([{ label: label, source: "calendar_" + label, scope: scope, events: 0 }]);
-        drawFeeds(); say("fabrik copies the calendar " + label + " from now on. Its first copy comes within 15 minutes.", false);
-      } else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
-    }, function (err) { say("Not kept: " + (err && err.message || err), true); });
+        drawFeeds(); saidDone("sources_feed_save", "fabrik copies the calendar " + label + " from now on. Its first copy comes within 15 minutes.", { label: label, scope: scope });
+      } else saidNot("sources_feed_save", "Not kept: ", why(r), { label: label, scope: scope });
+    }, function (err) { saidNot("sources_feed_save", "Not kept: ", why(null, err), { label: label, scope: scope }); });
   }
   if (e.target.id === "ss-alert-form") {
     var source = $("ss-alert-source").value.trim().toLowerCase(), kind = $("ss-alert-kind").value;
@@ -111,9 +115,9 @@ $("ss-more").addEventListener("submit", function (e) {
     card.call("sources_alert_save", { source: source, kind: kind, secret: $("ss-alert-secret").value, pass: PASS }).then(function (r) {
       if (r && !r.isError) {
         ALERTS = ALERTS.filter(function (a) { return a.source !== source; }).concat([{ source: source, kind: kind }]);
-        drawAlerts(); say("Paste " + RECEIVER + source + " into " + KINDS[kind] + "'s webhook settings, with the same secret.", false);
-      } else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
-    }, function (err) { say("Not kept: " + (err && err.message || err), true); });
+        drawAlerts(); saidDone("sources_alert_save", "Paste " + RECEIVER + source + " into " + KINDS[kind] + "'s webhook settings, with the same secret.", { source: source, kind: kind });
+      } else saidNot("sources_alert_save", "Not kept: ", why(r), { source: source, kind: kind });
+    }, function (err) { saidNot("sources_alert_save", "Not kept: ", why(null, err), { source: source, kind: kind }); });
   }
 });
 $("ss-more").addEventListener("click", function (e) {
@@ -122,16 +126,16 @@ $("ss-more").addEventListener("click", function (e) {
   if (feed) {
     var f = FEEDS[Number(feed.getAttribute("data-feed-off"))];
     card.call("sources_feed_remove", { label: f.label, pass: PASS }).then(function (r) {
-      if (r && !r.isError) { FEEDS = FEEDS.filter(function (x) { return x !== f; }); drawFeeds(); say("The calendar " + f.label + " is no longer copied. Its copies stay.", false); }
-      else say("Not removed: " + (textOf(r) || "fabrik gave nothing back."), true);
-    }, function (err) { say("Not removed: " + (err && err.message || err), true); });
+      if (r && !r.isError) { FEEDS = FEEDS.filter(function (x) { return x !== f; }); drawFeeds(); saidDone("sources_feed_remove", "The calendar " + f.label + " is no longer copied. Its copies stay.", { label: f.label }); }
+      else saidNot("sources_feed_remove", "Not removed: ", why(r), { label: f.label });
+    }, function (err) { saidNot("sources_feed_remove", "Not removed: ", why(null, err), { label: f.label }); });
   }
   if (alert) {
     var a = ALERTS[Number(alert.getAttribute("data-alert-off"))];
     card.call("sources_alert_remove", { source: a.source, pass: PASS }).then(function (r) {
-      if (r && !r.isError) { ALERTS = ALERTS.filter(function (x) { return x !== a; }); drawAlerts(); say("fabrik no longer takes alerts for " + a.source + ".", false); }
-      else say("Not removed: " + (textOf(r) || "fabrik gave nothing back."), true);
-    }, function (err) { say("Not removed: " + (err && err.message || err), true); });
+      if (r && !r.isError) { ALERTS = ALERTS.filter(function (x) { return x !== a; }); drawAlerts(); saidDone("sources_alert_remove", "fabrik no longer takes alerts for " + a.source + ".", { source: a.source }); }
+      else saidNot("sources_alert_remove", "Not removed: ", why(r), { source: a.source });
+    }, function (err) { saidNot("sources_alert_remove", "Not removed: ", why(null, err), { source: a.source }); });
   }
 });
 $("fk-body").addEventListener("submit", function (e) {
@@ -140,9 +144,9 @@ $("fk-body").addEventListener("submit", function (e) {
   if (!s) return;
   say("Keeping the key…", false);
   card.call("sources_setup_save", { source: s.source, key: input.value, pass: PASS }).then(function (r) {
-    if (r && !r.isError) { input.value = ""; s.hosted = true; draw(); say("Hosted pulls are on for " + (s.system || s.source) + ". Tell Claude it's done.", false); }
-    else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (err) { say("Not kept: " + (err && err.message || err), true); });
+    if (r && !r.isError) { input.value = ""; s.hosted = true; draw(); saidDone("sources_setup_save", "Hosted pulls are on for " + (s.system || s.source) + ".", { source: s.source }); }
+    else saidNot("sources_setup_save", "Not kept: ", why(r), { source: s.source });
+  }, function (err) { saidNot("sources_setup_save", "Not kept: ", why(null, err), { source: s.source }); });
 });
 $("fk-body").addEventListener("click", function (e) {
   var edit = e.target && e.target.closest ? e.target.closest("[data-edit]") : null;
@@ -155,9 +159,9 @@ $("fk-body").addEventListener("click", function (e) {
   if (!t) return;
   var s = ITEMS[Number(t.getAttribute("data-off"))];
   card.call("sources_off", { source: s.source, pass: PASS }).then(function (r) {
-    if (r && !r.isError) { s.hosted = false; draw(); say("Hosted pulls are off for " + (s.system || s.source) + ". Its copies stay.", false); }
-    else say("Not turned off: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (err) { say("Not turned off: " + (err && err.message || err), true); });
+    if (r && !r.isError) { s.hosted = false; draw(); saidDone("sources_off", "Hosted pulls are off for " + (s.system || s.source) + ". Its copies stay.", { source: s.source }); }
+    else saidNot("sources_off", "Not turned off: ", why(r), { source: s.source });
+  }, function (err) { saidNot("sources_off", "Not turned off: ", why(null, err), { source: s.source }); });
 });
 onResult(function (given, meta) {
   PASS = meta.pass || ""; ITEMS = given.items || []; FEEDS = given.feeds || []; ALERTS = given.alerts || []; RECEIVER = given.receiver || "";

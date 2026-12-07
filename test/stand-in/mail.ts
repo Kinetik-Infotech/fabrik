@@ -220,11 +220,13 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   const called: string[] = [];
   let pageAsked = 0;
   // deno-lint-ignore no-explicit-any
-  const host: any = {};
+  const host: any = {}, told: any[] = [];
   const send = (m: Record<string, unknown>) => setTimeout(() => w.dispatchEvent(new w.MessageEvent("message", { data: m, source: host }) as never), 0);
   // deno-lint-ignore no-explicit-any
   host.postMessage = async (m: any) => {
     if (m.id === undefined) return;
+    // Each result the card reports to the agent with ui/update-model-context.
+    if (m.method === "ui/update-model-context") told.push(m.params);
     let reply: unknown = {};
     if (m.method === "ui/initialize") reply = { protocolVersion: "2026-01-26", hostContext: { theme: "dark" } };
     if (m.method === "tools/call") {
@@ -248,7 +250,7 @@ async function openCard(token: string, show: string, args: Record<string, unknow
     for (const [id, v] of Object.entries(fields)) doc.getElementById(id).value = v;
     doc.getElementById("ms-save").dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }) as never);
   };
-  return { w, doc, uri, resource, result, called, text, value, save, close: () => w.happyDOM.close() };
+  return { w, doc, uri, resource, result, called, told, text, value, save, close: () => w.happyDOM.close() };
 }
 /** The fabrik schema, called as a person, as the connector's ctx.fabrik calls it. */
 const fabrikAs = (token: string) => ({
@@ -678,6 +680,9 @@ try {
   const afterCardRight = await quay();
   const passwordLeft = setup.value("ms-password");
   const setupCalled = setup.called.join(", ");
+  // deno-lint-ignore no-explicit-any
+  const setupTold = setup.told.map((t: any) => ({ text: t?.content?.[0]?.text, ...t?.structuredContent }));
+  const setupToldClean = !JSON.stringify(setup.told).includes(PASSWORD) && !JSON.stringify(setup.told).includes("not the password");
   await setup.close();
   // A username Claude fills in at a provider the card knows fills in that provider's hosts, with nothing typed.
   const known = await openCard(ownerToken, "show_mail_setup", { name: "fm", username: "ann@fastmail.com" });
@@ -705,9 +710,18 @@ try {
   check("the mail setup card with a wrong password shows authentication failure, and saves no row and no secret",
     wrongSaid === "Not saved: authentication failure" && afterCardWrong.rows === 0 && afterCardWrong.secret === null, { wrongSaid, afterCardWrong });
   check("the mail setup card with the right password shows connected, saves the row and imap_quay in Vault, and empties the password field",
-    rightSaid === "Connected. Tell Claude the mailbox is set up." && afterCardRight.rows === 1
+    rightSaid === "Connected. The mailbox is set up." && afterCardRight.rows === 1
       && afterCardRight.secret === JSON.stringify({ host: "localhost", port: fake.port, username: USER, smtp_host: null, smtp_port: 465, password: PASSWORD }) && passwordLeft === ""
       && setupCalled === "card_call mail-setup/mail_setup_save, card_call mail-setup/mail_setup_save", { rightSaid, afterCardRight, passwordLeft, setupCalled });
+  check("the mail setup card reports each save to the agent: the wrong password refused in the mail server's words, then the mailbox connected, by its name and address alone",
+    setupTold.length === 2 && setupTold[0].action === "mail_setup_save" && setupTold[0].outcome === "refused" && setupTold[0].refusal === "authentication failure"
+      && setupTold[0].text === "On the mail-setup card, mail_setup_save was refused: authentication failure"
+      && setupTold[1].outcome === "done" && setupTold[1].name === "quay" && setupTold[1].address === USER
+      && setupTold[1].text === `On the mail-setup card, mail_setup_save was done: Connected the mailbox quay (${USER}). It is set up.` && setupToldClean,
+    setupTold);
+  check("show_mail_setup tells the agent to end the turn with the next-step box and one button, Done, and to read the card's result first on Done",
+    String(setup.result?.content?.[0]?.text).includes('the question "Tell me when the mailbox is set up." and one button, Done.')
+      && String(setup.result?.content?.[0]?.text).includes("call read_widget_context with show_mail_setup first"), setup.result?.content);
   check("mail_read reads the mailbox the card set up", ok(quayRead) && v(quayRead)?.mailbox === "quay" && uids(quayRead) === "[12]", quayRead);
   check("show_mail_setup refuses a restricted person before the card is drawn", said(readerSetup) === "Only an administrator lists mailboxes", readerSetup);
   check("card_call refuses mail_setup_save from another card, and the mail setup card any other card's tool",

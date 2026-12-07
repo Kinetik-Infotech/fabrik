@@ -23,6 +23,8 @@ Claude shows the Add person card, with what fabrik will do. Type or generate the
 2. adds them to fabrik, with you named as the administrator who approved it
 3. gives them the template's grants
 
+When you've pressed **Add**, press **Done** under Claude's reply. Claude then reads what the card did.
+
 ## Send them the message
 
 Once they're added, the card gives one message to send them, by email or chat. Press **Copy message**, then paste it. It asks them to install the Claude desktop app, open its Code tab, and paste one prompt. The prompt holds their setup values, with your project's address and key filled in. Claude does the rest on a Mac, Windows or Linux computer, as [Joining fabrik](20-joining-fabrik.md) explains. They type their passwords in a terminal tab, never in the chat.

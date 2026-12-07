@@ -82,6 +82,7 @@ $("pa-form").addEventListener("submit", function (e) {
   e.preventDefault();
   busy(true);
   say("Checking…", false);
+  function notKept(why) { say("Not kept: " + why, true); reported("public_agent_setup_save", false, why, {}); }
   card.call("public_agent_setup_save", { key: $("pa-key").value, secret: $("pa-secret").value, sitekey: $("pa-sitekey-in").value, pass: PASS }).then(function (r) {
     if (r && !r.isError) {
       var kept = (r.structuredContent && r.structuredContent.kept) || [];
@@ -89,17 +90,22 @@ $("pa-form").addEventListener("submit", function (e) {
       if (kept.indexOf("turnstile") >= 0) { TURNSTILE = "set"; $("pa-secret").value = ""; }
       if (kept.indexOf("sitekey") >= 0) { SITEKEY = "set"; $("pa-sitekey-in").value = ""; }
       showState(KEY, TURNSTILE, SITEKEY);
-      say("Saved. Tell Claude the keys are saved.", false);
-    } else say("Not kept: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (e) { say("Not kept: " + (e && e.message || e), true); }).then(function () { busy(false); });
+      say("Saved.", false);
+      reported("public_agent_setup_save", true, "Saved: " + (kept.join(", ") || "nothing new") + ".", { kept: kept });
+    } else notKept(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 $("pa-edit").addEventListener("click", function () { $("pa-form").hidden = false; $("pa-edit").hidden = true; $("pa-key").focus(); });
 $("pa-off").addEventListener("click", function () {
   busy(true);
+  function notOff(why) { say("Not turned off: " + why, true); reported("public_agent_off", false, why, {}); }
   card.call("public_agent_off", { pass: PASS }).then(function (r) {
-    if (r && !r.isError) { KEY = "missing"; showState(KEY, TURNSTILE, SITEKEY); say("The agents are off. Their files and the Turnstile keys stay.", false); }
-    else say("Not turned off: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (e) { say("Not turned off: " + (e && e.message || e), true); }).then(function () { busy(false); });
+    if (r && !r.isError) {
+      var line = "The agents are off. Their files and the Turnstile keys stay.";
+      KEY = "missing"; showState(KEY, TURNSTILE, SITEKEY); say(line, false); reported("public_agent_off", true, line, {});
+    }
+    else notOff(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 onResult(function (given, meta) {
   SAID = given.said || {}; PASS = meta.pass || ""; KEY = given.key; TURNSTILE = given.turnstile; SITEKEY = given.sitekey;

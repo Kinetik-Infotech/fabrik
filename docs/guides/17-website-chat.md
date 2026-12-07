@@ -57,7 +57,7 @@ The agents share three keys, and you paste them on a card Claude shows you, neve
 - **An Anthropic API key.** Claude writes each answer, and the key pays for it. Claude gives you the steps to make one in the Claude Console. On a Claude Max, Ultra or Team plan, the plan's monthly API credits pay for it.
 - **Two Turnstile keys.** Turnstile is Cloudflare's free check that a visitor is a person and not a program. Claude gives you the steps to add a Turnstile widget in your Cloudflare account, for your chat pages' address. Cloudflare then shows you a site key and a secret key.
 
-The card checks each key before fabrik keeps it. It also lists your agents, and says for each whether its files are saved.
+The card checks each key before fabrik keeps it. It also lists your agents, and says for each whether its files are saved. When the keys are saved, press **Done** under Claude's reply, and Claude carries on.
 
 ## 6. The chat on your website
 

@@ -13,6 +13,8 @@ Gmail and Microsoft 365 have Claude connectors of their own. See the guide to ad
 
 Ask Claude to set up a mailbox. It shows the mail setup card. On the card, type the mailbox's name, your username, the address your email is sent from and the password. Then type the IMAP server and port for reading, and the SMTP server and port for sending. For a provider fabrik knows, such as iCloud or StartMail, the card fills in the servers from your address. Leave the SMTP server empty for a mailbox Claude only reads and drafts in.
 
+When the card says the mailbox is connected, press **Done** under Claude's reply. Claude then reads what the card did and carries on.
+
 You can also type a signature. Claude adds it under every email it writes.
 
 A mailbox that is already set up opens on its name and address. The Keep this mailbox current switch turns copying on or off. It is amber while it is on. Edit settings opens the form with the saved settings. The password field is empty, and Save needs the app password again.

@@ -45,7 +45,7 @@ import { allScopes, answer, call, type Ctx, refused, type Result, scopeIn, scope
 /** The resource type Claude draws as an MCP App. */
 export const CARD_TYPE = "text/html;profile=mcp-app";
 /** The shell's version. card_page refuses a shell of another version. */
-export const SHELL_VERSION = 1;
+export const SHELL_VERSION = 2;
 /** The cards, by the name each shell gives card_page. */
 export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question"] as const;
 export type Card = typeof CARD_NAMES[number];
@@ -59,6 +59,12 @@ export function versionedMeta(meta: any, serial: number): any {
   const m = typeof uri === "string" ? uri.match(/^ui:\/\/fabrik-apps\/([a-z-]+)\.html$/) : null;
   return m ? { ...meta, ui: { ...meta.ui, resourceUri: cardUri(m[1] as Card, serial) } } : meta;
 }
+/** How the agent ends a turn that showed a card the person acts on. The card reports each action's result with
+ * ui/update-model-context, and the agent reads it with read_widget_context once the person presses Done, since a card
+ * cannot start the agent's turn itself. */
+export const doneBox = (toolName: string, question: string) =>
+  `End the turn with the next-step box: the question "${question}" and one button, Done. Without the box, end the reply with that line. ` +
+  `When the person presses Done, call read_widget_context with ${toolName} first.`;
 /** The _meta of a tool only a card calls, which Claude keeps from the model. */
 export const forCard = { ui: { visibility: ["app"] } };
 
@@ -77,6 +83,9 @@ export function appTool<S extends z.ZodObject<any>>(cards: readonly Card[], t: O
 // The shell's client for the MCP Apps protocol. window.card is what a page uses: card.call runs an app-only tool through
 // card_call, and card.on takes a notification from Claude, such as ui/notifications/tool-result. card.ask sends text to
 // Claude as the person's own message, as the home card's Board and Logins do; a host that takes none refuses it.
+// card.report tells the agent what an action did, with ui/update-model-context: text for the agent and structuredContent
+// with the action, the ids it used and the outcome or refusal. The agent reads it with read_widget_context when the person
+// presses Done. It resolves when the host answers, refuses or gives no answer within 5 seconds, and never throws.
 const BRIDGE = `
 var waiting = {}, lastId = 0, handlers = {}, held = [], drawn = false;
 function post(m) { m.jsonrpc = "2.0"; window.parent.postMessage(m, "*"); }
@@ -118,6 +127,12 @@ window.card = {
   ask: function (text) {
     return ready.then(function () { return ask("ui/message", { role: "user", content: [{ type: "text", text: text }] }); })
       .then(function (r) { if (r && r.isError) throw new Error("Claude took no message from the card."); return r; });
+  },
+  report: function (text, outcome) {
+    var told = ready.then(function () {
+      return ask("ui/update-model-context", { content: [{ type: "text", text: String(text) }], structuredContent: outcome || {} });
+    }).then(function () { return true; }, function () { return false; });
+    return Promise.race([told, new Promise(function (resolve) { setTimeout(function () { resolve(false); }, 5000); })]);
   },
 };
 new ResizeObserver(function () {

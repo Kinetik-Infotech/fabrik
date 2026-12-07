@@ -20,7 +20,7 @@
 import postgres from "npm:postgres@3.4.9";
 import { z } from "npm:zod@4.3.6";
 import { type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
-import { appTool, cardUri } from "./cards.ts";
+import { appTool, cardUri, doneBox } from "./cards.ts";
 import { issuePass, passHolds } from "./connections.ts";
 
 const CARD = "add-person";
@@ -137,6 +137,9 @@ function steps(a: Asked, f: Found): string[] {
   return out;
 }
 
+/** How a turn that shows the Add person card ends. */
+const ADD_DONE = doneBox("show_add_person", "Tell me when you've pressed Add on the card.");
+
 const showAddPerson = tool({
   name: "show_add_person",
   description: "Show the Add person card, as \"Adding a person\" in the `records` skill's `references/access.md` describes, for an administrator who asks to add " +
@@ -144,7 +147,7 @@ const showAddPerson = tool({
     "access template whose grants they get, as fabrik_get_access_templates lists them; without one they get no grant. The card lists what fabrik will do. The administrator types or " +
     "generates the person's first password on the card and presses Add. Never ask for a password in the chat, never repeat one, and " +
     "never pass one here. Once Add is pressed, the card gives the message to send the person: install the Claude app, open its " +
-    "Code tab, and paste one prompt. End the turn with no question.",
+    "Code tab, and paste one prompt. " + ADD_DONE,
   input: z.object(input),
   meta: { ui: { resourceUri: cardUri(CARD) } },
   run: async (ctx, a) => {
@@ -156,7 +159,7 @@ const showAddPerson = tool({
     return {
       content: [{ type: "text", text: `The Add person card is shown. When the administrator presses Add, fabrik will:\n- ${will.join("\n- ")}\n\n` +
         `Once it's added, the card gives the one message to send ${a.name}: install the Claude app, open its Code tab, and paste one prompt, which holds their setup values. The first password goes apart from it.\n\n` +
-        "End the turn with no question." }],
+        ADD_DONE }],
       structuredContent: { card: CARD, name: a.name, email: f.email, access: a.access, template: f.template, steps: will,
         password: !f.auth?.signedIn, existing: f.actor ?? null, needs: NEEDS, install: INSTALL, guide: JOINING, command, message: invitation(a.name, setupValues(f.email, !f.auth?.signedIn), !f.auth?.signedIn) },
       ...(pass ? { _meta: { pass } } : {}),

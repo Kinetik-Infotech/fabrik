@@ -134,12 +134,28 @@ function tick() {
 setInterval(tick, 30000);
 window.addEventListener("focus", tick);
 document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
+/** The service a login is for, by its id, from the list the card holds. */
+function serviceOf(id) {
+  var l = list && list.logins ? list.logins.filter(function (x) { return x.login_id === id; })[0] : null;
+  return l ? l.service : null;
+}
+/** The vault actions that only read, which the card does not report. */
+var READS = { get: true, openers: true, open: true };
+/** Tells the agent what a vault action did: the action and the login's service alone, never a key or a password. */
+function vaultReported(action, args, done, said) {
+  if (READS[action]) return;
+  var a = args || {}, id = a.login_id || a.new_login_id || null, ids = { vault_action: action };
+  var service = a.service || (id && serviceOf(id));
+  if (service) ids.login = service;
+  reported("vault_call " + action, done, said || ((service ? "The login for " + service + ": " : "") + action + " is done."), ids);
+}
 /** One vault call, its answer or its refusal as an Error. */
 function vcall(action, args) {
   return ask("vault_call", { action: action, args: args || {} }).then(function (r) {
-    if (!r || r.isError) throw new Error(textOf(r) || "fabrik gave nothing back.");
+    if (!r || r.isError) { var why = textOf(r) || "fabrik gave nothing back."; vaultReported(action, args, false, why); throw new Error(why); }
+    vaultReported(action, args, true);
     return r.structuredContent || {};
-  });
+  }, function (e) { vaultReported(action, args, false, String(e && e.message || e)); throw e; });
 }
 // The Secret Key this browser keeps for the person, where the window allows it.
 function storedKey() { try { return localStorage.getItem("fabrik-vault-sk:" + me) || ""; } catch (e) { return ""; } }
@@ -647,13 +663,15 @@ async function save(kind) {
 function remove(id) {
   if (busy) return;
   busy = true; problem = ""; note = ""; draw();
+  var ids = { login: serviceOf(id) };
   ask("login_remove", { login_id: id }).then(function (r) {
     busy = false;
-    if (!r || r.isError) { problem = textOf(r) || "fabrik gave nothing back."; draw(); return; }
+    if (!r || r.isError) { problem = textOf(r) || "fabrik gave nothing back."; reported("login_remove", false, problem, ids); draw(); return; }
     note = "The login for " + r.structuredContent.service + " is removed.";
+    reported("login_remove", true, note, { login: r.structuredContent.service });
     form = null; opened = {}; visible = {};
     loadList();
-  }, function (e) { busy = false; problem = "The card lost fabrik's reply: " + e.message + "."; form = null; draw(); });
+  }, function (e) { busy = false; problem = "The card lost fabrik's reply: " + e.message + "."; reported("login_remove", false, problem, ids); form = null; draw(); });
 }
 async function restore(actorId) {
   var x = (vault.restore_requests || []).filter(function (q) { return q.actor_id === actorId; })[0];

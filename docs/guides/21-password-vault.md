@@ -11,6 +11,8 @@ fabrik keeps the logins your team shares, and logins of your own, in your Supaba
 
 Ask Claude "Show my logins". The Login card opens. Claude can find the login you need, but only you see its password, on the card.
 
+When you've finished on the card, press **Done** under Claude's reply. Claude then reads what the card did, by each login's name and never its password.
+
 ## Setting up your vault
 
 The first time you open the card, choose a **vault passphrase**: a few words only you know, not your fabrik password. Type it twice, and press **Set up**. Tick **Show** under a passphrase box to see what you type. It stays ticked until you press **Lock**.

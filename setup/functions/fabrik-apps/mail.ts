@@ -37,7 +37,7 @@ import postgres from "npm:postgres@3.4.9";
 import { z } from "npm:zod@4.3.6";
 import { answer, call, type Ctx, refused, type Result, scopeOf, type Tool, tool } from "./tool.ts";
 import { notAPath, objectPath, putFile } from "./ported.ts";
-import { appTool, cardUri } from "./cards.ts";
+import { appTool, cardUri, doneBox } from "./cards.ts";
 import { keepSourceRecord } from "./sources.ts";
 // The connection, the folders and a message's cleaning, shared with the source-watch hosted function.
 import {
@@ -768,6 +768,8 @@ export const attachmentBytes = tool({
 
 // ---- Setting a mailbox up, on the mail-setup card ----
 
+/** How a turn that shows the mail setup card ends. */
+const MAIL_DONE = doneBox("show_mail_setup", "Tell me when the mailbox is set up.");
 const showMailSetup = tool({
   name: "show_mail_setup",
   description: "Show the mail setup card, where the person types a mailbox's name, IMAP host, port, username, From address, SMTP host and port, " +
@@ -778,7 +780,7 @@ const showMailSetup = tool({
     "The name, port, username, From address and signature given here are filled in on the card; the person types the hosts there " +
     "themselves, so no email can choose where the password goes. Given the name of a mailbox already set up, the card is filled in from its " +
     "saved settings instead, hosts included, with the sending server of its provider where fabrik knows it: the person types the password. " +
-    "For a mailbox already set up, the card also has the switch that keeps it current, copying new mail every 5 minutes.",
+    "For a mailbox already set up, the card also has the switch that keeps it current, copying new mail every 5 minutes. " + MAIL_DONE,
   input: z.object({
     name: z.string().optional().describe("A short name for the mailbox, such as work: lowercase letters, digits, _ and -."),
     port: z.number().int().optional().describe("The IMAP port. 993 when left out."),
@@ -800,15 +802,15 @@ const showMailSetup = tool({
       return {
         ...meta,
         content: [{ type: "text", text: `The mail setup card is shown with the mailbox ${row.name}'s saved settings. The person types the password on the card. ` +
-          "End the turn here; once they say it is connected, mail_list_mailboxes lists the mailbox." }],
+          MAIL_DONE + " Once the card reports the mailbox connected, mail_list_mailboxes lists it." }],
         structuredContent: { card: "mail-setup", name: row.name, port: row.port, username: row.username, address: row.address ?? null,
           signature: row.signature ?? null, watch: (row as Settings & { watch?: boolean }).watch === true, saved: { host: row.host, smtp_host: row.smtp_host ?? null, smtp_port: row.smtp_host ? row.smtp_port ?? 465 : null } },
       };
     }
     return {
       ...meta,
-      content: [{ type: "text", text: "The mail setup card is shown. The person types the password on the card. End the turn here; " +
-        "once they say it is connected, mail_list_mailboxes lists the mailbox." }],
+      content: [{ type: "text", text: "The mail setup card is shown. The person types the password on the card. " + MAIL_DONE +
+        " Once the card reports the mailbox connected, mail_list_mailboxes lists it." }],
       structuredContent: { card: "mail-setup", name: a.name ?? null, port: a.port ?? 993, username: a.username ?? null,
         address: a.address ?? null, signature: a.signature ?? null },
     };

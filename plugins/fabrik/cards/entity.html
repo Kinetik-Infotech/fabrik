@@ -107,10 +107,15 @@ function draw(d) {
 function side(k) { return { source: k.source, object: k.object, key: k.key }; }
 function confirm(a, b, same, reason) {
   say(same ? "Joining them…" : "Splitting them…", false);
+  var ids = { entity: ENTITY, a: side(a), b: b.source ? side(b) : b, same: same };
+  function notSaved(why) { say("Not saved: " + why, true); reported("card_confirm_match", false, why, ids); }
   card.call("card_confirm_match", { a: side(a), b: b.source ? side(b) : b, same: same, reason: reason }).then(function (r) {
-    if (r && !r.isError) { say(same ? "Saved: they are the same. fabrik keeps them together." : "Saved: they are not the same. fabrik keeps them apart from now on.", false); load(ENTITY); }
-    else say("Not saved: " + (textOf(r) || "fabrik gave nothing back."), true);
-  }, function (e) { say("Not saved: " + (e && e.message || e), true); });
+    if (r && !r.isError) {
+      var line = same ? "Saved: they are the same. fabrik keeps them together." : "Saved: they are not the same. fabrik keeps them apart from now on.";
+      say(line, false); reported("card_confirm_match", true, line, ids); load(ENTITY);
+    }
+    else notSaved(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notSaved(String(e && e.message || e)); });
 }
 function load(entity) {
   ENTITY = entity;

@@ -10,7 +10,7 @@
 // A refused sign-in gets fixed words. A refused key gets public-agent's own sentence, which holds no key.
 import { z } from "npm:zod@4.3.6";
 import { answer, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
-import { appTool, cardUri } from "./cards.ts";
+import { appTool, cardUri, doneBox } from "./cards.ts";
 import { issuePass, passHolds } from "./connections.ts";
 
 const CARD = "public-agent-setup";
@@ -79,13 +79,15 @@ type AgentState = { slug: string; name: string; knowledge: boolean; instructions
 
 const AGENT = z.string().describe("The agent's slug, such as chat or bookings. public_agents_list gives every agent's slug.");
 
+/** How a turn that shows the public agent card ends. */
+const PUBLIC_DONE = doneBox("show_public_agent_setup", "Tell me when the public agent's keys are saved.");
 const showSetup = tool({
   name: "show_public_agent_setup",
   description: "Show the public agent card. It says whether the public agents on the owner's website have their Anthropic API key and " +
     "their Cloudflare Turnstile site key and secret key. It lists the agents, and says for each whether its KNOWLEDGE.md is saved and " +
     "what its INSTRUCTIONS.md holds. On it an administrator types the keys, or turns every agent off, and the card checks each key " +
     "before fabrik keeps it. The keys go from the card into the project's Vault: never ask for them in the chat, and never pass " +
-    "them here. Administrators only.",
+    "them here. Administrators only. " + PUBLIC_DONE,
   input: z.object({ page: z.string().optional().describe("The chat page's address, which fabrik chat-page printed, such as https://fabrik-chat-<ref>.pages.dev. The card names it as the Turnstile widget's hostname.") }),
   meta: { ui: { resourceUri: cardUri(CARD) } },
   run: async (ctx, { page }) => {
@@ -103,7 +105,7 @@ const showSetup = tool({
       content: [{ type: "text", text: `The public agent card is shown. ${SAID[state.key] ?? ""} The Turnstile secret key is ${state.turnstile}, and its site key ${state.sitekey}. ` +
         (state.agents.length ? state.agents.map((a) => `The agent ${a.slug}, ${a.name}: KNOWLEDGE.md is ${a.knowledge ? "saved" : "not saved yet"}, and INSTRUCTIONS.md ${INSTRUCTIONS_SAID[a.instructions] ?? "is unknown"}. `).join("")
           : ok ? "fabrik has no public agent yet. " : "") +
-        "The person types the keys on the card. End the turn here." }],
+        "The person types the keys on the card. " + PUBLIC_DONE }],
       structuredContent: { card: CARD, ...state, said: SAID, instructions_said: INSTRUCTIONS_SAID, address: address(), ...(pageHost(page) ? { page_host: pageHost(page) } : {}) },
       ...(pass ? { _meta: { pass } } : {}),
     };

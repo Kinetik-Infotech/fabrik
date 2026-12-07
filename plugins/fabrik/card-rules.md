@@ -62,6 +62,16 @@ Each row holds its `name`, its `code`, such as the first eight characters of a r
 
 `show_card` returns the `question`, and the agent asks it word for word. The card also shows it in a dark band. The card shows each value in full, and a long one in a block that opens and closes. The card has no buttons, and writes nothing into the person's message box. It keeps fabrik's own look, whatever the business's brand.
 
+## After a card the person acts on
+
+A card can't start the agent's turn. These cards wait for the person: `show_mail_setup`, `show_connections_setup`, `show_sources_setup`, `show_public_agent_setup`, `show_add_person`, `show_entity` and `show_logins`. After one, the agent ends the turn with the next-step box, `mcp__ccd_turn__wrap_up`. The box holds one question that names the card's task, such as "Tell me when the mailbox is set up.", and one button, Done. The card's tool gives the question.
+
+When the person presses Done, the agent first calls `mcp__ccd_session__read_widget_context` with the card's tool name. The card reports each action's result there, a refusal too. The agent gives the outcome in one line, reads each saved record back, and goes on. When the card reported nothing, the agent says the card gave no result and asks what happened. It never assumes a save.
+
+A session without `mcp__ccd_turn__wrap_up` ends the reply with the same line. That is claude.ai, the phone or a terminal. The agent reads the card's result once the person answers.
+
+A card that only shows things gets no box: `show_home`, `show_help`, `show_learned`, `show_records`, `show_board`, `show_graph`, and the list and new-items cards. A question card keeps its own question in the box. One waiting card is shown in a turn.
+
 ## Asking a question
 
 The agent asks each question it needs the person's answer to in the desktop app's next-step box, with `mcp__ccd_turn__wrap_up`. It is the turn's one question. A question with two answers has them as its two buttons, and a press sends the answer at once. A question with more answers, or none, is asked in the box with no buttons, and the person types the answer.
@@ -80,6 +90,6 @@ In a session whose tools hold no `mcp__ccd_turn__wrap_up`, such as one in a term
 8. A reply with a card never describes the card, and never tells how the agent made it or why it chose a step. The person sees the card. The reply says only what changed and what the agent needs from them.
 9. A reply never says what the agent hasn't done, or won't do until the person approves, as "I haven't saved anything yet" does. The question in the box already asks for their approval. The reply says what changed, then the agent asks.
 
-The plugin's question-asked hook sends a turn with no `wrap_up` call back once when it calls `show_card` for a question card. It does the same when the reply ends on a question or an offer. It also sends a turn back once when it shows 2 to 50 rows the connector returned as a table. A `show_records` call or a `show_card` list in the turn lets the table through.
+The plugin's question-asked hook sends a turn with no `wrap_up` call back once when it draws a question card. It does the same when the turn shows a card the person acts on. It does the same when the reply ends on a question or an offer. It also sends a turn back once when it shows 2 to 50 rows the connector returned as a table. A `show_records` call or a `show_card` list in the turn lets the table through.
 
 The hook also sends a turn back once when its reply points at a card, as "the card above" does. It does the same when its reply, or the question in the box, uses yes as a noun, as "Save lesson 3 with your yes" does. It does the same when its reply, or the box's recap or question, says what the agent hasn't done, as "Nothing has been saved yet" does.
