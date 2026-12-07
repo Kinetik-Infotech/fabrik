@@ -248,7 +248,7 @@ const showEntity = tool({
     const choices = found.map((f) => ({ entity: f.entity, label: f.label, key: `${f.source}/${f.object}/${f.key}` }));
     if (choices.length > 1) {
       return {
-        content: [{ type: "text", text: `The entity card is shown with ${choices.length} that fit "${about}": ${choices.map((c) => c.label ?? c.key).join("; ")}. Ask the person which one they mean, then end the turn.` }],
+        content: [{ type: "text", text: `The entity card is shown with ${choices.length} that fit "${about}": ${choices.map((c) => c.label ?? c.key).join("; ")}. Say which ones fit; the person picks one on the card. ${ENTITY_DONE}` }],
         structuredContent: { card: "entity", choices },
       };
     }

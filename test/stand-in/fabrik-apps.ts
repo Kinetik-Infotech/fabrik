@@ -2693,6 +2693,13 @@ try {
   // A key left alone in its entity, as a split leaves one: the card shows no match reason and nothing to split.
   await sql`insert into fabrik_private.same_as(scope_id, source, object, key, entity_id, label, match_values, confidence, reason, saved_by) values
     (${systems}, 'shop', 'customers', 'c-2', ${crypto.randomUUID()}, 'Lone Customer', array['lone@example.com'], 1, ${sql.json({ rule: "email", values: ["lone@example.com"] })}, ${actor})`;
+  // Words that fit two entities: the card lists both for the person to pick, and the turn still ends with the Done box.
+  await sql`insert into fabrik_private.same_as(scope_id, source, object, key, entity_id, label, match_values, confidence, reason, saved_by) values
+    (${systems}, 'shop', 'customers', 'c-3', ${crypto.randomUUID()}, 'Quill Holdings', array['holdings@example.com'], 1, ${sql.json({ rule: "email", values: ["holdings@example.com"] })}, ${actor})`;
+  const entTwo = await tool(ownerToken, "show_entity", { about: "Quill" });
+  check("show_entity for words that fit two entities lists both, and ends the turn with the Done box",
+    entTwo?.structuredContent?.choices?.length === 2
+      && String(entTwo?.content?.[0]?.text).includes('"Tell me when you\'ve checked the matches on the card." and one button, Done.'), entTwo?.content);
   const lone = await openCard(ownerToken, "show_entity", { about: "shop/customers/c-2" });
   await until(() => lone.doc.querySelectorAll(".en-col").length === 1, "the lone key's part", lone);
   const loneShown = { why: [...lone.doc.querySelectorAll(".en-col .fk-chip, .en-col .fk-why")].map((e: any) => e.textContent), splits: lone.doc.querySelectorAll("[data-split]").length };
