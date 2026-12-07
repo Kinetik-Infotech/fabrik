@@ -251,9 +251,9 @@ test('a press on the line opens the work pane, and its Stop button asks fabrik w
   expect(toasts[0]).toContain('fabrik will stop')
 })
 
-// The pane names the file fabrik work holds, the step it is on, drawn as moving steps on the desktop app and as a line
-// of words in the terminal, a bar for the run, and the files it finished last. Its Stop button sits in a row of its own
-// with room under it, so the app draws the whole button.
+// The pane names the file fabrik work holds and the step it is on. The desktop app draws the steps moving, and the
+// terminal writes them as a line of words. A bar shows the run, and a list the files it finished last. The Stop button
+// sits in a row of its own with room under it, so the app draws the whole button.
 test('the work pane shows the file being worked on, its step, the run and the files finished', async ($, on) => {
   engine(on)
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -270,6 +270,8 @@ test('the work pane shows the file being worked on, its step, the run and the fi
       recent: [
         { kind: 'extract', name: 'files/notes/Quarterly plan.pdf', ok: true, made: 480, seconds: 3 },
         { kind: 'embed', name: 'files/old.docx', ok: false, made: null, seconds: 1 },
+        // A lock that says anything but true is not counted as done.
+        { kind: 'embed', name: 'files/odd.txt', ok: 'yes', made: null, seconds: 1 },
       ],
     }),
   )
@@ -290,7 +292,8 @@ test('the work pane shows the file being worked on, its step, the run and the fi
     expect(text).toContain('Making vectors: 120 parts done')
     expect(text).toContain('12 s')
     expect(text).toContain('480 parts · 3 s')
-    expect(text).toContain('old.docx')
+    expect(text).toContain('✗\nold.docx')
+    expect(text).toContain('✗\nodd.txt')
     expect(text).toContain('Failed: 1')
     // The test host draws a Progress as its Box and Text: the run's bar reads 4 of 8.
     expect(text).toContain('Jobs in this run 4 of 8')
@@ -298,6 +301,8 @@ test('the work pane shows the file being worked on, its step, the run and the fi
     if (surface === 'desktop') {
       expect(svgs.map(s => (s.props as { alt?: string }).alt)).toContain('Step 2 of 3: Make vectors')
       expect(String((svgs[0]!.props as { source?: string }).source)).toContain('@keyframes')
+      // With no width of its own, the drawing narrows to fit a narrow pane instead of being cut.
+      expect((svgs[0]!.props as { width?: number }).width).toBeUndefined()
     } else {
       expect(svgs).toHaveLength(0)
       expect(text).toContain('✓ Load the model')

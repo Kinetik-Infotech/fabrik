@@ -84,8 +84,8 @@ export function takeLock(folder, { pid = process.pid, now = Date.now() } = {}) {
   return false;
 }
 
-/** Writes how many jobs the run is helping with into the lock it holds, with detail: { kinds, done, failed }, where
- * kinds maps each kind to the jobs of it that wait. */
+/** Writes how many jobs the run is helping with into the lock it holds, with the detail work() gives. The detail is
+ * { kinds, done, failed, current, recent }, and kinds maps each kind to the jobs of it that wait. */
 export function noteJobs(folder, jobs, { pid = process.pid, detail = {} } = {}) {
   const file = join(folder, LOCK_FILE);
   let lock;
@@ -178,7 +178,10 @@ export function extractHandler({ storage, reader = null }) {
 export function embedHandler(loadModel) {
   let model;
   return async ({ job, call, timeLimitMs, battery = () => null, step = () => {} }) => {
+    // The pane draws the steps in order, so the step is named before the job's first part. It is loading the model, or
+    // making vectors when an earlier job loaded it.
     if (!model) { step({ stage: "model" }); model = await loadModel({ say: () => {} }); }
+    step({ stage: "vectors", made: 0 });
     const file = job.payload?.file;
     if (!file) throw new Error("The job names no file.");
     const result = await embedWaiting({ call, model, file, timeLimitMs, stop: () => battery() === true ? "battery" : null,
@@ -384,9 +387,9 @@ async function waiting(call, kinds) {
  * Claims, runs and ends device jobs, one at a time, until nothing waits, the time limit passes, or the computer goes
  * onto battery. call(fn, args) runs one fabrik function as the person. handlers maps a kind to an async function of
  * { job, call, timeLimitMs, battery } that gives the job's result, throws its reason, or throws Unfinished to hand the
- * job back. note(n, detail) is told how many jobs the run is helping with, and detail { kinds, done, failed, current, recent }:
- * current the job it holds, { kind, name, stage, since, made }, and recent the last it ended, { kind, name, ok, made,
- * seconds }, newest first. A handler is also given step(detail), which says where it is in its job. stop()
+ * job back. note(n, detail) is told how many jobs the run is helping with, and detail { kinds, done, failed, current,
+ * recent }. current is the job it holds, { kind, name, stage, since, made }. recent is the jobs it ended last, newest
+ * first, each { kind, name, ok, made, seconds }. A handler is also given step(detail), which says where it is in its job. stop()
  * is true once the person asks the run to stop: the job it holds is handed back. Returns the jobs done, failed and handed back, the
  * results of those done, the progress of those handed back, the reasons of those failed, and why it stopped.
  */
@@ -411,8 +414,8 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
     const began = clock();
     current = { kind: job.kind, name: jobName(job), stage: "start", since: began };
     tell();
-    // A handler says where it is with step({ stage, made }): the lock is written when the stage changes, and at most
-    // twice a second otherwise.
+    // A handler says where it is with step({ stage, made }). The lock is written when the stage changes, and otherwise
+    // at most twice a second.
     const step = detail => {
       const was = current?.stage;
       current = { ...current, ...detail };

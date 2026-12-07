@@ -33,8 +33,8 @@ export function workStopPath(cwd: string): string {
 
 const count = (v: unknown): number => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : 0)
 
-/** The job fabrik work holds, as the pane draws it: its kind, its file's path or subject, the step it is on, the parts
- * made so far, or null, and the seconds it has run. */
+/** The job fabrik work holds, as the pane draws it. It has its kind, its file's path or subject, and the step it is on.
+ * It also has the parts made so far, or null, and the seconds it has run. */
 export type WorkJob = { kind: string; name: string; stage: string; made: number | null; seconds: number }
 /** A job fabrik work ended: its kind, its name, whether it was done, the parts it made, or null, and its seconds. */
 export type WorkEnded = { kind: string; name: string; ok: boolean; made: number | null; seconds: number }
@@ -43,8 +43,8 @@ const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.sli
 const madeOf = (v: unknown): number | null => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null)
 
 /** What fabrik work is doing, from the lock file's text at time now: { jobs, kinds, done, failed, started, startedAt,
- * current, recent }, startedAt the local time the run wrote, such as 7:35 pm, as a hook knows no time zone; or null
- * when no run holds it or it helps with no job. */
+ * current, recent }. startedAt is the local time the run wrote, such as 7:35 pm, as a hook knows no time zone. It
+ * gives null when no run holds the lock or the run helps with no job. */
 export function workStatus(
   text_: unknown,
   now: number,
@@ -89,7 +89,7 @@ export function workStatus(
       .map((r: Record<string, unknown>) => ({
         kind: text(r.kind, 40),
         name: text(r.name, 300),
-        ok: r.ok !== false,
+        ok: r.ok === true,
         made: madeOf(r.made),
         seconds: count(r.seconds),
       }))
@@ -139,7 +139,7 @@ export const KIND_STEPS: Record<string, [string, string][]> = {
 }
 
 /** Which of a kind's steps the job is on, from its stage: an index into KIND_STEPS[kind], or -1 for a kind with none.
- * A job that has not said its stage yet is on the first. */
+ * A job that has not said its stage yet is on the first, so the drawing never moves back. */
 export function stepIndex(kind: string, stage: string): number {
   const steps = KIND_STEPS[kind]
   if (!steps) {
@@ -147,7 +147,7 @@ export function stepIndex(kind: string, stage: string): number {
   }
   const at = steps.findIndex(([s]) => s === stage)
 
-  return at < 0 ? (kind === 'embed' && stage === 'start' ? 1 : 0) : at
+  return at < 0 ? 0 : at
 }
 
 /** What the job is doing now, in the person's words. */

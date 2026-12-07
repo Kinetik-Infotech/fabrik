@@ -28,9 +28,9 @@ const { theme } = makeColors(definition)
 // draws the home card, and the Help button, which sends "Help" as the person and draws the help card: what the person can
 // do with fabrik, each a tile that sends its request. While fabrik work runs device jobs on this computer, the row ends with
 // "fabrik doing N jobs", read from the lock file it holds in the folder every second. A press on that line opens the
-// work pane: the file fabrik is working on and the step it is on, drawn and moving on the desktop app, how far the run
-// has gone, what waits of each kind, the files it finished last, and a Stop button that asks the run to hand its job
-// back and end.
+// work pane. It shows the file fabrik is working on and the step it is on, drawn moving on the desktop app. It shows
+// how far the run has gone, what waits of each kind and the files it finished last. Its Stop button asks the run to
+// hand its job back and end.
 const LOOK_EVERY_MS = 1000
 const PANE = 'fabrik-work'
 const PANE_TITLE = 'fabrik at work'
@@ -118,8 +118,8 @@ export const register: Register = on => {
     const total = status.done + status.failed + status.jobs
     const kinds = Object.entries(status.kinds).sort((a, b) => b[1] - a[1])
 
-    // The job fabrik holds: its file, where it is, the steps drawn moving on the desktop app and as a line of words
-    // in the terminal, and a bar that runs while the step has no known end.
+    // The job fabrik holds: its file and the step it is on. The desktop app draws the steps moving, and the terminal
+    // writes them as a line of words. A bar runs while the step has no known end.
     const now = job ? (
       <Box key="now" flexDirection="column" gap="xs" borderStyle="round" borderColor="claude" paddingX="md" paddingY="sm">
         <Text dimColor size="footnote">
@@ -137,8 +137,9 @@ export const register: Register = on => {
             ) : null}
           </Box>
         ) : null}
+        {/* With no width given, the drawing takes its own 420 pixels, or the pane's width where the pane is narrower. */}
         {Svg && steps.length ? (
-          <Svg source={stepsSvg(steps.map(([, l]) => l), at)} alt={`Step ${at + 1} of ${steps.length}: ${steps[at]?.[1] ?? ''}`} width={420} height={72} />
+          <Svg source={stepsSvg(steps.map(([, l]) => l), at)} alt={`Step ${at + 1} of ${steps.length}: ${steps[at]?.[1] ?? ''}`} />
         ) : Svg ? (
           <Svg source={busySvg()} alt="Working" width={40} height={16} />
         ) : steps.length ? (
