@@ -13205,7 +13205,53 @@ grant execute on function fabrik.fabrik_note_new_items(text,text,jsonb,boolean),
  fabrik.fabrik_attachment_folder(text,text) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history');
+-- ===================================================================
+-- 8zg. Files' text read on the person's own computer. Upgrade 0042-text-on-the-device.
+-- ===================================================================
+-- A person's computer reads a waiting file's text first, as it makes vectors, in the scopes where they may open files
+-- and add or change them. The hosted worker reads only what no computer read after worker_wait(). It needs file
+-- search's upgrade 0018-text-on-the-device.
+-- Claims up to p_limit waiting files, at most 20, for 10 minutes, and says how many wait in the person's scopes, as
+-- waiting, stopping at 10,000. With p_limit 0 it claims nothing. With p_file it claims that file alone. A file over
+-- 50 MB is left to the hosted worker.
+create or replace function fabrik.fabrik_claim_text(p_limit integer default 5, p_file uuid default null) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; b text[]; claimed jsonb;
+begin
+ a:=fabrik_private.current_actor();
+ if p_limit is null or p_limit not between 0 and 20 then raise exception 'p_limit is 0 through 20' using errcode='22023'; end if;
+ if to_regprocedure('file_search.claim_text_for_device(uuid,text[],integer,uuid)') is null then
+  raise exception 'This project''s file search reads files in a hosted function alone: ask the administrator to apply file search''s upgrade 0018-text-on-the-device' using errcode='55000';
+ end if;
+ b:=fabrik_private.embedding_buckets();
+ select coalesce(jsonb_agg(jsonb_build_object('version_id',c.version_id,'file',c.object_id,'bucket',c.bucket_id,'name',c.name,
+  'size',c.size,'mimetype',c.mimetype)),'[]'::jsonb) into claimed
+ from file_search.claim_text_for_device(a.actor_id,b,p_limit,p_file) c;
+ return jsonb_build_object('claimed',claimed,'claim_minutes',10,'waiting',file_search.waiting_text_for_device(b));
+end $$;
+
+-- Keeps the text the person's computer read of a file it claimed: p_outcome is extracted, no_text, unsupported or
+-- failed, and p_chunks, p_sections and p_chunker are as file-search-worker gives them. Refused for a file not claimed by
+-- the person, a claim over 10 minutes old, or a file in a scope where they may no longer add or change files.
+create or replace function fabrik.fabrik_record_text(p_version_id uuid, p_outcome text, p_chunks jsonb default null, p_error text default null,
+ p_sections jsonb default null, p_chunker smallint default null) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; n integer;
+begin
+ a:=fabrik_private.current_actor();
+ if to_regprocedure('file_search.record_text_for_device(uuid,text[],uuid,text,jsonb,text,jsonb,smallint)') is null then
+  raise exception 'This project''s file search reads files in a hosted function alone: ask the administrator to apply file search''s upgrade 0018-text-on-the-device' using errcode='55000';
+ end if;
+ n:=file_search.record_text_for_device(a.actor_id, fabrik_private.embedding_buckets(), p_version_id, p_outcome, p_chunks, p_error, p_sections, p_chunker);
+ return jsonb_build_object('version_id',p_version_id,'chunks',n,
+  'state',(select v.state from file_search.file_version v where v.version_id=p_version_id));
+end $$;
+revoke all on function fabrik.fabrik_claim_text(integer,uuid), fabrik.fabrik_record_text(uuid,text,jsonb,text,jsonb,smallint) from public, anon;
+grant execute on function fabrik.fabrik_claim_text(integer,uuid), fabrik.fabrik_record_text(uuid,text,jsonb,text,jsonb,smallint) to authenticated;
+notify pgrst, 'reload schema';
+
+-- ===================================================================
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

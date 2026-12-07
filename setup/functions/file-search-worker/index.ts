@@ -1,12 +1,13 @@
 // File search's worker. Called every minute by the database's schedule, and by itself when a run
 // ends on its time budget, with the worker secret from Vault, once for each kind of work that
-// waits: {"job": "extract"} takes files' and records' text and chunks it; {"job": "embed"} makes the chunks'
+// waits: {"job": "extract"} takes files' and records' text and chunks it, a file only once it has waited
+// file_search.worker_wait() for a person's computer to read it; {"job": "embed"} makes the chunks'
 // vectors; {"job": "graph"} makes the vectors of the entities agents saved from the chunks.
 // "call" names the database's record of the call, and each row the run claims is recorded against
 // it. Deploy it with verify_jwt off: the secret is its check, not a sign-in.
 import { AsyncLocalStorage } from "node:async_hooks";
 import postgres from "npm:postgres@3.4.9";
-import { CHUNKER, type Extraction, extractSections, splitChunks } from "./text.ts";
+import { CHUNKER, cutForSearch, type Extraction, extractSections } from "./text.ts";
 
 declare const Supabase: { ai: { Session: new (model: string) => { run(input: string, options: object): Promise<unknown> } } };
 
@@ -118,10 +119,10 @@ async function takeText(file: Record<string, any>) {
   const where = `${file.bucket_id}/${file.name}`;
   try {
     const got = await sectionsOf(file, where);
+    // Cut as a person's computer cuts it, with the same code: text.ts's cutForSearch, which readForSearch runs there.
     const { chunks, count, sections } = await counted(() => {
-      const split = got.outcome === "extracted" ? splitChunks(got.sections) : [];
-      const sections = got.outcome === "extracted" ? got.sections.map((s, i) => ({ ordinal: i, place: s.place, body: s.text.trim() })) : [];
-      return { chunks: JSON.stringify(split), count: split.length, sections: JSON.stringify(sections) };
+      const cut = cutForSearch(got);
+      return { chunks: JSON.stringify(cut.chunks), count: cut.chunks.length, sections: JSON.stringify(cut.sections) };
     });
     await sql`select file_search.record_file_text(${file.version_id}, ${got.outcome}, ${chunks}::text::jsonb, null, ${sections}::text::jsonb, ${CHUNKER}::smallint)`;
     return { file: where, outcome: got.outcome, chunks: count };
