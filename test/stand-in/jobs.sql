@@ -455,7 +455,15 @@ begin
   or exists (select 1 from fabrik_private.job where state='waiting' and (payload->>'file')::uuid not in (select v from jobs_check.backlog)) then
   perform pg_temp.fail('the next minute did not close the rest, or closed the backlog file''s jobs', open_jobs); end if;
  raise notice 'ok - the next minute closes the jobs it had not checked, and the backlog file''s jobs still wait';
+ -- A lookup planned once for any file could scan the whole table where one file holds most of the backlog.
+ if exists (select 1 from unnest(array['fabrik_private.close_extract_jobs()', 'fabrik_private.close_embed_jobs()',
+   'fabrik_private.close_connections_jobs()']::regprocedure[]) f(oid) join pg_proc p on p.oid=f.oid
+   where not 'enable_seqscan=off'=any(coalesce(p.proconfig, '{}'))) then
+  perform pg_temp.fail('a closer may scan a whole table for one job''s lookup',
+   (select jsonb_agg(p.proname) from unnest(array['fabrik_private.close_extract_jobs()', 'fabrik_private.close_embed_jobs()',
+     'fabrik_private.close_connections_jobs()']::regprocedure[]) f(oid) join pg_proc p on p.oid=f.oid
+    where not 'enable_seqscan=off'=any(coalesce(p.proconfig, '{}')))); end if;
+ raise notice 'ok - each closer runs with enable_seqscan off, so each lookup goes through the indexes';
 end $t$;
-
 
 do $$ begin raise notice 'PASS: jobs'; end $$;
