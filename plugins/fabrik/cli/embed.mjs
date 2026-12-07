@@ -50,11 +50,11 @@ const waitingCount = w => (Number(w?.chunks) || 0) + (Number(w?.sentences) || 0)
  * Claims, embeds and records, in that order, until nothing waits or the time limit passes. call(fn, args) runs one
  * fabrik function as the person and gives its answer, or throws the database's refusal. model.embed(text) gives a part's
  * 384 numbers. With file, a stored file's id, only that file's parts are claimed, and while the worker has not yet taken
- * its text the run looks again every pollMs, for up to waitMs; its time limit starts once the text is taken. Returns what
+ * its text the run looks again every pollMs, for up to waitMs; its time limit starts once the text is taken. onMade(n) is told the vectors kept so far after each part. Returns what
  * it made, failed and passed over, the parts still waiting, the file's state where one was named, and why it stopped.
  */
 export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZE, timeLimitMs = TIME_LIMIT_MS, waitMs = 0,
-  pollMs = UPLOAD_POLL_MS, clock = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)), stop = () => null }) {
+  pollMs = UPLOAD_POLL_MS, clock = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)), stop = () => null, onMade = () => {} }) {
   const started = clock();
   let embedding = file ? null : started;
   const made = { chunk: 0, sentence: 0 };
@@ -90,6 +90,7 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
       if (kept === "kept") made[row.kind] = (made[row.kind] ?? 0) + 1;
       else if (kept === "failed") failed++;
       else passedOver++;
+      onMade(made.chunk + made.sentence);
     }
   }
   const left = await call("fabrik_waiting_embedding", {});

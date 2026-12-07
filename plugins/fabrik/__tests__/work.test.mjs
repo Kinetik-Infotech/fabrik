@@ -189,6 +189,32 @@ test("the lock names the jobs waiting of each kind and those done so far, for th
   assert.deepEqual(seen, [[2, { embed: 2 }, 0], [1, { embed: 1 }, 1]]);
 });
 
+test("the lock names the job held, its file and the step it is on, and the jobs ended last, for the dashboard's pane", async () => {
+  const dir = folder();
+  const named = n => ({ ...job(n), payload: { ...job(n).payload, name: `files/notes/file ${n}.pdf` } });
+  const { call } = queue([named(1), named(2)]);
+  const seen = [];
+  const handlers = { embed: async ({ job: j, step }) => {
+    seen.push(lockOf(dir).current?.stage);
+    step({ stage: "vectors", made: 0 });
+    step({ stage: "vectors", made: 7 });
+    const l = lockOf(dir);
+    seen.push([l.current.name, l.current.stage]);
+    if (j.job_id === "job-2") throw new Error("A part could not be read.");
+    return {};
+  } };
+  assert.equal(await runWork({ folder: dir, call, handlers, env: {}, battery: () => false }), 0);
+  assert.deepEqual(seen, ["start", ["files/notes/file 1.pdf", "vectors"], "start", ["files/notes/file 2.pdf", "vectors"]]);
+  const ended = [];
+  const watch = await work({ call: queue([named(3), named(4)]).call, battery: () => false,
+    handlers: { embed: async ({ step }) => { step({ stage: "vectors", made: 5 }); return {}; } },
+    note: (_, d) => ended.push(d) });
+  assert.equal(watch.done, 2);
+  const last = ended.at(-1);
+  assert.equal(last.current, null);
+  assert.deepEqual(last.recent.map(r => [r.name, r.ok, r.made]), [["files/notes/file 4.pdf", true, 5], ["files/notes/file 3.pdf", true, 5]]);
+});
+
 test("the dashboard's Stop button ends the run: the job it holds is handed back, and the next run starts afresh", async () => {
   const dir = folder();
   const q = longFile([job(1)]);

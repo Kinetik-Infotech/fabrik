@@ -33,15 +33,33 @@ export function workStopPath(cwd: string): string {
 
 const count = (v: unknown): number => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : 0)
 
-/** What fabrik work is doing, from the lock file's text at time now: { jobs, kinds, done, failed, started, startedAt },
- * startedAt the local time the run wrote, such as 7:35 pm, as a hook knows no time zone; or null
+/** The job fabrik work holds, as the pane draws it: its kind, its file's path or subject, the step it is on, the parts
+ * made so far, or null, and the seconds it has run. */
+export type WorkJob = { kind: string; name: string; stage: string; made: number | null; seconds: number }
+/** A job fabrik work ended: its kind, its name, whether it was done, the parts it made, or null, and its seconds. */
+export type WorkEnded = { kind: string; name: string; ok: boolean; made: number | null; seconds: number }
+
+const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
+const madeOf = (v: unknown): number | null => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null)
+
+/** What fabrik work is doing, from the lock file's text at time now: { jobs, kinds, done, failed, started, startedAt,
+ * current, recent }, startedAt the local time the run wrote, such as 7:35 pm, as a hook knows no time zone; or null
  * when no run holds it or it helps with no job. */
 export function workStatus(
-  text: unknown,
+  text_: unknown,
   now: number,
-): { jobs: number; kinds: Record<string, number>; done: number; failed: number; started: number; startedAt: string } | null {
+): {
+  jobs: number
+  kinds: Record<string, number>
+  done: number
+  failed: number
+  started: number
+  startedAt: string
+  current: WorkJob | null
+  recent: WorkEnded[]
+} | null {
   try {
-    const lock = JSON.parse(String(text))
+    const lock = JSON.parse(String(text_))
     const jobs = count(lock?.jobs)
     if (typeof lock?.started !== 'number' || now - lock.started > STALE_MS || jobs < 1) {
       return null
@@ -53,9 +71,30 @@ export function workStatus(
       }
     }
 
-    const startedAt = typeof lock.started_at === 'string' ? lock.started_at.slice(0, 20) : ''
+    const startedAt = text(lock.started_at, 20)
+    const c = lock.current
+    const current: WorkJob | null =
+      c && typeof c === 'object' && typeof c.kind === 'string'
+        ? {
+            kind: text(c.kind, 40),
+            name: text(c.name, 300),
+            stage: text(c.stage, 20) || 'start',
+            made: madeOf(c.made),
+            seconds: typeof c.since === 'number' ? Math.max(0, Math.round((now - c.since) / 1000)) : 0,
+          }
+        : null
+    const recent: WorkEnded[] = (Array.isArray(lock.recent) ? lock.recent : [])
+      .filter((r: unknown) => r && typeof r === 'object' && typeof (r as { kind?: unknown }).kind === 'string')
+      .slice(0, 6)
+      .map((r: Record<string, unknown>) => ({
+        kind: text(r.kind, 40),
+        name: text(r.name, 300),
+        ok: r.ok !== false,
+        made: madeOf(r.made),
+        seconds: count(r.seconds),
+      }))
 
-    return { jobs, kinds, done: count(lock.done), failed: count(lock.failed), started: lock.started, startedAt }
+    return { jobs, kinds, done: count(lock.done), failed: count(lock.failed), started: lock.started, startedAt, current, recent }
   } catch {
     return null
   }
@@ -68,6 +107,7 @@ export const workingLine = (n: number): string => `fabrik doing ${plural(n, 'job
 
 /** What each kind of device job does, in the person's words, as the work pane lists them. */
 const KIND_LABELS: Record<string, string> = {
+  extract: 'Reading files',
   embed: 'Getting files ready for search',
   profile: "Studying a connected system's data",
   match: 'Matching records across your systems',
@@ -76,3 +116,60 @@ const KIND_LABELS: Record<string, string> = {
 
 /** The work pane's line for a kind of job; a kind it doesn't know is named as fabrik names it. */
 export const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? `Other jobs (${kind})`
+
+/** A file's path split into its name and the folder it is in, as the pane shows them. */
+export function splitPath(path: string): { name: string; folder: string } {
+  const at = path.lastIndexOf('/')
+
+  return at < 0 ? { name: path, folder: '' } : { name: path.slice(at + 1), folder: path.slice(0, at) }
+}
+
+/** The steps of each kind of job the pane draws, in order: [stage, the step's name]. */
+export const KIND_STEPS: Record<string, [string, string][]> = {
+  extract: [
+    ['download', 'Download'],
+    ['read', 'Read its text'],
+    ['save', 'Cut into parts'],
+  ],
+  embed: [
+    ['model', 'Load the model'],
+    ['vectors', 'Make vectors'],
+    ['search', 'Ready for search'],
+  ],
+}
+
+/** Which of a kind's steps the job is on, from its stage: an index into KIND_STEPS[kind], or -1 for a kind with none.
+ * A job that has not said its stage yet is on the first. */
+export function stepIndex(kind: string, stage: string): number {
+  const steps = KIND_STEPS[kind]
+  if (!steps) {
+    return -1
+  }
+  const at = steps.findIndex(([s]) => s === stage)
+
+  return at < 0 ? (kind === 'embed' && stage === 'start' ? 1 : 0) : at
+}
+
+/** What the job is doing now, in the person's words. */
+export function stepLine(job: WorkJob): string {
+  const parts = (n: number) => plural(n, 'part', 'parts')
+  switch (`${job.kind}:${job.stage}`) {
+    case 'extract:download':
+      return 'Downloading it from your storage'
+    case 'extract:read':
+      return 'Reading its text on this computer'
+    case 'extract:save':
+      return job.made !== null ? `Saving its text as ${parts(job.made)}` : 'Saving its text'
+    case 'embed:model':
+      return 'Loading the search model'
+    case 'embed:vectors':
+      return job.made !== null ? `Making vectors: ${parts(job.made)} done` : 'Making vectors'
+    default:
+      return job.kind === 'embed' ? 'Making vectors' : 'Working on it'
+  }
+}
+
+/** Seconds as the pane says them: 42 s, 3 min 5 s. */
+export function duration(seconds: number): string {
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+}

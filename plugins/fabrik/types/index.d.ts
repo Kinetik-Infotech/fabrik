@@ -10,6 +10,8 @@ export type WorkStatus = {
   failed: number
   started: number
   startedAt: string
+  current: { kind: string; name: string; stage: string; made: number | null; seconds: number } | null
+  recent: { kind: string; name: string; ok: boolean; made: number | null; seconds: number }[]
 } | null
 
 declare module 'claude-code' {
