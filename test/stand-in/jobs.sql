@@ -398,4 +398,64 @@ begin
  raise notice 'ok - once connections are on, the schedule closes the session''s connections job';
 end $t$;
 
+-- Upgrade 0044-bounded-job-sweep and file search's 0019-sweep-indexes. The schedule's sweep reads no more of a large
+-- backlog than its own jobs need: with 60,000 sentences of one file waiting, and 601 open jobs of each kind, one minute's
+-- jobs_dispatch and expire_exhausted touch a handful of the sentences' pages, not all of them. Each closer checks 500 jobs
+-- a minute, those checked longest ago first, closes each whose file has nothing left to do, and keeps the one whose file
+-- still waits.
+create table jobs_check.backlog (k text primary key, v uuid);
+do $t$
+declare obj uuid; unread uuid; ver uuid; ch uuid; a uuid:=(select scope_id from fabrik.scope where code='jobs_a');
+begin
+ perform pg_temp.clear();
+ insert into storage.objects(bucket_id, name, metadata) values ('jobs_a', 'notes/backlog.md', '{"eTag":"b1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal":0,"place":"Backlog","body":"A long backlog.","section":0}]',
+  null, '[{"ordinal":0,"place":"Backlog","body":"A long backlog."}]');
+ select chunk_id into ch from file_search.chunk where object_id=obj;
+ update file_search.chunk set state='embedded', embedded_at=clock_timestamp() where chunk_id=ch;
+ insert into file_search.chunk_sentence(chunk_id, object_id, ordinal, body)
+  select ch, obj, 1000+i, 'Sentence '||i||' of a long backlog, waiting for its vector.' from generate_series(1, 60000) i;
+ -- A second file waits for its text.
+ insert into storage.objects(bucket_id, name, metadata) values ('jobs_a', 'notes/unread.md', '{"eTag":"u1"}') returning id into unread;
+ delete from fabrik_private.job;
+ -- The backlog file's jobs are the oldest, so the first minute's batch holds them.
+ insert into fabrik_private.job(lane, kind, scope_id, payload, created_at)
+  select l, k, a, jsonb_build_object('file', f), clock_timestamp()-interval '1 day'
+  from (values ('device','embed',obj), ('session','connections',obj), ('device','extract',unread)) x(l, k, f);
+ insert into fabrik_private.job(lane, kind, scope_id, payload)
+  select l, k, a, jsonb_build_object('file', gen_random_uuid()) from (values ('device','embed'), ('session','connections'), ('device','extract')) x(l, k),
+   generate_series(1, 600);
+ insert into jobs_check.backlog values ('obj', obj), ('unread', unread);
+end $t$;
+analyze file_search.chunk_sentence;
+analyze fabrik_private.job;
+select pg_stat_force_next_flush();
+create table jobs_check.io_before as select heap_blks_read+heap_blks_hit as heap, (select relpages from pg_class where oid='file_search.chunk_sentence'::regclass) as pages
+ from pg_statio_all_tables where relid='file_search.chunk_sentence'::regclass;
+select fabrik_private.jobs_dispatch();
+select file_search.expire_exhausted();
+select pg_stat_force_next_flush();
+do $t$
+declare touched bigint; pages int; open_jobs jsonb;
+begin
+ select s.heap_blks_read+s.heap_blks_hit-b.heap, b.pages into touched, pages
+  from pg_statio_all_tables s, jobs_check.io_before b where s.relid='file_search.chunk_sentence'::regclass;
+ if pages<500 or touched>50 then
+  perform pg_temp.fail('a minute''s sweep read the sentences'' backlog', jsonb_build_object('pages', pages, 'touched', touched)); end if;
+ raise notice 'ok - a minute''s sweep touches % of the % pages of 60,000 waiting sentences', touched, pages;
+ select jsonb_object_agg(kind, n) into open_jobs from (select kind, count(*) n from fabrik_private.job where state='waiting' group by kind) c;
+ if open_jobs<>'{"embed":102,"connections":102,"extract":102}'::jsonb
+  or (select count(*) from fabrik_private.job where swept_at is not null)<>1500 then
+  perform pg_temp.fail('each closer did not check 500 jobs and close each whose file has nothing left to do', open_jobs); end if;
+ raise notice 'ok - each closer checks 500 jobs a minute and closes 499 of them, keeping the one whose file still waits';
+ perform fabrik_private.jobs_dispatch();
+ select jsonb_object_agg(kind, n) into open_jobs from (select kind, count(*) n from fabrik_private.job where state='waiting' group by kind) c;
+ if open_jobs<>'{"embed":1,"connections":1,"extract":1}'::jsonb
+  or exists (select 1 from fabrik_private.job where state='waiting' and (payload->>'file')::uuid not in (select v from jobs_check.backlog)) then
+  perform pg_temp.fail('the next minute did not close the rest, or closed the backlog file''s jobs', open_jobs); end if;
+ raise notice 'ok - the next minute closes the jobs it had not checked, and the backlog file''s jobs still wait';
+end $t$;
+
+
 do $$ begin raise notice 'PASS: jobs'; end $$;

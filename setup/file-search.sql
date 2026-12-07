@@ -1933,6 +1933,14 @@ alter table file_search.chunk add column if not exists claimed_by uuid, add colu
 alter table file_search.chunk_sentence add column if not exists claimed_by uuid, add column if not exists claimed_at timestamptz;
 create index if not exists chunk_claim on file_search.chunk(chunk_id) where state='waiting' and attempts<5;
 create index if not exists sentence_claim on file_search.chunk_sentence(chunk_id, ordinal) where state='waiting' and attempts<5;
+-- The waiting chunks and sentences of one file, which the schedule's job sweep looks up one file at a time. Upgrade
+-- 0019-sweep-indexes.
+create index if not exists chunk_waiting_object on file_search.chunk(object_id) where state='waiting' and attempts<5;
+create index if not exists sentence_waiting_object on file_search.chunk_sentence(object_id) where state='waiting' and attempts<5;
+-- The chunks and sentences that wait after five attempts, which expire_exhausted fails every minute. Upgrade
+-- 0019-sweep-indexes.
+create index if not exists chunk_exhausted on file_search.chunk(last_attempt_at) where state='waiting' and attempts>=5;
+create index if not exists sentence_exhausted on file_search.chunk_sentence(last_attempt_at) where state='waiting' and attempts>=5;
 
 -- How long a chunk or sentence waits for a person's computer before the worker's embed job takes it.
 create table if not exists file_search.worker_settings (
@@ -2610,4 +2618,4 @@ revoke all on function file_search.retire_unreadable(), file_search.claim_files(
  file_search.waiting_text_for_device(text[]), file_search.mark_worker_read() from public, anon, authenticated;
 
 -- The upgrades this build already contains, so a new project has none pending.
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes') on conflict (id) do nothing;

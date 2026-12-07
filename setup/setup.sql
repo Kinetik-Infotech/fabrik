@@ -10488,10 +10488,12 @@ create table if not exists fabrik_private.job (
  error text,
  created_at timestamptz not null default clock_timestamp(),
  finished_at timestamptz,
+ swept_at timestamptz,
  constraint job_fallback_lane check (fallback_after is null or lane in ('device','hosted'))
 );
 create index if not exists job_waiting on fabrik_private.job(lane, priority, created_at) where state='waiting';
 create index if not exists job_claimed on fabrik_private.job(claimed_at) where state='claimed';
+create index if not exists job_sweep on fabrik_private.job(kind, swept_at nulls first, created_at) where state in ('waiting','claimed');
 create unique index if not exists job_open_dedupe on fabrik_private.job(dedupe_key)
  where dedupe_key is not null and state in ('waiting','claimed');
 revoke all on fabrik_private.job from public, anon, authenticated;
@@ -10734,44 +10736,72 @@ revoke all on function fabrik_private.job_events(timestamptz,timestamptz) from p
 grant execute on function fabrik_private.job_events(timestamptz,timestamptz) to fabrik_reader;
 
 -- Closes each embed job that no computer holds once nothing of its file waits for a vector: file search's worker made
--- them, or the file was replaced. Returns how many it closed.
+-- them, or the file was replaced. Checks at most 500 jobs a call. Returns how many it closed.
 create or replace function fabrik_private.close_embed_jobs() returns integer
-language plpgsql volatile security definer set search_path=pg_catalog as $$
+language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan to off as $$
 declare n integer;
 begin
  if to_regclass('file_search.chunk_sentence') is null then return 0; end if;
- update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
-  result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Nothing of the file waits for a vector')
- where j.kind='embed' and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)))
-  and not exists (select 1 from file_search.chunk c join file_search.file_version v on v.version_id=c.version_id
-   where c.object_id=(j.payload->>'file')::uuid and c.state='waiting' and c.attempts<5 and v.state not in ('retired','purged'))
-  and not exists (select 1 from file_search.chunk_sentence w join file_search.chunk c on c.chunk_id=w.chunk_id
-   join file_search.file_version v on v.version_id=c.version_id
-   where w.object_id=(j.payload->>'file')::uuid and w.state='waiting' and w.attempts<5 and c.state in ('waiting','embedded')
-    and v.state not in ('retired','purged'));
- get diagnostics n=row_count;
+ with batch as materialized (
+  select j.job_id, (j.payload->>'file')::uuid as file from fabrik_private.job j
+  where j.kind='embed' and j.state in ('waiting','claimed') and (j.state='waiting' or not fabrik_private.job_claim_holds(j.claimed_at))
+  order by j.swept_at nulls first, j.created_at limit 500 for update skip locked),
+ judged as materialized (
+  select b.job_id,
+   (select 1 from file_search.chunk c where c.object_id=b.file and c.state='waiting' and c.attempts<5
+     and (select v.state from file_search.file_version v where v.version_id=c.version_id) not in ('retired','purged') limit 1) is null
+   and (select 1 from file_search.chunk_sentence w where w.object_id=b.file and w.state='waiting' and w.attempts<5
+     and (select c.state not in ('waiting','embedded') or v.state in ('retired','purged') from file_search.chunk c
+      join file_search.file_version v on v.version_id=c.version_id where c.chunk_id=w.chunk_id) is false limit 1) is null as finished
+  from batch b),
+ swept as (
+  update fabrik_private.job j set swept_at=clock_timestamp(),
+   state=case when g.finished then 'done' else j.state end,
+   finished_at=case when g.finished then clock_timestamp() else j.finished_at end,
+   result=case when g.finished then jsonb_build_object('closed_by', 'fabrik', 'reason', 'Nothing of the file waits for a vector') else j.result end
+  from judged g where j.job_id=g.job_id
+  returning g.finished)
+ select count(*) filter (where finished) into n from swept;
  return n;
 end $$;
 revoke all on function fabrik_private.close_embed_jobs() from public, anon, authenticated;
 
 -- Closes each connections job no session holds once connections are on, since fabrik then reads the file itself, or
--- once no part of its file waits to be read. Returns how many it closed.
+-- once no part of its file waits to be read. Checks at most 500 jobs a call while connections are off. Returns how many
+-- it closed.
 create or replace function fabrik_private.close_connections_jobs() returns integer
-language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare n integer; reader_on boolean;
+language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan to off as $$
+declare n integer;
 begin
  if to_regclass('file_search.chunk_extraction') is null or to_regclass('file_search.chunk_extraction_attempt') is null then return 0; end if;
- reader_on:=fabrik_private.graph_reader_on();
- update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
-  result=jsonb_build_object('closed_by', 'fabrik', 'reason', case when reader_on then 'Connections are on, so fabrik reads the file itself'
-   else 'No part of the file waits to be read' end)
- where j.kind='connections' and j.lane='session'
-  and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)))
-  and (reader_on or not exists (select 1 from file_search.file_version v join file_search.chunk c on c.version_id=v.version_id
-   where v.object_id=(j.payload->>'file')::uuid and v.state='extracted'
-    and not exists (select 1 from file_search.chunk_extraction x where x.chunk_id=c.chunk_id)
-    and not exists (select 1 from file_search.chunk_extraction_attempt t where t.chunk_id=c.chunk_id and t.state='failed')));
- get diagnostics n=row_count;
+ if fabrik_private.graph_reader_on() then
+  update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
+   result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so fabrik reads the file itself')
+  where j.kind='connections' and j.lane='session'
+   and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
+  get diagnostics n=row_count;
+  return n;
+ end if;
+ with batch as materialized (
+  select j.job_id, (j.payload->>'file')::uuid as file from fabrik_private.job j
+  where j.kind='connections' and j.lane='session' and j.state in ('waiting','claimed')
+   and (j.state='waiting' or not fabrik_private.job_claim_holds(j.claimed_at))
+  order by j.swept_at nulls first, j.created_at limit 500 for update skip locked),
+ judged as materialized (
+  select b.job_id, (select 1 from file_search.file_version v join file_search.chunk c on c.version_id=v.version_id
+    where v.object_id=b.file and v.state='extracted'
+     and not exists (select 1 from file_search.chunk_extraction x where x.chunk_id=c.chunk_id)
+     and not exists (select 1 from file_search.chunk_extraction_attempt t where t.chunk_id=c.chunk_id and t.state='failed')
+    limit 1) is null as finished
+  from batch b),
+ swept as (
+  update fabrik_private.job j set swept_at=clock_timestamp(),
+   state=case when g.finished then 'done' else j.state end,
+   finished_at=case when g.finished then clock_timestamp() else j.finished_at end,
+   result=case when g.finished then jsonb_build_object('closed_by', 'fabrik', 'reason', 'No part of the file waits to be read') else j.result end
+  from judged g where j.job_id=g.job_id
+  returning g.finished)
+ select count(*) filter (where finished) into n from swept;
  return n;
 end $$;
 revoke all on function fabrik_private.close_connections_jobs() from public, anon, authenticated;
@@ -13287,20 +13317,34 @@ begin
 end $$;
 
 -- Closes each extract job no computer holds once its file no longer waits for its text, or once it has moved to the
--- hosted lane, where file search's own worker reads the file. Returns how many it closed.
+-- hosted lane, where file search's own worker reads the file. Checks at most 500 jobs in the device lane a call. Returns
+-- how many it closed.
 create or replace function fabrik_private.close_extract_jobs() returns integer
-language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare n integer;
+language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan to off as $$
+declare n integer; m integer;
 begin
  if to_regclass('file_search.file_version') is null then return 0; end if;
  update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
-  result=jsonb_build_object('closed_by', 'fabrik', 'reason', case when j.lane='hosted' then 'File search''s hosted worker reads the file'
-   else 'The file no longer waits for its text' end)
- where j.kind='extract' and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)))
-  and (j.lane='hosted' or not exists (select 1 from file_search.file_version v
-   where v.object_id=(j.payload->>'file')::uuid and v.state='waiting' and v.attempts<5));
+  result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'File search''s hosted worker reads the file')
+ where j.kind='extract' and j.lane='hosted' and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
  get diagnostics n=row_count;
- return n;
+ with batch as materialized (
+  select j.job_id, (j.payload->>'file')::uuid as file from fabrik_private.job j
+  where j.kind='extract' and j.state in ('waiting','claimed') and (j.state='waiting' or not fabrik_private.job_claim_holds(j.claimed_at))
+  order by j.swept_at nulls first, j.created_at limit 500 for update skip locked),
+ judged as materialized (
+  select b.job_id, (select 1 from file_search.file_version v
+    where v.object_id=b.file and v.state='waiting' and v.attempts<5 limit 1) is null as finished
+  from batch b),
+ swept as (
+  update fabrik_private.job j set swept_at=clock_timestamp(),
+   state=case when g.finished then 'done' else j.state end,
+   finished_at=case when g.finished then clock_timestamp() else j.finished_at end,
+   result=case when g.finished then jsonb_build_object('closed_by', 'fabrik', 'reason', 'The file no longer waits for its text') else j.result end
+  from judged g where j.job_id=g.job_id
+  returning g.finished)
+ select count(*) filter (where finished) into m from swept;
+ return n+m;
 end $$;
 revoke all on function fabrik_private.close_extract_jobs() from public, anon, authenticated;
 
@@ -13355,7 +13399,7 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope
