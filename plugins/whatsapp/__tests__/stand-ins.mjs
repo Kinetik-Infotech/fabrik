@@ -144,6 +144,9 @@ export async function standInFabrik({ actorId = "11111111-1111-1111-1111-1111111
       json(404, { message: `No stand-in for ${req.method} ${url.pathname}` });
     });
   });
+  // Storage keeps an idle connection open for minutes. Node closes one after 5 seconds, and a busy chat takes
+  // longer than that to build, so fetch would send its upload on a connection the stand-in had closed.
+  server.keepAliveTimeout = 120_000;
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { url: `http://127.0.0.1:${server.address().port}`, files, uploads, close: () => new Promise(r => server.close(r)) };
 }
