@@ -189,6 +189,59 @@ test("the lock names the jobs waiting of each kind and those done so far, for th
   assert.deepEqual(seen, [[2, { embed: 2 }, 0], [1, { embed: 1 }, 1]]);
 });
 
+test("the lock names the job held, its file and the step it is on, and the jobs ended last, for the dashboard's pane", async () => {
+  const dir = folder();
+  const named = n => ({ ...job(n), payload: { ...job(n).payload, name: `files/notes/file ${n}.pdf` } });
+  const { call } = queue([named(1), named(2)]);
+  const seen = [];
+  const handlers = { embed: async ({ job: j, step }) => {
+    seen.push(lockOf(dir).current?.stage);
+    step({ stage: "vectors", made: 0 });
+    step({ stage: "vectors", made: 7 });
+    const l = lockOf(dir);
+    seen.push([l.current.name, l.current.stage]);
+    if (j.job_id === "job-2") throw new Error("A part could not be read.");
+    return {};
+  } };
+  assert.equal(await runWork({ folder: dir, call, handlers, env: {}, battery: () => false }), 0);
+  assert.deepEqual(seen, ["start", ["files/notes/file 1.pdf", "vectors"], "start", ["files/notes/file 2.pdf", "vectors"]]);
+  const ended = [];
+  const watch = await work({ call: queue([named(3), named(4)]).call, battery: () => false,
+    handlers: { embed: async ({ step }) => { step({ stage: "vectors", made: 5 }); return {}; } },
+    note: (_, d) => ended.push(d) });
+  assert.equal(watch.done, 2);
+  const last = ended.at(-1);
+  assert.equal(last.current, null);
+  assert.deepEqual(last.recent.map(r => [r.name, r.ok, r.made]), [["files/notes/file 4.pdf", true, 5], ["files/notes/file 3.pdf", true, 5]]);
+});
+
+// The pane draws a job's steps in the order KIND_STEPS gives them. Each lock the run writes names a step no earlier
+// than the one before. That holds for the job that loads the model and for the job after it.
+test("each lock names a step no earlier than the last, so the pane's drawing never moves back", async () => {
+  const { stepIndex } = await import("../hooks/folder.ts");
+  const parts = { "file-1": 2, "file-2": 2 };
+  const call = async (fn, args) => {
+    if (fn === "fabrik_claim_embedding") {
+      const n = parts[args.p_file] ?? 0;
+      parts[args.p_file] = 0;
+      return { claimed: Array.from({ length: n }, (_, i) => ({ kind: "chunk", id: `${args.p_file}-${i}`, body: "The rota changes each Monday." })) };
+    }
+    if (fn === "fabrik_record_embedding") return { recorded: true };
+    if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: 0, sentences: 0 } };
+    return q.call(fn, args);
+  };
+  const q = queue([job(1), job(2)]);
+  const jobs = [];
+  const result = await work({ call, battery: () => false, handlers: { embed: embedHandler(slowModel) },
+    note: (_, d) => { if (d.current?.stage === "start") jobs.push([]); if (d.current) jobs.at(-1).push(d.current.stage); } });
+  assert.equal(result.done, 2);
+  assert.deepEqual(jobs, [["start", "model", "vectors"], ["start", "vectors"]]);
+  for (const stages of jobs) {
+    const at = stages.map(stage => stepIndex("embed", stage));
+    assert.deepEqual(at, [...at].sort((x, y) => x - y), `the drawing moved back: ${stages.join(", ")}`);
+  }
+});
+
 test("the dashboard's Stop button ends the run: the job it holds is handed back, and the next run starts afresh", async () => {
   const dir = folder();
   const q = longFile([job(1)]);

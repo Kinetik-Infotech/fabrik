@@ -250,3 +250,66 @@ test('a press on the line opens the work pane, and its Stop button asks fabrik w
   expect(Object.keys(written)).toEqual(['/.fabrik-work.stop'])
   expect(toasts[0]).toContain('fabrik will stop')
 })
+
+// The pane names the file fabrik work holds and the step it is on. The desktop app draws the steps moving, and the
+// terminal writes them as a line of words. A bar shows the run, and a list the files it finished last. The Stop button
+// sits in a row of its own with room under it, so the app draws the whole button.
+test('the work pane shows the file being worked on, its step, the run and the files finished', async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  workFolder(on, () =>
+    JSON.stringify({
+      pid: 4242,
+      started: clock.now() - 60_000,
+      started_at: '4:31 pm',
+      jobs: 4,
+      kinds: { embed: 4 },
+      done: 3,
+      failed: 1,
+      current: { kind: 'embed', name: 'files/notes/Quarterly plan.pdf', stage: 'vectors', made: 120, since: clock.now() - 12_000 },
+      recent: [
+        { kind: 'extract', name: 'files/notes/Quarterly plan.pdf', ok: true, made: 480, seconds: 3 },
+        { kind: 'embed', name: 'files/old.docx', ok: false, made: null, seconds: 1 },
+        // A lock that says anything but true is not counted as done.
+        { kind: 'embed', name: 'files/odd.txt', ok: 'yes', made: null, seconds: 1 },
+      ],
+    }),
+  )
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1000)
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const pane = await $.ui.mount({
+      plugin: 'fabrik',
+      component: 'Pane',
+      requestId: 'fabrik-work',
+      surface,
+      props: { title: 'fabrik at work', isFocused: false, bodyColumns: 70, placement: 'dock' },
+    } as never)
+    const text = (await pane.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+    expect(text).toContain('Quarterly plan.pdf')
+    expect(text).toContain('in files/notes')
+    expect(text).toContain('Making vectors: 120 parts done')
+    expect(text).toContain('12 s')
+    expect(text).toContain('480 parts · 3 s')
+    expect(text).toContain('✗\nold.docx')
+    expect(text).toContain('✗\nodd.txt')
+    expect(text).toContain('Failed: 1')
+    // The test host draws a Progress as its Box and Text: the run's bar reads 4 of 8.
+    expect(text).toContain('Jobs in this run 4 of 8')
+    const svgs = await pane.findAll({ type: 'Svg' })
+    if (surface === 'desktop') {
+      expect(svgs.map(s => (s.props as { alt?: string }).alt)).toContain('Step 2 of 3: Make vectors')
+      expect(String((svgs[0]!.props as { source?: string }).source)).toContain('@keyframes')
+      // With no width of its own, the drawing narrows to fit a narrow pane instead of being cut.
+      expect((svgs[0]!.props as { width?: number }).width).toBeUndefined()
+    } else {
+      expect(svgs).toHaveLength(0)
+      expect(text).toContain('✓ Load the model')
+      expect(text).toContain('● Make vectors')
+    }
+    const holders = (await pane.findAll({ type: 'Box' })).filter(b => (b.props as { paddingBottom?: unknown }).paddingBottom === 'sm')
+    expect(holders.map(b => (b.children ?? []).map(c => (c as { props?: { label?: string } }).props?.label))).toEqual([['Stop for now']])
+    await pane.unmount()
+  }
+})

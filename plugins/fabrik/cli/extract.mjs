@@ -21,13 +21,13 @@ export async function loadReader() {
 /**
  * Claims, downloads, reads and records, in that order, until nothing waits or the time limit passes. call(fn, args)
  * runs one fabrik function as the person, and download(bucket, path) gives a stored file's bytes as the person. reader
- * gives readForSearch and CHUNKER. With file, a stored file's id, only that file is claimed. stop(), asked before each
+ * gives readForSearch and CHUNKER. With file, a stored file's id, only that file is claimed. onStage({ stage }) is told each file's step: download, read and save. stop(), asked before each
  * claim, names a reason to stop then, or gives null. A file that cannot be downloaded or read is recorded as failed,
  * with the reason, and waits to be tried again; one fabrik no longer lets the person record is passed over. Returns what
  * it read, failed and passed over, the files still waiting in the person's scopes, and why it stopped.
  */
 export async function extractWaiting({ call, download, reader = null, file = null, limit = TEXT_CLAIM_SIZE, timeLimitMs = TEXT_TIME_LIMIT_MS,
-  clock = Date.now, stop = () => null }) {
+  clock = Date.now, stop = () => null, onStage = () => {} }) {
   const started = clock();
   let read = 0, failed = 0, passedOver = 0, stopped = "nothing waits";
   const files = [];
@@ -41,7 +41,7 @@ export async function extractWaiting({ call, download, reader = null, file = nul
     if (!rows.length) break;
     for (const row of rows) {
       if (over()) { stopped = "time limit"; break outer; }
-      const kept = await readOne(call, download, reader ?? await loadReader(), row);
+      const kept = await readOne(call, download, reader ?? await loadReader(), row, onStage);
       files.push({ file: `${row.bucket}/${row.name}`, outcome: kept.outcome, ...(kept.problem ? { problem: kept.problem } : {}) });
       if (kept.outcome === "passed over") passedOver++;
       else if (kept.outcome === "failed") failed++;
@@ -54,11 +54,14 @@ export async function extractWaiting({ call, download, reader = null, file = nul
 }
 
 /** One claimed file's text, or the reason it was not read, kept with fabrik_record_text. */
-async function readOne(call, download, reader, row) {
+async function readOne(call, download, reader, row, onStage = () => {}) {
   let got = null, problem = null;
   try {
+    onStage({ stage: "download" });
     const bytes = await download(row.bucket, row.name);
+    onStage({ stage: "read", bytes: bytes.byteLength ?? bytes.length ?? null });
     got = await reader.readForSearch(new Uint8Array(bytes), row.mimetype ?? null, row.name);
+    onStage({ stage: "save", made: (got.chunks?.length ?? 0) });
   } catch (err) {
     problem = `The file was not read on this computer: ${message(err)}`;
   }

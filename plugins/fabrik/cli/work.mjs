@@ -84,8 +84,8 @@ export function takeLock(folder, { pid = process.pid, now = Date.now() } = {}) {
   return false;
 }
 
-/** Writes how many jobs the run is helping with into the lock it holds, with detail: { kinds, done, failed }, where
- * kinds maps each kind to the jobs of it that wait. */
+/** Writes how many jobs the run is helping with into the lock it holds, with the detail work() gives. The detail is
+ * { kinds, done, failed, current, recent }, and kinds maps each kind to the jobs of it that wait. */
 export function noteJobs(folder, jobs, { pid = process.pid, detail = {} } = {}) {
   const file = join(folder, LOCK_FILE);
   let lock;
@@ -161,11 +161,11 @@ export class Unfinished extends Error {
  * again; a file another computer holds, or that no longer waits, ends it. A run stopped by time or the battery hands
  * the job back unfinished. */
 export function extractHandler({ storage, reader = null }) {
-  return async ({ job, call, timeLimitMs, battery = () => null }) => {
+  return async ({ job, call, timeLimitMs, battery = () => null, step = () => {} }) => {
     const file = job.payload?.file;
     if (!file) throw new Error("The job names no file.");
     const result = await extractWaiting({ call, download: (bucket, path) => storage.download(bucket, path), reader, file, limit: 1,
-      timeLimitMs, stop: () => battery() === true ? "battery" : null });
+      timeLimitMs, stop: () => battery() === true ? "battery" : null, onStage: step });
     const made = { read: result.read, failed: result.failed, passed_over: result.passed_over, seconds: result.seconds };
     if (result.stopped === "time limit" || result.stopped === "battery") throw new Unfinished(result.stopped, made);
     if (result.failed) throw new Error(result.files.find(f => f.problem)?.problem ?? "The file was not read on this computer.");
@@ -177,11 +177,15 @@ export function extractHandler({ storage, reader = null }) {
  * before each claim of parts. A run stopped by either hands the job back unfinished. */
 export function embedHandler(loadModel) {
   let model;
-  return async ({ job, call, timeLimitMs, battery = () => null }) => {
-    model ??= await loadModel({ say: () => {} });
+  return async ({ job, call, timeLimitMs, battery = () => null, step = () => {} }) => {
+    // The pane draws the steps in order, so the step is named before the job's first part. It is loading the model, or
+    // making vectors when an earlier job loaded it.
+    if (!model) { step({ stage: "model" }); model = await loadModel({ say: () => {} }); }
+    step({ stage: "vectors", made: 0 });
     const file = job.payload?.file;
     if (!file) throw new Error("The job names no file.");
-    const result = await embedWaiting({ call, model, file, timeLimitMs, stop: () => battery() === true ? "battery" : null });
+    const result = await embedWaiting({ call, model, file, timeLimitMs, stop: () => battery() === true ? "battery" : null,
+      onMade: made => step({ stage: "vectors", made }) });
     const made = { embedded: result.embedded, failed: result.failed, passed_over: result.passed_over, runtime: result.runtime, seconds: result.seconds };
     if (result.stopped === "time limit" || result.stopped === "battery") throw new Unfinished(result.stopped, made);
     return made;
@@ -355,6 +359,16 @@ export function matchHandler({ storage, open = openDatabase, normalisers = loadN
   };
 }
 
+/** How many jobs the lock lists as ended, newest first. */
+export const RECENT = 6;
+
+/** The job's subject as the pane names it: its file's path, as the job's payload names it, or the source and object. */
+export function jobName(job) {
+  const p = job?.payload ?? {};
+  if (typeof p.name === "string" && p.name) return p.name.slice(0, 300);
+  return [p.source, p.object].filter(x => typeof x === "string" && x).join(" ").slice(0, 300) || "";
+}
+
 /** The device jobs of the given kinds that wait for the person, the one they hold included: { total, kinds }, where
  * kinds maps each kind to its count. */
 async function waiting(call, kinds) {
@@ -373,7 +387,9 @@ async function waiting(call, kinds) {
  * Claims, runs and ends device jobs, one at a time, until nothing waits, the time limit passes, or the computer goes
  * onto battery. call(fn, args) runs one fabrik function as the person. handlers maps a kind to an async function of
  * { job, call, timeLimitMs, battery } that gives the job's result, throws its reason, or throws Unfinished to hand the
- * job back. note(n, detail) is told how many jobs the run is helping with, and detail { kinds, done, failed }. stop()
+ * job back. note(n, detail) is told how many jobs the run is helping with, and detail { kinds, done, failed, current,
+ * recent }. current is the job it holds, { kind, name, stage, since, made }. recent is the jobs it ended last, newest
+ * first, each { kind, name, ok, made, seconds }. A handler is also given step(detail), which says where it is in its job. stop()
  * is true once the person asks the run to stop: the job it holds is handed back. Returns the jobs done, failed and handed back, the
  * results of those done, the progress of those handed back, the reasons of those failed, and why it stopped.
  */
@@ -382,6 +398,10 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
   const kinds = Object.keys(handlers);
   let done = 0, failed = 0, released = 0, stopped = "nothing waits";
   const problems = [], results = [], progress = [];
+  // What the pane shows: the job the run holds, as current, and the last jobs it ended, newest first, as recent.
+  const recent = [];
+  let w = { total: 0, kinds: {} }, current = null, noted = 0;
+  const tell = () => { noted = clock(); note(Math.max(current ? 1 : 0, w.total), { kinds: w.total ? w.kinds : current ? { [current.kind]: 1 } : {}, done, failed, current, recent }); };
   for (;;) {
     const left = timeLimitMs - (clock() - started);
     if (left <= 0) { stopped = "time limit"; break; }
@@ -390,12 +410,21 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
     const claim = await call("fabrik_claim_job", { p_lane: "device", p_kinds: kinds });
     const job = claim?.job;
     if (!job) break;
-    const w = await waiting(call, kinds);
-    note(Math.max(1, w.total), { kinds: w.total ? w.kinds : { [job.kind]: 1 }, done, failed });
+    w = await waiting(call, kinds);
+    const began = clock();
+    current = { kind: job.kind, name: jobName(job), stage: "start", since: began };
+    tell();
+    // A handler says where it is with step({ stage, made }). The lock is written when the stage changes, and otherwise
+    // at most twice a second.
+    const step = detail => {
+      const was = current?.stage;
+      current = { ...current, ...detail };
+      if (current.stage !== was || clock() - noted >= 500) tell();
+    };
     // A handler looks at the battery as it goes; a stop the person asks for ends its job the same way.
     const halt = () => (stop() ? true : battery());
     let result = null, problem = null;
-    try { result = await handlers[job.kind]({ job, call, timeLimitMs: left, battery: halt }); }
+    try { result = await handlers[job.kind]({ job, call, timeLimitMs: left, battery: halt, step }); }
     catch (err) {
       if (err instanceof Unfinished) {
         // Handed back, the job uses none of its attempts and waits for the next run. A hand-back fabrik refuses leaves
@@ -406,6 +435,7 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
           else { released++; progress.push(err.progress ?? {}); }
         } catch (e) { failed++; const p = message(e); if (!problems.includes(p)) problems.push(p); }
         stopped = stop() ? "asked" : err.reason;
+        current = null;
         break;
       }
       problem = message(err) || "The job failed on this computer.";
@@ -416,8 +446,13 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
       if (ended?.refused) problem ??= ended.problem;
     } catch (err) { problem ??= message(err); }
     if (problem) { failed++; if (!problems.includes(problem)) problems.push(problem); } else { done++; results.push(result ?? {}); }
+    recent.unshift({ kind: job.kind, name: current.name, ok: !problem, made: current.made ?? null, seconds: Math.round((clock() - began) / 1000) });
+    recent.length = Math.min(recent.length, RECENT);
+    current = null;
   }
-  note(0, { kinds: {}, done, failed });
+  current = null;
+  w = { total: 0, kinds: {} };
+  tell();
   return { done, failed, released, stopped, problems, results, progress, seconds: Math.round((clock() - started) / 1000) };
 }
 
