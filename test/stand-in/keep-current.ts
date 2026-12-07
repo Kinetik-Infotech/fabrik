@@ -289,6 +289,9 @@ try {
   // The file-search worker's part, as it runs: it claims what waits, reads each file with the shared extractor and
   // records its text.
   // Records wait for it too, by their titles; of the files, only the Word file waits.
+  // A file waits worker_wait() for a person's computer before the worker reads it, so the waiting files are moved that
+  // far back first.
+  await sql`update file_search.file_version set queued_at = queued_at - file_search.worker_wait() - interval '1 minute' where state = 'waiting' and object_id is not null`;
   const claimed = (await sql`select * from file_search.claim_files(50)`).filter((c) => String(c.name).startsWith("sources/"));
   check("the worker is given the Word file alone: no copy of the mailbox waits for it",
     claimed.length === 1 && claimed[0].name === "sources/mail_harbour/attachments/5000-inbox-6/Survey Draft v2.docx", claimed.map((c) => c.name));

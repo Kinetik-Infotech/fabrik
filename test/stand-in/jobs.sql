@@ -323,6 +323,36 @@ begin
  raise notice 'ok - progress over 64 KB is refused, and a claimant who may not change files in the job''s scope hands nothing back: %', got->>'problem';
 end $t$;
 
+-- A file that waits for its text gets an extract job for a computer, from upgrade 0043-extract-jobs, falling back after
+-- file search's worker_wait. The schedule closes it once the file's text is read, and closes one that fell back to the
+-- hosted lane, where file search's own worker reads the file.
+do $t$
+declare obj uuid; obj2 uuid; ver uuid; x fabrik_private.job; y fabrik_private.job;
+begin
+ perform pg_temp.clear();
+ insert into storage.objects(bucket_id, name, metadata) values ('jobs_a', 'notes/terms.md', '{"eTag":"t1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ select * into x from fabrik_private.job where kind='extract' and payload->>'file'=obj::text;
+ if x.job_id is null or x.lane<>'device' or x.priority<>4 or x.fallback_after<>file_search.worker_wait() or x.dedupe_key<>'extract:'||obj
+  or x.payload->>'version'<>ver::text then perform pg_temp.fail('the waiting file''s extract job is wrong', to_jsonb(x)); end if;
+ perform fabrik_private.jobs_dispatch();
+ if (select state from fabrik_private.job where job_id=x.job_id)<>'waiting' then perform pg_temp.fail('an extract job closed while its file waits', null::jsonb); end if;
+ perform file_search.record_file_text(ver, 'extracted',
+  '[{"ordinal":0,"place":"Terms","body":"Rent is due on the first of the month.","section":0}]',
+  null, '[{"ordinal":0,"place":"Terms","body":"Rent is due on the first of the month."}]');
+ perform fabrik_private.jobs_dispatch();
+ if (select state from fabrik_private.job where job_id=x.job_id)<>'done' then
+  perform pg_temp.fail('the schedule did not close the extract job of a file whose text is read', (select to_jsonb(j) from fabrik_private.job j where j.job_id=x.job_id)); end if;
+ insert into storage.objects(bucket_id, name, metadata) values ('jobs_a', 'notes/late.md', '{"eTag":"l1"}') returning id into obj2;
+ select * into y from fabrik_private.job where kind='extract' and payload->>'file'=obj2::text;
+ update fabrik_private.job set created_at=created_at-file_search.worker_wait()-interval '1 minute' where job_id=y.job_id;
+ perform fabrik_private.jobs_dispatch();
+ select * into y from fabrik_private.job where job_id=y.job_id;
+ if y.lane<>'hosted' or y.state<>'done' or y.result->>'reason'<>'File search''s hosted worker reads the file' then
+  perform pg_temp.fail('an extract job past its wait was not moved to the hosted lane and closed', to_jsonb(y)); end if;
+ raise notice 'ok - a waiting file gets a device extract job, closed once its text is read, or once it falls back to file search''s hosted worker';
+end $t$;
+
 -- A file whose text file search takes gets an embed job for a computer, falling back after file search's worker_wait,
 -- and, with connections off, a connections job for a session. Once nothing of the file waits for a vector, the
 -- schedule closes the embed job.

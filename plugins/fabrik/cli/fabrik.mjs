@@ -51,7 +51,7 @@ import { connectorSettings, CONNECTOR_SETTINGS_USAGE } from "./connector-setting
 import { importMaxy, reportLines, LABEL_MAP, REPORT_FILE } from "./lib/import-maxy.mjs";
 import { chatPage } from "./chat-page.mjs";
 import { checkEmbedding, EMBED_USAGE, runEmbed } from "./embed.mjs";
-import { driftHandler, embedHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
+import { driftHandler, embedHandler, extractHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
 import { keepCurrent, watchFolders } from "./watch.mjs";
 import { QUERY_USAGE, runQuery, toParquet, TO_PARQUET_USAGE } from "./query.mjs";
 import { embeddingReady, loadModel } from "./lib/embedding.mjs";
@@ -439,13 +439,14 @@ export function watchSender(who) {
   };
 }
 
-/** fabrik embed: file search's vectors made on this computer, as the signed-in person: first the embed jobs waiting for
- * the person, as fabrik work runs them, then any part still waiting. Returns the exit code. */
+/** fabrik embed: file search's vectors made on this computer, as the signed-in person: first the text of the files
+ * waiting in the person's scopes, read here, then the embed jobs waiting for the person, as fabrik work runs them, then
+ * any part still waiting. Returns the exit code. */
 export async function embedCommand(argv, cwd = process.cwd(), home = homedir(), io = {}) {
   if (argv.length === 1 && argv[0] === "--check") return checkEmbedding({ loadModel, embeddingReady, ...io });
-  const call = signedIn(argv, EMBED_USAGE(), cwd, home);
+  const { call, storage } = signedInTools(argv, EMBED_USAGE(), cwd, home);
   const jobs = model => work({ call, handlers: { embed: embedHandler(async () => model) }, battery: () => false });
-  return runEmbed({ call, loadModel, jobs, ...io });
+  return runEmbed({ call, loadModel, jobs, download: (bucket, path) => storage.download(bucket, path), ...io });
 }
 
 /** fabrik work: device jobs run on this computer, as the signed-in person, with the lock in the folder. Returns the
@@ -453,7 +454,7 @@ export async function embedCommand(argv, cwd = process.cwd(), home = homedir(), 
 export async function workCommand(argv, cwd = process.cwd(), home = homedir(), io = {}) {
   const { call, storage, who } = signedInTools(argv, WORK_USAGE, cwd, home);
   const current = () => keepCurrent(cwd, { call, send: watchSender(who), email: who.email, say: io.say });
-  return runWork({ folder: cwd, call, keepCurrent: current, ...io, handlers: { embed: embedHandler(loadModel),
+  return runWork({ folder: cwd, call, keepCurrent: current, ...io, handlers: { extract: extractHandler({ storage }), embed: embedHandler(loadModel),
     profile: profileHandler({ storage }), match: matchHandler({ storage }), drift: driftHandler({ storage }) } });
 }
 

@@ -21,6 +21,10 @@ const MARKETPLACE_NAME = "fabrik";
 const RELEASES = new URL("../releases.mjs", import.meta.url);
 // upload_file makes the uploaded file's vectors with ../embed.mjs's run, loaded when it runs, on the model ./embedding.mjs loads.
 const EMBED = new URL("../embed.mjs", import.meta.url);
+// It first reads the uploaded file's text on this computer with ../extract.mjs, loaded when it runs.
+const EXTRACT = new URL("../extract.mjs", import.meta.url);
+/** How long upload_file reads the file it uploaded on this computer before it leaves it to the hosted worker. */
+const UPLOAD_READ_MS = 2 * 60 * 1000;
 const EMBEDDING = new URL("./embedding.mjs", import.meta.url);
 
 const SIGN_IN = fileURLToPath(new URL("../sign-in.mjs", import.meta.url));
@@ -83,7 +87,7 @@ export const TOOLS = [
   },
   {
     name: "upload_file",
-    description: "Upload one local file, up to 6 MB, from this agent's agent folder into a Supabase Storage bucket, as the signed-in user. The project's storage policies decide where it may go. It then waits up to 2 minutes for file search to take the file's text, and makes the file's vectors on this computer for up to 1 minute, once the gte-small model is here. Its answer's search says how that went: state embedded with the vectors made and the runtime used, or why not, such as not_embedded while the model is not on this computer yet, which fabrik embed downloads.",
+    description: "Upload one local file, up to 6 MB, from this agent's agent folder into a Supabase Storage bucket, as the signed-in user. The project's storage policies decide where it may go. It then reads the file's text on this computer, with file search's own reader, for up to 2 minutes, or waits up to 2 minutes for file search to take it, and makes the file's vectors on this computer for up to 1 minute, once the gte-small model is here. Its answer's search says how that went: state embedded with the vectors made and the runtime used, or why not, such as not_embedded while the model is not on this computer yet, which fabrik embed downloads.",
     inputSchema: {
       type: "object",
       properties: {
@@ -331,14 +335,28 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     // A project without the function: its upgrade is not applied yet.
     const problem = out.code === "PGRST202" && /_embedding$/.test(fn)
       ? "This fabrik does not take vectors made on a computer yet: an administrator applies fabrik's upgrade 0030-embed-on-the-device and file search's 0011-embed-on-the-device with fabrik update. Until then, fabrik makes them itself within the hour."
-      : out.problem;
+      : out.code === "PGRST202" && /_text$/.test(fn)
+        ? "This fabrik does not take files' text read on a computer yet: an administrator applies fabrik's upgrade 0042-text-on-the-device and file search's 0018-text-on-the-device with fabrik update. Until then, fabrik reads them itself within the hour."
+        : out.problem;
     throw Object.assign(new Error(problem), { code: out.code, status: out.status });
   }
 
-  /** The uploaded file's vectors, made on this computer once the worker has taken its text, and how that went. A model
-   * not on this computer yet is not downloaded here: fabrik embed downloads it. */
+  /** The uploaded file's text, read on this computer with file-search-worker's own reader, as extract.mjs reads it, so
+   * fabrik's hosted worker need not. A project without file search's upgrade 0018-text-on-the-device, or a file this
+   * computer cannot read, leaves it to the worker, and the vectors then wait for its text as before. */
+  async function readUpload(id) {
+    try {
+      const { extractWaiting } = await import(EXTRACT.href);
+      const done = await extractWaiting({ call, download: (bucket, path) => storage.download(bucket, path), file: id, limit: 1, timeLimitMs: UPLOAD_READ_MS });
+      return done.files[0] ?? null;
+    } catch { return null; }
+  }
+
+  /** The uploaded file's vectors, made on this computer once its text is read here or by the worker, and how that went.
+   * A model not on this computer yet is not downloaded here: fabrik embed downloads it. */
   async function embedUpload(id) {
     if (typeof id !== "string" || !id) return { state: "unknown", note: "Storage gave no id for the file, so fabrik embed makes its vectors." };
+    await readUpload(id);
     try {
       const { embeddingReady, loadModel, firstDownload, megabytes } = await import(EMBEDDING.href);
       if (!embeddingReady())

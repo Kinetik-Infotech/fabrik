@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { embedWaiting } from "./embed.mjs";
+import { extractWaiting } from "./extract.mjs";
 import { openDatabase, sqlFile } from "./lib/duckdb.mjs";
 import { loadNormalisers } from "./lib/normalise.mjs";
 import { openCopies, sourceScope } from "./query.mjs";
@@ -153,6 +154,23 @@ export class Unfinished extends Error {
     this.reason = reason;
     this.progress = progress;
   }
+}
+
+/** The extract handler: reads the job's file's text on this computer, with file-search-worker's own reader, as
+ * extract.mjs does, before its vectors are made. A file this computer could not read fails the job, which is tried
+ * again; a file another computer holds, or that no longer waits, ends it. A run stopped by time or the battery hands
+ * the job back unfinished. */
+export function extractHandler({ storage, reader = null }) {
+  return async ({ job, call, timeLimitMs, battery = () => null }) => {
+    const file = job.payload?.file;
+    if (!file) throw new Error("The job names no file.");
+    const result = await extractWaiting({ call, download: (bucket, path) => storage.download(bucket, path), reader, file, limit: 1,
+      timeLimitMs, stop: () => battery() === true ? "battery" : null });
+    const made = { read: result.read, failed: result.failed, passed_over: result.passed_over, seconds: result.seconds };
+    if (result.stopped === "time limit" || result.stopped === "battery") throw new Unfinished(result.stopped, made);
+    if (result.failed) throw new Error(result.files.find(f => f.problem)?.problem ?? "The file was not read on this computer.");
+    return made;
+  };
 }
 
 /** The embed handler: makes the vectors of the job's file, for the time the run has left, looking at the battery
