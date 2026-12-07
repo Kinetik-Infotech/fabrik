@@ -38,7 +38,7 @@ syntactic shape. These are exact, and they belong in
 - the self-narration phrases, which are distinctive enough to enumerate
 - two names for one thing in one document, which is a closed list per project
 - the rule-to-example pivot used three times in one document, which is a count
-- "yes" or "Yes" as a noun, as in "your yes", "on their Yes", "the card's Yes" or "I need a yes from you", which is a closed list of the words before it. Say approval or approve instead. A button named on its own, as in "Press Yes", "On Yes", "with Yes and No" or "the Yes button", passes, and so do a quoted "yes", "type yes", "yes or no" and "That's yes"
+- "yes" or "Yes" as a noun, as in "your yes", "on their Yes", "the card's Yes" or "I need a yes from you". The words before it are a closed list. Say approval or approve instead. A button named on its own, as in "Press Yes", "On Yes", "with Yes and No" or "the Yes button", passes, and so do a quoted "yes", "type yes", "yes or no" and "That's yes"
 
 An HTML page goes through `checkPage(html, { form })` instead. It runs the
 rules above on the text a reader sees, not on the markup, and adds four limits
