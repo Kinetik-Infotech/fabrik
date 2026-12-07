@@ -18,6 +18,10 @@ A plugin that draws buttons above the prompt draws each one as the desktop app's
 
 A `Text` child with its own colour inside a `Button` and a theme's `fill-primary` and `on-primary` don't work: the desktop app ignores both.
 
+## Scheduled work
+
+A function a schedule runs, such as `jobs_dispatch` or file search's `dispatch`, does a bounded amount of work each run, however large the backlog. It takes a batch of at most a few hundred rows, oldest or least recently checked first, and finds each through an index. It never checks every open row against every waiting part in one statement. Each such function has a stand-in check that builds a large backlog and counts the pages one run reads. The check fails when a run reads the backlog whole, as the `jobs` step's backlog check does.
+
 ## Permission checks
 
 fabrik checks who may read what on sets, in `setup/setup.sql`. `fabrik_private.read_grants()` gives the person's live read grants, and `fabrik_private.readable_records` finds every record they may read from those grants in one query. For a grant limited to the person's own records, it reads them from `fabrik_private.own_records_of`, once for each read. `is_own_record` checks one record. Change who may read what only in a plan that says so. Stored check suite 43 checks that every seat reads the same records as before.
