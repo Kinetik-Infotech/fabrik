@@ -10,7 +10,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CARD_REASON, LIST_REASON, NOT_DONE_REASON, REASON, WRAP_UP, YES_REASON } from "../hooks/question-asked.mjs";
+import { CARD_REASON, DONE_REASON, LIST_REASON, NOT_DONE_REASON, REASON, WRAP_UP, YES_REASON } from "../hooks/question-asked.mjs";
 
 const HOOK = fileURLToPath(new URL("../hooks/question-asked.mjs", import.meta.url));
 const CONNECTOR = "mcp__50641524-8f56-472f-b730-0b5230bf4743__";
@@ -262,4 +262,33 @@ test("a save's preview shown as a table is sent back once, and the same turn wit
 test("a save without preview, shown as a table, goes ahead", () => {
   const saved = call(`${CONNECTOR}save_record`, { input: { ...WHO, preview: false }, answer: '{"record_id":"r1","version_id":"v1"}' });
   assert.equal(run([saved, says(PREVIEWED)]), "");
+});
+
+// A card the person acts on can't start the agent's turn, so the turn ends with the box's one button, Done. The mail
+// setup card's result here is the text fabrik-apps' show_mail_setup gives.
+const MAIL_SHOWN = "The mail setup card is shown. The person types the password on the card. End the turn with the next-step box: " +
+  "the question \"Tell me when the mailbox is set up.\" and one button, Done.";
+const mailCard = (refused = false) => call(`${CONNECTOR}show_mail_setup`, { input: { name: "work" }, answer: MAIL_SHOWN, refused });
+const DONE_BOX = { recap: "The mail setup card is open.", ask: "Tell me when the mailbox is set up.", actions: [{ label: "Done" }] };
+const DONE_BLOCK = JSON.stringify({ decision: "block", reason: DONE_REASON });
+
+test("a waiting card with the Done box goes ahead", () => {
+  assert.equal(run([mailCard(), call(WRAP_UP, { input: DONE_BOX }), says("The mail setup card is open.")]), "");
+});
+
+test("a waiting card with no box is sent back once, and the try after goes ahead", () => {
+  assert.equal(run([mailCard(), says("The mail setup card is open.")]), DONE_BLOCK);
+  assert.equal(run([mailCard(), says("The mail setup card is open."), blocked(DONE_REASON), says("The mail setup card is open.")]), "");
+});
+
+test("each waiting card is sent back with no box, on any connector", () => {
+  for (const name of ["show_mail_setup", "show_connections_setup", "show_sources_setup", "show_public_agent_setup", "show_add_person", "show_entity", "show_logins"]) {
+    assert.equal(run([call(`mcp__other__${name}`, { answer: "shown" }), says("Shown.")]), DONE_BLOCK, name);
+  }
+});
+
+test("the help card with no box goes ahead, and so does a refused waiting card or a session with no box", () => {
+  assert.equal(run([call(`${CONNECTOR}show_help`, { answer: "The help card is shown." }), says("Here's what fabrik does.")]), "");
+  assert.equal(run([mailCard(true), says("fabrik refused the mail setup card.")]), "");
+  assert.equal(run([mailCard(), says("The mail setup card is open.\n\nTell me when the mailbox is set up.")], { tools: [CARDS] }), "");
 });

@@ -13,7 +13,7 @@
 // off refuse a call without a pass for the person that is still in time, before graph-reader is called.
 import { z } from "npm:zod@4.3.6";
 import { answer, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
-import { appTool, cardUri } from "./cards.ts";
+import { appTool, cardUri, doneBox } from "./cards.ts";
 
 /** What a person reads when graph-reader refuses their sign-in. */
 export const ADMINISTRATORS_ONLY = "Only an administrator turns connections on or off.";
@@ -146,11 +146,14 @@ export const SAID: Record<State, string> = {
   unknown: "fabrik couldn't ask Anthropic whether the key works.",
 };
 
+/** How a turn that shows the connections card for a key ends. */
+const CONNECTIONS_DONE = doneBox("show_connections_setup", "Tell me when connections are on.");
+
 const showConnectionsSetup = tool({
   name: "show_connections_setup",
   description: "Show the connections card, which says whether connections are on. On it an administrator types the business's Anthropic API key " +
     "to turn connections on, or turns them off. The card checks the key with Anthropic before fabrik keeps it, and shows connected, or the reason Anthropic gave. " +
-    "The key goes from the card into the project's Vault: never ask for it in the chat, and never pass it here. Administrators only.",
+    "The key goes from the card into the project's Vault: never ask for it in the chat, and never pass it here. Administrators only. " + CONNECTIONS_DONE,
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri("connections-setup") } },
   run: async (ctx) => {
@@ -160,7 +163,7 @@ const showConnectionsSetup = tool({
     const pass = await issuePass(ctx.person);
     const next = now.state === "waiting"
       ? "The glossary has no class, so fabrik reads no part. Propose classes as the fabrik:connections skill's section 3 says."
-      : "The person types the key on the card. End the turn here; once they say the card shows connected, check the glossary's classes as the " +
+      : `The person types the key on the card. ${CONNECTIONS_DONE} Once the card reports connected, check the glossary's classes as the ` +
         "fabrik:connections skill's section 3 says. fabrik then reads the waiting parts usually within an hour, and at most a day.";
     return {
       content: [{ type: "text", text: `The connections card is shown. ${said} ${next}` }],

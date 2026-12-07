@@ -144,6 +144,9 @@ export async function sendingChecks(e: Env) {
     click(statusCard, "ms-watch");
     for (let i = 0; i < 500 && statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked") !== "false"; i++) await new Promise((r) => setTimeout(r, 10));
     const turnedOff = { checked: statusCard.doc.getElementById("ms-watch").getAttribute("aria-checked"), watch: await watchNow() };
+    for (let i = 0; i < 500 && statusCard.told.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    // deno-lint-ignore no-explicit-any
+    const watchTold = statusCard.told.map((t: any) => [t?.structuredContent?.action, t?.structuredContent?.outcome, t?.structuredContent?.on]);
     click(statusCard, "ms-edit");
     const editOpen = { form: statusCard.doc.getElementById("ms-form").hidden, host: statusCard.value("ms-host"), password: statusCard.value("ms-password") };
     statusCard.close();
@@ -156,6 +159,8 @@ export async function sendingChecks(e: Env) {
         && cardOpened.name === "drafts" && cardOpened.before === false, cardOpened);
     check("the keep current switch turns keeping current on, shown checked, and turns it off again",
       turnedOn.checked === "true" && turnedOn.watch === true && turnedOff.checked === "false" && turnedOff.watch === false, { turnedOn, turnedOff });
+    e.check("the switch reports each change to the agent, on and then off",
+      JSON.stringify(watchTold) === JSON.stringify([["mail_watch_set", "done", true], ["mail_watch_set", "done", false]]), watchTold);
     check("Edit settings opens the form with the saved host and an empty password", editOpen.form === false && editOpen.host === "localhost" && editOpen.password === "", editOpen);
     check("the card for no saved mailbox opens on the form with no status block", newCard.status === true && newCard.form === false, newCard);
 

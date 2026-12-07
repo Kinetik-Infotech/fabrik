@@ -1,10 +1,14 @@
-// Sends back a turn of fabrik's agent that asked a question outside the next-step box, showed rows as a table,
-// described a card the person already sees, used yes as a noun, or said what the agent hasn't done.
+// Sends back a turn of fabrik's agent that asked a question outside the next-step box, showed a card the person acts on
+// without the box's Done button, showed rows as a table, described a card the person already sees, used yes as a noun,
+// or said what the agent hasn't done.
 // Runs as a Stop hook, with the hook's input on stdin as Claude Code gives it, and reads the turn from
 // `transcript_path`, from the person's last message to the end. A compaction summary is not a message of theirs.
 //
 // In a session whose tool list holds wrap_up, a turn is sent back when no wrap_up call in it was carried out, and it
-// drew a question card with the connector's show_card, or ends its reply on a question or an offer. In a session
+// drew a question card with the connector's show_card, or ends its reply on a question or an offer. It is sent back too
+// when it showed a card the person acts on, one of WAITING, and no wrap_up call in it was carried out: a card can't
+// start the agent's turn, so the box's Done button does. A wrap_up whose one button is Done is the turn's one
+// question. In a session
 // whose tool list holds the connector's show_records, a turn is sent back when a connector read in it returned two
 // records or more, its reply holds a table of 2 to 50 rows outside fenced code, and no show_records call or list card
 // in it was carried out. A turn that read nothing, such as one that lists a skill's steps, keeps its table. A turn is sent
@@ -31,6 +35,10 @@ export const WRAP_UP = "mcp__ccd_turn__wrap_up";
 export const REASON = `You asked a question outside the next-step box. Ask it with ${WRAP_UP}, and leave it out of the reply. ` +
   "Where it is about rows or records, show them first on a question card with the connector's show_card, and ask its question word for word. " +
   "Where it has two answers, give them as the two buttons. Where it has more, or none, ask it in the box with no buttons.";
+export const DONE_REASON = "End the turn with the next-step box and a Done button, as the card's tool says.";
+/** The connector's cards the person acts on, after which the turn ends with the next-step box and one button, Done. */
+export const WAITING = ["show_mail_setup", "show_connections_setup", "show_sources_setup", "show_public_agent_setup", "show_add_person",
+  "show_entity", "show_logins"];
 export const LIST_REASON = "You showed rows as a table in the reply. Show records on the connector's show_records card, and any other rows, " +
   "such as scopes, on a list card with show_card. Leave the table out.";
 
@@ -111,6 +119,9 @@ function results(parsed, test) {
 
 /** Whether a wrap_up call in the turn was carried out. */
 export const asked = parsed => results(parsed, name => name === WRAP_UP).length > 0;
+
+/** Whether the turn showed a card the person acts on: a call of one of WAITING on any connector was carried out. */
+export const waited = parsed => results(parsed, name => WAITING.some(w => name.startsWith("mcp__") && name.endsWith(`__${w}`))).length > 0;
 
 /** Whether a show_card call in the turn drew a card of the kind given: it was carried out, and not refused. */
 const drew = (parsed, kind, prefix) => !!prefix && results(parsed, (name, input) => name === `${prefix}show_card` && input.kind === kind).length > 0;
@@ -217,6 +228,7 @@ export function decide(input, text) {
   const prefix = connector(text);
   if (hasBox(text) && !asked(parsed) && !sentBack(parsed, REASON) && (drew(parsed, "question", prefix) || endsOnQuestion(parsed) || offers(lastLine(parsed))))
     return { decision: "block", reason: REASON };
+  if (hasBox(text) && !asked(parsed) && !sentBack(parsed, DONE_REASON) && waited(parsed)) return { decision: "block", reason: DONE_REASON };
   if (!sentBack(parsed, YES_REASON) && [...texts(parsed), ...asks(parsed)].some(t => yesAsANoun(t))) return { decision: "block", reason: YES_REASON };
   if (prefix && !sentBack(parsed, LIST_REASON) && !shownOnCard(parsed, prefix) && !drew(parsed, "list", prefix) && readRecords(parsed, prefix)
     && tables(reply(parsed)).some(n => n >= 2 && n <= 50)) return { decision: "block", reason: LIST_REASON };

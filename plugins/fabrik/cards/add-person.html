@@ -89,17 +89,20 @@ $("ap-form").addEventListener("submit", function (e) {
   var args = { name: ASKED.name, email: ASKED.email, access: ASKED.access, pass: PASS };
   if (ASKED.template) args.template = ASKED.template;
   if (NEEDS) args.password = pw;
+  var who = { name: ASKED.name, email: ASKED.email };
+  function notAdded(why) { say("Not added: " + why, true); reported("person_add", false, why, who); $("ap-add").disabled = false; }
   card.call("person_add", args).then(function (r) {
-    if (!r || r.isError) { say("Not added: " + (textOf(r) || "fabrik gave nothing back."), true); $("ap-add").disabled = false; return; }
+    if (!r || r.isError) return notAdded(textOf(r) || "fabrik gave nothing back.");
     var d = r.structuredContent || {};
     say(textOf(r).split("\n\n")[0], false);
+    reported("person_add", true, "Added " + (ASKED.name || "") + " (" + (ASKED.email || "") + "). The card shows the message to send them.", who);
     $("ap-form").hidden = true; $("ap-plan").hidden = true;
     $("ap-to").textContent = "Send " + (ASKED.name || "them") + " this message, by email or chat:";
     $("ap-message").textContent = d.message || "";
     $("ap-pw-note").textContent = d.password === "kept" ? "They keep the password they have."
       : "Give them the first password yourself, by phone or in person, not in the message. Setup has them choose their own.";
     $("ap-next").hidden = false;
-  }, function (e) { say("Not added: " + (e && e.message || e), true); $("ap-add").disabled = false; });
+  }, function (e) { notAdded(String(e && e.message || e)); });
 });
 onResult(function (given, meta) {
   ASKED = given; PASS = meta.pass || ""; NEEDS = given.password !== false;

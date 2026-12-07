@@ -185,6 +185,15 @@ function readFirst(name, args) {
   firstData = null;
   return d ? Promise.resolve(d) : read(name, args);
 }
+/** Tells the agent what one of the card's actions did, done or refused, for when the person presses Done: the line the
+ * card shows, and the action, the ids it used and the outcome. It never carries a password, key or secret. */
+function reported(action, done, said, ids) {
+  var outcome = { card: card.name, action: action, outcome: done ? "done" : "refused" };
+  if (!done) outcome.refusal = said;
+  Object.keys(ids || {}).forEach(function (k) { outcome[k] = ids[k]; });
+  var text = "On the " + card.name + " card, " + action + (done ? " was done: " : " was refused: ") + said;
+  return card.report ? card.report(text, outcome) : Promise.resolve(false);
+}
 /** Shows a refusal or an error in place of the element's content. */
 function failed(el, e) { el.innerHTML = '<p class="fk-refused">' + esc(e && e.message || e) + "</p>"; }
 

@@ -20,7 +20,7 @@
 import postgres from "npm:postgres@3.4.9";
 import { z } from "npm:zod@4.3.6";
 import { type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
-import { appTool, cardUri } from "./cards.ts";
+import { appTool, cardUri, doneBox } from "./cards.ts";
 import { issuePass, PASS_LIFE_MS, passFirstIssued, passHolds } from "./connections.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -62,18 +62,21 @@ async function asPerson(ctx: Ctx, call: (tx: any) => Promise<any>, said: (data: 
   return cardAnswer(data, said);
 }
 
+/** How a turn that shows the Login card ends. */
+const LOGINS_DONE = doneBox("show_logins", "Tell me when you've finished on the Login card.");
+
 const showLogins = tool({
   name: "show_logins",
   description: "Show the Login card, as \"Shared logins\" in the `records` skill's `references/access.md` describes. The card lists the shared logins the signed-in person " +
     "may open, and shows a login's password to the person alone, with a copy button. An administrator adds a login, changes its password " +
     "and removes it on the card. A password is typed, generated and read on the card alone: never ask for one in the chat, never repeat one, " +
-    "and never pass one here. After the card is shown, end the turn with no question.",
+    "and never pass one here. After the card is shown: " + LOGINS_DONE,
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri("login") } },
   run: async (ctx) => {
     const pass = await issuePass(ctx.person, Date.now(), CARD);
     return {
-      content: [{ type: "text", text: "The Login card is shown. End the turn with no question." }],
+      content: [{ type: "text", text: "The Login card is shown. " + LOGINS_DONE }],
       structuredContent: { card: CARD },
       ...(pass ? { _meta: { pass } } : {}),
     };

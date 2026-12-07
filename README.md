@@ -33,7 +33,7 @@ fabrik's own connector and plugins do much of this. They give you memory, file s
 
 ## Cards
 
-Claude shows your records, lists, boards and graphs as cards you can work with, as an app would. You make each decision in one click, as in the apps you already know. The cards keep fabrik's own look, and a business's printed pages and chat pages take its own brand.
+Claude shows your records, lists, boards and graphs as cards you can work with, as an app would. You make each decision in one click, as in the apps you already know. The cards keep fabrik's own look, and a business's printed pages and chat pages take its own brand. After you fill in a card, such as the mail setup card, press **Done** under Claude's reply. Claude then reads what the card did.
 ## Your routines
 
 Say "Let's get started" and Claude asks whether fabrik is for a business, your own life, or both. For a business, it reads the website for its profile and brand. It asks what you want from each routine, such as triaging your email or creating invoices. For one of them, it writes down how it runs today, and which applications must stay. Then it designs a better way with the connectors and plugins you have or could add. Once you approve the design, Claude follows it whenever it does that work for you.

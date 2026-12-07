@@ -22,10 +22,14 @@ import { z } from "npm:zod@4.3.6";
 import { answer, call, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
 import { intake } from "../_shared/intake.ts";
 import { calendarSources, eventsBetween } from "./calendar.ts";
-import { appTool, cardUri } from "./cards.ts";
+import { appTool, cardUri, doneBox } from "./cards.ts";
 import { issuePass, passHolds } from "./connections.ts";
 
 const SHOWN = "The card is drawn from what fabrik holds when it opens. End the turn once it is shown.";
+/** The card is drawn from what fabrik holds when it opens; the turn ends with the next-step box. */
+const SHOWN_DONE = (toolName: string, question: string) => "The card is drawn from what fabrik holds when it opens. " + doneBox(toolName, question);
+const ENTITY_DONE = doneBox("show_entity", "Tell me when you've checked the matches on the card.");
+const SOURCES_DONE = doneBox("show_sources_setup", "Tell me when the sources are set up.");
 const KEY = /^([a-z][a-z0-9_]{0,62})\/([^/\s]+)\/(.+)$/;
 
 type Reply = { status: number; body: Record<string, any> | null };
@@ -234,7 +238,7 @@ const showEntity = tool({
     "and their latest activity. Call it first when the person asks about a customer, supplier or person they name, such as \"Show me everything about\", \"Tell me about\" or \"Who is\". " +
     "Do so even for a name you know. When it finds no one, call search. Answer from your own knowledge only when neither finds them, and say so. " +
     "When the words fit more than one, the card lists them " +
-    "and the person picks one; say which ones fit. " + SHOWN,
+    "and the person picks one; say which ones fit. " + SHOWN_DONE("show_entity", "Tell me when you've checked the matches on the card."),
   input: z.object({ about: z.string().min(1).max(500).describe("A source key written source/object/key, an email address or phone number, or words of the name.") }),
   meta: { ui: { resourceUri: cardUri("entity") } },
   run: async (ctx, { about }) => {
@@ -244,12 +248,12 @@ const showEntity = tool({
     const choices = found.map((f) => ({ entity: f.entity, label: f.label, key: `${f.source}/${f.object}/${f.key}` }));
     if (choices.length > 1) {
       return {
-        content: [{ type: "text", text: `The entity card is shown with ${choices.length} that fit "${about}": ${choices.map((c) => c.label ?? c.key).join("; ")}. Ask the person which one they mean, then end the turn.` }],
+        content: [{ type: "text", text: `The entity card is shown with ${choices.length} that fit "${about}": ${choices.map((c) => c.label ?? c.key).join("; ")}. Say which ones fit; the person picks one on the card. ${ENTITY_DONE}` }],
         structuredContent: { card: "entity", choices },
       };
     }
     return {
-      content: [{ type: "text", text: `The entity card is shown for ${choices[0].label ?? choices[0].key}. End the turn here.` }],
+      content: [{ type: "text", text: `The entity card is shown for ${choices[0].label ?? choices[0].key}. ${ENTITY_DONE}` }],
       structuredContent: { card: "entity", entity: choices[0].entity },
     };
   },
@@ -395,7 +399,7 @@ const showSourcesSetup = tool({
   description: "Show the sources card: each source fabrik copies, the system it is, where its copies are kept, and whether its hosted pulls are on. " +
     "On it an administrator types a source's key, which turns its hosted pulls on, so fabrik copies it every 15 minutes without a person's computer, or turns them off. " +
     "It also adds a calendar by its private feed address, copied every 15 minutes, and gives the address that Fireflies, GitHub or Linear send their change alerts to, with the source's signing secret. " +
-    "The key, the feed address and the secret go from the card into the project's Vault: never ask for them in the chat, and never pass them here. " + SHOWN,
+    "The key, the feed address and the secret go from the card into the project's Vault: never ask for them in the chat, and never pass them here. " + SHOWN_DONE("show_sources_setup", "Tell me when the sources are set up."),
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri("sources-setup") } },
   run: async (ctx): Promise<Result> => {
@@ -407,7 +411,7 @@ const showSourcesSetup = tool({
     const feeds = watched?.feeds ?? [], alerts = watched?.alerts ?? [];
     const pass = await issuePass(ctx.person, Date.now(), PASS_FOR);
     return {
-      content: [{ type: "text", text: `The sources card is shown with ${items.length} source${items.length === 1 ? "" : "s"}, ${feeds.length} calendar feed${feeds.length === 1 ? "" : "s"} and ${alerts.length} alert${alerts.length === 1 ? "" : "s"}. The person types a key, a feed's address or a signing secret on the card. End the turn here.` }],
+      content: [{ type: "text", text: `The sources card is shown with ${items.length} source${items.length === 1 ? "" : "s"}, ${feeds.length} calendar feed${feeds.length === 1 ? "" : "s"} and ${alerts.length} alert${alerts.length === 1 ? "" : "s"}. The person types a key, a feed's address or a signing secret on the card. ${SOURCES_DONE}` }],
       structuredContent: { card: "sources-setup", items, feeds, alerts, receiver: RECEIVER(), admin: watched !== null },
       ...(pass ? { _meta: { pass } } : {}),
     };

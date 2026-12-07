@@ -181,20 +181,20 @@ function move(to, el) {
   var note = box().querySelector("[name=note]");
   if (note && note.value.trim()) args.note = note.value.trim();
   [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = true; });
-  card.call("home_task_state", args).then(function (r) {
-    if (!r || r.isError) {
-      [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = false; });
-      box().querySelector(".hc-confirm").innerHTML = "";
-      return said(textOf(r) || "fabrik gave nothing back.", true);
-    }
-    drawTask(r.structuredContent);
-    said(textOf(r));
-    load();
-  }, function (e) {
+  var ids = { record_id: args.record_id, title: openTask.title, to: to };
+  function notMoved(why) {
     [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = false; });
     box().querySelector(".hc-confirm").innerHTML = "";
-    said(e.message, true);
-  });
+    said(why, true);
+    reported("home_task_state", false, why, ids);
+  }
+  card.call("home_task_state", args).then(function (r) {
+    if (!r || r.isError) return notMoved(textOf(r) || "fabrik gave nothing back.");
+    drawTask(r.structuredContent);
+    said(textOf(r));
+    reported("home_task_state", true, textOf(r), ids);
+    load();
+  }, function (e) { notMoved(String(e && e.message || e)); });
 }
 function newTask() {
   openTask = null;
@@ -214,19 +214,21 @@ function saveTask(el) {
   el.disabled = true;
   card.call("home_task_create", v).then(function (r) {
     el.disabled = false;
-    if (!r || r.isError) return said(textOf(r) || "fabrik gave nothing back.", true);
+    if (!r || r.isError) { var why = textOf(r) || "fabrik gave nothing back."; reported("home_task_create", false, why, { title: v.title }); return said(why, true); }
+    var made = r.structuredContent || {};
+    reported("home_task_create", true, textOf(r), { title: v.title, record_id: made.record_id || null });
     b.querySelector("[name=title]").value = "";
     b.querySelector("[name=description]").value = "";
     b.querySelector("[name=due]").value = "";
     said(textOf(r));
     load();
-  }, function (e) { el.disabled = false; said(e.message, true); });
+  }, function (e) { el.disabled = false; reported("home_task_create", false, String(e && e.message || e), { title: v.title }); said(e.message, true); });
 }
 // Board and Logins are other cards: the card asks Claude for them as the person. Where Claude takes no message from a
 // card, it says what to type.
 function askClaude(text) {
   if (!box().querySelector(".hc-said")) show('<p class="hc-said"></p>');
-  var done = function () { said("Asked Claude: " + text); }, typed = function () { said("Type this to Claude: " + text); };
+  var done = function () { said("It's in your message box. Press Enter to send it."); }, typed = function () { said("Type this to Claude: " + text); };
   if (!card.ask) return typed();
   card.ask(text).then(done, typed);
 }
