@@ -73,9 +73,11 @@ run() {
     || { echo "FAIL $2"; grep -v NOTICE "$DIR/out"; stop; exit 1; }
 }
 # run_all <message> <file...>: each file in a transaction of its own, in one session, stopping at the first error.
+# discard all before each file clears the role, settings and temporary tables the one before left, as a new session
+# would, so a file that leaves its role set does not hide a later one that forgot to set its own.
 run_all() {
   message=$1; shift
-  for f in "$@"; do printf 'begin;\n\\i %s\ncommit;\n' "$f"; done \
+  for f in "$@"; do printf 'discard all;\nbegin;\n\\i %s\ncommit;\n' "$f"; done \
     | "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -q -v ON_ERROR_STOP=1 >"$DIR/out" 2>&1 \
     || { echo "FAIL $message"; grep -v NOTICE "$DIR/out"; stop; exit 1; }
 }
