@@ -27,18 +27,14 @@ test/stand-in/steps.*                               versions
 # fabrik's and file search's upgrades: signed, applied over their bases, bundled by the connector and applied by setup.
 setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow fabrik-apps own-records-times
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps
-setup/file-search-upgrades/0005-worker-budget.*     versions upgrades claim-once
-setup/file-search-upgrades/0008-retired-chunks.*    versions upgrades claim-once
-setup/file-search-upgrades/0011-embed-on-the-device.* versions upgrades claim-once
-setup/file-search-upgrades/0012-records-wait-for-no-one.* versions upgrades claim-once
-setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search
+setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once
 test/stand-in/upgrades.sh                           upgrades
 test/stand-in/release.mjs                           versions
 scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
 
 # The hosted functions, and the steps that run each one.
-setup/functions/_shared/vendor/*                    versions file-search setup-flow
-setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps setup-flow
+# fabrik-apps imports _shared, so each step that runs fabrik-apps runs it too.
+setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
 setup/functions/fabrik-apps/*                       versions fabrik-apps relay routines mail public-agent setup-flow
 setup/functions/fabrik-setup/*                      versions setup-flow
 setup/functions/fabrik-upgrade/*                    versions fabrik-apps setup-flow
@@ -89,6 +85,7 @@ test/fixtures/*                                     none
 # The plugins, whose node tests no step runs: node scripts/test.mjs runs them. fabrik's page tools and print skill are
 # what the drawings step draws with, its command line is what setup-flow, file-search, mail and maxy-import run, and
 # its cards and public agent are what the connector serves.
+plugins/fabrik/__tests__/widgets/*                  versions fabrik-apps public-agent
 plugins/fabrik/__tests__/*                          versions
 plugins/fabrik/pages/*                              versions drawings
 plugins/fabrik/skills/print/*                       versions drawings

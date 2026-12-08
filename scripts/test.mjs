@@ -32,7 +32,8 @@ if (args.includes("--changed")) {
   const list = args.includes("--list");
   args = args.filter(a => a !== "--changed" && a !== "--list");
   const idx = index(root);
-  const changed = changedFiles(root).filter(f => idx.files.has(f));
+  // A deleted file stays in: a test file that names it, or its line of test/tests.map, still covers it.
+  const changed = changedFiles(root);
   const { covered, uncovered } = covering(idx, changed);
   const problems = [...mapProblems(idx), ...uncovered.map(f => `${f} is named by no test file and is in no line of test/tests.map. Add the test files that cover it, or none.`)];
   if (problems.length) { for (const p of problems) console.error(`FAIL ${p}`); process.exit(1); }

@@ -7,6 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { covering, index } from "../covers.mjs";
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -31,7 +32,8 @@ function repository(t) {
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "main");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const run = (...args) => spawnSync(process.execPath, [join(root, "scripts/test.mjs"), "--changed", ...args], { cwd: root, encoding: "utf8" });
-  return { put, run };
+  const remove = path => rmSync(join(root, path));
+  return { put, remove, run };
 }
 
 test("a change to a file runs the test files that import it, however many imports away, and no other", t => {
@@ -74,4 +76,18 @@ test("a change no test file covers, by its line's none, runs nothing and passes"
   const ran = run();
   assert.equal(ran.status, 0, ran.stderr);
   assert.match(ran.stdout, /^ok - no test file covers the files changed/);
+});
+
+test("a deleted file runs the test files that name it, or its line of test/tests.map gives", t => {
+  const { remove, run } = repository(t);
+  remove("docs/guide.md");
+  assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
+  const named = repository(t);
+  named.remove("data/table.csv");
+  assert.deepEqual(named.run("--list").stdout.trim().split("\n"), ["tests/name.test.mjs"]);
+});
+
+test("every file of this repository is covered by a test file or a line of test/tests.map", () => {
+  const idx = index(resolve(SCRIPTS, ".."));
+  assert.deepEqual(covering(idx, [...idx.files]).uncovered, []);
 });
