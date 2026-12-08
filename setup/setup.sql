@@ -12554,6 +12554,47 @@ end $$;
 revoke all on function fabrik.fabrik_changed_sources(), fabrik.fabrik_clear_change(text,timestamptz) from public, anon;
 grant execute on function fabrik.fabrik_changed_sources(), fabrik.fabrik_clear_change(text,timestamptz) to authenticated;
 
+-- Queues a session pull for each object of a source copied through a Claude connector whose last copy is over 15
+-- minutes old, once its history is in, in the scopes where the person may change files: at most p_limit, 1 to 100, the
+-- oldest copy first. A mailbox's source, a calendar feed's and a source whose hosted pulls are on are left out, since
+-- fabrik copies them itself, and so is an object still loading its history, which the nightly task carries on. A pull
+-- that waits or is claimed is not queued twice. Answers how many objects are due, and how many session pulls the person
+-- may claim now. The changes hook calls it each turn while the person's watch setting is on.
+create or replace function fabrik.fabrik_queue_due_pulls(p_limit integer default 20) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; editable text[]; d record; n integer:=0;
+begin
+ perform fabrik_private.lock_writes();
+ a:=fabrik_private.current_actor();
+ editable:=fabrik_private.embedding_buckets();
+ for d in
+  select x.source, x.scope, o->>'name' as object, (o->>'last_copy')::timestamptz as copied
+  from fabrik_private.sources() x
+  cross join lateral jsonb_array_elements(fabrik_private.source_json(x.source, x.scope, x.record_id, x.detail)->'objects') o
+  where x.scope=any(editable)
+   and jsonb_typeof(o)='object'
+   and o->>'name' ~ '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+   and o->'history_done'='true'::jsonb
+   and o->>'last_copy' ~ '^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}(:?\d{2})?)?$'
+   and (o->>'last_copy')::timestamptz<clock_timestamp()-interval '15 minutes'
+   and not coalesce((select h.hosted from fabrik_private.source_hosted h where h.source=x.source), false)
+   and not exists (select 1 from fabrik_private.mailbox m where 'mail_'||replace(m.name, '-', '_')=x.source)
+   and not exists (select 1 from fabrik_private.calendar_feed f where f.source=x.source)
+  order by 4, 1, 3
+  limit greatest(1, least(coalesce(p_limit, 20), 100))
+ loop
+  perform fabrik_private.enqueue_job('session', 'pull', d.scope, jsonb_build_object('source', d.source, 'object', d.object), 5,
+   'pull:'||d.source||':'||d.object);
+  n:=n+1;
+ end loop;
+ return jsonb_build_object('due', n, 'waiting', (select count(*) from fabrik_private.job j join fabrik.scope s on s.scope_id=j.scope_id
+  where j.lane='session' and j.kind='pull' and j.attempts<5 and s.code=any(editable)
+   and (not j.admin_only or a.authority_class='administrator')
+   and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)))));
+end $$;
+revoke all on function fabrik.fabrik_queue_due_pulls(integer) from public, anon;
+grant execute on function fabrik.fabrik_queue_due_pulls(integer) to authenticated;
+
 -- Switches source-watch's check of a mailbox on or off, for an administrator; a refusal is logged. Answers the mailbox,
 -- whether it is kept current, and the source its messages are copied to. Turning it off keeps where the check got to.
 create or replace function fabrik.fabrik_set_mailbox_watch(p_name text, p_on boolean) returns jsonb
@@ -13399,7 +13440,7 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

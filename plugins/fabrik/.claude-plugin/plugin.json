@@ -41,7 +41,7 @@
     "watch": {
       "type": "string",
       "title": "Keep my systems current",
-      "description": "Type on to keep your own systems current in fabrik while you work: after your turns, this computer sends the files that changed in the folders you picked and checks WhatsApp when it is linked, and at the start of a turn fabrik says which of your systems sent a change. It needs Device jobs not off. Left empty, it is off."
+      "description": "Type on to keep your own systems current in fabrik while you work: after your turns, this computer sends the files that changed in the folders you picked and checks WhatsApp when it is linked, and at the start of a turn fabrik says which of your systems sent a change and fetches again the apps connected in Claude whose copy is more than 15 minutes old. It needs Device jobs not off. Left empty, it is off."
     }
   }
 }

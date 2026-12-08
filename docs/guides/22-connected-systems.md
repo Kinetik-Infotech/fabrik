@@ -23,7 +23,9 @@ When a record is copied again, the newer copy replaces the older one in every an
 
 ## Your week
 
-Ask about your week, a meeting or when you're free, and Claude answers from every calendar fabrik keeps, in one list. It names each calendar and when it was last copied. A meeting in two calendars shows once. Name a calendar to hear about that one alone. A calendar copied through a connector is only as recent as its last copy. When that copy is more than a day old, Claude offers to copy it again first.
+Ask about your week, a meeting or when you're free, and Claude answers from every calendar fabrik keeps, in one list. It names each calendar and when it was last copied. A meeting in two calendars shows once. Name a calendar to hear about that one alone. A calendar copied through a connector is only as recent as its last copy.
+
+While Keep my systems current is on, Claude fetches it again during your turns, as the next section says. Otherwise, when the copy is more than a day old, Claude offers to copy it again first.
 
 ## The data dictionary
 
@@ -39,13 +41,14 @@ Work that must stay current, such as a shop's orders, can run on your Supabase p
 
 ## Keeping your own systems current
 
-Five parts keep the copies of your own systems current between your requests. Each one is off until you turn it on, and most of them use no AI.
+Six parts keep the copies of your own systems current between your requests. Each one is off until you turn it on, and most of them use no AI.
 
 - **Keep my systems current:** a setting of the fabrik plugin, in Claude Code. Type `on` there. It works only while the plugin's Device jobs setting isn't off. Your folders, your WhatsApp and your change alerts all need it.
 - **Folders:** for notes or documents you keep in a folder, such as a cloud drive's. Ask Claude to watch the folder, and give it a name. After each of your turns, your computer sends fabrik the files in it that changed. They go to your private scope, where file search finds them. A file you delete on your computer stays in fabrik. A file your cloud app keeps online only is skipped, so it's never downloaded. Claude won't watch your whole home folder or a whole drive.
 - **WhatsApp:** when your WhatsApp is linked, your computer checks it for new messages after your turns, at most once every 30 minutes.
 - **Mail:** for a mailbox set up in fabrik. An administrator turns on Keep this mailbox current on the mail setup card. Your Supabase project then checks the mailbox every 5 minutes and copies only the new messages.
 - **Calendars:** for Google, Outlook.com and iCloud calendars. An administrator pastes the calendar's private address on the sources card, never in the chat. Your Supabase project checks it every 15 minutes, and copies it only when it changed. Anyone with that address can read the calendar, so reset it at the provider if it's ever shared.
+- **Connector copies:** for apps connected in Claude, such as Gmail, Outlook and Google Calendar. There's nothing more to set up. When an app's copy is more than 15 minutes old, Claude fetches what changed at the start of your turn. It does that in the background while it answers you. This uses some of your Claude usage, and runs only while you're working with Claude.
 - **Change alerts:** for GitHub, Linear and Fireflies. An administrator opens the sources card, pastes the address it shows into the system's webhook settings, and types the system's signing secret on the card. When something changes, the system tells fabrik. At the start of your next turn, Claude fetches what changed in the background. An alert reaches only the people who turned on Keep my systems current.
 
 After you save a key, a calendar or a secret on a card, press **Done** under Claude's reply. Claude then reads what the card did and carries on.
