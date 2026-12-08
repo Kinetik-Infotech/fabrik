@@ -70,7 +70,9 @@ A connector can be called only by Claude, so a connector's pulls run in the pers
   6. Queues a `profile` job for the object with `fabrik_add_source_job`, so a computer profiles the new copy.
 - **Evidence:** the job's `job_id`, the rows taken and the paths `take_rows` gives.
 
-A pull starts with the newest records and works back through the whole history. Once the history is in, `history_done` is true, and each pull fetches only what is new or changed since the cursor. A pull that stops part way calls `fabrik_release_job` with `p_job` and its cursor as `p_progress`, so the next one carries on. A pull no tool in the session can run, such as one for a system with no connector here, calls `fabrik_finish_job` with `p_job` and `p_error` naming why. Releasing it would put it first in the queue again.
+A pull starts with the newest records and works back through the whole history. Once the history is in, `history_done` is true, and each pull fetches only what is new or changed since the cursor. A pull that stops part way calls `fabrik_release_job` with `p_job` and its cursor as `p_progress`, so the next one carries on.
+
+A pull no tool in the session can run, such as one for a system with no connector here, calls `fabrik_finish_job` with `p_job` and `p_error` naming why. That uses one of the job's five tries. The job stays claimed until its 10-minute claim ends, and then another session may claim it. After the fifth try the job fails, and no pull for that object is queued again for 15 minutes. Releasing it instead would give the try back and put it first in the queue at once.
 
 The plugin's `to-parquet` command writes Parquet for analysis on the computer alone. A copy goes to fabrik through `take_rows`.
 
