@@ -2,20 +2,22 @@
 #
 # Each line is a pattern and the steps that cover the files it matches. A pattern is a shell pattern, where * also
 # matches a slash, against the file's path from the repository's root. The first line whose pattern matches a file
-# gives its steps. "all" is every step, and "none" says that no step checks the file, which is a choice made here,
-# never a default. A file no line matches fails --changed with its name, and the versions step fails when any file in
-# the repository matches no line, or a line names a step run.sh does not have. So a new file gets its line in the
-# same change.
+# gives its steps. "none" says that no step checks the file, which is a choice made here, never a default, and
+# "by-sql" and "by-step" read what changed in the file, as steps.py says. No line gives every step. A file no line
+# matches fails --changed with its name, and the versions step fails when any file in the repository matches no line,
+# or a line names a step run.sh does not have. So a new file gets its line in the same change.
 #
 # A change under plugins/fabrik/ or setup/ raises the fabrik plugin's version, which the versions step checks, so each
 # of their lines names versions.
 
-# What builds the database, or runs every step.
-test/stand-in/run.sh                                all
-test/stand-in/supabase.sql                          all
-setup/setup.sql                                     all
-setup/file-search.sql                               all
-setup/file-search-scopes.sql                        all
+# What builds the database, read for what changed in it, and the runner, read for the part of it that changed, as
+# steps.py's by-sql and by-step say. The upgrades step checks the setup files build what the upgrades do, and
+# stored-checks runs when no step names what changed.
+test/stand-in/run.sh                                by-step else stored-checks
+test/stand-in/supabase.sql                          by-sql upgrades else stored-checks
+setup/setup.sql                                     by-sql versions upgrades else stored-checks
+setup/file-search.sql                               by-sql versions upgrades else stored-checks
+setup/file-search-scopes.sql                        by-sql versions upgrades else stored-checks
 
 # The stored checks, whose versions the versions step checks.
 setup/tests.*                                       versions stored-checks

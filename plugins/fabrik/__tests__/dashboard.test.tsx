@@ -365,15 +365,52 @@ test("the work pane shows the work in the person's fabrik project, read once a m
   }
   let text = await paneText()
   expect(text).toContain('IN YOUR FABRIK PROJECT')
-  expect(text).toContain("Parts' vectors: 3,258 parts waiting, 412 done in the last hour, by your fabrik project")
-  expect(text).toContain('Connections: 100,000 or more parts waiting, 0 done in the last hour, by your fabrik project')
-  expect(text).toContain("Reading files' text: 1 file waiting, 0 done in the last hour, by your computer")
+  // The test host draws each kind's bar as its Box and Text: its label, then how many wait.
+  expect(text).toContain("Parts' vectors 3,258 waiting")
+  expect(text).toContain('412 parts done in the last hour · by your fabrik project')
+  expect(text).toContain('Connections 100,000+ waiting')
+  expect(text).toContain('0 parts done in the last hour · by your fabrik project')
+  expect(text).toContain("Reading files' text 1 waiting")
+  expect(text).toContain('0 files done in the last hour · by your computer')
   expect(text).not.toContain('Triage')
 
   // A minute on, the read fails: the lines stay, with the time of the last good read.
   await clock.advance(60_000)
   expect(ran).toHaveLength(2)
   text = await paneText()
-  expect(text).toContain("Parts' vectors: 3,258 parts waiting")
+  expect(text).toContain("Parts' vectors 3,258 waiting")
   expect(text).toContain("It couldn't be read just now. The last good read was 1 minute ago.")
+})
+
+// With nothing to do on this computer, the pane keeps the busy pane's shape. A card shows this computer at rest, and
+// the work in the person's fabrik project follows it.
+test('the work pane at rest draws a card for this computer, then the work in the fabrik project', async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  workFolder(on, () => '')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1000)
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const pane = await $.ui.mount({
+      plugin: 'fabrik',
+      component: 'Pane',
+      requestId: 'fabrik-work',
+      surface,
+      props: { title: 'fabrik at work', isFocused: false, bodyColumns: 70, placement: 'dock' },
+    } as never)
+    const text = (await pane.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+    expect(text).toContain('fabrik has nothing to do on this computer right now.')
+    expect(text).toContain('It picks up its jobs again after your next message.')
+    const card = (await pane.findAll({ type: 'Box' })).filter(b => (b.props as { borderStyle?: unknown }).borderStyle === 'round')
+    expect(card).toHaveLength(1)
+    const svgs = await pane.findAll({ type: 'Svg' })
+    if (surface === 'desktop') {
+      expect(svgs.map(s => (s.props as { alt?: string }).alt)).toEqual(['Up to date'])
+    } else {
+      expect(svgs).toHaveLength(0)
+      expect(text).toContain('✓ Up to date')
+    }
+    await pane.unmount()
+  }
 })

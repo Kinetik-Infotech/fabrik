@@ -65,6 +65,12 @@ fabrik's connector makes your records available to everything else Claude does. 
 - **Code.** Analysis, files and whole applications.
 - **Scheduled tasks.** Work done while you're away, at times you set in Claude. While you're signed in, your computer also helps with fabrik's own jobs, such as preparing files for search or reading a connected system. It helps only in scopes you may change, and you can turn that off.
 
+## Ask in Slack
+
+You can ask your fabrik agent in your business's own Slack app, by direct message or by mentioning it in a channel. Each person connects their own Slack account once, on the Slack card. The answer comes to you alone, in a direct message.
+
+Each answer is read as you, so it holds only what you can open in fabrik. In Slack the agent only reads: ask for changes in Claude, where you approve them. fabrik keeps no question and no answer. Each answer uses your business's own Anthropic API key. See [Ask in Slack](docs/guides/24-ask-in-slack.md).
+
 ## How it works
 
 **Supabase** is a service that hosts databases. fabrik stores all your data in a Supabase project you own: your records and their history, your files and the search index. The project also hosts the functions that run fabrik, including the connector Claude communicates with. You decide who sees your data, and you can export it or move it whenever you like.
@@ -113,6 +119,7 @@ Each guide covers one thing fabrik does. In any Claude app, ask Claude how to do
 - [More plugins](docs/guides/18-more-plugins.md)
 - [Adding a person](docs/guides/19-adding-a-person.md)
 - [Making Tax Digital](docs/guides/23-making-tax-digital.md)
+- [Ask in Slack](docs/guides/24-ask-in-slack.md)
 
 ## Forgotten your fabrik password
 

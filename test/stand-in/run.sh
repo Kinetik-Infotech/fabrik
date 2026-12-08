@@ -32,6 +32,8 @@ PRINT=${PRINT:-$HERE/../../plugins/fabrik/skills/print}
 # The steps, in the order their output is printed. Those in NO_BUILD need no build: upgrades and setup-flow start
 # clusters of their own. The plugins' node tests need no database, and are no step: node scripts/test.mjs runs them.
 NO_BUILD="versions upgrades setup-flow"
+# Of those, the steps that set a database up themselves, from the setup files, and so check what they build.
+OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"

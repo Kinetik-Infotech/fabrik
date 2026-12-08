@@ -38,6 +38,7 @@ test("itemsLine lists action and promise items before items to know, counts nois
   assert.equal(items[1].due, "2027-01-12");
   assert.equal(items[1].from_or_title, "Re: Certificates");
   assert.match(line, /show_card with kind new, person, drawn_at, title, noise, 2, and items, as given below\. It takes no file/);
+  assert.match(line, /Give each item that isn't suspect its actions: up to 3 buttons .* each \{ label, text \}.* with no web address\./);
   assert.doesNotMatch(line, /draw_widget|show_widget|data file/);
   assert.match(line, /fabrik_mark_notified through run_function, with p_item_ids/);
   assert.match(line, /mail_download_attachment/);
