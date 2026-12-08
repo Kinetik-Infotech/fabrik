@@ -12,7 +12,7 @@ import { covering, index } from "../covers.mjs";
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** A repository whose origin/main holds a library, its tests and a map, with this repository's runner in scripts/. */
-function repository(t) {
+function repository(t, extra = {}) {
   const root = mkdtempSync(join(tmpdir(), "covers-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
@@ -25,6 +25,7 @@ function repository(t) {
   put("data/table.csv", "a,b\n");
   put("docs/guide.md", "A guide.\n");
   put("test/tests.map", "docs/*  tests/other.test.mjs\nscripts/*  none\ntest/*  none\n");
+  for (const [path, text] of Object.entries(extra)) put(path, text);
   const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
   git("init", "-q", "-b", "main");
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "empty");
@@ -46,6 +47,16 @@ test("a change to a file runs the test files that import it, however many import
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(ran.stdout, /the test files that cover the files changed against origin\/main: tests\/b\.test\.mjs/);
   assert.match(ran.stdout, /ℹ tests 1\n/);
+});
+
+test("a .tsx test file, which node --test cannot load, is never run, though it imports the changed file", t => {
+  const { put, run } = repository(t, { "tests/card.test.tsx": 'import { b } from "../lib/b.mjs";\n' });
+  put("lib/a.mjs", "export const a = 1; // changed\n");
+  const listed = run("--list");
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(listed.stdout.trim().split("\n"), ["tests/b.test.mjs"]);
+  const ran = run();
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
 });
 
 test("a change to a file a test file names by its path runs that test file", t => {
