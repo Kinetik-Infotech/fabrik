@@ -25,6 +25,9 @@
 // connections_setup_save and connections_off, keep and remove the business's Anthropic API key in the same way, each only
 // with the pass show_connections_setup gives the card in its result's _meta. The public agent card's two tools,
 // public-agent.ts's public_agent_setup_save and public_agent_off, keep and remove the public agent's keys the same way.
+// The Slack setup card's two tools, slack.ts's slack_setup_save and slack_off, keep and remove Slack's keys the same way.
+// The Slack card's two, slack_disconnect and slack_connect_link, end the person's own Slack connection and give a new
+// Connect link.
 // The Login card's six tools, logins.ts's logins_list, login_open, login_save, login_remove and vault_call, list, open,
 // save and remove shared logins: the card locks a password before vault_call carries it, and login_open and login_save
 // carry one only while an administrator's card moves logins kept in Vault. Neither goes through the model. The sixth,
@@ -47,7 +50,7 @@ export const CARD_TYPE = "text/html;profile=mcp-app";
 /** The shell's version. card_page refuses a shell of another version. */
 export const SHELL_VERSION = 2;
 /** The cards, by the name each shell gives card_page. */
-export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question"] as const;
+export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "slack-setup", "slack-connect", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question"] as const;
 export type Card = typeof CARD_NAMES[number];
 /** A card's address. Given the serial of the pages served, the address names it, so Claude fetches a card's page again
  * after each update instead of drawing the copy it kept. */

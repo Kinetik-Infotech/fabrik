@@ -26,6 +26,7 @@ test/stand-in/steps.*                               versions
 
 # fabrik's and file search's upgrades: signed, applied over their bases, bundled by the connector and applied by setup.
 setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow fabrik-apps own-records-times
+setup/upgrades/0051-slack.*                          versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps
 setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once
 test/stand-in/upgrades.sh                           upgrades
@@ -44,6 +45,7 @@ setup/functions/fabrik-upgrade/*                    versions fabrik-apps setup-f
 setup/functions/file-search*                        versions file-search fabrik-apps relay setup-flow
 setup/functions/graph-reader/*                      versions file-search triage fabrik-apps setup-flow
 setup/functions/public-agent/*                      versions public-agent fabrik-apps setup-flow
+setup/functions/slack-events/*                      versions slack fabrik-apps setup-flow
 setup/functions/source-alert/*                      versions keep-current setup-flow
 setup/functions/source-watch/*                      versions keep-current setup-flow
 setup/functions/source-pull/*                       versions sources setup-flow
@@ -81,6 +83,7 @@ test/stand-in/source-pull.ts                        sources
 test/stand-in/find-by-source.sql                    maxy-import
 test/stand-in/cards/*                               fabrik-apps
 test/stand-in/mail-send.ts                          mail
+test/stand-in/slack.ts                              slack
 test/stand-in/fake-smtp.ts                          mail
 test/stand-in/fake-imap.ts                          mail keep-current
 test/stand-in/*                                     file-named

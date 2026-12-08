@@ -35,7 +35,7 @@ NO_BUILD="versions upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once jobs sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent"
+STEPS="versions claim-once jobs sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -739,6 +739,15 @@ step_public_agent() {
   echo "== public-agent"
   STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
     --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys --allow-import "$HERE/public-agent.ts" || exit 1
+}
+
+# Ask in Slack: an event is answered only with Slack's signature, an untied Slack user gets one sentence and nothing
+# else, a tied one's questions are read as their own actor within their grants, and every answer goes to the asker's
+# direct message. Anthropic, Slack and Auth are answered by the test.
+step_slack() {
+  echo "== slack"
+  STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/slack.ts" || exit 1
 }
 
 # A run of steps that need no build builds nothing.
