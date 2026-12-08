@@ -65,7 +65,11 @@ The stand-in's clusters write their messages in English whatever the computer's 
 
 ## Deploying to Cloudflare
 
-Every Wrangler command that reaches fabrik's own Cloudflare account runs through `sh scripts/deploy-worker.sh <folder> [command]`, from the repository's root: a deploy with no command, or `secret put`, `deployments list` or `rollback` after the folder. It runs Wrangler in that folder on fabrik's account, `39fedf2a4d187eb433a593ace0656637`, which holds fabrik.tech, with fabrik's own API token, read from the Keychain item `cloudflare-fabrik` for that one command. It never uses Wrangler's sign-in, which every project on this computer shares, so a `wrangler login` elsewhere never moves a deploy. Without the token it stops and prints the one command the owner runs to store it; an agent never asks for, reads or types the token. Each Worker's `wrangler.toml` names the account as `account_id`. `scripts/__tests__/cloudflare-account.test.mjs` fails on a Worker's `wrangler.toml` without the account, and on a bare `wrangler deploy` in a file a person reads outside `plugins/`, whose deploys run on each person's own account.
+Every Wrangler command for fabrik's own Cloudflare account runs through `sh scripts/deploy-worker.sh <folder> [command]`, from the repository's root. With no command after the folder it deploys; `secret put`, `deployments list` or `rollback` may follow instead. It runs Wrangler in that folder on fabrik's account, `39fedf2a4d187eb433a593ace0656637`, which holds fabrik.tech. It reads fabrik's own API token from the Keychain item `cloudflare-fabrik` for that one command, and never puts it in a command's arguments.
+
+It never uses Wrangler's sign-in, which every project on this computer shares, so a `wrangler login` elsewhere never moves a deploy. Without the token it stops and prints the one command the owner runs to store it. An agent never asks for, reads or types the token.
+
+Each Worker's `wrangler.toml` names the account as `account_id`. `scripts/__tests__/cloudflare-account.test.mjs` fails on a Worker's `wrangler.toml` without it. It also fails on a bare `wrangler deploy` in a file a person reads outside `plugins/`, whose deploys run on each person's own account.
 
 ## The website
 

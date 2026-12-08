@@ -55,7 +55,8 @@ test("the checks find what they look for", () => {
 });
 
 /** Runs scripts/deploy-worker.sh with a made-up `security` that has the token or not, and a made-up `npx` that writes
- * down its arguments, folder and Cloudflare variables. */
+ * down its arguments, folder and Cloudflare variables. A made-up `env` writes down its arguments too, since another
+ * process on the computer can read any command's arguments while it runs. */
 function run(args, { token, cwd = ROOT, env = {} } = {}) {
   const bin = mkdtempSync(join(tmpdir(), "deploy-bin-"));
   const log = join(bin, "npx.json");
@@ -63,11 +64,15 @@ function run(args, { token, cwd = ROOT, env = {} } = {}) {
     ? `#!/bin/sh\n[ "$1 $2 $3 $4" = "find-generic-password -s ${KEYCHAIN} -w" ] || exit 9\necho '${token}'\n`
     : "#!/bin/sh\necho 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' >&2\nexit 44\n");
   writeFileSync(join(bin, "npx"), `#!/usr/bin/env node\nconst e = process.env;\nrequire("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), account: e.CLOUDFLARE_ACCOUNT_ID, token: e.CLOUDFLARE_API_TOKEN, key: e.CLOUDFLARE_API_KEY ?? null }));\n`);
-  for (const f of ["security", "npx"]) chmodSync(join(bin, f), 0o755);
+  const envArgs = join(bin, "env.args");
+  writeFileSync(join(bin, "env"), `#!/bin/sh\nprintf '%s\\n' "$@" >> '${envArgs}'\nexec /usr/bin/env "$@"\n`);
+  for (const f of ["security", "npx", "env"]) chmodSync(join(bin, f), 0o755);
   const ran = spawnSync("sh", [SCRIPT, ...args], { cwd, encoding: "utf8", env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}` } });
   let npx = null;
   try { npx = JSON.parse(readFileSync(log, "utf8")); } catch {}
-  return { status: ran.status, stderr: ran.stderr, npx };
+  let env_ = "";
+  try { env_ = readFileSync(envArgs, "utf8"); } catch {}
+  return { status: ran.status, stderr: ran.stderr, npx, envArgs: env_ };
 }
 
 test("without the token it stops, runs nothing and prints the one command that stores it", () => {
@@ -82,6 +87,13 @@ test("with the token it deploys the Worker on fabrik's account and that token al
   const r = run(["workers/connector-front"], { token: "made-up-token", env: { CLOUDFLARE_API_KEY: "someone-else", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) } });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.npx, { args: ["wrangler@4", "deploy"], cwd: join(ROOT, "workers", "connector-front"), account: ACCOUNT, token: "made-up-token", key: null });
+});
+
+test("the token never reaches a command's arguments, where another process could read it", () => {
+  const r = run(["workers/connector-front"], { token: "made-up-token" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.envArgs.includes("made-up-token"), `env was given the token as an argument:\n${r.envArgs}`);
+  assert.ok(!r.npx.args.join(" ").includes("made-up-token"));
 });
 
 test("a Pages project deploys to its main branch, and any other Wrangler command passes through", () => {

@@ -48,6 +48,9 @@ if [ $# -eq 0 ]; then
 fi
 
 cd "$dir"
-# Wrangler prefers a global API key and email to a token, so any in this shell are dropped.
-exec env -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CF_API_KEY -u CF_EMAIL -u CF_API_TOKEN -u CF_ACCOUNT_ID \
-  CLOUDFLARE_ACCOUNT_ID="$ACCOUNT" CLOUDFLARE_API_TOKEN="$token" npx wrangler@4 "$@"
+# Wrangler prefers a global API key and email to a token, so any in this shell are dropped. The shell's own unset and
+# export set the variables, so the token is never a command's argument, which any process on the computer can read.
+# WRANGLER_LOG_SANITIZE=false would let Wrangler's debug log keep request headers, so it is dropped too.
+unset CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL CF_API_KEY CF_EMAIL CF_API_TOKEN CF_ACCOUNT_ID WRANGLER_LOG_SANITIZE
+export CLOUDFLARE_ACCOUNT_ID="$ACCOUNT" CLOUDFLARE_API_TOKEN="$token"
+exec npx wrangler@4 "$@"
