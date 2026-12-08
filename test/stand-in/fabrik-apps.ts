@@ -3540,7 +3540,8 @@ try {
   nCard.press(acts.find((b: { textContent: string }) => b.textContent === "Delete email"));
   await until(() => nCard.asked.length === 2, "the Delete email request in the message box", nCard);
   const pressed = { labels: acts.map((b: { textContent: string }) => b.textContent), asked: [...nCard.asked], called: [...nCard.called],
-    said: within(nCard, ".qc-said"), disabled: acts.filter((b: { disabled: boolean }) => b.disabled).length };
+    said: within(nCard, ".qc-said"), disabled: acts.filter((b: { disabled: boolean }) => b.disabled).length,
+    shown: acts.map((b: { getAttribute(n: string): string | null }) => nCard.doc.getElementById(b.getAttribute("aria-describedby") ?? "")?.textContent ?? null) };
   if (OBSERVE) console.log(`== showCard\n${JSON.stringify({ shownCard, pressed }, null, 1)}`);
   await qCard.close(); await lCard.close(); await nCard.close();
   check("show_card gives a question card's data in _meta.card_data and its question in the result, and the card draws it with no call: its title, its question in the band, its rows, its footer and fabrik's mark",
@@ -3561,6 +3562,9 @@ try {
     JSON.stringify(pressed.labels) === JSON.stringify(["Delete email", "Draft reply", "Make a task"])
       && JSON.stringify(pressed.asked) === JSON.stringify(["Draft a reply to Alex Example about draft v5 of the supply agreement.", "Move the email from billing@examp1e.test of 2026-12-04T09:05:00Z to Trash."])
       && pressed.called.length === 0 && pressed.disabled === 2 && pressed.said === "It's in your message box. Press Enter to send it.", pressed);
+  check("each of a new item's buttons shows the full request it puts in the message box under it, before it is pressed",
+    pressed.shown.length === 3 && pressed.shown.every((t: string | null, i: number) => t !== null && t.length > 0 && (i > 1 || pressed.asked.includes(t)))
+      && pressed.shown[0] === pressed.asked[1] && pressed.shown[1] === pressed.asked[0], pressed.shown);
   check("a link on the new-items card shows its title and that it is a link, with no size",
     shownCard.n.links === 0 && shownCard.n.link === "Meeting notesa link, not a file", shownCard.n.link);
   const refusedCard = async (args: Record<string, unknown>) => { const r = await tool(ownerToken, "show_card", args); return { said: said(r), meta: r?.["_meta"] ?? null }; };
