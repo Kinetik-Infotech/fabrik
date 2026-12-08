@@ -11,7 +11,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 
-const TEST = /\.test\.(mjs|cjs|js|ts|tsx)$/;
+// A .tsx test file is a Claude Code plugin test, run with `claude plugin test`, which node --test cannot load.
+const TEST = /\.test\.(mjs|cjs|js|ts)$/;
 const CODE = /\.(mjs|cjs|js|ts|tsx)$/;
 // import ... from "x", import "x", import("x"), export ... from "x", require("x").
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["'`]([^"'`\n]+)["'`]/g;
