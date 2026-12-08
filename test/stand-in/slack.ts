@@ -292,21 +292,32 @@ try {
     expected_previous_version_id: null, title, reason: "Stand-in approval", payload: note(`${title}: the pricing changes on Monday.`), links: [] });
   const save = (req: unknown, auth: string | null) => asUser(aUser, (tx) => tx`select fabrik.fabrik_save_version(${tx.json(req as never)}, ${auth}::uuid) as r`)
     .then(([row]) => row.r, (err) => ({ threw: String(err.message) }));
-  const wanted = newRecord("Ann's approved note");
+  const [{ v: annVersion }] = await sql`select version_id::text as v from fabrik.record_version where record_id=${ownRecord.record_id}::uuid`;
+  const wanted = { ...newRecord("Ann's approved note"), links: [{ target_version_id: annVersion, relation: "supports", note: "Same price list." }] as unknown[] };
   const unapproved = await save(wanted, null);
   check("without an approval, Ann's save of a record in slack_a is refused, so the change needs one",
     JSON.stringify(unapproved).includes("refused") || JSON.stringify(unapproved).includes("threw"), unapproved);
 
   res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "owner@joinery.example", reason: "Ann has no create grant in slack_a." });
   check("an approver whose Slack account isn't connected is refused, with nothing sent or kept",
-    res.status === 422 && /hasn't connected their Slack account/.test(res.body.problem) && posts.length === 0
+    res.status === 422 && /can't approve this change in Slack/.test(res.body.problem) && !res.body.problem.includes("Slack owner") && posts.length === 0
       && (await sql`select count(*)::int as n from fabrik_private.slack_approval`)[0].n === 0, res);
   slackPeople.set("code-owner", { team: TEAM, user: "U0OWN", email: "owner@joinery.example", verified: true });
   slackPeople.set("code-bea", { team: TEAM, user: "U0BEA", email: "bea@joinery.example", verified: true });
   for (const [bearer, code] of [[admin, "code-owner"], [bUser, "code-bea"]]) await get(`/callback?code=${code}&state=${encodeURIComponent(stateIn(await link(bearer)))}`);
   res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "bea@joinery.example", reason: "Bea, approve this." });
   check("a person who isn't an administrator, nor the private scope's owner, can't be asked to approve",
-    res.status === 422 && /isn't an administrator/.test(res.body.problem) && posts.length === 0, res);
+    res.status === 422 && /can't approve this change in Slack/.test(res.body.problem) && !res.body.problem.includes("Bea") && posts.length === 0, res);
+  res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "nobody@joinery.example", reason: "Nobody." });
+  check("an email no one signs in with gets the same refusal as any approver who can't approve",
+    res.status === 422 && /can't approve this change in Slack/.test(res.body.problem), res);
+  const [{ v: beaVersion }] = await sql`select version_id::text as v from fabrik.record_version where record_id=${hidden.record_id}::uuid`;
+  res = await act(aUser, { action: "request_approval", request: { ...wanted, links: [{ target_version_id: beaVersion, relation: "supports" }] },
+    approver_email: "owner@joinery.example", reason: "Links B's record." });
+  const leaked = JSON.stringify(posts).includes("Bea salary note");
+  res = await act(aUser, { action: "request_approval", request: { ...wanted, record_id: hidden.record_id, scope_id: scopeA }, approver_email: "owner@joinery.example", reason: "B's record." });
+  check("a request naming a record, or linking to one, that Ann can't read is refused, and no title of it is sent",
+    res.status === 422 && /unavailable/.test(res.body.problem) && !leaked && !JSON.stringify(posts).includes("Bea salary note") && posts.length === 0, { res, posts });
   res = await act(admin, { action: "request_approval", request: wanted, approver_email: "owner@joinery.example", reason: "Mine." });
   check("a person can't send their own change to themselves", res.status === 422 && /Approve your own change in Claude/.test(res.body.problem), res);
   const huge = { ...newRecord("A very long note"), payload: { ...note("A long note."), properties: { a: "word ".repeat(10_000), b: "word ".repeat(10_000), c: "word ".repeat(10_000) } } };
@@ -325,7 +336,7 @@ try {
   check("request_approval posts the change to the approver's direct message, whole, in plain text, with Approve and Reject, and keeps it pending where it went",
     res.status === 200 && sentMessage?.args.channel === "DU0OWN" && sentMessage.args.unfurl_links === false
       && buttons.map((b: any) => `${b.action_id}:${b.text.text}:${b.value}`).join(",") === `fabrik_approve:Approve:${approvalId},fabrik_reject:Reject:${approvalId}`
-      && shownText.includes("the pricing changes on Monday") && shownText.includes("Ann Slack") && !shownText.includes('"mrkdwn"')
+      && shownText.includes("the pricing changes on Monday") && shownText.includes("Ann Slack") && shownText.includes("- supports Ann pricing note: Same price list.") && !shownText.includes('"mrkdwn"')
       && waiting?.state === "pending" && waiting.channel === "DU0OWN" && waiting.ts === "1.0" && waiting.slack_user === "U0OWN", { res, sentMessage, waiting });
   posts.length = 0;
 

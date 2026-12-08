@@ -13624,14 +13624,16 @@ revoke all on fabrik_private.slack_approval from public, anon, authenticated;
 reset role;
 
 -- The approval of a change, kept for the slack-events function to send to the approver's Slack. It runs as the
--- requester, whose sign-in the function has set in request.jwt.claims, and checks the request's shape, that the approver
--- is the person who approves changes in the request's scope (its owner in a private scope, else an administrator), that
--- the approver is not the requester, and that the approver's Slack account is connected. It answers what the direct
--- message shows. The approval is good for 72 hours. Approvals more than 30 days past their time are deleted, at most
+-- requester, whose sign-in the function has set in request.jwt.claims, and checks the request's shape, that the record
+-- and every link's target are ones the requester reads in the request's scope, that the approver is the person who
+-- approves changes there (its owner in a private scope, else an administrator), that the approver is not the
+-- requester, and that the approver's Slack account is connected. One refusal covers every way the approver fails, so
+-- it tells nobody who is an administrator or who has connected Slack. It answers what the direct message shows: the
+-- change whole, each link with its relation and the title of the version it points at. The approval is good for 72 hours. Approvals more than 30 days past their time are deleted, at most
 -- 100 a call.
 create or replace function fabrik_private.slack_approval_ask(p_approver_email text, p_request jsonb, p_reason text) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
-declare r fabrik.actor; p fabrik.actor; own uuid; s fabrik.scope; latest text; tie record; id uuid:=gen_random_uuid();
+declare r fabrik.actor; p fabrik.actor; own uuid; s fabrik.scope; rec fabrik.record; latest text; team text; slack_user text; links jsonb:='[]'; linked boolean; id uuid:=gen_random_uuid();
  why text:=btrim(coalesce(p_reason,'')); exp timestamptz:=clock_timestamp()+interval '72 hours';
 begin
  r:=fabrik_private.current_actor();
@@ -13641,31 +13643,41 @@ begin
  else perform fabrik_private.validate_shape(p_request); end if;
  select * into s from fabrik.scope where scope_id=(p_request->>'scope_id')::uuid and enabled;
  if not found then raise exception 'Scope or record unavailable' using errcode='42501'; end if;
+ select * into rec from fabrik.record where record_id=(p_request->>'record_id')::uuid;
+ if found then
+  if rec.scope_id<>s.scope_id or rec.kind<>p_request->>'kind' or rec.deleted_at is not null
+   or not fabrik_private.scope_read_for(r.actor_id, s.scope_id, rec.kind, rec.record_id) then
+   raise exception 'Scope or record unavailable' using errcode='42501';
+  end if;
+  select v.title into latest from fabrik.record_version v where v.record_id=rec.record_id order by v.version_number desc limit 1;
+ end if;
+ if not p_request ? 'operation' then
+  select coalesce(jsonb_agg(jsonb_build_object('relation', l->>'relation', 'to', v.title, 'note', l->>'note', 'locator', l->>'locator')
+   order by n), '[]'), bool_and(t.record_id is not null and t.scope_id=s.scope_id and t.deleted_at is null
+   and fabrik_private.scope_read_for(r.actor_id, s.scope_id, t.kind, t.record_id))
+  into links, linked from jsonb_array_elements(coalesce(p_request->'links', '[]')) with ordinality as e(l, n)
+  left join fabrik.record_version v on v.version_id=(l->>'target_version_id')::uuid
+  left join fabrik.record t on t.record_id=v.record_id;
+  if linked is false then raise exception 'Link target unavailable' using errcode='42501'; end if;
+ end if;
+ own:=fabrik_private.scope_owner(s.scope_id);
  select x.* into p from fabrik.actor x join auth.users u on u.id=x.auth_user_id
  where lower(u.email)=lower(btrim(coalesce(p_approver_email,''))) and x.actor_kind='human' and fabrik_private.slack_actor_ok(x.actor_id) is not null;
- if not found then raise exception 'No enabled person in fabrik signs in with that email' using errcode='22023'; end if;
- if p.actor_id=r.actor_id then raise exception 'Approve your own change in Claude, not in Slack' using errcode='22023'; end if;
- own:=fabrik_private.scope_owner(s.scope_id);
- if own is not null and p.actor_id<>own then
-  raise exception 'Only the scope''s owner approves changes in a private scope' using errcode='42501';
- elsif own is null and p.authority_class<>'administrator' then
-  raise exception '% isn''t an administrator, so can''t approve this change', p.display_name using errcode='42501';
- end if;
- select team_id, slack_user into tie from fabrik_private.slack_person where actor_id=p.actor_id order by at desc limit 1;
- if not found then
-  raise exception '% hasn''t connected their Slack account to fabrik. Ask them to press Connect on the Slack card in Claude', p.display_name using errcode='22023';
+ if found and p.actor_id=r.actor_id then raise exception 'Approve your own change in Claude, not in Slack' using errcode='22023'; end if;
+ select t.team_id, t.slack_user into team, slack_user from fabrik_private.slack_person t where t.actor_id=p.actor_id order by t.at desc limit 1;
+ if p.actor_id is null or slack_user is null or (own is not null and p.actor_id<>own) or (own is null and p.authority_class<>'administrator') then
+  raise exception 'That person can''t approve this change in Slack. The approver is an administrator, or a private scope''s owner, who has connected their Slack account on the Slack card' using errcode='42501';
  end if;
  delete from fabrik_private.slack_approval where approval_id in (select approval_id from fabrik_private.slack_approval
   where requested_at < now() - interval '33 days' and expires_at < now() - interval '30 days' order by requested_at limit 100);
  insert into fabrik_private.slack_approval(approval_id, requester_actor_id, approver_actor_id, request, reason, expires_at, team_id, slack_user)
- values (id, r.actor_id, p.actor_id, p_request, why, exp, tie.team_id, tie.slack_user);
- select v.title into latest from fabrik.record_version v where v.record_id=(p_request->>'record_id')::uuid order by v.version_number desc limit 1;
+ values (id, r.actor_id, p.actor_id, p_request, why, exp, team, slack_user);
  return jsonb_build_object('approval_id', id, 'state', 'pending', 'requester_name', r.display_name, 'approver_name', p.display_name,
   'scope', s.display_name, 'kind', p_request->>'kind', 'record_title', coalesce(latest, p_request->>'title'),
   'change', case when p_request ? 'operation' then 'deletion' when latest is null then 'new record' else 'new version' end,
   'title', p_request->>'title', 'change_reason', p_request->>'reason', 'payload', p_request->'payload',
-  'links', jsonb_array_length(coalesce(p_request->'links', p_request->'dependents', '[]'::jsonb)),
-  'reason', why, 'requested_at', now(), 'expires_at', exp, 'team_id', tie.team_id, 'slack_user', tie.slack_user);
+  'links', links, 'dependents', jsonb_array_length(coalesce(p_request->'dependents', '[]'::jsonb)),
+  'reason', why, 'requested_at', now(), 'expires_at', exp, 'team_id', team, 'slack_user', slack_user);
 end $$;
 
 -- Where in Slack an approval went, once its direct message is posted.

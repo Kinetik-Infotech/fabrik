@@ -504,11 +504,16 @@ export function when(at: unknown): string {
 function changeText(a: any): string {
   if (a.change === "deletion") {
     return `Deletes the record's content from every version, and from every link to or from it. This can't be undone.\n` +
-      `Records that link to it: ${Number(a.links ?? 0)}\nreason: ${String(a.change_reason ?? "")}`;
+      `Records that link to it: ${Number(a.dependents ?? 0)}\nreason: ${String(a.change_reason ?? "")}`;
   }
   const lines = [`title: ${String(a.title ?? "")}`, `reason: ${String(a.change_reason ?? "")}`];
   for (const [k, v] of Object.entries((a.payload ?? {}) as Record<string, unknown>)) lines.push(`${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-  lines.push(`links: ${Number(a.links ?? 0)}`);
+  // Every link the version will have, whole: what it says, and the title of the version it points at.
+  const links = Array.isArray(a.links) ? a.links : [];
+  lines.push(`links: ${links.length}`);
+  for (const l of links) {
+    lines.push(`- ${String(l.relation ?? "")} ${String(l.to ?? "")}` + (l.locator ? `, at ${String(l.locator)}` : "") + (l.note ? `: ${String(l.note)}` : ""));
+  }
   return lines.join("\n");
 }
 
