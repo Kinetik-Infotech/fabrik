@@ -1,0 +1,104 @@
+<style>
+.sl-form { display: grid; gap: 10px; }
+.sl-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.sl-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.sl-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.sl-form ol { margin: 4px 0 6px; padding-left: 20px; display: grid; gap: 2px; color: var(--fg); }
+.sl-form h3 { margin: 6px 0 0; font-size: 14px; }
+.sl-manifest { width: 100%; min-height: 160px; font: 12px/1.4 ui-monospace, monospace; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Slack</h2></div>
+  <div id="fk-body">
+    <p class="fk-sub">People ask their fabrik agent in Slack, and each answer comes to the asker alone, in a direct message, read with their own access. Your business makes its own Slack app. Type the keys here, not in the chat.</p>
+    <p id="sl-state"></p>
+    <form class="sl-form" id="sl-form" autocomplete="off">
+      <h3>1. Make the Slack app</h3>
+      <ol>
+        <li>Copy the app manifest below.</li>
+        <li>Open api.slack.com/apps, choose Create New App, then From a manifest. Pick your workspace and paste the manifest.</li>
+        <li>Choose Install to Workspace, and allow it.</li>
+      </ol>
+      <textarea class="sl-manifest" id="sl-manifest" readonly></textarea>
+      <div class="sl-buttons"><button class="fk-btn" id="sl-copy" type="button">Copy the manifest</button></div>
+      <h3>2. Copy the app's keys</h3>
+      <ol>
+        <li>Under OAuth &amp; Permissions, copy the Bot User OAuth Token. It starts xoxb-.</li>
+        <li>Under Basic Information, copy the Client ID, the Client Secret and the Signing Secret.</li>
+      </ol>
+      <label>Bot User OAuth Token<input id="sl-bot" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <label>Signing Secret<input id="sl-signing" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <label>Client ID<input id="sl-client" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Client Secret<input id="sl-secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <h3>3. The Anthropic API key</h3>
+      <ol>
+        <li>Open the Claude Console at platform.claude.com and start a new API key named fabrik Slack. It starts sk-ant-.</li>
+        <li>Anthropic charges your business's API key for every answer in Slack.</li>
+      </ol>
+      <label>Anthropic API key<input id="sl-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <div class="sl-buttons"><button class="fk-btn" id="sl-save" type="submit">Save</button></div>
+    </form>
+    <div class="sl-buttons" id="sl-saved" hidden>
+      <button class="fk-btn" id="sl-edit" type="button">Edit keys</button>
+      <button class="fk-btn" id="sl-off" type="button">Turn off</button>
+    </div>
+    <p id="sl-said" aria-live="polite"></p>
+  </div>
+</div>
+<script>
+// The Slack setup card: it shows the Slack app's manifest with this project's addresses, and which of the app's keys and
+// the Anthropic API key are saved, from show_slack_setup's result. Save calls slack_setup_save with whichever keys are
+// typed. Turn off calls slack_off, which removes every key. Both send the pass from the result's _meta, which the model
+// never sees. Once every key is saved, the form closes behind Edit keys.
+var PASS = "", KEYS = {};
+var FIELDS = { bot_token: "sl-bot", signing_secret: "sl-signing", client_id: "sl-client", client_secret: "sl-secret", anthropic_key: "sl-key" };
+var NAMES = { bot_token: "the bot token", signing_secret: "the signing secret", client_id: "the client ID", client_secret: "the client secret", anthropic_key: "the Anthropic API key" };
+function showState() {
+  var missing = Object.keys(FIELDS).filter(function (k) { return KEYS[k] !== "set"; });
+  $("sl-state").textContent = missing.length ? "Not saved yet: " + missing.map(function (k) { return NAMES[k]; }).join(", ") + "." : "Every key is saved. People can connect their Slack account on the Slack card.";
+  $("sl-form").hidden = !missing.length ? true : false;
+  $("sl-saved").hidden = missing.length === Object.keys(FIELDS).length;
+  $("sl-edit").hidden = !$("sl-form").hidden;
+}
+function say(text, refused) { var p = $("sl-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function busy(on) { $("sl-save").disabled = on; $("sl-off").disabled = on; }
+$("sl-copy").addEventListener("click", function () {
+  var t = $("sl-manifest"); t.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(function () { say("The manifest is copied.", false); },
+    function () { say("Select the manifest and copy it.", false); });
+});
+$("sl-form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  busy(true);
+  say("Checking…", false);
+  var args = { pass: PASS };
+  Object.keys(FIELDS).forEach(function (k) { if ($(FIELDS[k]).value.trim()) args[k] = $(FIELDS[k]).value; });
+  function notKept(why) { say("Not kept: " + why, true); reported("slack_setup_save", false, why, {}); }
+  card.call("slack_setup_save", args).then(function (r) {
+    if (r && !r.isError) {
+      var kept = (r.structuredContent && r.structuredContent.kept) || [];
+      kept.forEach(function (k) { KEYS[k] = "set"; if (FIELDS[k]) $(FIELDS[k]).value = ""; });
+      showState();
+      var line = "Saved: " + (kept.map(function (k) { return NAMES[k]; }).join(", ") || "nothing new") + ".";
+      say(line, false);
+      reported("slack_setup_save", true, line, { kept: kept });
+    } else notKept(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
+});
+$("sl-edit").addEventListener("click", function () { $("sl-form").hidden = false; $("sl-edit").hidden = true; $("sl-bot").focus(); });
+$("sl-off").addEventListener("click", function () {
+  busy(true);
+  function notOff(why) { say("Not turned off: " + why, true); reported("slack_off", false, why, {}); }
+  card.call("slack_off", { pass: PASS }).then(function (r) {
+    if (r && !r.isError) {
+      var line = "Slack is off. Each person's connection stays.";
+      KEYS = {}; showState(); say(line, false); reported("slack_off", true, line, {});
+    } else notOff(textOf(r) || "fabrik gave nothing back.");
+  }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
+});
+onResult(function (given, meta) {
+  PASS = meta.pass || ""; KEYS = given.keys || {};
+  $("sl-manifest").value = JSON.stringify(given.manifest || {}, null, 2);
+  showState();
+});
+</script>
