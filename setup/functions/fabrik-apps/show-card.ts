@@ -63,9 +63,20 @@ function shownItem(item: Loose): Loose {
 /** The most buttons a new item takes, and the longest label and request. */
 export const ACTIONS_MOST = 3, LABEL_MOST = 24, ASK_MOST = 200;
 
-/** The card's own button on a suspect item: delete the email, named by its sender's address and date. */
+const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The card's own button on a suspect item: delete the email, named by its sender's address and date. The sender and
+ *  date come from the phishing email, so the request takes them only when they are a plain address and an ISO date, and
+ *  names the email by its item id otherwise. With neither, the item gets no button. */
 function suspectActions(item: Loose): Loose[] {
-  return [{ label: "Delete email", text: `Move the email from ${bareAddress(item.from_or_title)} of ${item.date} to Trash.` }];
+  const from = bareAddress(item.from_or_title), date = String(item.date ?? "");
+  if (typeof from === "string" && EMAIL.test(from) && ISO_DATE.test(date)) {
+    return [{ label: "Delete email", text: `Move the email from ${from} of ${date} to Trash.` }];
+  }
+  if (UUID.test(String(item.item_id ?? ""))) return [{ label: "Delete email", text: `Move the email of fabrik item ${item.item_id} to Trash.` }];
+  return [];
 }
 
 /** Each field a new item's actions lack, at its path. */
