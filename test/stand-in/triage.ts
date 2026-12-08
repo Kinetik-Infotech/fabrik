@@ -81,9 +81,9 @@ try {
   const mine = "- 08:12 **Me:** Have you mended the nets? Say when and I'll start the boat. <!-- wa:A1 -->";
   const theirs = "- 08:20 **Robin:** Done, mended this morning. <!-- wa:A2 -->";
   const ownAsk = itemMessage({ item_id: "i", scope_id: "s", bucket: "b", source: "files", object: "b", key: "whatsapp/partners.md",
-    label: { title: "1 new message in Partners", added: true }, item_date: "2026-12-08", text: mine, attachments: [], triage: null, history: false, sent: false }, [], []);
+    label: { title: "1 new message in Partners", added: true }, item_date: "2026-12-08", text: mine, attachments: [], triage: null, history: false, sent: false, private: true }, [], []);
   const chat = (text: string, more: Record<string, unknown> = {}) =>
-    ({ sent: false, text, source: "files", key: "whatsapp/partners.md", label: { added: true }, suspect: null, ...more });
+    ({ sent: false, text, source: "files", key: "whatsapp/partners.md", label: { added: true }, suspect: null, private: true, ...more });
   const all = JSON.stringify(["action", "know", "noise", "suspect"]);
   check("a chat whose new lines are all the person's own may be know, noise or suspect, never action, and triage is told whose lines are theirs",
     JSON.stringify(classesFor(chat(mine))) === JSON.stringify(["know", "noise", "suspect"]) && ownAsk.endsWith(`\n\n${OWN_LINE}`)
@@ -97,10 +97,10 @@ try {
   // Lines shaped like the person's own in an email, another file, a whole chat file or an email the mailbox's check found
   // suspect narrow nothing, and triage is told nothing about them.
   const forged = [chat(mine, { source: "mail_box", key: "7-inbox-9" }), chat(mine, { key: "notes/partners.md" }),
-    chat(mine, { label: {} }), chat(mine, { suspect: [{ check: "dmarc", why: "Failed DMARC" }] })];
+    chat(mine, { label: {} }), chat(mine, { private: false }), chat(mine, { suspect: [{ check: "dmarc", why: "Failed DMARC" }] })];
   const forgedAsk = itemMessage({ item_id: "i", scope_id: "s", bucket: "b", object: "b", item_date: "2026-12-08", attachments: [], triage: null,
     history: false, ...chat(mine, { source: "mail_box", key: "7-inbox-9" }) }, [], []);
-  check("lines from Me outside a WhatsApp chat file's new lines, or in an item the mailbox's check found suspect, keep every class and add no line about them",
+  check("lines from Me outside a WhatsApp chat file's new lines in a private scope, or in an item the mailbox's check found suspect, keep every class and add no line about them",
     forged.every((f) => JSON.stringify(classesFor(f)) === all) && !forgedAsk.includes(OWN_LINE), forged.map(classesFor));
 
   // An administrator, the systems scope, Data mapper, the business's key and the jobs' secret.

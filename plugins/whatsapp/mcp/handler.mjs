@@ -58,7 +58,14 @@ export function cleanName(name) {
   const clean = String(name ?? "").replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ").replace(/[[\]*_`<>]/g, "").trim().slice(0, 64);
   // Me is the person alone: triage reads a line from Me as a message they sent. A contact who calls themselves Me, in any
   // case or width, or with letters that only look like it, is saved as Me (contact).
-  return /^[mм𝐦ｍ][eеｅ𝐞]$/iu.test(clean.normalize("NFKC")) ? `${clean} (contact)` : clean;
+  return notMe(clean);
+}
+
+/** A contact's name that never reads as Me, the person alone: Me, in any case or width, or with letters that only look
+ * like it, gains " (contact)". */
+export function notMe(name) {
+  const text = String(name ?? "");
+  return /^\s*[mм𝐦ｍ][eеｅ𝐞]\s*$/iu.test(text.normalize("NFKC")) ? `${text.trim()} (contact)` : text;
 }
 
 /** "keep" for a message the chat file holds, else "ignore". */
