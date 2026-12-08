@@ -24,7 +24,7 @@ SEARCH=$SETUP
 DRAWING=${DRAWING:-$HERE/../../plugins/fabrik/pages}
 PRINT=${PRINT:-$HERE/../../plugins/fabrik/skills/print}
 
-STEPS="versions claim-once jobs sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent"
+STEPS="versions claim-once jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 for name in "$@"; do
   case " $STEPS " in *" $name "*) ;; *) echo "FAIL $name is not a step. sh run.sh --list names them."; exit 2 ;; esac
@@ -201,6 +201,17 @@ step_jobs() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: jobs" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+}
+
+# One file search over a backlog of 45,000 parts, 9,000 entities and their relations reads each table through its
+# indexes: a bounded number of pages of each, no temporary file, and counts of what waits that stop at 100. It ends in a
+# PASS notice, and a failure stops psql.
+step_search_backlog() {
+  echo "== search-backlog.sql"
+  psql -U supabase_admin -q -f "$HERE/search-backlog.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: search backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
 # Sources and their matches: only a person who reads a source's scope reads its matches, a match without a reason is
