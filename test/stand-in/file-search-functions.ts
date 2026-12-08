@@ -190,9 +190,17 @@ Deno.env.set("SUPABASE_URL", `http://127.0.0.1:${supabase.addr.port}`);
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", STORAGE_KEY);
 Deno.env.set("SUPABASE_ANON_KEY", "publishable-key");
 Deno.env.set("SUPABASE_DB_URL", DB);
+// modelMs holds the model back, as the edge runtime's gte-small was seen to take from 1 to 60 seconds on a firm.
+// modelBroken makes it throw at once, before it gives a promise, as a model that cannot load may.
 let modelMs = 0;
-(globalThis as Record<string, unknown>).Supabase = { ai: { Session: class {
-  async run(text: string) { await new Promise((r) => setTimeout(r, modelMs)); return vectorFor(text); } } } };
+let modelBroken = false;
+(globalThis as Record<string, unknown>).Supabase = { ai: { Session: class { run(text: string) {
+  if (modelBroken) throw new Error("the model did not load");
+  return new Promise((done) => {
+    const timer = setTimeout(() => done(vectorFor(text)), modelMs);
+    if (modelMs) Deno.unrefTimer(timer);
+  });
+} } } };
 
 /**
  * Load a function and take the handler it gives Deno.serve, instead of listening. Each instance is a fresh
@@ -356,6 +364,27 @@ try {
   }
   const [{ sentencesWaiting }] = await sql`select count(*)::int as "sentencesWaiting" from file_search.chunk_sentence s join file_search.file_version v on v.object_id = s.object_id where v.name = 'guide.md' and s.state <> 'embedded'`;
   check("the embed job makes the guide's sentence vectors after its chunks', and leaves none waiting", sentencesEmbedded > 0 && sentencesWaiting === 0, { sentencesEmbedded, sentencesWaiting, sentenceRuns });
+  // A model that takes 20 seconds holds the answer back no longer than the function's wait for it: the search runs by its
+  // words alone and says so.
+  modelMs = 20_000;
+  const slowStart = performance.now();
+  const slow = await (await ask(reader, "bedding")).json();
+  const slowMs = Math.round(performance.now() - slowStart);
+  modelMs = 0;
+  check("a question whose vector the model has not made within a second is searched by its words, answered within 2 seconds, and says so",
+    slowMs < 2_000 && slow.hits?.[0]?.place === "page 1" && /meaning was not searched/.test(slow.degraded ?? ""), { slowMs, slow });
+  // An instance whose model throws as it starts still loads, and searches by words, saying why.
+  modelBroken = true;
+  let brokenAnswer: Record<string, unknown> | string;
+  try {
+    const broken = await load("file-search");
+    brokenAnswer = await (await broken(new Request("http://function/", { method: "POST", headers: { Authorization: `Bearer ${reader}`, "Content-Type": "application/json" }, body: JSON.stringify({ query: "bedding" }) }))).json();
+  } catch (err) {
+    brokenAnswer = `the instance did not load: ${(err as Error).message}`;
+  }
+  modelBroken = false;
+  check("an instance whose model throws as it starts still loads, and searches by words, saying why",
+    typeof brokenAnswer === "object" && (brokenAnswer.hits as { place?: string }[] | undefined)?.[0]?.place === "page 1" && /did not run: the model did not load/.test(String(brokenAnswer.degraded)), brokenAnswer);
   const explained = await (await askWith(reader, { query: "zanzibar", explain: true })).json();
   const allHits: Hit[] = [...explained.reference_hits, ...explained.hits];
   const sentenceText = (h: Hit, x: Sentence) => Array.from(explained.sections[h.section].text as string).slice(x.start, x.end).join("");
