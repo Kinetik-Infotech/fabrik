@@ -121,6 +121,7 @@ scripts/make-reader.mjs                             file-search
 scripts/reader/*                                    file-search
 scripts/maxy-export.mjs                             maxy-import
 scripts/deploy-check.mjs                            none
+scripts/deploy-worker.sh                            none
 scripts/compare-embeddings.mjs                      none
 
 # fabrik's connector at mcp.fabrik.tech, which the relay step runs against the real function, and the mark it draws.
