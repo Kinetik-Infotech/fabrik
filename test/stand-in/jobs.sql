@@ -466,7 +466,7 @@ begin
  raise notice 'ok - each closer runs with enable_seqscan off, so each lookup goes through the indexes';
 end $t$;
 
--- Upgrade 0047-work-status and file search's 0020-work-tally. fabrik_work_status gives what waits in every lane of the
+-- Upgrade 0048-work-status and file search's 0020-work-tally. fabrik_work_status gives what waits in every lane of the
 -- business's work, in the scopes the person reads: Pat reads work_a and not work_b, and the administrator both. Five files
 -- uploaded to work_a and two to work_b, with file search's hosted worker on and no computer signed in, wait for their
 -- text, then their parts wait for their vectors and their connections, and each count falls as the worker runs.

@@ -38,7 +38,7 @@ Where a site gives an export, the export comes first, and the browser reads only
 - **Agent:**
   1. Makes the `systems` scope at the first discovery, with read for everyone in the business, as section 1 of the `records` skill's `references/reading-and-saving.md` says. An administrator makes scopes and gives grants.
   2. Makes a scope `systems_<name>` for each ringfenced system, with grants for the people the person named. The administrator also gives Data mapper read, create and edit on `model` records there, so it can keep the system's terms and fields in that scope.
-  3. Saves each source with `save_record`, kind `model`, titled `Source: <name>`, in its scope. `<name>` is lower-case letters, digits and underscores, starting with a letter, such as `shop`.
+  3. Saves each source with `save_record`, kind `model`, titled `Source: <name>`, in its scope. `<name>` is lower-case letters, digits and underscores, starting with a letter, such as `shop`. A source with the `via` `connector` keeps in `account` the account its connector check named, such as an email address. When a connector's check names no account, the agent tells the person that its copies are fetched only in a session they watch.
   4. Queues a pull for every object with `fabrik_add_source_job`, `p_kind` `pull`.
 - **Evidence:** each source's `record_id`, and each pull's `job_id`.
 
@@ -48,14 +48,14 @@ A source's fields are a model's, with `source_version` `sources`, and its detail
 { "model_kind": "observed_current", "source_version": "sources", "source_status": "discovered",
   "description": "The shop, copied whole.",
   "graph": { "format_version": 1, "nodes": [{ "id": "source", "type": "source", "label": "shop", "attributes": { "name": "shop" } }], "edges": [] },
-  "properties": { "name": "shop", "system": "Shop", "via": "connector", "ringfenced": false,
+  "properties": { "name": "shop", "system": "Shop", "via": "connector", "account": "orders@example.com", "ringfenced": false,
     "objects": [{ "name": "orders", "key": "id", "date": "updated_at", "cursor": null, "rows": 0, "last_copy": null, "history_done": false,
       "of": { "object": "customers", "field": "customer_id" } }] } }
 ```
 
 An object's `key` and `date` name its own fields. `of` is set once Data mapper finds that a field holds another object's key, such as an order's customer. The entity card then shows that object's rows as the latest activity. A source copied with its own key also gives each object an `api`, as section 5 says.
 
-`fabrik_list_sources` lists the sources in scopes the person reads, with where each one's copies are kept.
+`fabrik_list_sources` lists the sources in scopes the person reads, with each one's `account` and where its copies are kept.
 
 ## 3. Copying a source in a session
 
@@ -63,11 +63,12 @@ A connector can be called only by Claude, so a connector's pulls run in the pers
 
 - **Agent:**
   1. Calls `fabrik_claim_job` with `p_lane` `session` and `p_kinds` `["pull"]`. The job's `payload` names the `source` and the `object`.
-  2. Calls the connector's list tool page by page, newest first, from the object's `cursor`. It keeps every field as the system gives it.
-  3. For an email, saves each attachment with `mail_save_attachment` to `<folder><filename>` in the source's scope, before the rows are taken. `<folder>` is what `fabrik_attachment_folder` gives, with `p_source` the source and `p_key` the row's key. It is `sources/<source>/attachments/<key>/`, with each character of the key other than a letter, a digit, `_`, `.` or `-` written as `_`. A key that cleaning changes, or one over 200 characters or only dots, is cut to 190 characters. Then `-` and the first 8 hex digits of the key's SHA-256 are added. It saves an attachment of a type file search reads, such as PDF, Word, Excel, Markdown or plain text, of 20 MB or less. It sets `path` on the row's attachment, or `skipped`: `type` or `size`. These saves need no approval of their own: the person approved the copy when the source was set up.
-  4. Hands the page to fabrik as the system gave it, with every field, and `history` true while the object's `history_done` is false. In Claude Code, the fabrik plugin's `take_rows_file` takes a page the connector saved to a file. It takes `source`, `object`, `history`, `rows_file`, the file's full path, and `list`, the rows' list in it, such as `events`. It never retypes a row. Elsewhere, it calls the connector's `take_rows` with the `source`, the `object`, the page's `rows` and `history`. Each page is small enough to pass whole, such as 50 calendar events. fabrik writes the Parquet copy, records the rows' text for search and notes each new row for triage. `take_rows` refuses a mailbox's or a calendar feed's source, which fabrik copies itself.
-  5. Calls `fabrik_finish_job` with `p_result` `{"rows", "cursor"}`. It saves the cursor, the rows and the date of the last copy in the source record's object. That is a new version, saved with `save_record`.
-  6. Queues a `profile` job for the object with `fabrik_add_source_job`, so a computer profiles the new copy.
+  2. For a source with the `via` `connector`, reads the connector's signed-in account with one read call. It compares that with the source's `account` from `fabrik_list_sources`, and goes on only when they are the same. Otherwise it calls `fabrik_finish_job` with `p_error` naming both accounts, such as "This session's calendar connector is signed in to ann@work.example, and this source is bob@home.example". A source with no `account` is pulled only in a session the person watches, once they confirm the account. The agent then saves the account in the source record with `save_record`, after the person approves. A background pull of a source with no `account` calls `fabrik_finish_job` with `p_error` saying the source names no account, and never saves one.
+  3. Calls the connector's list tool page by page, newest first, from the object's `cursor`. It keeps every field as the system gives it.
+  4. For an email, saves each attachment with `mail_save_attachment` to `<folder><filename>` in the source's scope, before the rows are taken. `<folder>` is what `fabrik_attachment_folder` gives, with `p_source` the source and `p_key` the row's key. It is `sources/<source>/attachments/<key>/`, with each character of the key other than a letter, a digit, `_`, `.` or `-` written as `_`. A key that cleaning changes, or one over 200 characters or only dots, is cut to 190 characters. Then `-` and the first 8 hex digits of the key's SHA-256 are added. It saves an attachment of a type file search reads, such as PDF, Word, Excel, Markdown or plain text, of 20 MB or less. It sets `path` on the row's attachment, or `skipped`: `type` or `size`. These saves need no approval of their own: the person approved the copy when the source was set up.
+  5. Hands the page to fabrik as the system gave it, with every field, and `history` true while the object's `history_done` is false. In Claude Code, the fabrik plugin's `take_rows_file` takes a page the connector saved to a file. It takes `source`, `object`, `history`, `rows_file`, the file's full path, and `list`, the rows' list in it, such as `events`. It never retypes a row. Elsewhere, it calls the connector's `take_rows` with the `source`, the `object`, the page's `rows` and `history`. Each page is small enough to pass whole, such as 50 calendar events. fabrik writes the Parquet copy, records the rows' text for search and notes each new row for triage. `take_rows` refuses a mailbox's or a calendar feed's source, which fabrik copies itself.
+  6. Calls `fabrik_finish_job` with `p_result` `{"rows", "cursor"}`. It saves the cursor, the rows and the date of the last copy in the source record's object. That is a new version, saved with `save_record`.
+  7. Queues a `profile` job for the object with `fabrik_add_source_job`, so a computer profiles the new copy.
 - **Evidence:** the job's `job_id`, the rows taken and the paths `take_rows` gives.
 
 A pull starts with the newest records and works back through the whole history. Once the history is in, `history_done` is true, and each pull fetches only what is new or changed since the cursor. A pull that stops part way calls `fabrik_release_job` with `p_job` and its cursor as `p_progress`, so the next one carries on.
@@ -78,7 +79,7 @@ The plugin's `to-parquet` command writes Parquet for analysis on the computer al
 
 ### Browser and export pulls
 
-- **Export:** the agent runs the site's importer skill, such as `fabrik:linkedin-import`. It gives the rows to `take_rows` as step 4 says.
+- **Export:** the agent runs the site's importer skill, such as `fabrik:linkedin-import`. It gives the rows to `take_rows` as step 5 says.
 - **Browser:** the agent opens the site in Claude in Chrome. It reads one page of the object as the person sees it, and gives it to `take_rows`. It waits 5 seconds between pages. A browser pull runs only in a session the person watches or in their scheduled task.
 
 ## 4. The nightly scheduled task
@@ -213,7 +214,7 @@ Between the person's requests and the nightly task, fabrik's copies of their own
 - **Folders:** the agent offers this for notes or documents kept in a folder, such as a cloud drive's folder or a folder of notes. It adds a folder only when the person names it, with the plugin's `watch_folders` command: `action=add`, `path` and a `label`. `action=list` lists the folders, and `action=remove` with the `label` stops one. The command refuses the whole home folder, a drive and a folder above the home folder. Each changed file goes to the person's private scope at `files/<label>/<path>`, where file search reads it. A file deleted on the computer stays in fabrik. A file the cloud app keeps online only is skipped, so it is never downloaded.
 - **Mail:** the agent offers this when the person has a mailbox set up in fabrik and wants new mail found without asking. The person turns on "Keep this mailbox current" for that mailbox on the mail setup card. Supabase then checks the mailbox every 5 minutes and copies new messages to the source `mail_<mailbox>`, object `messages`.
 - **Calendars:** the agent offers this when the person uses Google, Outlook.com or iCloud calendars. The agent calls `show_sources_setup` and ends the turn. The person pastes the calendar's private feed address on the sources card, never in the chat. Supabase fetches the feed every 15 minutes and copies it to the source `calendar_<label>`, object `events`, when it changed.
-- **Connector copies:** for a system copied through a Claude connector, such as Gmail, Outlook or Google Calendar. It works while `watch` is on, with nothing more to set up. At the start of each turn, a hook calls `fabrik_queue_due_pulls`. It queues a pull for each object whose last copy is over 15 minutes old, once its history is in.
+- **Connector copies:** for a system copied through a Claude connector, such as Gmail, Outlook or Google Calendar. It works while `watch` is on, with nothing more to set up. At the start of each turn, a hook calls `fabrik_queue_due_pulls`. It queues a pull for each object whose last copy is over 15 minutes old, once its history is in. It queues none for a source that names no `account`, and a pull runs only through a connector signed in to the source's account.
 - **Alerts:** the agent offers this for Fireflies, GitHub and Linear. The agent calls `show_sources_setup` and ends the turn. The card shows the address to paste into the system's webhook settings, and takes the system's signing secret. An alert only marks the source as changed. It copies nothing.
 
 While `watch` is on, a hook adds a line at the start of each turn. It names each source with a waiting change, and when it changed. On that line, the agent starts one subagent in the background for each source, with the `haiku` model. The subagent fetches only what changed since that time, through that source's own connector, and saves it in fabrik. Once the fetch is saved, the agent calls `run_function` with `fabrik_clear_change`, `p_source` set to the source's name and `p_seen` set to the seen time the line gives. A change that came during the fetch stays on the line. The agent answers the person without waiting for the fetch.
@@ -239,7 +240,7 @@ Each row is noted once, by its key. A row fabrik fetched itself, such as an emai
 
 Each item's triage holds:
 
-- `class`: `suspect` when the item looks like phishing, as the next part says. `action` when the item asks the person to do, decide, check or answer something. `know` when it is worth knowing and asks nothing. `noise` for a newsletter, an advert or an automatic notice.
+- `class`: `suspect` when the item looks like phishing, as the next part says. `action` when the item asks the person to do, decide, check or answer something. A calendar event's text gives the person's own response, such as "Your response: accepted". An event the person accepted or declined is `know`, unless its text asks for something other than attending. `know` when it is worth knowing and asks nothing. `noise` for a newsletter, an advert or an automatic notice.
 - `summary`: what the item is, in one sentence of 160 characters at most.
 - `why`: the action asked for, in one line. For `suspect`, why the item looks like phishing, in one line with no web address. Otherwise `null`.
 - `due`: a date the item names, as `YYYY-MM-DD`, or `null`.

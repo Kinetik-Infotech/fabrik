@@ -25,7 +25,8 @@ const PARQUET = "application/vnd.apache.parquet";
 
 /** One attachment of a row, as a copier lists it: part names it in the message, path is where it was saved, and skipped
  * says why it wasn't: type, a file search doesn't read; size, over ATTACHMENT_BYTES; failed, the fetch or the save went
- * wrong; suspect, the email is suspect, so the attachment was never fetched. */
+ * wrong; suspect, the email is suspect, so the attachment was never fetched; link, a link to a file kept elsewhere, such
+ * as a Google Calendar event's Drive file, with its fileUrl and title and no file of its own. */
 export type Attachment = { filename: string; size?: number; mime_type?: string; part?: string; path?: string; skipped?: string; [k: string]: unknown };
 type Row = Record<string, unknown>;
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -103,7 +104,14 @@ const dateOf = (info: SourceInfo | null, spec: TextSpec | null) =>
 function attachmentsOf(row: Row): Attachment[] | null {
   let v = row.attachments;
   if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
-  return Array.isArray(v) ? v.filter((a) => a && typeof a === "object").map((a) => ({ ...a, filename: String(a.filename ?? "attachment") })) : null;
+  return Array.isArray(v) ? v.filter((a) => a && typeof a === "object").map((a) => isLink(a)
+    ? { ...a, filename: String(a.title ?? "link"), skipped: a.skipped ?? "link" }
+    : { ...a, filename: String(a.filename ?? "attachment") }) : null;
+}
+
+/** Whether an attachment is a link to a file kept elsewhere: a fileUrl and no file name of its own. */
+function isLink(a: Record<string, unknown>): boolean {
+  return typeof a.fileUrl === "string" && (a.filename === undefined || a.filename === null || a.filename === "");
 }
 
 /** A filename as a path's last part: each accent taken off, each character Storage does not take as _, at most 200

@@ -55,3 +55,9 @@ Run `update --check` again at the end. It must answer `behind` false. Then tell 
 ## 4. Sending for a mailbox that only reads
 
 After an update that brings sending, call `mail_list_mailboxes`. For each mailbox with no `smtp_host`, offer once to set up sending. On approval, call `show_mail_setup` with the mailbox's `name` alone. The card fills in its saved settings and the sending server for its provider, and the person types the password.
+
+## 5. The account of each connector copy
+
+After an update that brings each connector copy's account, call `run_function` with `fabrik_list_sources`. Each source whose `via` is `connector` and whose `account` is null is no longer fetched in the background.
+
+For each one, read the account its connector in this session is signed in to, with one read call. Ask once whether that is the source's account, naming the source and the account. On Yes, save the account in the source record with `save_record`, as the sources skill's section 3 says. When this session has no connector for that system, say the source waits. The person confirms its account in a session that has one.

@@ -1,5 +1,5 @@
--- 0047-work-status
--- base: ba1dbc8
+-- 0048-work-status
+-- base: 293d045
 -- redeploy: fabrik-apps
 -- fabrik_work_status gives one count of what waits in every lane of the business's own work, in the scopes the person
 -- reads, with what each kind did in the last hour and who does it now: files waiting for their text, parts and
@@ -9,7 +9,7 @@
 -- it. Needs file search's upgrade 0020-work-tally for the file counts; without it, only the queue's jobs are counted.
 -- The same text is in setup.sql. Safe to run twice. Run as postgres.
 
--- Jobs done in the last hour, by kind, for fabrik_work_status. Upgrade 0047-work-status.
+-- Jobs done in the last hour, by kind, for fabrik_work_status. Upgrade 0048-work-status.
 create index if not exists job_finished on fabrik_private.job(finished_at) include (kind, scope_id) where state='done';
 
 -- Who does a kind of work now, as fabrik_work_status names them: you, a computer signed in as the person; other,
@@ -29,7 +29,7 @@ revoke all on function fabrik_private.work_now(boolean,boolean,boolean,boolean) 
 -- number alone, never a file's name. The job queue's extract, embed and connections jobs are counted in their kinds'
 -- parts, not again: a connections job closes the moment connections are on, while its file's parts still wait. jobs
 -- gives the queue's own counts by kind and lane. Needs file search's upgrade 0020-work-tally for the file counts;
--- without it, only the queue's jobs are counted. Upgrade 0047-work-status.
+-- without it, only the queue's jobs are counted. Upgrade 0048-work-status.
 create or replace function fabrik.fabrik_work_status() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; reader boolean:=fabrik_private.graph_reader_on();
@@ -94,4 +94,4 @@ end $$;
 revoke all on function fabrik.fabrik_work_status() from public, anon;
 grant execute on function fabrik.fabrik_work_status() to authenticated;
 
-insert into fabrik_private.schema_upgrade(id) values ('0047-work-status') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0048-work-status') on conflict (id) do nothing;

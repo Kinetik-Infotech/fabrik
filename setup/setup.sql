@@ -10719,7 +10719,7 @@ revoke all on function fabrik.fabrik_claim_job(text,text[]), fabrik.fabrik_finis
 grant execute on function fabrik.fabrik_claim_job(text,text[]), fabrik.fabrik_finish_job(uuid,jsonb,text),
  fabrik.fabrik_release_job(uuid,jsonb), fabrik.fabrik_waiting_jobs() to authenticated;
 
--- Jobs done in the last hour, by kind, for fabrik_work_status. Upgrade 0047-work-status.
+-- Jobs done in the last hour, by kind, for fabrik_work_status. Upgrade 0048-work-status.
 create index if not exists job_finished on fabrik_private.job(finished_at) include (kind, scope_id) where state='done';
 
 -- Who does a kind of work now, as fabrik_work_status names them: you, a computer signed in as the person; other,
@@ -10739,7 +10739,7 @@ revoke all on function fabrik_private.work_now(boolean,boolean,boolean,boolean) 
 -- number alone, never a file's name. The job queue's extract, embed and connections jobs are counted in their kinds'
 -- parts, not again: a connections job closes the moment connections are on, while its file's parts still wait. jobs
 -- gives the queue's own counts by kind and lane. Needs file search's upgrade 0020-work-tally for the file counts;
--- without it, only the queue's jobs are counted. Upgrade 0047-work-status.
+-- without it, only the queue's jobs are counted. Upgrade 0048-work-status.
 create or replace function fabrik.fabrik_work_status() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; reader boolean:=fabrik_private.graph_reader_on();
@@ -11807,7 +11807,7 @@ $$;
 create or replace function fabrik_private.source_json(p_source text, p_scope text, p_record uuid, p_detail jsonb) returns jsonb
 language sql stable security definer set search_path=pg_catalog as $$
  select jsonb_build_object('source', p_source, 'system', coalesce(p_detail->>'system', p_source), 'via', p_detail->>'via',
-  'scope', p_scope, 'bucket', p_scope, 'folder', 'sources/'||p_source||'/', 'record_id', p_record,
+  'account', nullif(btrim(p_detail->>'account'), ''), 'scope', p_scope, 'bucket', p_scope, 'folder', 'sources/'||p_source||'/', 'record_id', p_record,
   'ringfenced', p_scope<>'systems', 'hosted', coalesce((select h.hosted from fabrik_private.source_hosted h where h.source=p_source), false),
   'objects', case when jsonb_typeof(p_detail->'objects')='array' then (select coalesce(jsonb_agg(case when jsonb_typeof(o)='object'
      and o->>'name'=any(coalesce((select h.history_done from fabrik_private.source_hosted h where h.source=p_source), '{}'))
@@ -12656,7 +12656,8 @@ revoke all on function fabrik_private.copy_time(text) from public, anon, authent
 create index if not exists job_finished_dedupe on fabrik_private.job(dedupe_key, finished_at)
  where dedupe_key is not null and state in ('done','failed');
 
--- Queues a session pull for each object of a source copied through a Claude connector, its via connector, whose last
+-- Queues a session pull for each object of a source copied through a Claude connector, its via connector, that names
+-- its account, the address the connector is signed in to, and whose last
 -- copy is over 15 minutes old, once its history is in, in the scopes where the person may change files: at most p_limit, 1 to 100, the
 -- oldest copy first. A mailbox's source, a calendar feed's and a source whose hosted pulls are on are left out, since
 -- fabrik copies them itself, and so is an object still loading its history, which the nightly task carries on. A pull
@@ -12677,6 +12678,7 @@ begin
   cross join lateral jsonb_array_elements(fabrik_private.source_json(x.source, x.scope, x.record_id, x.detail)->'objects') o
   where x.scope=any(editable)
    and x.detail->>'via'='connector'
+   and coalesce(btrim(x.detail->>'account'), '')<>''
    and jsonb_typeof(o)='object'
    and o->>'name' ~ '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
    and o->'history_done'='true'::jsonb
@@ -13546,7 +13548,7 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-work-status');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

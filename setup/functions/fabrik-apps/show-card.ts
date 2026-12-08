@@ -15,7 +15,7 @@ export const ICON_NAMES: string[] = Object.keys(JSON.parse(/\nvar ICONS = (\{\n[
 export const NEW_CLASSES = ["suspect", "action", "promise", "know"];
 /** Why an attachment shows no saved file: file search doesn't read its type, it is over 20 MB, it is saved and its text
  * is still being read, or its email is suspect, so it was never fetched. */
-export const SKIPPED = ["type", "size", "reading", "suspect"];
+export const SKIPPED = ["type", "size", "reading", "suspect", "failed", "link"];
 
 // ---- A suspect item shows its sender's address, and no web address ----
 
@@ -81,7 +81,7 @@ function newItemsMissing(d: Loose): string[] {
     item.attachments.forEach((a: unknown, j: number) => {
       const on = `${at}.attachments[${j}]`, file: Loose = a && typeof a === "object" ? a : {};
       if (!filled(file.filename)) missing.push(`${on}.filename`);
-      if (!Number.isFinite(file.size) || file.size < 0) missing.push(`${on}.size, in bytes`);
+      if (file.skipped !== "link" && (!Number.isFinite(file.size) || file.size < 0)) missing.push(`${on}.size, in bytes`);
       if (filled(file.path) === (file.skipped !== undefined)) missing.push(`${on}.path where it was saved, or skipped where it wasn't`);
       else if (file.skipped !== undefined && !SKIPPED.includes(file.skipped)) missing.push(`${on}.skipped, one of ${SKIPPED.join(", ")}`);
     });
@@ -123,7 +123,7 @@ const showCard = tool({
     "calendar, people, place, note, money, item, shop, bank, message, folder, lock or dot. A question card also takes question, one line of 100 " +
     "characters at most. A list card takes none. A new-items card takes noise, the count of noise items, and items, 1 to 20, each with item_id, class " +
     "(suspect, action, promise or know), source, from_or_title, date, summary, why (text or null), related (a list of { name }) and attachments " +
-    "(each with filename, size in bytes, and path where it was saved, or skipped, one of type, size, reading or suspect, where it wasn't), and scope, " +
+    "(each with filename, size in bytes, and path where it was saved, or skipped, one of type, size, reading, suspect or failed, where it wasn't; a link to a file kept elsewhere has its title as filename, skipped link and no size), and scope, " +
     "due and reasons where it has them. A suspect item, an email that looks like phishing, needs why or reasons. It is shown in its own group at the " +
     "top by its sender's address alone, with every web address taken out. Data that lacks a field is refused, naming each one, and nothing is drawn. " +
     "Returns question, to ask in the next-step box word for word, or null for a list or new items. " +

@@ -237,7 +237,19 @@ export function fieldText(value: unknown): string {
 function rowHead(row: Record<string, unknown>, spec: TextSpec): string {
   const title = shown(row[spec.title]);
   const labels = spec.labels.map((l) => [l, fieldText(row[l])]).filter(([, v]) => v).map(([l, v]) => `${l}: ${v}`);
-  return [title, ...labels].filter(Boolean).join("\n");
+  const response = spec === CALENDAR_TEXT ? ownResponse(row) : null;
+  return [title, ...labels, response ? `Your response: ${response}` : ""].filter(Boolean).join("\n");
+}
+
+const RESPONSES: Record<string, string> = { accepted: "accepted", declined: "declined", tentative: "maybe", needsaction: "not answered" };
+/** The person's own answer to a calendar event, from the attendee marked self, as Google Calendar gives it, or null. */
+export function ownResponse(row: Record<string, unknown>): string | null {
+  let list = row.attendees;
+  if (typeof list === "string") { try { list = JSON.parse(list); } catch { return null; } }
+  if (!Array.isArray(list)) return null;
+  const self = list.find((a) => a && typeof a === "object" && (a as Record<string, unknown>).self === true) as Record<string, unknown> | undefined;
+  const status = typeof self?.responseStatus === "string" ? self.responseStatus.toLowerCase() : "";
+  return RESPONSES[status] ?? null;
 }
 
 /** A row's body fields, each cut to FIELD_BYTES, turned from HTML to text when it is HTML, and with `spec.quote` cut to
