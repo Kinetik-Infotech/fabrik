@@ -1,4 +1,4 @@
--- Upgrade 0021-search-by-index: one file search over a project's backlog reads its parts, entities and relations through
+-- Upgrade 0024-search-by-index: one file search over a project's backlog reads its parts, entities and relations through
 -- their indexes, never every part of the files searched. A project with 150,000 parts, their vectors and a graph made
 -- the same day ran one search past two minutes, and it failed: the search held every part the person could open in a
 -- table of its own and read that table whole at each step, and once for each entity and relation the graph reached.
@@ -286,7 +286,7 @@ do $t$ declare r record; got jsonb:=(select got from search_check.got_b); begin
 end $t$;
 reset role;
 
--- Upgrade 0024-waiting-entities-by-entity: a firm whose graph reader is off holds every entity waiting for a vector, and
+-- Upgrade 0026-waiting-entities-by-entity: a firm whose graph reader is off holds every entity waiting for a vector, and
 -- the count of the entities waiting that a search gives read every part of the files searched once, since the function
 -- is planned without knowing it stops at 100, and a search of a firm's bucket of 3,000 files ran past a minute. With
 -- every entity of the graph waiting, the count reads the parts of the entities it counts, and stops at 100.

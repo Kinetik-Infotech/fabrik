@@ -1,150 +1,101 @@
--- 0022-search-as-owner
--- base: new
+-- 0024-search-by-index
+-- base: b504584
 -- redeploy: none
--- file_search.search ran as the person and read the parts table under its row rule, which is checked once for each
--- part or entity an index walk passes, before any other test. Where the graph names few things in the files searched,
--- the walk for the graph's seeds checked thousands of entities that way, and a search of a bucket with no files took
--- half a minute. Its nearest parts and entities, and its count of entities waiting for a vector, now read as file
--- search's owner, as its words do since 0021, each keeping only the versions readable_versions gives: storage's rule
--- for a scope's files, a file the person uploaded in any other bucket, and a record the person may read. word_matches
--- keeps that rule, and tests the parts of a few files alone. The walk for seeds stops after 5,000 entities, and the
--- count of waiting entities after 10,000. The same text is in file-search.sql. Safe to run twice. Run as postgres.
+-- file_search.search reaches every part through an index. It held every part the user can open in one table of its
+-- own and read that table whole at each step, and the graph's steps read it again for each entity and relation they
+-- reached: on a project with 150,000 parts and a graph, one search ran past two minutes and failed. Its words now come
+-- from chunk_words, its nearest parts and entities from the half-precision vector indexes chunk_meaning and
+-- entity_meaning, and the graph by its keys, each part checked against the versions searched, held once in a hash.
+-- Its word search ranks every part whose words match and reads no other part, through word_matches, and each count of
+-- what waits reads an index that holds only what waits, and stops at 100, named in at_least: the parts waiting for the
+-- graph through chunk_graph_waiting, from upgrade 0020-work-tally. The same text is in file-search.sql. Safe to run
+-- twice. Run as postgres.
+-- Building chunk_meaning blocks writes to file_search.chunk while it builds: 14 seconds for 150,000 parts on the
+-- stand-in, with the memory set below.
 
--- The functions below set pgvector's own settings, which Postgres refuses to a role other than a superuser until
--- pgvector is loaded in the session: reading a vector loads it.
-select '[1]'::extensions.vector;
+set local maintenance_work_mem='256MB';
+set local max_parallel_maintenance_workers=2;
+-- Each part's and each entity's vector, in half precision, in an hnsw index, from which a search takes the nearest.
+-- Half precision halves the index, so a project's index builds in memory.
+create index if not exists chunk_meaning on file_search.chunk
+ using hnsw ((embedding::extensions.halfvec(384)) extensions.halfvec_cosine_ops) where embedding is not null;
+create index if not exists entity_meaning on file_search.entity
+ using hnsw ((embedding::extensions.halfvec(384)) extensions.halfvec_cosine_ops) where embedding is not null;
+-- The parts waiting for a vector or whose vector failed, by version, which a search counts for the files searched.
+create index if not exists chunk_search_waiting on file_search.chunk(version_id, state)
+ where state in ('waiting','failed') and not superseded and not withheld;
+-- The parts whose read for the graph failed, which a search counts and lists.
+create index if not exists chunk_extraction_failed on file_search.chunk_extraction_attempt(chunk_id) where state='failed';
 
--- The versions named that the signed-in person may read: a version whose file is in a scope's bucket only when they may
--- read that scope, which is storage's rule for a scope's files, a version in any other bucket only when they uploaded
--- its file, and a record's version when readable_records gives its record. No version passes because the caller named
--- it. The search's own reads below run as file search's owner, through the indexes, because a table's row rule is
--- checked before any test that could give a row away, as a question's words could, and once for each part or entity an
--- index walk passes: on a large graph that check alone ran past half a minute. Each of them keeps only the versions
--- this gives.
--- Their bodies name fabrik's schemas, which a build of file search alone does not have, so they are checked when they run.
+-- The parts whose words match a question, in the versions named whose file or record the signed-in person may read,
+-- each with its rank by those words. A search runs as the person, and a table's row rule is checked before any test
+-- that could give a row away, as a question's words could, so chunk_words could serve no search and each read every
+-- part. This reads chunk_words as file search's owner instead, and keeps only the versions named that the person may
+-- read, so no one who learns a version's id can probe its file's words. A scope's bucket is checked with storage's own
+-- read rule for fabrik's scopes, the bucket test of its select policy on storage.objects. A record's version is kept
+-- when readable_records gives its record, and a version in any other bucket only when the person uploaded its file. No
+-- version passes because the caller named it. A common word matches a part in five, and the planner would then read
+-- every part rather than the pages that hold a match, so it may not.
+-- Its body names fabrik and fabrik_storage, which a build of file search alone does not have, so it is checked when it
+-- runs.
 set check_function_bodies=off;
-create or replace function file_search.readable_versions(p_versions uuid[]) returns setof uuid
-language sql stable security definer set search_path=pg_catalog as $$
- select v.version_id from file_search.file_version v join storage.objects o on o.id=v.object_id
- where v.version_id=any(p_versions)
-  and (o.bucket_id in (select fabrik_storage.usable_buckets('read'))
-   or (o.owner_id=auth.uid()::text and not exists (select 1 from fabrik.scope s where s.code=o.bucket_id)))
- union all
- select v.version_id from file_search.file_version v
- where v.version_id=any(p_versions) and v.record_id in (select file_search.readable_records())
-$$;
-revoke all on function file_search.readable_versions(uuid[]) from public, anon, authenticated;
-
--- The parts of the versions named whose words match a question, each with its rank by those words. When the versions
--- hold at most 5,000 parts, counted from the index of their versions, it tests those parts alone; otherwise it reads
--- chunk_words, each match checked in a hash. It gives a part's id and rank alone, never its text. A common word
--- matches a part in five, and the planner would then read every part rather than the pages that hold a match, so it
--- may not.
 create or replace function file_search.word_matches(p_query tsquery, p_versions uuid[])
 returns table(chunk_id uuid, version_id uuid, score real)
-language plpgsql stable security definer set search_path=pg_catalog set enable_seqscan=off as $$
-declare allowed uuid[]; n integer;
-begin
- allowed:=array(select file_search.readable_versions(p_versions));
- if cardinality(allowed)=0 then return; end if;
- select count(*) into n from (select 1 from file_search.chunk c where c.version_id=any(allowed) limit 5001) x;
- if n<=5000 then
-  return query select c.chunk_id, c.version_id, ts_rank_cd(c.words, p_query) from file_search.chunk c
-   where c.version_id=any(allowed) and c.words @@ p_query and not c.superseded and not c.withheld;
- else
-  return query select c.chunk_id, c.version_id, ts_rank_cd(c.words, p_query) from file_search.chunk c
-   where c.words @@ p_query and not c.superseded and not c.withheld
-    and (c.version_id in (select unnest(allowed))) is true;
- end if;
-end $$;
+language sql stable security definer set search_path=pg_catalog set enable_seqscan=off as $$
+ with allowed as materialized (
+  select v.version_id from file_search.file_version v join storage.objects o on o.id=v.object_id
+  where v.version_id=any(p_versions)
+   and (o.bucket_id in (select fabrik_storage.usable_buckets('read'))
+    or (o.owner_id=auth.uid()::text and not exists (select 1 from fabrik.scope s where s.code=o.bucket_id)))
+  union all
+  select v.version_id from file_search.file_version v
+  where v.version_id=any(p_versions) and v.record_id in (select file_search.readable_records()))
+ select c.chunk_id, c.version_id, ts_rank_cd(c.words, p_query) from file_search.chunk c
+ where c.words @@ p_query and not c.superseded and not c.withheld
+  and (c.version_id in (select a.version_id from allowed a)) is true
+$$;
 revoke all on function file_search.word_matches(tsquery,uuid[]) from public, anon;
 grant execute on function file_search.word_matches(tsquery,uuid[]) to authenticated;
-
--- The parts of the versions named nearest a question's vector, each with its distance by its own vector. When the
--- versions hold at most 5,000 parts, counted from the index of their versions, it reads those parts alone; otherwise it walks
--- chunk_meaning, passing over the parts of other files, each checked in a hash, and stops after 20,000.
-create or replace function file_search.nearest_parts(p_vector extensions.vector, p_versions uuid[], p_limit integer)
-returns table(chunk_id uuid, distance double precision)
-rows 50 language plpgsql stable security definer set search_path=pg_catalog
- set hnsw.ef_search=100 set hnsw.iterative_scan=relaxed_order set hnsw.max_scan_tuples=20000 as $$
-declare allowed uuid[]; n integer;
-begin
- if p_vector is null then return; end if;
- allowed:=array(select file_search.readable_versions(p_versions));
- if cardinality(allowed)=0 then return; end if;
- select count(*) into n from (select 1 from file_search.chunk c where c.version_id=any(allowed) limit 5001) x;
- if n<=5000 then
-  return query select c.chunk_id, c.embedding operator(extensions.<=>) p_vector from file_search.chunk c
-   where c.version_id=any(allowed) and c.embedding is not null and not c.superseded and not c.withheld
-   order by c.embedding operator(extensions.<=>) p_vector, c.chunk_id limit p_limit;
- else
-  return query select c.chunk_id, c.embedding operator(extensions.<=>) p_vector from file_search.chunk c
-   where c.embedding is not null and not c.superseded and not c.withheld
-    and (c.version_id in (select unnest(allowed))) is true
-   order by (c.embedding::extensions.halfvec(384)) operator(extensions.<=>) (p_vector::extensions.halfvec(384)) limit p_limit;
- end if;
-end $$;
-revoke all on function file_search.nearest_parts(extensions.vector,uuid[],integer) from public, anon;
-grant execute on function file_search.nearest_parts(extensions.vector,uuid[],integer) to authenticated;
-
--- The entities nearest a question's vector that a part of the versions named names, each with its distance. When the
--- versions hold at most 5,000 parts, it reads the entities those parts name alone; otherwise it walks entity_meaning,
--- checking each entity's sources by their files first, so the parts of other files are not read, and stops after
--- 5,000 entities, since a graph may name few things in the files searched.
-create or replace function file_search.nearest_entities(p_vector extensions.vector, p_versions uuid[], p_limit integer)
-returns table(entity_id uuid, distance double precision)
-rows 10 language plpgsql stable security definer set search_path=pg_catalog
- set hnsw.ef_search=100 set hnsw.iterative_scan=relaxed_order set hnsw.max_scan_tuples=5000 as $$
-declare allowed uuid[]; objects uuid[]; n integer;
-begin
- if p_vector is null then return; end if;
- allowed:=array(select file_search.readable_versions(p_versions));
- if cardinality(allowed)=0 then return; end if;
- select count(*) into n from (select 1 from file_search.chunk c where c.version_id=any(allowed) limit 5001) x;
- if n<=5000 then
-  return query select e.entity_id, e.embedding operator(extensions.<=>) p_vector from file_search.entity e
-   where e.embedding is not null and e.entity_id in (select s.entity_id from file_search.chunk c
-    join file_search.entity_source s on s.chunk_id=c.chunk_id
-    where c.version_id=any(allowed) and not c.superseded and not c.withheld)
-   order by e.embedding operator(extensions.<=>) p_vector, e.entity_id limit p_limit;
- else
-  objects:=array(select v.object_id from file_search.file_version v where v.version_id=any(allowed));
-  return query select e.entity_id, e.embedding operator(extensions.<=>) p_vector from file_search.entity e
-   where e.embedding is not null
-    and (exists (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
-     where s.entity_id=e.entity_id and (s.object_id in (select unnest(objects))) is true and not c.superseded and not c.withheld
-      and (c.version_id in (select unnest(allowed))) is true offset 0)) is true
-   order by (e.embedding::extensions.halfvec(384)) operator(extensions.<=>) (p_vector::extensions.halfvec(384)) limit p_limit;
- end if;
-end $$;
-revoke all on function file_search.nearest_entities(extensions.vector,uuid[],integer) from public, anon;
-grant execute on function file_search.nearest_entities(extensions.vector,uuid[],integer) to authenticated;
-
--- How many entities waiting for a vector a part of the versions named names, up to p_cap, and whether the count
--- stopped short: at p_cap, or after 10,000 waiting entities, by entity_waiting.
-create or replace function file_search.waiting_entities(p_versions uuid[], p_cap integer)
-returns table(found integer, stopped boolean)
-rows 1 language sql stable security definer set search_path=pg_catalog as $$
- with allowed as materialized (select v.version_id, v.object_id from file_search.file_version v
-  where v.version_id in (select file_search.readable_versions(p_versions))),
- looked as (select e.entity_id from file_search.entity e where e.state='waiting' and exists (select 1 from allowed)
-  order by e.last_attempt_at limit 10000),
- hit as (select 1 from looked e where exists (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
-   where s.entity_id=e.entity_id and (s.object_id in (select a.object_id from allowed a)) is true and not c.superseded and not c.withheld
-    and (c.version_id in (select a.version_id from allowed a)) is true)
-  limit p_cap)
- select (select count(*) from hit)::integer, (select count(*) from hit)>=p_cap or (select count(*) from looked)>=10000
-$$;
-revoke all on function file_search.waiting_entities(uuid[],integer) from public, anon;
-grant execute on function file_search.waiting_entities(uuid[],integer) to authenticated;
 reset check_function_bodies;
 
+-- An entity or a relation is seen through a file the user can open, checked for each one by its own sources: offset 0
+-- keeps the planner from checking them all at once, which reads the sources of every file the user can open each time
+-- a search takes a few entities from entity_meaning.
+drop policy if exists "File search: through files the user can open" on file_search.entity;
+create policy "File search: through files the user can open" on file_search.entity for select to authenticated
+ using (exists (select 1 from file_search.entity_source s join storage.objects o on o.id=s.object_id where s.entity_id=entity.entity_id offset 0));
+drop policy if exists "File search: through files the user can open" on file_search.relation;
+create policy "File search: through files the user can open" on file_search.relation for select to authenticated
+ using (exists (select 1 from file_search.relation_source s join storage.objects o on o.id=s.object_id where s.relation_id=relation.relation_id offset 0));
+
+-- Search, run as the signed-in user, so Storage's rules decide which files it covers. The
+-- lexical half is PostgreSQL full-text search; the semantic half compares the question's
+-- vector, made by the file-search hosted function, with each chunk's by cosine similarity. The
+-- graph half finds the entities closest to the question's vector, walks their relations two steps
+-- either way, and ranks the chunks behind the entities and relations it reached, each weighed by
+-- its seed's similarity over one more than its steps. It sees an entity or a relation only through
+-- a chunk the user can open, of the files searched. Reciprocal rank fusion merges the three. The
+-- floor for weak semantic matches is off until it is measured on the project's own files.
+-- A search across every bucket leaves out the buckets not searched by default, and runs the three
+-- rankings and their fusion twice: once over the buckets ranked apart, returned as reference_hits,
+-- and once over the rest, returned as hits. Each run keeps its own pool and its own limit.
+-- Each hit gives its rank in each way that found it, its similarity where the meaning search found
+-- it, and its graph weight where the graph found it. stages gives the graph walk as edges, each from
+-- the entity it was walked from. An explained search also gives where each hit's chunk falls in its
+-- section's text, and each hit's sentences placed there, with their similarity to the question from
+-- the vectors the embed job stored. Its sections give their text again as marked, each of the
+-- question's words between U+E000 and U+E001.
+-- A record's latest version is searched beside the files, in its scope's bucket, when readable_records
+-- gives the record. Its hit names the version's title as its file, with its record_id and version_number.
+-- A row of a connected system's copy is searched in its newest copy alone, and its hit names the row as row: its
+-- source, object and key.
+drop function if exists file_search.search(text,real[],text,integer);
 create or replace function file_search.search(p_query text, p_embedding real[] default null,
  p_bucket text default null, p_limit integer default 10, p_explain boolean default false) returns jsonb
 language plpgsql stable security invoker set search_path=pg_catalog
  set hnsw.ef_search=100 set hnsw.iterative_scan=relaxed_order as $$
 declare q tsquery; word text; wq tsquery; v extensions.vector; vh extensions.halfvec; result jsonb; e_started timestamptz; e_list text; e_at integer; e_hit jsonb; e_text text;
- e_pos integer; e_upto integer; e_a integer; e_b integer; e_sentences jsonb; e_row record; e_found jsonb; e_waiting bigint; waiting_e jsonb;
+ e_pos integer; e_upto integer; e_a integer; e_b integer; e_sentences jsonb; e_row record; e_found jsonb; e_waiting bigint;
  fusion_k constant integer:=60; pool constant integer:=50; meaning_floor constant double precision:=0;
  section_cap constant integer:=8000; seeds constant integer:=10; steps constant integer:=2;
  -- Where each count of what waits stops, given then in at_least.
@@ -172,8 +123,7 @@ begin
  -- Every part is reached through an index: its words through chunk_words, its vector through chunk_meaning, the graph's
  -- entities through entity_meaning and their relations and sources by their keys. A part is searched when its file's
  -- or record's version is in ready, which is read once and held in a hash, so no step reads every part the user can
- -- open. The words, the nearest parts and entities, and the entities waiting are read as file search's owner, each
- -- keeping only the versions readable_versions gives. Upgrades 0021-search-by-index and 0022-search-as-owner.
+ -- open. Upgrade 0024-search-by-index.
  with recursive visible as materialized (
   -- Each file the user can open in the buckets searched, at its latest version not retired, and each record's latest
   -- version. apart marks a file or a record in a bucket ranked apart, in a search across every bucket. A file's bucket
@@ -209,21 +159,38 @@ begin
    from (select x.chunk_id, x.score, (x.version_id in (select version_id from ready_apart)) is true as apart
     from file_search.word_matches(q, array(select version_id from ready)) x) m) w
   where w.rank<=pool),
- -- The nearest parts of the files searched, from chunk_meaning through nearest_parts, each part's similarity from its
- -- own vector.
+ -- The nearest parts by the half-precision vectors chunk_meaning holds, walked on past the parts not searched; each
+ -- part's similarity from its own vector. is true keeps each check a filter on the index's walk, which the planner would
+ -- otherwise make a join that reads every part of the files searched.
  near as (
-  select x.chunk_id, false as apart, 1-x.distance as similarity from file_search.nearest_parts(v, array(select version_id from ready_main), pool) x
+  (select c.chunk_id, false as apart, 1-(c.embedding operator(extensions.<=>) v) as similarity
+   from file_search.chunk c where vh is not null and c.embedding is not null and not c.superseded and not c.withheld
+    and (c.version_id in (select version_id from ready_main)) is true
+   order by (c.embedding::extensions.halfvec(384)) operator(extensions.<=>) vh limit pool)
   union all
-  select x.chunk_id, true, 1-x.distance from file_search.nearest_parts(v, array(select version_id from ready_apart), pool) x),
+  (select c.chunk_id, true, 1-(c.embedding operator(extensions.<=>) v) as similarity
+   from file_search.chunk c where vh is not null and c.embedding is not null and not c.superseded and not c.withheld
+    and (c.version_id in (select version_id from ready_apart)) is true and exists (select 1 from ready_apart)
+   order by (c.embedding::extensions.halfvec(384)) operator(extensions.<=>) vh limit pool)),
  by_meaning as (
   select n.chunk_id, n.apart, n.similarity, row_number() over (partition by n.apart order by n.similarity desc, n.chunk_id) as rank
   from near n where n.similarity>=meaning_floor),
  -- The graph, as far as it rests on the chunks searched, walked once for each run. Its seeds are the entities nearest
- -- the question that a part searched in the run names, from entity_meaning through nearest_entities.
+ -- the question by entity_meaning that a part searched in the run names, each checked by its own sources: offset 0
+ -- keeps the planner from checking them all at once, which reads every part of the files searched.
  seed as (
-  select x.entity_id, false as apart, 1-x.distance as similarity from file_search.nearest_entities(v, array(select version_id from ready_main), seeds) x
+  (select e.entity_id, false as apart, 1-(e.embedding operator(extensions.<=>) v) as similarity
+   from file_search.entity e where vh is not null and e.embedding is not null
+    and (exists (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
+     where s.entity_id=e.entity_id and not c.superseded and not c.withheld and c.version_id in (select version_id from ready_main) offset 0)) is true
+   order by (e.embedding::extensions.halfvec(384)) operator(extensions.<=>) vh limit seeds)
   union all
-  select x.entity_id, true, 1-x.distance from file_search.nearest_entities(v, array(select version_id from ready_apart), seeds) x),
+  (select e.entity_id, true, 1-(e.embedding operator(extensions.<=>) v) as similarity
+   from file_search.entity e where vh is not null and e.embedding is not null
+    and (exists (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
+     where s.entity_id=e.entity_id and not c.superseded and not c.withheld and c.version_id in (select version_id from ready_apart) offset 0)) is true
+    and exists (select 1 from ready_apart)
+   order by (e.embedding::extensions.halfvec(384)) operator(extensions.<=>) vh limit seeds)),
  -- Each step follows the relations of the entities reached so far, either way, through their
  -- indexes, that rest on a chunk searched in the same run.
  walk(entity_id, from_id, relation_id, similarity, step, apart) as (
@@ -386,7 +353,10 @@ begin
         join visible s on s.version_id=c.version_id and s.state='extracted'
         where t.state='failed' and not c.graph_read and not c.superseded and not c.withheld
         order by s.bucket_id, s.name, c.place limit 20) u), '[]'::jsonb),
-     'awaiting_entity_vector', (select to_jsonb(w) from file_search.waiting_entities(array(select version_id from ready), count_cap) w),
+     'awaiting_entity_vector', (select count(*) from (select 1 from file_search.entity e where e.state='waiting'
+       and exists (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
+        where s.entity_id=e.entity_id and not c.superseded and not c.withheld and c.version_id in (select version_id from ready))
+       limit count_cap) x),
      'failed_worker_runs', file_search.failed_worker_runs(),
      -- The newest 5 runs that went wrong, with the files each claimed that this user can open.
      -- in_flight marks a file with a claim and no outcome: the run stopped while it was at that file.
@@ -402,12 +372,8 @@ begin
        from (select * from file_search.worker_problems() w order by w.answered_at desc, w.call_id desc limit 5) p), '[]'::jsonb)),
   'degraded', case when v is null then 'The semantic search did not run: no question vector was given.' end)
  into result;
- -- The waiting entities' count also stops after the 10,000 it looks at.
- waiting_e:=result->'stages'->'awaiting_entity_vector';
- result:=jsonb_set(result, '{stages,awaiting_entity_vector}', waiting_e->'found');
  result:=jsonb_set(result, '{stages,at_least}', coalesce((select jsonb_agg(e.k order by e.k) from jsonb_each(result->'stages') e(k, n)
-  where (e.k in ('awaiting_vector','failed_vector','awaiting_extraction','failed_extraction') and e.n=to_jsonb(count_cap))
-   or (e.k='awaiting_entity_vector' and (waiting_e->>'stopped')::boolean)), '[]'::jsonb));
+  where e.k in ('awaiting_vector','failed_vector','awaiting_extraction','failed_extraction','awaiting_entity_vector') and e.n=to_jsonb(count_cap)), '[]'::jsonb));
  if p_explain then
   e_started:=clock_timestamp();
   -- Every hit's sentences in one read, since each read checks again which files the user may open.
@@ -446,4 +412,4 @@ end $$;
 revoke all on function file_search.search(text,real[],text,integer,boolean) from public, anon;
 grant execute on function file_search.search(text,real[],text,integer,boolean) to authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0022-search-as-owner') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0024-search-by-index') on conflict (id) do nothing;
