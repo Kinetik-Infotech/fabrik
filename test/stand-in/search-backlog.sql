@@ -161,9 +161,9 @@ begin
  raise notice 'ok - the file added after 45,000 parts, which matches the words best, is the first hit';
 end $t$;
 reset role;
--- word_matches keeps only the versions the person may read, whatever ids they name: a signed-in person with no grant,
--- given every version's id as postgres reads them, gets none of the 45,000 parts, and a search gives them no hit. Nor
--- do they get a part of a file in a bucket that is no scope's, which someone else uploaded.
+-- word_matches reads the parts as file search's owner, so it checks who may read each version itself: a signed-in
+-- person with no grant on the scope gets none of the 45,000 parts, even naming every version, and their search finds
+-- nothing. Nor do they get the part of a file in a bucket that is no scope's, which someone else uploaded.
 insert into storage.buckets(id, name, public) values ('search_outside', 'search_outside', false);
 insert into storage.objects(id, bucket_id, name, metadata) values (gen_random_uuid(), 'search_outside', 'files/outside.md', '{"eTag":"e"}');
 insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
@@ -174,14 +174,115 @@ insert into file_search.chunk(version_id, object_id, ordinal, place, body, state
 insert into search_check.who values ('nobody', gen_random_uuid(), null);
 set role postgres;
 do $t$
-declare matches jsonb; hits jsonb;
+declare got jsonb:=pg_temp.as_person('nobody', format('select jsonb_build_object(%L, (select count(*) from file_search.word_matches(%L::tsquery, %L::uuid[])),
+ %L, jsonb_array_length(file_search.search(%L, null::real[], null, 5)->%L))',
+ 'matches', websearch_to_tsquery('english'::regconfig, 'property brochure'), (select array_agg(version_id) from file_search.file_version),
+ 'hits', 'property brochure', 'hits'));
 begin
- matches:=pg_temp.as_person('nobody', format('select to_jsonb(count(*)) from file_search.word_matches(%L::tsquery, %L::uuid[])',
-  websearch_to_tsquery('english'::regconfig, 'brochure'), (select array_agg(version_id) from file_search.file_version)));
- hits:=pg_temp.as_person('nobody', format('select to_jsonb(jsonb_array_length(file_search.search(%L, null::real[], null, 5)->''hits''))', 'brochure'));
- if matches::int<>0 or coalesce(hits::int,0)<>0 then
-  perform pg_temp.fail('a person with no grant got parts or hits', jsonb_build_object('word_matches', matches, 'hits', hits)); end if;
- raise notice 'ok - a person with no grant gets % parts from word_matches, though they name every version, and % hits from a search', matches, coalesce(hits::int,0);
+ if got<>'{"hits": 0, "matches": 0}'::jsonb then
+  perform pg_temp.fail('a person with no grant was given parts of files they may not open', got); end if;
+ raise notice 'ok - a person with no grant gets none of the parts from word_matches, naming every version, nor from a search';
+end $t$;
+reset role;
+-- word_matches gives each person the matching parts storage lets them open, no more and no fewer: Pat, who may read
+-- search_b alone, and the administrator, who may read search_a and search_b but not Pat's private scope search_p. Each
+-- is checked against the same person's own read of the parts table, under its row rules.
+do $f$
+declare p uuid:=gen_random_uuid(); admin_id uuid:=(select actor from search_check.who where k='admin'); pat_id uuid; b_id uuid;
+begin
+ insert into auth.users(id) values (p);
+ pat_id:=fabrik_private.provision_actor(admin_id, p, 'Pat Search', 'human', null, 'restricted', false);
+ insert into search_check.who values ('pat', p, pat_id);
+ insert into fabrik.scope(code, display_name, description, created_by) values ('search_b', 'Search B', 'Search check', admin_id) returning scope_id into b_id;
+ insert into fabrik.scope(code, display_name, description, created_by, is_private, owner_actor_id)
+  values ('search_p', 'Search P', 'Search check', admin_id, true, pat_id);
+ perform fabrik_private.provision_grant(admin_id, gen_random_uuid(), pat_id, b_id, array['evidence'], null::uuid, array['read'],
+  null::timestamptz, 'Search check', false);
+end $f$;
+set session_replication_role=replica;
+insert into storage.objects(id, bucket_id, name, metadata)
+ select gen_random_uuid(), b, 'files/'||b||g||'.md', '{"eTag":"e"}' from unnest(array['search_b','search_p']) b, generate_series(1,3) g;
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
+ select id, 'e', bucket_id, name, 'extracted', now() from storage.objects where bucket_id in ('search_b','search_p');
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, state)
+ select version_id, object_id, 0, 'Part 0', 'A property brochure in '||bucket_id||'.', 'waiting'
+ from file_search.file_version where bucket_id in ('search_b','search_p');
+set session_replication_role=origin;
+set role postgres;
+do $t$
+declare k text; got jsonb; mine jsonb;
+begin
+ foreach k in array array['pat','admin'] loop
+  -- The helper is named every version, read here outside the row rules, and each version a part came from is counted
+  -- by bucket here too, so a part the helper gave that storage hides is counted.
+  mine:=pg_temp.as_person(k, format($q$select jsonb_build_object(
+    'helper', (select coalesce(jsonb_agg(m.version_id), '[]') from file_search.word_matches(%1$L::tsquery, %2$L::uuid[]) m),
+    'own', (select coalesce(jsonb_agg(c.version_id), '[]') from file_search.chunk c
+      where c.words @@ %1$L::tsquery and not c.superseded and not c.withheld))$q$,
+   websearch_to_tsquery('english'::regconfig, 'property brochure'), (select array_agg(version_id) from file_search.file_version)));
+  select jsonb_object_agg(w, (select jsonb_object_agg(b, n) from (select v.bucket_id b, count(*) n
+    from jsonb_array_elements_text(mine->w) x join file_search.file_version v on v.version_id=x::uuid group by 1) y))
+   into got from unnest(array['helper','own']) w;
+  if got->'helper' is distinct from got->'own'
+   or (k='pat' and got->'own' is distinct from '{"search_b": 3}'::jsonb)
+   or (k='admin' and (got->'own' ? 'search_p' or not got->'own' ? 'search_a' or not got->'own' ? 'search_b')) then
+   perform pg_temp.fail(k||'''s matches from word_matches are not the ones storage lets them open', got); end if;
+  raise notice 'ok - word_matches gives % the matching parts storage lets them open: %', k, got->'helper';
+ end loop;
+end $t$;
+reset role;
+
+-- nearest_parts, nearest_entities and waiting_entities read as file search's owner too, so each checks who may read
+-- each version itself. Each person names every version, and the parts and entities they get are counted by bucket
+-- here, outside the row rules, so one storage hides from them is counted: a person with no grant, and Pat, whose
+-- search_b parts have no vector and name no entity, get none; the administrator gets search_a's alone.
+set role postgres;
+do $t$
+declare who text; got jsonb; buckets jsonb;
+ vec real[]:=(select array_agg(t.v[n] order by n) from search_check.topic t, generate_series(1,384) n where t.t=7);
+ every uuid[]:=(select array_agg(version_id) from file_search.file_version);
+begin
+ foreach who in array array['nobody','pat','admin'] loop
+  got:=pg_temp.as_person(who, format($q$select jsonb_build_object(
+    'parts', (select coalesce(jsonb_agg(x.chunk_id), '[]') from file_search.nearest_parts(%1$L::real[]::extensions.vector, %2$L::uuid[], 50) x),
+    'entities', (select coalesce(jsonb_agg(x.entity_id), '[]') from file_search.nearest_entities(%1$L::real[]::extensions.vector, %2$L::uuid[], 50) x),
+    'waiting', (select to_jsonb(w) from file_search.waiting_entities(%2$L::uuid[], 100) w))$q$, vec, every));
+  buckets:=jsonb_build_object(
+   'parts', (select coalesce(jsonb_object_agg(b, n), '{}') from (select v.bucket_id b, count(*) n from jsonb_array_elements_text(got->'parts') x
+     join file_search.chunk c on c.chunk_id=x::uuid join file_search.file_version v on v.version_id=c.version_id group by 1) y),
+   'entities', (select coalesce(jsonb_object_agg(b, n), '{}') from (select v.bucket_id b, count(distinct x) n from jsonb_array_elements_text(got->'entities') x
+     join file_search.entity_source s on s.entity_id=x::uuid join file_search.chunk c on c.chunk_id=s.chunk_id
+     join file_search.file_version v on v.version_id=c.version_id group by 1) y),
+   'waiting', got->'waiting'->'found');
+  if (who in ('nobody','pat') and buckets<>'{"parts": {}, "entities": {}, "waiting": 0}'::jsonb)
+   or (who='admin' and ((select array_agg(k order by k) from jsonb_object_keys(buckets->'parts') k) is distinct from array['search_a']
+    or (select array_agg(k order by k) from jsonb_object_keys(buckets->'entities') k) is distinct from array['search_a'])) then
+   perform pg_temp.fail(who||' was given parts or entities of files they may not open, naming every version', buckets); end if;
+  raise notice 'ok - nearest_parts, nearest_entities and waiting_entities give %, naming every version, only what storage lets them open: %', who, buckets;
+ end loop;
+end $t$;
+reset role;
+
+-- A search of a bucket whose parts name nothing in the graph, as on a project whose graph was read from other files: the
+-- walk for its seeds passes the entities of other files, and its nearest parts the parts of other files, each checked
+-- in a hash without reading their parts or their files again.
+set role postgres;
+select pg_stat_force_next_flush();
+create table search_check.io_b as select s.relid, s.heap_blks_read+s.heap_blks_hit+coalesce(s.idx_blks_read+s.idx_blks_hit, 0) as touched
+ from pg_statio_all_tables s where s.relid in ('file_search.chunk'::regclass, 'storage.objects'::regclass);
+create table search_check.got_b as select pg_temp.as_person('admin',
+ format('select file_search.search(%L, %L::real[], %L, 5)', 'property brochure',
+  (select array_agg(v[k] order by k) from search_check.topic, generate_series(1,384) k where t=7), 'search_b')) as got;
+select pg_stat_force_next_flush();
+do $t$ declare r record; got jsonb:=(select got from search_check.got_b); begin
+ if jsonb_array_length(got->'stages'->'graph_seeds')<>0 or (got->'stages'->>'meaning')::int<>0 then
+  perform pg_temp.fail('a search of search_b gave a seed or a part by meaning, though its parts have no vector and name no entity', got->'stages'); end if;
+ for r in select b.relid::regclass as rel, s.heap_blks_read+s.heap_blks_hit+coalesce(s.idx_blks_read+s.idx_blks_hit, 0)-b.touched as touched
+  from search_check.io_b b join pg_statio_all_tables s on s.relid=b.relid order by 1 loop
+  if r.touched>1000 then
+   perform pg_temp.fail('a search of a bucket whose parts name nothing in the graph read the parts or files of others', jsonb_build_object('table', r.rel, 'touched', r.touched)); end if;
+  raise notice 'ok - a search of a bucket whose parts name nothing in the graph touches % pages of %', r.touched, r.rel;
+ end loop;
 end $t$;
 reset role;
 do $$ begin raise notice 'PASS: search backlog'; end $$;
