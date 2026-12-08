@@ -15,6 +15,9 @@ select vault.create_secret('https://<project reference>.supabase.co', 'file_sear
 -- Every minute, fail exhausted rows and call file-search-worker while any work waits.
 select cron.schedule('file-search-work', '* * * * *', 'select file_search.dispatch()');
 
+-- Every minute, the running counts' changes a minute old folded into each file's tally, at most 10,000 a run.
+select cron.schedule('file-search-tally', '* * * * *', 'select file_search.settle_work()');
+
 -- The graph reader's secret, which only the database and graph-reader read, and its schedule: every 15 minutes,
 -- call graph-reader while a batch is open, or, once the business's own Anthropic API key is in the Vault, while a part
 -- waits and the month's cost is under the cap. Until an administrator sets that key, the call does nothing.
@@ -44,5 +47,5 @@ select cron.schedule('fabrik-watch-mail', '*/5 * * * *', 'select fabrik_private.
 select cron.schedule('fabrik-watch-calendar', '*/15 * * * *', 'select fabrik_private.watch_dispatch(''calendar'')');
 
 -- Check: the jobs, and the secrets by name. The secrets' values are never shown.
-select jobname, schedule, active from cron.job where jobname in ('fabrik-drift', 'fabrik-jobs', 'fabrik-sources', 'fabrik-watch-calendar', 'fabrik-watch-mail', 'file-search-work', 'graph-reader') order by jobname;
+select jobname, schedule, active from cron.job where jobname in ('fabrik-drift', 'fabrik-jobs', 'fabrik-sources', 'fabrik-watch-calendar', 'fabrik-watch-mail', 'file-search-tally', 'file-search-work', 'graph-reader') order by jobname;
 select name from vault.decrypted_secrets where name in ('fabrik_jobs_secret', 'file_search_worker_secret', 'file_search_project_url', 'graph_reader_secret') order by name;

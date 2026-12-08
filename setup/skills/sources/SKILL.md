@@ -9,7 +9,7 @@ A **source** is one connected system in one scope, such as a shop, the accounts 
 
 From the copies, Data mapper writes one glossary and one data dictionary for all the systems. It also links records in two systems that are the same thing. Data mapper is an application actor, accountable to the first administrator. It saves without asking, and the person corrects what they disagree with. Each save is a new version, so a correction keeps the earlier one.
 
-The agent works through the fabrik-apps connector's tools, as the signed-in person. A function the connector has no tool for is called with `run_function`, such as `{"tool": "run_function", "arguments": {"function": "fabrik_list_sources", "args": {}}}`. On a computer with the fabrik plugin, the plugin's `work` command runs the jobs a computer runs: profile, match and drift.
+The agent works through the fabrik-apps connector's tools, as the signed-in person. A function the connector has no tool for is called with `run_function`, such as `{"tool": "run_function", "arguments": {"function": "fabrik_list_sources", "args": {}}}`. On a computer with the fabrik plugin, the plugin's `work` command runs the jobs a computer runs: profile, match and drift. `fabrik_waiting_jobs` counts the queue's jobs. How far along the work is, by files and parts, is `fabrik_work_status`, as section 24 of the `records` skill's `references/connections.md` says.
 
 ## 1. Finding the systems
 

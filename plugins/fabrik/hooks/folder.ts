@@ -173,3 +173,54 @@ export function stepLine(job: WorkJob): string {
 export function duration(seconds: number): string {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
 }
+
+/** The fabrik command's file, from the fabrik plugin's own folder, CLAUDE_PLUGIN_ROOT. null when the folder is not given. */
+export function fabrikCli(root: string): string | null {
+  return root ? `${root.replace(/\/$/, '')}/cli/fabrik.mjs` : null
+}
+
+/** One kind of fabrik's own work as the pane draws it, from fabrik_work_status: its words, what waits, whether the
+ * count stopped at its cap, how many were done in the last hour, and who does it now. */
+export type ProjectLine = { kind: string; label: string; unit: string; waiting: number; atLeast: boolean; done: number; now: string[] }
+
+/** fabrik_work_status's answer, as the fabrik command prints it, as the pane's lines: each kind that waits or was done
+ * in the last hour. null when the answer is not fabrik_work_status's. */
+export function projectWork(stdout: unknown): ProjectLine[] | null {
+  try {
+    const work = JSON.parse(String(stdout))?.work
+    if (!Array.isArray(work)) {
+      return null
+    }
+
+    return work
+      .filter(w => w && typeof w === 'object' && typeof w.kind === 'string')
+      .map(w => ({
+        kind: text(w.kind, 40),
+        label: text(w.label, 60) || text(w.kind, 40),
+        unit: text(w.unit, 20),
+        waiting: count(w.waiting),
+        atLeast: w.at_least === true,
+        done: count(w.done_last_hour),
+        now: (Array.isArray(w.now) ? w.now : []).filter((d: unknown) => typeof d === 'string').slice(0, 4),
+      }))
+      .filter(l => l.waiting > 0 || l.done > 0)
+  } catch {
+    return null
+  }
+}
+
+/** Who does a kind of work, in the person's words, as fabrik_work_status names them. */
+const DOERS: Record<string, string> = {
+  you: 'your computer',
+  other: "another person's computer",
+  database: 'your fabrik project',
+  session: 'a Claude Code session',
+}
+
+/** The pane's line for one kind of fabrik's own work. */
+export function projectLine(l: ProjectLine): string {
+  const by = l.now.map(d => DOERS[d]).filter(Boolean)
+  const unit = l.waiting === 1 && !l.atLeast ? l.unit.replace(/s$/, '') : l.unit
+
+  return `${l.label}: ${l.waiting.toLocaleString('en-GB')}${l.atLeast ? ' or more' : ''} ${unit} waiting, ${l.done.toLocaleString('en-GB')} done in the last hour${by.length ? `, by ${by.join(' and ')}` : ''}`
+}

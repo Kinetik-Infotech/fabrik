@@ -17,6 +17,8 @@ The card reads the person's tasks from fabrik itself, as the person. It shows th
 
 The card shows a New tile when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
 
+The card shows a Work tile while the business's own work waits in the scopes the person reads: files waiting for their text, parts waiting to be found by meaning or read for connections, and jobs. Each line says how many were done in the last hour, and who does them. Its button sends "How far along is fabrik's work?", which section 3 answers.
+
 When `show_home` is refused, the agent's whole reply is fabrik's own message, as it came.
 
 ## 2. Show what's new
@@ -28,7 +30,11 @@ When the person asks "Show what's new.", the agent calls `fabrik_waiting_items` 
 
 Then it calls `fabrik_mark_notified` through `run_function`, with `p_item_ids` set to the `item_id` of each item shown and each id in `noise_ids`. When no item waits, it says so in one line.
 
-## 3. When the session has no `show_home`
+## 3. Say how far along fabrik's work is
+
+When the person asks "How far along is fabrik's work?", or how far along the business's files are, the agent calls `fabrik_work_status` through `run_function`. It answers as section 24 of the `records` skill's `references/connections.md` says, one line for each kind that waits. It never answers from `fabrik_waiting_jobs` alone. That counts jobs, and drops to nothing once connections are on, while the parts still wait.
+
+## 4. When the session has no `show_home`
 
 The fabrik connector isn't connected in this session. The agent says so in one line and gives the step that adds it:
 

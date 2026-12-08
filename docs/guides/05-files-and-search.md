@@ -2,7 +2,7 @@
 
 # Files and search
 
-<!-- Also called: search; find a file; find a document; my documents; upload; drive; semantic search; look something up in my files -->
+<!-- Also called: search; find a file; find a document; my documents; upload; drive; semantic search; look something up in my files; how far along is fabrik's work -->
 
 
 fabrik keeps files in each scope, and search finds them by what they say, with your records, in one question.
@@ -39,6 +39,12 @@ node ~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/cli/fabrik.mjs embed
 ```
 
 A file saved from claude.ai or the phone waits for a computer to read it. The next person signed in who may add or change files in its scope reads it. If no computer reads it within the hour, fabrik reads it and makes its vectors itself. fabrik makes a record's vectors itself, as soon as it's saved.
+
+## Seeing how far along it is
+
+The home card's Work tile shows what still waits in the scopes you can read. That's files waiting for their text, and parts waiting to be found by meaning or read for connections. Each line says how many were done in the last hour, and who is doing them: your computer, a colleague's, or your fabrik project itself. Press How far along is it? and Claude answers line by line.
+
+In a Code session, the work pane shows the same under "In your fabrik project". It opens from the button beside the Dashboard button while your computer helps. It reads again once a minute while it's open. A count over 100,000 shows as "or more". Only counts are shown, never a file's name.
 
 ## Connections in your files
 

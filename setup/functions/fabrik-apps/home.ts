@@ -117,7 +117,7 @@ async function assigned(ctx: Ctx): Promise<any[] | Result> {
 async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
   const me = await data(ctx, "fabrik_get_actor");
   if (!me.ok) return me.result;
-  const [mine, all, systems, news] = await Promise.all([assigned(ctx), activities(ctx), sourceTiles(ctx), newItems(ctx)]);
+  const [mine, all, systems, news, work] = await Promise.all([assigned(ctx), activities(ctx), sourceTiles(ctx), newItems(ctx), projectWork(ctx)]);
   if (!Array.isArray(mine)) return mine;
   if (!Array.isArray(all)) return all;
   const tasks = rowsOf({ actor_id: me.data.actor_id, owner_id: me.data.accountable_human_id ?? me.data.actor_id }, mine, all);
@@ -138,7 +138,7 @@ async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
     };
   });
   return answer({
-    title: String(me.data.display_name ?? ""), day: longDay(now), sources: systems.lines, tiles: systems.tiles, news,
+    title: String(me.data.display_name ?? ""), day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work,
     counts: { open: rows.length, overdue: rows.filter((r) => r.tone === "late").length, week: rows.filter((r) => r.week).length },
     rows,
   });
@@ -162,6 +162,22 @@ export async function newItems(ctx: Ctx): Promise<News | null> {
   news.total = news.suspect + news.action + news.promise + news.know;
   return news.total ? news : null;
 }
+/** One kind of the business's own work, as the home card's Work tile shows it: what waits, how many were done in the
+ * last hour, and who does it now: you, other, database or session, as fabrik_work_status names them. */
+export type WorkLine = { kind: string; label: string; unit: string; waiting: number; at_least: boolean; done_last_hour: number; now: string[] };
+
+/** The Work tile's lines, from fabrik_work_status as the person: each kind of work in the scopes they read that still
+ * waits, or null when none waits or fabrik can't say. A line holds counts alone, never a file's name. */
+export async function projectWork(ctx: Ctx): Promise<WorkLine[] | null> {
+  const { data, error } = await ctx.fabrik.rpc("fabrik_work_status");
+  if (error || !data || !Array.isArray(data.work)) return null;
+  // deno-lint-ignore no-explicit-any
+  const lines: WorkLine[] = data.work.filter((w: any) => Number(w?.waiting) > 0).map((w: any) => ({
+    kind: String(w.kind), label: String(w.label ?? w.kind), unit: String(w.unit ?? ""), waiting: Number(w.waiting) || 0,
+    at_least: !!w.at_least, done_last_hour: Number(w.done_last_hour) || 0, now: Array.isArray(w.now) ? w.now.map(String) : [] }));
+  return lines.length ? lines : null;
+}
+
 /** The waiting kinds' names, one and many. */
 const WAITING: Record<string, [string, string]> = { match: ["match needs", "matches need"], term: ["term needs", "terms need"],
   field: ["field meaning needs", "field meanings need"], relation: ["relation needs", "relations need"] };

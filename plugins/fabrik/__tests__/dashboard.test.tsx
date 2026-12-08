@@ -313,3 +313,67 @@ test('the work pane shows the file being worked on, its step, the run and the fi
     await pane.unmount()
   }
 })
+
+// Under this computer's jobs, the work pane shows fabrik's own work, as fabrik_work_status gives it: the pane runs the
+// plugin's fabrik command in the folder when the pane opens and once a minute while it is open. A read that fails keeps
+// the last good lines and says how long ago that read was.
+test("the work pane shows the work in the person's fabrik project, read once a minute, and keeps the last good read", async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const ROOT = '/home/sam/.claude/plugins/cache/fabrik/fabrik/0.68.0'
+  workFolder(on, () => JSON.stringify({ pid: 4242, started: clock.now(), started_at: '9:05 am', jobs: 2, kinds: { embed: 2 }, done: 0, failed: 0 }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: ROOT } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.panes', () => ({ value: [{ id: 'fabrik-work', title: 'fabrik at work', isShown: true, isFocused: false, isPlaced: true }] }))
+  const answers = [
+    { exitCode: 0, stdout: JSON.stringify({ work: [
+      { kind: 'parts', label: "Parts' vectors", unit: 'parts', waiting: 3258, at_least: false, done_last_hour: 412, now: ['database'] },
+      { kind: 'connections', label: 'Connections', unit: 'parts', waiting: 100000, at_least: true, done_last_hour: 0, now: ['database'] },
+      { kind: 'text', label: "Reading files' text", unit: 'files', waiting: 1, at_least: false, done_last_hour: 0, now: ['you'] },
+      { kind: 'triage', label: 'Triage', unit: 'jobs', waiting: 0, at_least: false, done_last_hour: 0, now: [] },
+    ] }) },
+    { exitCode: 1, stdout: '' },
+  ]
+  const ran: { argv: readonly string[]; cwd?: string }[] = []
+  on('process.run', (_, e) => {
+    ran.push({ argv: e.argv, cwd: e.init?.cwd })
+    const answer = answers.shift() ?? { exitCode: 1, stdout: '' }
+
+    return { value: { ...answer, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1000)
+
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await band.press({ key: 'work' })
+  await band.unmount()
+  await clock.advance(1000)
+  expect(ran[0]).toEqual({ argv: ['node', `${ROOT}/cli/fabrik.mjs`, 'fabrik_work_status'], cwd: '/' })
+
+  const paneText = async () => {
+    const pane = await $.ui.mount({
+      plugin: 'fabrik',
+      component: 'Pane',
+      requestId: 'fabrik-work',
+      surface: 'desktop',
+      props: { title: 'fabrik at work', isFocused: false, bodyColumns: 70, placement: 'dock' },
+    } as never)
+    const text = (await pane.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+    await pane.unmount()
+
+    return text
+  }
+  let text = await paneText()
+  expect(text).toContain('IN YOUR FABRIK PROJECT')
+  expect(text).toContain("Parts' vectors: 3,258 parts waiting, 412 done in the last hour, by your fabrik project")
+  expect(text).toContain('Connections: 100,000 or more parts waiting, 0 done in the last hour, by your fabrik project')
+  expect(text).toContain("Reading files' text: 1 file waiting, 0 done in the last hour, by your computer")
+  expect(text).not.toContain('Triage')
+
+  // A minute on, the read fails: the lines stay, with the time of the last good read.
+  await clock.advance(60_000)
+  expect(ran).toHaveLength(2)
+  text = await paneText()
+  expect(text).toContain("Parts' vectors: 3,258 parts waiting")
+  expect(text).toContain("It couldn't be read just now. The last good read was 1 minute ago.")
+})

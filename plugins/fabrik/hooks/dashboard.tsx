@@ -1,12 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { WorkStatus } from '../types'
+import type { ProjectWork, WorkStatus } from '../types'
 import {
   duration,
+  fabrikCli,
   KIND_STEPS,
   kindLabel,
   namesFabrikAgent,
+  projectLine,
+  projectWork,
   settingsPath,
   splitPath,
   stepIndex,
@@ -30,12 +33,41 @@ const { theme } = makeColors(definition)
 // "fabrik doing N jobs", read from the lock file it holds in the folder every second. A press on that line opens the
 // work pane. It shows the file fabrik is working on and the step it is on, drawn moving on the desktop app. It shows
 // how far the run has gone, what waits of each kind and the files it finished last. Its Stop button asks the run to
-// hand its job back and end.
+// hand its job back and end. Under this computer's jobs it shows "In your fabrik project": each kind of fabrik's own work
+// still waiting in the scopes the person reads, as fabrik_work_status gives it, with how many were done in the last hour
+// and who does it. The pane runs the plugin's fabrik command in the folder, with its saved sign-in, when it opens and
+// once a minute while it is open. A read that fails keeps the last good one and says how long ago it was.
 const LOOK_EVERY_MS = 1000
+const PROJECT_EVERY_MS = 60_000
+const PROJECT_TIMEOUT_MS = 30_000
 const PANE = 'fabrik-work'
 const PANE_TITLE = 'fabrik at work'
 const work = atom({ plugin: 'fabrik', key: 'work' } as const, null as WorkStatus)
 const same = (a: WorkStatus, b: WorkStatus): boolean => JSON.stringify(a) === JSON.stringify(b)
+const project = atom({ plugin: 'fabrik', key: 'project' } as const, null as ProjectWork)
+
+/** Reads fabrik_work_status as the folder's person, with the plugin's fabrik command, and keeps it. A read that fails
+ * keeps the last good lines, marked failed. */
+async function readProject($: any, cwd: string): Promise<void> {
+  let lines: ReturnType<typeof projectWork> = null
+  try {
+    const env: Record<string, string> = await $.process.hookEnv()
+    const cli = fabrikCli(env.CLAUDE_PLUGIN_ROOT ?? '')
+    if (cli) {
+      const ran = await $.process.run(['node', cli, 'fabrik_work_status'], { cwd, timeoutMs: PROJECT_TIMEOUT_MS })
+      lines = ran.exitCode === 0 ? projectWork(ran.stdout) : null
+    }
+  } catch {}
+  const at = await $.clock.now()
+  await update($, project, (old: ProjectWork) => (lines ? { lines, at, failed: false } : { lines: old?.lines ?? [], at: old?.at ?? 0, failed: true }))
+}
+
+/** How long ago a time was, in minutes, as the pane says it. */
+const ago = (then: number, now: number): string => {
+  const minutes = Math.max(0, Math.round((now - then) / 60_000))
+
+  return minutes < 1 ? 'just now' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`
+}
 
 export const register: Register = on => {
   let shown = false
@@ -60,6 +92,12 @@ export const register: Register = on => {
       const status = workStatus(text, await $.clock.now())
       if (!same(status, await read($, work))) {
         await update($, work, () => status)
+      }
+    })
+    // fabrik's own work, once a minute while the work pane is open.
+    $.clock.every(PROJECT_EVERY_MS, async () => {
+      if ((await $.ui.panes()).some(p => p.id === PANE)) {
+        await readProject($, cwd)
       }
     })
     // A host that draws no theme, such as `claude plugin test`, has no $.theme.
@@ -90,7 +128,14 @@ export const register: Register = on => {
         <Button key="dashboard" label="Dashboard" onPress={() => void $.prompt.submit({ text: HOME_TEXT, asUser: true })} />
         <Button key="help" label="Help" onPress={() => void $.prompt.submit({ text: HELP_TEXT, asUser: true })} />
         {status ? (
-          <Button key="work" label={workingLine(status.jobs)} onPress={() => void $.ui.open({ id: PANE, title: PANE_TITLE })} />
+          <Button
+            key="work"
+            label={workingLine(status.jobs)}
+            onPress={() => {
+              void readProject($, cwd)
+              void $.ui.open({ id: PANE, title: PANE_TITLE })
+            }}
+          />
         ) : null}
       </Box>
     )
@@ -103,12 +148,33 @@ export const register: Register = on => {
     const Svg = drawn ? ($.ui.resolve(e) as { Svg?: typeof Box }).Svg : undefined
     const width = Math.max(30, Math.min(60, e.props.bodyColumns - 2))
     const tick = (ok: boolean) => (ok ? <Text color="success">✓</Text> : <Text color="error">✗</Text>)
+    // fabrik's own work, under this computer's jobs.
+    const owned = await read($, project)
+    const now_ = await $.clock.now()
+    const inProject = owned ? (
+      <Box key="project" flexDirection="column">
+        <Text dimColor size="footnote">
+          IN YOUR FABRIK PROJECT
+        </Text>
+        {owned.lines.length ? (
+          owned.lines.map(l => <Text key={`p-${l.kind}`}>{projectLine(l)}</Text>)
+        ) : owned.failed ? null : (
+          <Text>Nothing waits.</Text>
+        )}
+        {owned.failed ? (
+          <Text dimColor>
+            {owned.at ? `It couldn't be read just now. The last good read was ${ago(owned.at, now_)}.` : "It couldn't be read yet."}
+          </Text>
+        ) : null}
+      </Box>
+    ) : null
 
     if (!status) {
       return (
         <Box flexDirection="column" gap="xs" paddingY="sm">
           <Text>fabrik has nothing to do on this computer right now.</Text>
           <Text dimColor>It picks up its jobs again after your next message.</Text>
+          {inProject}
         </Box>
       )
     }
@@ -213,6 +279,7 @@ export const register: Register = on => {
             {ended}
           </Box>
         ) : null}
+        {inProject}
         <Text dimColor>It only works in scopes you can change, and pauses while this computer runs on its battery.</Text>
         <Box flexDirection="row" paddingBottom="sm">
           <Button
