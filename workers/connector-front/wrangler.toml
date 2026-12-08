@@ -1,9 +1,9 @@
 # fabrik's connector at https://mcp.fabrik.tech/<project ref>, in front of each project's fabrik-apps function. Claude
 # shows a custom connector's icon from Google's favicon service for the parent domain of its address, so an address on
 # fabrik.tech shows fabrik's mark where the function's own address, on supabase.co, shows Supabase's. The Worker keeps
-# no list of clients: the project ref is the path. It logs nothing. Deploy with Wrangler signed in to the account that
-# holds fabrik.tech:
-#   cd workers/connector-front && CLOUDFLARE_ACCOUNT_ID=39fedf2a4d187eb433a593ace0656637 npx wrangler@4 deploy
+# no list of clients: the project ref is the path. It logs nothing. Deploy it on the account that holds fabrik.tech, from
+# the repository's root:
+#   sh scripts/deploy-worker.sh workers/connector-front
 name = "fabrik-connector-front"
 account_id = "39fedf2a4d187eb433a593ace0656637"
 main = "src/index.ts"

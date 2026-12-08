@@ -31,7 +31,7 @@ setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow
 setup/upgrades/0051-slack.*                          versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/0052-archived-chats-not-triaged.*    versions upgrades setup-flow fabrik-apps intake
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps
-setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once
+setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog
 test/stand-in/upgrades.sh                           upgrades
 test/stand-in/upgrade-base.sh                       upgrades
 test/stand-in/bases.map                             upgrades
@@ -71,6 +71,7 @@ test/stand-in/relation-types.sql                    work-requests
 test/stand-in/permission-checks.sql                 work-requests
 test/stand-in/grant-lookup.sql                      work-requests
 test/stand-in/work-tally-race.sql                   jobs
+test/stand-in/claim-backlog.sql                     claim-backlog
 test/stand-in/own-records-*                         own-records-times
 test/stand-in/state-machine*                        drawings
 test/stand-in/progress-board.sql                    drawings
@@ -122,6 +123,7 @@ scripts/make-reader.mjs                             file-search
 scripts/reader/*                                    file-search
 scripts/maxy-export.mjs                             maxy-import
 scripts/deploy-check.mjs                            none
+scripts/deploy-worker.sh                            none
 scripts/compare-embeddings.mjs                      none
 
 # fabrik's connector at mcp.fabrik.tech, which the relay step runs against the real function, and the mark it draws.
