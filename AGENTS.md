@@ -32,19 +32,30 @@ A plugin that saves a person's chats from a messaging app, as the whatsapp plugi
 
 ## Pull requests
 
-Land each change as a pull request, opened from a branch in a worktree under `.claude/worktrees/<branch>`, cut from `origin/main`. Open the pull request, report it, and stop.
+Land each change as a pull request, opened from a branch in a worktree under `.claude/worktrees/<branch>`, cut from `origin/main`. Check the change as "Tests" says, open the pull request, report it, and stop.
 
-Then start a new session in the Claude desktop app to review the build's pull requests, without waiting to be asked. That session fixes what it finds on the build's branches, runs the checks again, and merges the pull requests with a merge commit. It reports to the build session.
+Then start a new session in the Claude desktop app to review the build's pull requests, without waiting to be asked. That session fixes what it finds on the build's branches and checks each fix the same way: `sh test/stand-in/run.sh --changed` and `node scripts/test.mjs --changed`. It quotes the last lines of each run in the pull request, and merges it with a merge commit only when both passed. It reports to the build session.
 
 ## Tests
 
-One run of a test proves it. Never repeat a full run to show a fix holds: write a check that fails without the fix and passes with it. A full stand-in run takes at most 2 minutes, and when it takes longer, the slow check is the thing to fix.
+Test only the parts a change affects. After each change, run the checks that cover it, and nothing more:
 
-`sh test/stand-in/run.sh` builds a throwaway project, then runs every step side by side, each on its own copy of the build. `sh test/stand-in/run.sh <step> ...` builds and runs only the steps named, and `sh test/stand-in/run.sh --list` names the steps. To check a change, run the step that covers it.
+```bash
+sh test/stand-in/run.sh --changed
+node scripts/test.mjs --changed
+```
 
-`node scripts/test.mjs plugins/fabrik/__tests__/ plugins/cloudflare/ plugins/humanizer/ plugins/whatsapp/__tests__/ scripts/__tests__/` runs the plugin tests. It gives the run a temporary folder of its own, and removes it when the run ends, even after Ctrl+C. Run one file the same way, with its path.
+Both take the files changed against `origin/main`: committed on the branch, changed and not committed, or new. The first runs the stand-in's steps that cover them, as `test/stand-in/steps.map` names them. The second runs the node test files that cover them.
 
-The stand-in's clusters write their messages in English whatever the computer's language, since each check reads PostgreSQL's `ERROR:` and `NOTICE:` lines.
+A test file covers a file it imports or names by path or file name. It also covers each file that imports such a file, however many imports away. `test/tests.map` names the test files for the files no test file names. A changed file neither map covers fails its run, naming it, so a new file gets its line in the same change. The stand-in's `versions` step checks that every file of the repository is in `steps.map`.
+
+To run a failed step again after a fix, name it: `sh test/stand-in/run.sh <step> ...`. Run a failed test file again the same way: `node scripts/test.mjs <file>`. One run proves a check. Never run the same steps or files again to show a fix holds: write a check that fails without the fix and passes with it. Never run the whole stand-in, or every node test, while building or reviewing. A person may ask for the full stand-in, `sh test/stand-in/run.sh`, by hand.
+
+`sh test/stand-in/run.sh` builds a throwaway project, then runs every step side by side, each on its own copy of the build, and `sh test/stand-in/run.sh --list` names the steps. A run of steps that need no build, such as `versions`, builds nothing. A step takes at most 2 minutes, and when one takes longer, its slow check is the thing to fix, never a limit to raise. Each run ends with each step's time.
+
+The plugins' node tests need no database, and no stand-in step runs them. `node scripts/test.mjs <files or folders>` runs them. It gives the run a temporary folder of its own, and removes it when the run ends, even after Ctrl+C.
+
+The stand-in's clusters write their messages in English whatever the computer's language, since each check reads PostgreSQL's `ERROR:` and `NOTICE:` lines. Each run's work folder is under `/tmp`, since a socket's path takes at most 104 characters. The run stops every cluster in it when it ends or is stopped.
 
 ## The website
 

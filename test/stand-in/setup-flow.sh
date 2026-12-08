@@ -9,8 +9,10 @@ PG=${PG_BIN:-/usr/local/opt/postgresql@17/bin}
 DENO=${DENO:-$(command -v deno || echo "$HOME/.deno/bin/deno")}
 HERE=$(cd "$(dirname "$0")" && pwd)
 PORT=${SETUP_FLOW_PORT:-$(( ${PORT:-54329} + 2 ))}
-WORK=$(mktemp -d)
+# mktemp -d on macOS takes no notice of TMPDIR unless it is in the template.
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/setup-flow.XXXXXX")
 trap '"$PG/pg_ctl" -D "$WORK/data" stop -m immediate >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+trap 'exit 130' INT TERM HUP
 "$PG/initdb" -D "$WORK/data" -U supabase_admin -A trust --lc-messages=C >/dev/null || exit 1
 "$PG/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK -h 127.0.0.1" -l "$WORK/log" -w start >/dev/null || exit 1
 admin() { "$PG/psql" -h "$WORK" -p "$PORT" -U supabase_admin -q -v ON_ERROR_STOP=1 "$@"; }

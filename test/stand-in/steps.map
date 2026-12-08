@@ -1,0 +1,132 @@
+# Which stand-in steps cover each file of this repository, for `sh test/stand-in/run.sh --changed`.
+#
+# Each line is a pattern and the steps that cover the files it matches. A pattern is a shell pattern, where * also
+# matches a slash, against the file's path from the repository's root. The first line whose pattern matches a file
+# gives its steps. "all" is every step, and "none" says that no step checks the file, which is a choice made here,
+# never a default. A file no line matches fails --changed with its name, and the versions step fails when any file in
+# the repository matches no line, or a line names a step run.sh does not have. So a new file gets its line in the
+# same change.
+#
+# A change under plugins/fabrik/ or setup/ raises the fabrik plugin's version, which the versions step checks, so each
+# of their lines names versions.
+
+# What builds the database, or runs every step.
+test/stand-in/run.sh                                all
+test/stand-in/supabase.sql                          all
+setup/setup.sql                                     all
+setup/file-search.sql                               all
+setup/file-search-scopes.sql                        all
+
+# The stored checks, whose versions the versions step checks.
+setup/tests.*                                       versions stored-checks
+setup/file-search-tests.*                           versions stored-checks
+
+# This map, which the versions step checks.
+test/stand-in/steps.*                               versions
+
+# fabrik's and file search's upgrades: signed, applied over their bases, bundled by the connector and applied by setup.
+setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow fabrik-apps own-records-times
+setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps
+setup/file-search-upgrades/0005-worker-budget.*     versions upgrades claim-once
+setup/file-search-upgrades/0008-retired-chunks.*    versions upgrades claim-once
+setup/file-search-upgrades/0011-embed-on-the-device.* versions upgrades claim-once
+setup/file-search-upgrades/0012-records-wait-for-no-one.* versions upgrades claim-once
+setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search
+test/stand-in/upgrades.sh                           upgrades
+test/stand-in/release.mjs                           versions
+scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
+
+# The hosted functions, and the steps that run each one.
+setup/functions/_shared/vendor/*                    versions file-search setup-flow
+setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps setup-flow
+setup/functions/fabrik-apps/*                       versions fabrik-apps relay routines mail public-agent setup-flow
+setup/functions/fabrik-setup/*                      versions setup-flow
+setup/functions/fabrik-upgrade/*                    versions fabrik-apps setup-flow
+setup/functions/file-search*                        versions file-search fabrik-apps relay setup-flow
+setup/functions/graph-reader/*                      versions file-search triage fabrik-apps setup-flow
+setup/functions/public-agent/*                      versions public-agent fabrik-apps setup-flow
+setup/functions/source-alert/*                      versions keep-current setup-flow
+setup/functions/source-watch/*                      versions keep-current setup-flow
+setup/functions/source-pull/*                       versions sources setup-flow
+setup/functions/source-query/*                      versions fabrik-apps setup-flow
+setup/functions/*                                   versions fabrik-apps setup-flow
+
+# The rest of setup: its build list, its SQL files, the served skills and the sign-in page.
+setup/build.mjs                                     versions fabrik-apps setup-flow
+setup/skills/*                                      versions fabrik-apps
+setup/content/*                                     versions fabrik-apps
+setup/sign-in/*                                     versions fabrik-apps setup-flow
+setup/*                                             versions setup-flow
+
+# Each step's own files: a file named after its step, then the helpers each step reads.
+test/stand-in/setup-flow.*                          setup-flow
+test/stand-in/pty-answer.py                         setup-flow
+test/stand-in/side-by-side.sql                      saves-side-by-side
+test/stand-in/work-requests.sql                     work-requests
+test/stand-in/relation-types.sql                    work-requests
+test/stand-in/permission-checks.sql                 work-requests
+test/stand-in/own-records-*                         own-records-times
+test/stand-in/state-machine*                        drawings
+test/stand-in/progress-board.sql                    drawings
+test/stand-in/model-board.*                         drawings
+test/stand-in/plan-model.sql                        drawings
+test/stand-in/print-pages.sql                       drawings
+test/stand-in/finish-order.sql                      drawings
+test/stand-in/file-search-functions.ts              file-search
+test/stand-in/graph-reader.ts                       file-search
+test/stand-in/reference-hits.ts                     file-search
+test/stand-in/embed-stand-in.mjs                    file-search
+test/stand-in/source-pull.ts                        sources
+test/stand-in/find-by-source.sql                    maxy-import
+test/stand-in/cards/*                               fabrik-apps
+test/stand-in/mail-send.ts                          mail
+test/stand-in/fake-smtp.ts                          mail
+test/stand-in/fake-imap.ts                          mail keep-current
+test/stand-in/*                                     file-named
+# The locked PDFs that file-search-worker's text-checks.ts reads, which no step runs.
+test/fixtures/*                                     none
+
+# The plugins, whose node tests no step runs: node scripts/test.mjs runs them. fabrik's page tools and print skill are
+# what the drawings step draws with, its command line is what setup-flow, file-search, mail and maxy-import run, and
+# its cards and public agent are what the connector serves.
+plugins/fabrik/__tests__/*                          versions
+plugins/fabrik/pages/*                              versions drawings
+plugins/fabrik/skills/print/*                       versions drawings
+plugins/fabrik/cards/*                              versions fabrik-apps
+plugins/fabrik/public-agent/*                       versions public-agent
+plugins/fabrik/mcp/*                                versions relay
+plugins/fabrik/import/*                             versions maxy-import
+plugins/fabrik/cli/*                                versions setup-flow file-search fabrik-apps mail maxy-import public-agent
+plugins/fabrik/*                                    versions
+plugins/whatsapp/*                                  none
+plugins/humanizer/*                                 none
+plugins/cloudflare/*                                none
+plugins/animator/*                                  none
+plugins/trip-agent/*                                none
+
+# The scripts, and the commands they back.
+scripts/__tests__/*                                 none
+scripts/test.mjs                                    none
+scripts/covers.mjs                                  none
+test/tests.map                                      none
+scripts/graph-reader-prompt.ts                      file-search
+scripts/make-reader.mjs                             file-search
+scripts/reader/*                                    file-search
+scripts/maxy-export.mjs                             maxy-import
+scripts/deploy-check.mjs                            none
+scripts/compare-embeddings.mjs                      none
+
+# fabrik's connector at mcp.fabrik.tech, which the relay step runs against the real function, and the mark it draws.
+workers/connector-front/*                           relay
+brand/*                                             relay
+
+# The guides, which the connector serves and scripts' guide matching reads.
+docs/guides/*                                       fabrik-apps
+
+# Words for people and the marketplace listing, which no step checks.
+.claude-plugin/marketplace.json                     none
+README.md                                           none
+AGENTS.md                                           none
+AGENT-SETUP.md                                      none
+LICENSE                                             none
+.gitignore                                          none

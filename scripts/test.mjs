@@ -2,6 +2,13 @@
 // Runs `node --test` on the files given, inside a temporary folder of the run's own:
 //
 //   node scripts/test.mjs <test files>
+//   node scripts/test.mjs --changed            the test files that cover the files changed against origin/main
+//   node scripts/test.mjs --changed --list     names them, and runs nothing
+//
+// --changed takes the files committed on this branch since it left origin/main, changed and not committed, or new, and
+// runs only the test files that cover them, as scripts/covers.mjs says: a test file that imports a changed file, names
+// its path or file name, or does either for a file that imports it. A changed file no test file covers is in a line of
+// test/tests.map, or the run fails naming it. Other options, such as --test-reporter=tap, go on to node --test.
 //
 // The run's tests, and every program they start, make their temporary folders and files there: TMPDIR, TMP and TEMP
 // all name it. The folder is removed when the run ends, whether the tests pass, fail or are stopped by Ctrl+C,
@@ -10,15 +17,33 @@ import process from "node:process";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { changedFiles, covering, index, mapProblems } from "./covers.mjs";
 
 // With no files, `node --test` would look for test files itself, and its search takes this script, named test.mjs,
 // for one. It would then run this script with no files again, without end: a new test run, and its browsers, every
 // few seconds. So the runner needs the files named, and stops before starting anything when none are. An argument names
 // a file when it is a path that exists or a glob pattern. Options name none, and neither does an option's value, such
 // as foo in --test-name-pattern foo.
+let args = process.argv.slice(2);
+if (args.includes("--changed")) {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const list = args.includes("--list");
+  args = args.filter(a => a !== "--changed" && a !== "--list");
+  const idx = index(root);
+  const changed = changedFiles(root).filter(f => idx.files.has(f));
+  const { covered, uncovered } = covering(idx, changed);
+  const problems = [...mapProblems(idx), ...uncovered.map(f => `${f} is named by no test file and is in no line of test/tests.map. Add the test files that cover it, or none.`)];
+  if (problems.length) { for (const p of problems) console.error(`FAIL ${p}`); process.exit(1); }
+  const tests = [...new Set([...covered.values()].flatMap(s => [...s]))].sort();
+  if (list) { for (const t of tests) console.log(t); process.exit(0); }
+  if (!tests.length) { console.log("ok - no test file covers the files changed against origin/main, so none runs"); process.exit(0); }
+  console.log(`== the test files that cover the files changed against origin/main: ${tests.join(" ")}`);
+  args = [...args, ...tests.map(t => join(root, t))];
+}
 const names = arg => !arg.startsWith("-") && (existsSync(arg) || /[*?[{]/.test(arg));
-if (!process.argv.slice(2).some(names)) {
+if (!args.some(names)) {
   console.error("Name the test files or folders to run, as in: node scripts/test.mjs plugins/fabrik/__tests__/");
   process.exit(1);
 }
@@ -31,7 +56,7 @@ const remove = () => {
 
 // NODE_TEST_CONTEXT, set when the runner is itself started by a test, would make the run report to that test's runner.
 const { NODE_TEST_CONTEXT, ...env } = process.env;
-const run = spawn(process.execPath, ["--test", ...process.argv.slice(2)], {
+const run = spawn(process.execPath, ["--test", ...args], {
   stdio: "inherit",
   env: { ...env, TMPDIR: folder, TMP: folder, TEMP: folder },
 });

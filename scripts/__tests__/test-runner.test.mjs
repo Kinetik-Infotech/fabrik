@@ -67,11 +67,13 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const { dir, file, where } = testFile(t, "await new Promise(r => setTimeout(r, 60_000));");
     const outer = mkdtempSync(join(dir, "outer-"));
     const runner = spawn(process.execPath, [RUNNER, file], { env: { ...process.env, WHERE: where, TMPDIR: outer, TMP: outer, TEMP: outer }, stdio: "ignore" });
-    while (!existsSync(where)) await new Promise(r => setTimeout(r, 50));
+    // writeFileSync makes the file before it writes to it, so the file may be there, empty, for a moment.
+    const written = () => { try { return JSON.parse(readFileSync(where, "utf8")); } catch { return null; } };
+    while (!written()) await new Promise(r => setTimeout(r, 50));
     runner.kill(signal);
     const [code] = await once(runner, "exit");
     assert.equal(code, 1);
     assert.deepEqual(readdirSync(outer), []);
-    assert.ok(await ended(JSON.parse(readFileSync(where, "utf8")).pid), "the test file's process is still running");
+    assert.ok(await ended(written().pid), "the test file's process is still running");
   });
 }
