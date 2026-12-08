@@ -10475,6 +10475,25 @@ grant execute on function fabrik.fabrik_claim_embedding(integer,uuid), fabrik.fa
  fabrik.fabrik_waiting_embedding() to authenticated;
 notify pgrst, 'reload schema';
 
+-- Keeps up to 50 claimed parts' vectors, each 384 numbers as '[n,n,...]', or the reasons they were not made, in one
+-- call: p_rows is [{kind, id, embedding}] or [{kind, id, error}], kind chunk or sentence, as the claim gave them. Gives
+-- each row's outcome: kept, failed, or passed over for a part another person claimed, whose claim is over 10 minutes
+-- old, in a scope where the person may no longer open and change files, or that no longer waits. A vector not of unit
+-- length is kept as the reason it was refused. Rows not as described are refused whole. Upgrade 0052-record-embeddings.
+create or replace function fabrik.fabrik_record_embeddings(p_rows jsonb) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor;
+begin
+ a:=fabrik_private.current_actor();
+ if to_regprocedure('file_search.record_batch_for_device(uuid,text[],jsonb)') is null then
+  raise exception 'This project''s file search records each vector on its own: ask the administrator to apply file search''s upgrade 0022-writes-in-batches' using errcode='55000';
+ end if;
+ return jsonb_build_object('recorded', coalesce((select jsonb_agg(jsonb_build_object('kind', r.kind, 'id', r.id, 'outcome', r.outcome))
+  from file_search.record_batch_for_device(a.actor_id, fabrik_private.embedding_buckets(), p_rows) r), '[]'::jsonb));
+end $$;
+revoke all on function fabrik.fabrik_record_embeddings(jsonb) from public, anon;
+grant execute on function fabrik.fabrik_record_embeddings(jsonb) to authenticated;
+
 -- ===================================================================
 -- 8zc. The job queue. Upgrade 0031-job-queue.
 -- ===================================================================
@@ -13562,7 +13581,7 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0052-record-embeddings');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

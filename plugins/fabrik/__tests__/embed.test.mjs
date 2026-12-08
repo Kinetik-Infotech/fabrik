@@ -1,4 +1,5 @@
-// fabrik embed's run: each part it claims gets its vector or its reason, even when the run's time is up.
+// fabrik embed's run: each part it claims gets its vector or its reason, even when the run's time is up, and each
+// claim's vectors are kept in one call, or one at a time on a project without fabrik_record_embeddings.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { embedWaiting } from "../cli/embed.mjs";
@@ -13,7 +14,7 @@ test("a run whose time is up part-way through a claim keeps each part it claimed
       claims++;
       return { claimed: claims === 1 ? ["a", "b", "c", "d", "e"].map(id => ({ kind: "chunk", id, body: `Part ${id}.` })) : [{ kind: "chunk", id: "f", body: "Part f." }] };
     }
-    if (fn === "fabrik_record_embedding") { recorded.push(args.p_id); return { recorded: true }; }
+    if (fn === "fabrik_record_embeddings") return { recorded: args.p_rows.map(r => { recorded.push(r.id); return { kind: r.kind, id: r.id, outcome: "kept" }; }) };
     return { waiting: { chunks: 1, sentences: 0 } };
   };
   const model = { runtime: "stand-in", embed: async () => { now += 30_000; return unit(); } };
@@ -22,4 +23,60 @@ test("a run whose time is up part-way through a claim keeps each part it claimed
   assert.equal(claims, 1);
   assert.equal(result.stopped, "time limit");
   assert.equal(result.embedded.chunk, 5);
+});
+
+/** fabrik's vector functions over a list of waiting parts, and every call in the order it came. Without batches, the
+ * project has no fabrik_record_embeddings, and the Data API refuses it. */
+function standIn(parts, log, { batches = true } = {}) {
+  const waiting = [...parts];
+  return async (fn, args) => {
+    log.push([fn, args.p_limit ?? args.p_id ?? args.p_rows?.map(r => r.id).join(" ")]);
+    if (fn === "fabrik_record_embeddings") {
+      if (!batches) throw new Error("Could not find the function fabrik.fabrik_record_embeddings(p_rows) in the schema cache");
+      return { recorded: args.p_rows.map(r => ({ kind: r.kind, id: r.id, outcome: r.embedding ? "kept" : "failed" })) };
+    }
+    if (fn === "fabrik_claim_embedding") return { claimed: waiting.splice(0, args.p_limit) };
+    if (fn === "fabrik_record_embedding") return { recorded: true };
+    if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: waiting.length, sentences: 0 } };
+    throw new Error(`unexpected ${fn}`);
+  };
+}
+
+test("each claim's vectors are kept in one call, after the claim's parts are embedded", async () => {
+  const log = [];
+  const call = standIn([{ kind: "chunk", id: "c1", body: "one" }, { kind: "sentence", id: "s1", body: "two" }, { kind: "sentence", id: "s2", body: "three" }], log);
+  const model = { embed: async text => { log.push(["embed", text]); return unit(); } };
+  const result = await embedWaiting({ call, model, limit: 2 });
+  assert.deepEqual(log, [
+    ["fabrik_claim_embedding", 2], ["embed", "one"], ["embed", "two"], ["fabrik_record_embeddings", "c1 s1"],
+    ["fabrik_claim_embedding", 2], ["embed", "three"], ["fabrik_record_embeddings", "s2"],
+    ["fabrik_claim_embedding", 2], ["fabrik_waiting_embedding", undefined]]);
+  assert.deepEqual(result.embedded, { chunk: 1, sentence: 2 });
+  assert.equal(result.stopped, "nothing waits");
+});
+
+test("a project without fabrik_record_embeddings keeps each vector in a call of its own, and is asked once", async () => {
+  const log = [];
+  const call = standIn([{ kind: "chunk", id: "c1", body: "one" }, { kind: "chunk", id: "c2", body: "two" }, { kind: "sentence", id: "s1", body: "three" }], log,
+    { batches: false });
+  const result = await embedWaiting({ call, model: { embed: async () => unit() }, limit: 2 });
+  assert.deepEqual(log.filter(([fn]) => fn.startsWith("fabrik_record")), [
+    ["fabrik_record_embeddings", "c1 c2"], ["fabrik_record_embedding", "c1"], ["fabrik_record_embedding", "c2"], ["fabrik_record_embedding", "s1"]]);
+  assert.deepEqual(result.embedded, { chunk: 2, sentence: 1 });
+});
+
+test("each part of a claim keeps fabrik's outcome: kept, failed or passed over, and a part the model could not embed is sent as its reason", async () => {
+  let claims = 0, rows;
+  const call = async (fn, args) => {
+    if (fn === "fabrik_claim_embedding") return { claimed: claims++ === 0
+      ? [{ kind: "chunk", id: "a", body: "a" }, { kind: "chunk", id: "b", body: "broken" }, { kind: "sentence", id: "c", body: "c" }] : [] };
+    if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: 0, sentences: 0 } };
+    rows = args.p_rows;
+    return { recorded: [{ kind: "chunk", id: "a", outcome: "kept" }, { kind: "chunk", id: "b", outcome: "failed" }, { kind: "sentence", id: "c", outcome: "passed over" }] };
+  };
+  const model = { embed: async text => { if (text === "broken") throw new Error("no numbers"); return unit(); } };
+  const result = await embedWaiting({ call, model });
+  assert.deepEqual(rows[0], { kind: "chunk", id: "a", embedding: `[${unit().join(",")}]` });
+  assert.deepEqual(rows[1], { kind: "chunk", id: "b", error: "The vector was not made on this computer: no numbers" });
+  assert.deepEqual([result.embedded.chunk, result.failed, result.passed_over], [1, 1, 1]);
 });

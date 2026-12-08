@@ -7,8 +7,9 @@
 //   node fabrik.mjs embed [--project <ref> --email <email>]
 //   node fabrik.mjs embed --check
 //
-// It claims 50 parts at a time with fabrik_claim_embedding, makes each one's vector, and keeps it with
-// fabrik_record_embedding, or the reason it was not made. It stops when nothing waits, or after 10 minutes, once it has
+// It claims 50 parts at a time with fabrik_claim_embedding, makes each one's vector, and keeps the claim's vectors, or
+// the reasons they were not made, in one call with fabrik_record_embeddings, or one at a time with
+// fabrik_record_embedding on a project without fabrik's upgrade 0052-record-embeddings. It stops when nothing waits, or after 10 minutes, once it has
 // finished the claim it holds, and says how many it made, how many failed and how many still wait. A claim lasts 10
 // minutes, so a part claimed by a run that was stopped waits again after that. upload_file runs the same code for the
 // file it uploaded, 10 parts at a time, once its text is read, on this computer as extract.mjs reads it, or by the
@@ -50,7 +51,7 @@ const waitingCount = w => (Number(w?.chunks) || 0) + (Number(w?.sentences) || 0)
  * Claims, embeds and records, in that order, until nothing waits or the time limit passes. call(fn, args) runs one
  * fabrik function as the person and gives its answer, or throws the database's refusal. model.embed(text) gives a part's
  * 384 numbers. With file, a stored file's id, only that file's parts are claimed, and while the worker has not yet taken
- * its text the run looks again every pollMs, for up to waitMs; its time limit starts once the text is taken. onMade(n) is told the vectors kept so far after each part. Returns what
+ * its text the run looks again every pollMs, for up to waitMs; its time limit starts once the text is taken. onMade(n) is told the vectors kept so far after each claim. Returns what
  * it made, failed and passed over, the parts still waiting, the file's state where one was named, and why it stopped.
  */
 export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZE, timeLimitMs = TIME_LIMIT_MS, waitMs = 0,
@@ -59,6 +60,9 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
   let embedding = file ? null : started;
   const made = { chunk: 0, sentence: 0 };
   let failed = 0, passedOver = 0, stopped = "nothing waits", fileState;
+  // Whether this project keeps a claim's vectors in one call: fabrik's upgrade 0052-record-embeddings. Until it is
+  // applied, each vector is kept in a call of its own.
+  const batches = { on: true };
   const over = () => embedding !== null && clock() - embedding >= timeLimitMs;
   for (;;) {
     if (over()) { stopped = "time limit"; break; }
@@ -76,7 +80,9 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
     }
     embedding ??= clock();
     // Each part claimed gets its vector or its reason, even past the time limit: a part left claimed would spend an
-    // attempt and wait out its claim's 10 minutes. The limit stops the next claim.
+    // attempt and wait out its claim's 10 minutes. The limit stops the next claim. The claim's vectors are then kept in
+    // one call, so fabrik finds the person's scopes and writes each kind once a claim rather than once a part.
+    const done = [];
     for (const row of rows) {
       let vector = null, problem = null;
       try {
@@ -86,17 +92,43 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
         vector = null;
         problem = `The vector was not made on this computer: ${message(err)}`;
       }
-      const kept = await keep(call, row, vector, problem);
-      if (kept === "kept") made[row.kind] = (made[row.kind] ?? 0) + 1;
+      done.push({ row, vector, problem });
+    }
+    for (const [i, kept] of (await keepAll(call, done, batches)).entries()) {
+      const { kind } = done[i].row;
+      if (kept === "kept") made[kind] = (made[kind] ?? 0) + 1;
       else if (kept === "failed") failed++;
       else passedOver++;
-      onMade(made.chunk + made.sentence);
     }
+    onMade(made.chunk + made.sentence);
   }
   const left = await call("fabrik_waiting_embedding", {});
   return { embedded: made, failed, passed_over: passedOver, waiting: left?.waiting ?? null, waiting_for_others: left?.waiting_for_others ?? null,
     ...(file ? { file: fileState } : {}), runtime: model.runtime ?? null,
     stopped, seconds: Math.round((clock() - started) / 1000) };
+}
+
+/**
+ * A claim's vectors, or the reasons they were not made, kept with fabrik_record_embeddings in one call: "kept", "failed"
+ * or "passed over" for each, in order. A project without fabrik's upgrade 0052-record-embeddings, or a call that fails,
+ * keeps each one with keep() instead, and so does the rest of the run: batches.on is false from then on.
+ */
+async function keepAll(call, done, batches) {
+  if (!done.length) return [];
+  if (batches.on) {
+    try {
+      const got = await call("fabrik_record_embeddings", { p_rows: done.map(({ row, vector, problem }) => ({ kind: row.kind, id: row.id,
+        ...(vector ? { embedding: asVector(vector) } : { error: problem }) })) });
+      const outcome = new Map((Array.isArray(got?.recorded) ? got.recorded : []).map(r => [`${r.kind} ${r.id}`, r.outcome]));
+      return done.map(({ row }) => { const o = outcome.get(`${row.kind} ${row.id}`); return o === "kept" || o === "failed" ? o : "passed over"; });
+    } catch {
+      // A project without the function, or a call that failed: the rest of the run keeps each vector on its own.
+      batches.on = false;
+    }
+  }
+  const kept = [];
+  for (const { row, vector, problem } of done) kept.push(await keep(call, row, vector, problem));
+  return kept;
 }
 
 /**
