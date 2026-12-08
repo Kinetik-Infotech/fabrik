@@ -127,10 +127,10 @@ export const seam = {
     return typeof user?.id === "string" ? user.id : null;
   },
   /** One Slack Web API method: JSON with a bot token, or a form for the OpenID token exchange. */
-  slack: async (method: string, args: Record<string, string>, token?: string): Promise<Slack> => {
+  slack: async (method: string, args: Record<string, string | boolean>, token?: string): Promise<Slack> => {
     const res = await fetch(`https://slack.com/api/${method}`, token
       ? { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(args) }
-      : { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(args) });
+      : { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(args as Record<string, string>) });
     return await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }));
   },
   /** Slack's userInfo for a Sign in with Slack access token. */
@@ -258,7 +258,8 @@ async function dm(token: string, user: string, text: string) {
   // deno-lint-ignore no-explicit-any
   const channel = (opened as any)?.channel?.id;
   if (!opened.ok || typeof channel !== "string") throw new Error(`Slack did not open the direct message: ${opened.error ?? "no channel"}`);
-  const posted = await seam.slack("chat.postMessage", { channel, text }, token);
+  // No previews: a link a record holds is never fetched by Slack, so an answer can't leak through one.
+  const posted = await seam.slack("chat.postMessage", { channel, text, unfurl_links: false, unfurl_media: false }, token);
   if (!posted.ok) throw new Error(`Slack did not post the answer: ${posted.error}`);
 }
 

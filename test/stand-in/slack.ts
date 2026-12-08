@@ -67,10 +67,10 @@ const anthropic = Deno.serve({ port: 0, onListen() {} }, async (req) => {
 
 // Slack's Web API, for the bot token BOT: a direct message's channel is D plus the user's id. The OpenID token exchange
 // takes the client's keys and a code, which userInfo then answers for as the code's person.
-const posts: { method: string; args: Record<string, string> }[] = [];
+const posts: { method: string; args: Record<string, any> }[] = [];
 const slackPeople = new Map<string, { team: string; user: string; email: string; verified: boolean }>();
 let botChecks = 0;
-const slack = (method: string, args: Record<string, string>, token?: string): Promise<any> => {
+const slack = (method: string, args: Record<string, any>, token?: string): Promise<any> => {
   if (method === "openid.connect.token") {
     const who = slackPeople.get(args.code);
     const ok = args.client_id === CLIENT_ID && args.client_secret === CLIENT_SECRET && !!who;
@@ -237,7 +237,8 @@ try {
     toolResults.length >= 5 && !toolResults.some((t: string) => t.includes(SECRET_B)) && !answer.includes(SECRET_B), { toolResults, answer });
   check("every tool call ran as A, at role authenticated, never as the postgres login or the service role",
     ran.length === 5 && ran.every((r) => r.role === "authenticated" && r.uid === aUser), ran);
-  check("the answer goes to the asker's direct message alone", posts.length === 1 && posts[0].args.channel === "DU0ANN", posts);
+  check("the answer goes to the asker's direct message alone, with Slack's link and media previews off",
+    posts.length === 1 && posts[0].args.channel === "DU0ANN" && posts[0].args.unfurl_links === false && posts[0].args.unfurl_media === false, posts);
   posts.length = 0;
 
   // A retried event is answered once.
