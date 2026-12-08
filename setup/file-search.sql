@@ -3247,9 +3247,13 @@ rows 1 language sql stable security definer set search_path=pg_catalog as $$
   where v.version_id in (select file_search.readable_versions(p_versions))),
  looked as (select e.entity_id from file_search.entity e where e.state='waiting' and exists (select 1 from allowed)
   order by e.last_attempt_at limit 10000),
- hit as (select 1 from looked e where exists (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
+ -- Each entity's parts are read through entity_source's key, one entity at a time in the order looked, up to the first
+ -- the person may open. The function is planned without knowing p_cap, and an exists was planned as one read of every
+ -- part of the versions named, which on a firm's bucket of 3,000 files ran past a minute. Upgrade
+ -- 0023-waiting-entities-by-entity.
+ hit as (select 1 from looked e cross join lateral (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
    where s.entity_id=e.entity_id and (s.object_id in (select a.object_id from allowed a)) is true and not c.superseded and not c.withheld
-    and (c.version_id in (select a.version_id from allowed a)) is true)
+    and (c.version_id in (select a.version_id from allowed a)) is true limit 1) x
   limit p_cap)
  select (select count(*) from hit)::integer, (select count(*) from hit)>=p_cap or (select count(*) from looked)>=10000
 $$;
@@ -3257,4 +3261,4 @@ revoke all on function file_search.waiting_entities(uuid[],integer) from public,
 grant execute on function file_search.waiting_entities(uuid[],integer) to authenticated;
 reset check_function_bodies;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-search-by-index'), ('0022-search-as-owner') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-search-by-index'), ('0022-search-as-owner'), ('0023-waiting-entities-by-entity') on conflict (id) do nothing;

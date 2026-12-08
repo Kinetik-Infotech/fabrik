@@ -285,4 +285,55 @@ do $t$ declare r record; got jsonb:=(select got from search_check.got_b); begin
  end loop;
 end $t$;
 reset role;
+
+-- Upgrade 0023-waiting-entities-by-entity: a firm whose graph reader is off holds every entity waiting for a vector, and
+-- the count of the entities waiting that a search gives read every part of the files searched once, since the function
+-- is planned without knowing it stops at 100, and a search of a firm's bucket of 3,000 files ran past a minute. With
+-- every entity of the graph waiting, the count reads the parts of the entities it counts, and stops at 100.
+set role postgres;
+update file_search.entity set state='waiting', embedding=null, embedded_at=null, last_attempt_at=now()-make_interval(secs => random()*86400);
+vacuum analyze file_search.entity;
+select pg_stat_force_next_flush();
+create table search_check.io_w as select s.relid, s.heap_blks_read+s.heap_blks_hit as touched
+ from pg_statio_all_tables s where s.relid in ('file_search.chunk'::regclass, 'file_search.entity_source'::regclass);
+create table search_check.got_w as select pg_temp.as_person('admin', format(
+ 'select to_jsonb(w) from file_search.waiting_entities(%L::uuid[], 100) w',
+ (select array_agg(version_id) from file_search.file_version where bucket_id='search_a'))) as got;
+select pg_stat_force_next_flush();
+do $t$ declare r record; got jsonb:=(select got from search_check.got_w); begin
+ if got<>'{"found": 100, "stopped": true}'::jsonb then
+  perform pg_temp.fail('9,000 entities waiting did not count as at least 100', got); end if;
+ for r in select b.relid::regclass as rel, s.heap_blks_read+s.heap_blks_hit-b.touched as touched, c.relpages as pages
+  from search_check.io_w b join pg_statio_all_tables s on s.relid=b.relid join pg_class c on c.oid=b.relid order by 1 loop
+  if r.touched>1000 then
+   perform pg_temp.fail('counting the entities waiting read the parts of the files searched', jsonb_build_object('table', r.rel, 'touched', r.touched, 'pages', r.pages)); end if;
+  raise notice 'ok - counting 9,000 entities waiting as at least 100 touches % of the % pages of %', r.touched, r.pages, r.rel;
+ end loop;
+end $t$;
+reset role;
+
+-- With every entity waiting, each is named only by search_a's parts. A person with no grant, and Pat, who may open
+-- search_b alone, each naming every version, count none of them, and stop short of nothing: the count checks each
+-- entity's parts against the files the person may open, and reads no part of a file they may not: a few pages of the
+-- 11,251 of file_search.chunk are touched by what else the statement reads.
+set role postgres;
+select pg_stat_force_next_flush();
+create table search_check.io_p as select s.relid, s.heap_blks_read+s.heap_blks_hit as touched
+ from pg_statio_all_tables s where s.relid='file_search.chunk'::regclass;
+create table search_check.got_p as select k as who, pg_temp.as_person(k, format(
+ 'select to_jsonb(w) from file_search.waiting_entities(%L::uuid[], 100) w',
+ (select array_agg(version_id) from file_search.file_version))) as got from unnest(array['nobody','pat']) k;
+select pg_stat_force_next_flush();
+do $t$ declare r record; touched bigint; begin
+ for r in select * from search_check.got_p order by who loop
+  if r.got<>'{"found": 0, "stopped": false}'::jsonb then
+   perform pg_temp.fail(r.who||' counted entities waiting that only parts they may not open name', r.got); end if;
+  raise notice 'ok - with 9,000 entities waiting, naming every version, % counts %', r.who, r.got;
+ end loop;
+ select s.heap_blks_read+s.heap_blks_hit-b.touched into touched from search_check.io_p b join pg_statio_all_tables s on s.relid=b.relid;
+ if touched>100 then
+  perform pg_temp.fail('counting the entities waiting for people who may open none of their parts read parts', touched); end if;
+ raise notice 'ok - counting them for people who may open none of their parts touches % pages of file_search.chunk', touched;
+end $t$;
+reset role;
 do $$ begin raise notice 'PASS: search backlog'; end $$;
