@@ -69,7 +69,7 @@ Every Wrangler command for fabrik's own Cloudflare account runs through `sh scri
 
 It never uses Wrangler's sign-in, which every project on this computer shares, so a `wrangler login` elsewhere never moves a deploy. Without the token it stops and prints the one command the owner runs to store it. An agent never asks for, reads or types the token.
 
-Each Worker's `wrangler.toml` names the account as `account_id`. `scripts/__tests__/cloudflare-account.test.mjs` fails on a Worker's `wrangler.toml` without it. It also fails on a bare `wrangler deploy` in a file a person reads outside `plugins/`, whose deploys run on each person's own account.
+Each Worker's `wrangler.toml` names the account as `account_id`. `scripts/__tests__/cloudflare-account.test.mjs` fails on a Worker's `wrangler.toml` without it. It also fails on a Wrangler deploy that skips `scripts/deploy-worker.sh` in a file a person reads outside `plugins/`, whose deploys run on each person's own account.
 
 ## The website
 
