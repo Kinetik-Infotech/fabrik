@@ -1,6 +1,7 @@
 // The question, list and new-items card. show_card checks the data the agent gives and passes it to the card in its
 // result's _meta.card_data, which Claude keeps from the model, so the card draws at once with no read of its own. One
-// page, cards/question.html, draws all three kinds. The card keeps fabrik's own look and makes no call.
+// page, cards/question.html, draws all three kinds. The card keeps fabrik's own look and makes no call to fabrik. A new
+// item's buttons put their request in the person's message box, and the agent does it from there as for any request.
 import { z } from "npm:zod@4.3.6";
 import { CARDS } from "./card.ts";
 import { cardUri } from "./cards.ts";
@@ -47,6 +48,7 @@ function shownItem(item: Loose): Loose {
   if (!item || item.class !== "suspect") return item;
   return {
     ...item,
+    actions: suspectActions(item),
     from_or_title: bareAddress(item.from_or_title),
     summary: noWebAddresses(item.summary),
     why: noWebAddresses(item.why),
@@ -56,6 +58,29 @@ function shownItem(item: Loose): Loose {
       ...a as Loose, filename: noWebAddresses((a as Loose).filename), ...(typeof (a as Loose).path === "string" ? { path: noWebAddresses((a as Loose).path) } : {}),
     }),
   };
+}
+
+/** The most buttons a new item takes, and the longest label and request. */
+export const ACTIONS_MOST = 3, LABEL_MOST = 24, ASK_MOST = 200;
+
+/** The card's own button on a suspect item: delete the email, named by its sender's address and date. */
+function suspectActions(item: Loose): Loose[] {
+  return [{ label: "Delete email", text: `Move the email from ${bareAddress(item.from_or_title)} of ${item.date} to Trash.` }];
+}
+
+/** Each field a new item's actions lack, at its path. */
+function actionsMissing(item: Loose, at: string): string[] {
+  if (item.actions === undefined) return [];
+  if (item.class === "suspect") return [`no ${at}.actions, which an item that looks like phishing holds none of`];
+  if (!Array.isArray(item.actions) || item.actions.length > ACTIONS_MOST) return [`${at}.actions, a list of up to ${ACTIONS_MOST}, or no actions`];
+  const missing: string[] = [];
+  item.actions.forEach((a: unknown, k: number) => {
+    const on = `${at}.actions[${k}]`, act: Loose = a && typeof a === "object" ? a : {};
+    if (!filled(act.label) || act.label.length > LABEL_MOST || /[\r\n]/.test(act.label)) missing.push(`${on}.label, one line of ${LABEL_MOST} characters at most`);
+    if (!filled(act.text) || act.text.length > ASK_MOST || /[\r\n]/.test(act.text)) missing.push(`${on}.text, the request, one line of ${ASK_MOST} characters at most`);
+    else if (act.text.search(WEB) >= 0) missing.push(`${on}.text with no web address`);
+  });
+  return missing;
 }
 
 // ---- The checks ----
@@ -76,6 +101,7 @@ function newItemsMissing(d: Loose): string[] {
     if (item.due !== undefined && item.due !== null && !filled(item.due)) missing.push(`${at}.due, a date, or no due`);
     if (item.reasons !== undefined && (!Array.isArray(item.reasons) || item.reasons.some((r: unknown) => !filled(r)))) missing.push(`${at}.reasons, a list of lines, or no reasons`);
     if (item.class === "suspect" && !filled(item.why) && !(Array.isArray(item.reasons) && item.reasons.length)) missing.push(`${at}.why or reasons, why it looks like phishing`);
+    missing.push(...actionsMissing(item, at));
     if (!Array.isArray(item.related) || item.related.some((r: Loose) => !filled(r?.name))) missing.push(`${at}.related, a list of { name }, empty where there is none`);
     if (!Array.isArray(item.attachments)) { missing.push(`${at}.attachments, a list, empty where there is none`); return; }
     item.attachments.forEach((a: unknown, j: number) => {
@@ -124,7 +150,11 @@ const showCard = tool({
     "characters at most. A list card takes none. A new-items card takes noise, the count of noise items, and items, 1 to 20, each with item_id, class " +
     "(suspect, action, promise or know), source, from_or_title, date, summary, why (text or null), related (a list of { name }) and attachments " +
     "(each with filename, size in bytes, and path where it was saved, or skipped, one of type, size, reading, suspect or failed, where it wasn't; a link to a file kept elsewhere has its title as filename, skipped link and no size), and scope, " +
-    "due and reasons where it has them. A suspect item, an email that looks like phishing, needs why or reasons. It is shown in its own group at the " +
+    "due and reasons where it has them. An item that isn't suspect may hold actions, up to 3 buttons the agent picks from what the item is, " +
+    "each { label, text }: label, one line of 24 characters at most, such as Add to calendar, Draft reply, Make a task or Save attachment, and text, " +
+    "the request a press puts in the person's message box, one line of 200 characters at most with no web address, naming the item in full, such as " +
+    "Add the U9 fixture on Sat 12 Dec 2026 at 10:00, Elm Lane Primary, to my calendar. A press saves and sends nothing: the agent does the " +
+    "request as any other, with the person's approval. A suspect item takes no actions, and the card gives it its own Delete email. A suspect item, an email that looks like phishing, needs why or reasons. It is shown in its own group at the " +
     "top by its sender's address alone, with every web address taken out. Data that lacks a field is refused, naming each one, and nothing is drawn. " +
     "Returns question, to ask in the next-step box word for word, or null for a list or new items. " +
     "The card makes no call to fabrik and no web request, and keeps fabrik's own look.",
