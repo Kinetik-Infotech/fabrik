@@ -23,6 +23,7 @@ Before the human types a password or token in a Terminal tab, tell them that not
    - **Supabase access token.** Paste the token.
    - **Organisation and project.** Pick by number, or choose a new project. For a new project, setup prompts for a name and a region near them.
    - **Type 'yes'.** Setup prints the name of the project it will set fabrik up in, and continues when they type `yes`.
+   - **Micro compute.** On a paid Supabase plan with a project on Nano compute, setup asks to move the database to Micro. The plan's compute credit covers it. The database restarts, and is offline for a few minutes. They type `yes` to move it.
    - **Name, email and password.** This is their fabrik sign-in. Setup suggests their Supabase account's email, and Enter accepts it. The password is a new one, and is asked twice.
    - **Cloudflare.** A browser window opens. They sign in to Cloudflare, or make a free account, and allow Wrangler, Cloudflare's tool. Then they come back to the Terminal tab. This sign-in is fabrik's own, apart from any other Wrangler sign-in on the computer. fabrik keeps the business's pages on the Cloudflare account chosen here.
 

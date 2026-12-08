@@ -17,6 +17,12 @@
 //   GET    /v1/projects/{ref}/api-keys                       200 [the keys], a secret key's api_key masked unless ?reveal=true
 //   GET    /v1/projects/{ref}/postgrest                      200 the Data API's config
 //   PATCH  /v1/projects/{ref}/postgrest                      200 the Data API's config, with the body's fields changed
+//   GET    /v1/projects/{ref}/billing/addons                 200 { selected_addons, available_addons }, with a compute_instance
+//                                                                add-on unless the project is on Nano
+//   PATCH  /v1/projects/{ref}/billing/addons                 200, the compute size changed to the body's addon_variant
+//
+// A project's compute size is state.compute[ref], or, when not set, Micro in a paid organisation and Nano in a Free one,
+// as Supabase starts a new project.
 //
 // One project's auth settings and JWT signing keys, for fabrik connector-settings:
 //
@@ -98,8 +104,8 @@ export function apiKeys() {
  * A multipart body is kept as { fields, files: [{ name, text }] }.
  */
 export async function startManagementApi({ ref, token, keys = [], legacyImported = false, config = authConfig(), refuse = null, keyChangedAt = null,
-  organizations = [organization("acme-homes-org", "Acme Homes")], projects = [], healthyAfter = 3, rows = () => [], pageSize = PAGE, madeAnswer = answer => answer }) {
-  const state = { keys, legacyImported, config, refuse, keyChangedAt, organizations, projects, healthyAfter, polls: {}, queries: [], rows,
+  organizations = [organization("acme-homes-org", "Acme Homes")], projects = [], healthyAfter = 3, rows = () => [], pageSize = PAGE, madeAnswer = answer => answer, compute = {} }) {
+  const state = { keys, legacyImported, config, refuse, keyChangedAt, organizations, projects, healthyAfter, polls: {}, queries: [], rows, compute,
     functions: [], apiKeys: apiKeys(), postgrest: { db_schema: "public, graphql_public", max_rows: 1000, db_extra_search_path: "public, extensions", db_pool: null,
       db_pool_acquisition_timeout: null, db_pool_max_lifetime: null, db_pool_max_idletime: null }, pageSize };
   const calls = [];
@@ -216,6 +222,19 @@ export async function startManagementApi({ ref, token, keys = [], legacyImported
     if (path === "/api-keys" && req.method === "GET") {
       const reveal = url.searchParams.get("reveal") === "true";
       return send(200, state.apiKeys.map(k => k.type === "secret" && !reveal ? { ...k, api_key: `${k.api_key.slice(0, 13)}····` } : k));
+    }
+    if (path === "/billing/addons" && req.method === "GET") {
+      const p = state.projects.find(x => x.ref === thisRef);
+      const plan = state.organizations.find(o => o.slug === (p?.organization_slug ?? state.organizations[0]?.slug))?.plan;
+      const size = state.compute[thisRef] ?? (plan === "free" ? "ci_nano" : "ci_micro");
+      const variant = id => ({ id, name: id.slice(3), price: { description: "", type: "usage", interval: "hourly", amount: 0 } });
+      return send(200, { selected_addons: size === "ci_nano" ? [] : [{ type: "compute_instance", variant: variant(size) }],
+        available_addons: [{ type: "compute_instance", name: "Compute", variants: ["ci_micro", "ci_small"].map(variant) }] });
+    }
+    if (path === "/billing/addons" && req.method === "PATCH") {
+      if (body?.addon_type !== "compute_instance" || !/^ci_[a-z0-9_]+$/.test(body?.addon_variant ?? "")) return send(400, { message: "addon_type and addon_variant are required." });
+      state.compute[thisRef] = body.addon_variant;
+      return send(200, {});
     }
     if (path === "/postgrest" && req.method === "GET") return send(200, state.postgrest);
     if (path === "/postgrest" && req.method === "PATCH") { Object.assign(state.postgrest, body); return send(200, state.postgrest); }
