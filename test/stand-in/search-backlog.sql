@@ -3,8 +3,10 @@
 -- the same day ran one search past two minutes, and it failed: the search held every part the person could open in a
 -- table of its own and read that table whole at each step, and once for each entity and relation the graph reached.
 -- Here 3,000 files hold 45,000 parts, 9,000 entities and their relations, and the question's words match one part in
--- five. One search reads a bounded number of pages of each table, writes no temporary file, and its counts of what
--- waits stop at 100. run.sh runs it as supabase_admin on its own copy of a new build. It ends in a PASS notice, and a
+-- five. One search reads the parts whose words match and a bounded number of other pages of each table, writes no
+-- temporary file, and its counts of what waits stop at 100. A file added after all the others ranks first by its words
+-- when it matches them best, as on a project whose people upload files after a first import. A person with no grant
+-- gets no part from word_matches. run.sh runs it as supabase_admin on its own copy of a new build. It ends in a PASS notice, and a
 -- failure is an error.
 \set ON_ERROR_STOP on
 create schema search_check authorization postgres;
@@ -60,6 +62,16 @@ insert into file_search.chunk(version_id, object_id, ordinal, place, body, secti
   (select array_agg(x+((random()-0.5)*0.4)::real order by n) from search_check.topic t, unnest(t.v) with ordinality u(x, n)
    where t.t=abs(hashtext(v.name||i))%200)::extensions.vector, now()
  from file_search.file_version v cross join generate_series(0,14) i where v.bucket_id='search_a';
+-- One file uploaded after the rest, whose one part matches the question's words best. Its rows are the table's last.
+insert into storage.objects(id, bucket_id, name, metadata) values (gen_random_uuid(), 'search_a', 'files/newest.md', '{"eTag":"e"}');
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
+ select id, 'e', bucket_id, name, 'extracted', now() from storage.objects where bucket_id='search_a' and name='files/newest.md';
+insert into file_search.section(version_id, object_id, ordinal, place, body)
+ select version_id, object_id, 0, 'Part 0', 'The newest brochure.' from file_search.file_version where name='files/newest.md';
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, section_ordinal, state, embedding, embedded_at)
+ select version_id, object_id, 0, 'Part 0', 'Brochure: the brochure, a brochure for the brochure.', 0, 'embedded',
+  (select array_agg((x+0.5)::real order by n) from search_check.topic t, unnest(t.v) with ordinality u(x, n) where t.t=150)::extensions.vector, now()
+ from file_search.file_version where name='files/newest.md';
 -- The graph: 9,000 entities, each named by five parts, and each related to the next. Each source's description is long
 -- enough that its table holds more pages than a search may touch, so a search that read it whole would show.
 insert into file_search.entity(entity_id, name, name_key, entity_type, type_key, state, embedding, embedded_at)
@@ -98,6 +110,10 @@ vacuum analyze storage.objects;
 
 -- One search, with the question's vector, across every bucket the administrator may open.
 set role postgres;
+-- The pages of the parts table that hold a part whose words match the question.
+create table search_check.word_pages as
+ select count(distinct (ctid::text::point)[0])::bigint as pages from file_search.chunk
+ where words @@ websearch_to_tsquery('english'::regconfig, 'brochure');
 select pg_stat_force_next_flush();
 create table search_check.io_before as
  select s.relid, s.heap_blks_read+s.heap_blks_hit as heap, c.relpages as pages
@@ -106,11 +122,11 @@ create table search_check.io_before as
   'file_search.relation_source'::regclass);
 create table search_check.temp_before as select temp_bytes as temp from pg_stat_database where datname=current_database();
 create table search_check.got as select clock_timestamp() as began, pg_temp.as_person('admin',
- format('select file_search.search(%L, %L::real[], null, 5)', 'property brochure',
+ format('select file_search.search(%L, %L::real[], null, 5)', 'brochure',
   (select array_agg(v[k] order by k) from search_check.topic, generate_series(1,384) k where t=7))) as got, clock_timestamp() as ended;
 select pg_stat_force_next_flush();
 do $t$
-declare got jsonb; took interval; r record; temp bigint;
+declare got jsonb; took interval; r record; temp bigint; word_pages bigint:=(select pages from search_check.word_pages);
 begin
  select g.got, g.ended-g.began into got, took from search_check.got g;
  if jsonb_array_length(got->'hits')<>5 or (got->'stages'->>'words')::int<>50 or (got->'stages'->>'meaning')::int<>50
@@ -119,12 +135,14 @@ begin
  raise notice 'ok - one search over 45,000 parts finds % hits by its words, its meaning and the graph, in %', jsonb_array_length(got->'hits'), took;
  for r in select b.relid::regclass as rel, s.heap_blks_read+s.heap_blks_hit-b.heap as touched, b.pages
   from search_check.io_before b join pg_statio_all_tables s on s.relid=b.relid order by 1 loop
-  -- The word search ranks at most 1,000 of the 9,000 parts whose words match, each count reads at most 100 parts, and
-  -- the rest reads a few hundred pages: never more than 2,500 pages of a table, nor half of it. Each table holds at least
-  -- 2,000 pages, so a search that read it whole would show.
-  if r.pages<2000 or r.touched>least(2500, r.pages/2) then
-   perform pg_temp.fail('one search read the backlog of '||r.rel, jsonb_build_object('pages', r.pages, 'touched', r.touched)); end if;
-  raise notice 'ok - one search touches % of the % pages of %', r.touched, r.pages, r.rel;
+  -- The word search reads the pages that hold the 9,000 parts whose words match, each count reads at most 100 parts,
+  -- and the rest reads a few hundred pages: never more than 2,500 other pages of a table, nor half of it. Each table
+  -- holds at least 2,000 pages, so a search that read it whole would show.
+  if r.pages<2000 or r.touched>least(2500, r.pages/2)+(case when r.rel='file_search.chunk'::regclass then word_pages else 0 end) then
+   perform pg_temp.fail('one search read the backlog of '||r.rel, jsonb_build_object('pages', r.pages, 'touched', r.touched, 'word_pages', word_pages)); end if;
+  if r.rel='file_search.chunk'::regclass then
+   raise notice 'ok - one search touches % of the % pages of %, % of them holding a part whose words match', r.touched, r.pages, r.rel, word_pages;
+  else raise notice 'ok - one search touches % of the % pages of %', r.touched, r.pages, r.rel; end if;
  end loop;
  select d.temp_bytes-b.temp into temp from pg_stat_database d, search_check.temp_before b where d.datname=current_database();
  if temp>0 then perform pg_temp.fail('one search wrote the parts it searched to a temporary file', temp); end if;
@@ -132,6 +150,27 @@ begin
  if (got->'stages'->>'awaiting_extraction')::int<>100 or not (got->'stages'->'at_least') ? 'awaiting_extraction' then
   perform pg_temp.fail('45,000 parts waiting for the graph did not count as at least 100', got->'stages'); end if;
  raise notice 'ok - 45,000 parts waiting for the graph count as at least 100';
+end $t$;
+-- The same question by its words alone: the file added last, whose part matches them best, is the first hit.
+do $t$
+declare got jsonb:=pg_temp.as_person('admin', format('select file_search.search(%L, null::real[], null, 5)', 'brochure'));
+begin
+ if got->'hits'->0->>'file' is distinct from 'files/newest.md' then
+  perform pg_temp.fail('the file added last, which matches the words best, was not the first hit',
+   jsonb_build_object('first', got->'hits'->0->>'file', 'words', got->'stages'->'words')); end if;
+ raise notice 'ok - the file added after 45,000 parts, which matches the words best, is the first hit';
+end $t$;
+reset role;
+-- word_matches reads the parts as file search's owner, so it gives a person only the parts of files they may open,
+-- whatever versions they name: a signed-in person with no grant gets none of the 45,000.
+insert into search_check.who values ('nobody', gen_random_uuid(), null);
+set role postgres;
+do $t$
+declare got jsonb:=pg_temp.as_person('nobody', format('select to_jsonb(count(*)) from file_search.word_matches(%L::tsquery, %L::uuid[])',
+ websearch_to_tsquery('english'::regconfig, 'brochure'), (select array_agg(version_id) from file_search.file_version)));
+begin
+ if got::int<>0 then perform pg_temp.fail('word_matches gave a person with no grant parts of files they may not open', got); end if;
+ raise notice 'ok - word_matches gives a person with no grant none of the parts, though they name every version';
 end $t$;
 reset role;
 do $$ begin raise notice 'PASS: search backlog'; end $$;

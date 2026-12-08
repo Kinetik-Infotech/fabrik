@@ -1,4 +1,4 @@
--- file_search checks 1.7.0
+-- file_search checks 1.8.0
 -- File search: checks that file-search.sql works as its skill says, installed as a stored
 -- function. Install this file as postgres, after file-search.sql, then run the checks with:
 --   select file_search.run_checks();
@@ -20,6 +20,21 @@ begin
  insert into file_search.indexed_bucket(bucket_id) values ('fs_check'), ('fs_check_two');
  create policy "File search check: users see their own files" on storage.objects for select to authenticated
   using (bucket_id in ('fs_check','fs_check_two','fs_check_plain') and owner_id = auth.uid()::text);
+ -- word_matches reads the parts as file search's owner, and keeps the files fabrik's storage rule lets the person read.
+ -- For the run it keeps instead the files the checks' own rule lets them read: their own, in the checks' buckets.
+ execute $w$create or replace function file_search.word_matches(p_query tsquery, p_versions uuid[])
+returns table(chunk_id uuid, version_id uuid, score real)
+language sql stable security definer set search_path=pg_catalog set enable_seqscan=off as $f$
+ with allowed as materialized (
+  select v.version_id from file_search.file_version v join storage.objects o on o.id=v.object_id
+  where v.version_id=any(p_versions) and o.bucket_id like 'fs\_check%' and o.owner_id=auth.uid()::text
+  union all
+  select v.version_id from file_search.file_version v
+  where v.version_id=any(p_versions) and v.record_id in (select file_search.readable_records()))
+ select c.chunk_id, c.version_id, ts_rank_cd(c.words, p_query) from file_search.chunk c
+ where c.words @@ p_query and not c.superseded and not c.withheld
+  and (c.version_id in (select a.version_id from allowed a)) is true
+$f$$w$;
 
  -- A file is queued once its content lands, once per content, and only in an indexed bucket.
  insert into storage.objects(bucket_id, name, owner_id) values ('fs_check', 'prices.pdf', mine::text) returning id into obj;
@@ -842,4 +857,4 @@ end $checks$;
 
 revoke execute on function file_search.run_checks() from public, anon, authenticated, service_role;
 
-comment on function file_search.run_checks() is 'file_search checks 1.7.0';
+comment on function file_search.run_checks() is 'file_search checks 1.8.0';

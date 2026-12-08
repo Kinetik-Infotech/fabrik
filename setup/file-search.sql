@@ -1253,8 +1253,8 @@ declare q tsquery; word text; wq tsquery; v extensions.vector; vh extensions.hal
  e_pos integer; e_upto integer; e_a integer; e_b integer; e_sentences jsonb; e_row record; e_found jsonb; e_waiting bigint;
  fusion_k constant integer:=60; pool constant integer:=50; meaning_floor constant double precision:=0;
  section_cap constant integer:=8000; seeds constant integer:=10; steps constant integer:=2;
- -- The most parts a word search ranks, and where each count of what waits stops, given then in at_least.
- word_cap constant integer:=1000; count_cap constant integer:=100;
+ -- Where each count of what waits stops, given then in at_least.
+ count_cap constant integer:=100;
 begin
  if auth.uid() is null then raise exception 'Sign in to search files' using errcode='42501'; end if;
  if p_query is null or length(btrim(p_query)) not between 1 and 1000 then raise exception 'The question must be 1 through 1000 characters' using errcode='22023'; end if;
@@ -1306,15 +1306,13 @@ begin
  ready as materialized (select version_id, apart, record_id is null as is_file from visible where state='extracted'),
  ready_main as materialized (select version_id from ready where not apart),
  ready_apart as materialized (select version_id from ready where apart),
- -- The parts whose words match, from chunk_words, at most word_cap of them ranked. is true keeps the check of each
- -- part's version a filter on what the index finds, which the planner would otherwise make a walk through every part
- -- of the files searched.
+ -- The parts whose words match, from chunk_words through word_matches, every one of them ranked, as a newer file
+ -- ranks as an older one does: no part beyond those is read.
  by_words as (
   select w.chunk_id, w.apart, w.rank from (
-   select m.chunk_id, m.apart, row_number() over (partition by m.apart order by ts_rank_cd(m.words, q) desc, m.chunk_id) as rank
-   from (select c.chunk_id, c.words, (c.version_id in (select version_id from ready_apart)) is true as apart from file_search.chunk c
-    where c.words @@ q and not c.superseded and not c.withheld and (c.version_id in (select version_id from ready)) is true
-    limit word_cap) m) w
+   select m.chunk_id, m.apart, row_number() over (partition by m.apart order by m.score desc, m.chunk_id) as rank
+   from (select x.chunk_id, x.score, (x.version_id in (select version_id from ready_apart)) is true as apart
+    from file_search.word_matches(q, array(select version_id from ready)) x) m) w
   where w.rank<=pool),
  -- The nearest parts by the half-precision vectors chunk_meaning holds, walked on past the parts not searched; each
  -- part's similarity from its own vector. is true keeps each check a filter on the index's walk, which the planner would
@@ -2714,5 +2712,27 @@ create index if not exists chunk_graph_waiting on file_search.chunk(version_id) 
  where not graph_read and not superseded and not withheld;
 -- The parts whose read for the graph failed, which a search counts and lists.
 create index if not exists chunk_extraction_failed on file_search.chunk_extraction_attempt(chunk_id) where state='failed';
+-- The parts whose words match a question, in the versions named whose file or record the signed-in person may read,
+-- each with its rank by those words. A search runs as the person, and a table's row rule is checked before any test
+-- that could give a row away, as a question's words could, so chunk_words could serve no search and each read every
+-- part. This reads chunk_words as file search's owner instead, and keeps only the versions whose file's bucket the
+-- person may read, the rule by which storage gives them a file and so a part, and the versions of the records
+-- readable_records gives them. A common word matches a part in five, and the planner would then read every part rather
+-- than the pages that hold a match, so it may not.
+create or replace function file_search.word_matches(p_query tsquery, p_versions uuid[])
+returns table(chunk_id uuid, version_id uuid, score real)
+language sql stable security definer set search_path=pg_catalog set enable_seqscan=off as $$
+ with allowed as materialized (
+  select v.version_id from file_search.file_version v join storage.objects o on o.id=v.object_id
+  where v.version_id=any(p_versions) and o.bucket_id in (select fabrik_storage.usable_buckets('read'))
+  union all
+  select v.version_id from file_search.file_version v
+  where v.version_id=any(p_versions) and v.record_id in (select file_search.readable_records()))
+ select c.chunk_id, c.version_id, ts_rank_cd(c.words, p_query) from file_search.chunk c
+ where c.words @@ p_query and not c.superseded and not c.withheld
+  and (c.version_id in (select a.version_id from allowed a)) is true
+$$;
+revoke all on function file_search.word_matches(tsquery,uuid[]) from public, anon;
+grant execute on function file_search.word_matches(tsquery,uuid[]) to authenticated;
 
 insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-search-by-index') on conflict (id) do nothing;
