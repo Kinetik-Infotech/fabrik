@@ -466,4 +466,418 @@ begin
  raise notice 'ok - each closer runs with enable_seqscan off, so each lookup goes through the indexes';
 end $t$;
 
+-- Upgrade 0048-work-status and file search's 0020-work-tally. fabrik_work_status gives what waits in every lane of the
+-- business's work, in the scopes the person reads: Pat reads work_a and not work_b, and the administrator both. Five files
+-- uploaded to work_a and two to work_b, with file search's hosted worker on and no computer signed in, wait for their
+-- text, then their parts wait for their vectors and their connections, and each count falls as the worker runs.
+do $f$
+declare adm uuid:=(select actor from jobs_check.who where k='admin'); wa uuid;
+begin
+ insert into fabrik.scope(code, display_name, description, created_by) values ('work_a', 'Work A', 'Work check', adm) returning scope_id into wa;
+ insert into fabrik.scope(code, display_name, description, created_by) values ('work_b', 'Work B', 'Work check', adm);
+ perform fabrik_private.provision_grant(adm, gen_random_uuid(), (select actor from jobs_check.who where k='pat'), wa,
+  array['evidence'], null::uuid, array['read','create','edit'], null::timestamptz, 'Work check', false);
+end $f$;
+-- One kind's line of a person's fabrik_work_status.
+create function pg_temp.work(p_who text, p_kind text) returns jsonb language sql as $$
+ select x from jsonb_array_elements(pg_temp.as_person(p_who, 'select fabrik.fabrik_work_status()')->'work') x where x->>'kind'=p_kind
+$$;
+create function pg_temp.waiting(p_who text, p_kind text) returns bigint language sql as $$
+ select (pg_temp.work(p_who, p_kind)->>'waiting')::bigint $$;
+-- File search's upgrade 0020-work-tally. What waits in one bucket, counted from the parts and sentences themselves, as work_counts
+-- counted before the running counts: parts and sentences waiting for their vectors, and parts of each file's latest
+-- extracted version waiting for their connections, with the files each touches.
+create function pg_temp.recount(p_bucket text) returns jsonb language sql as $$
+ select jsonb_build_object(
+  'parts', (select jsonb_build_object('waiting', count(*), 'files', count(distinct c.object_id)) from file_search.chunk c
+   join storage.objects o on o.id=c.object_id and o.bucket_id=p_bucket
+   where c.state='waiting' and c.attempts<5 and not c.superseded and not c.withheld),
+  'sentences', (select jsonb_build_object('waiting', count(*), 'files', count(distinct w.object_id)) from file_search.chunk_sentence w
+   join storage.objects o on o.id=w.object_id and o.bucket_id=p_bucket
+   where w.state='waiting' and w.attempts<5 and not w.held),
+  'connections', (select jsonb_build_object('waiting', count(*), 'files', count(distinct l.object_id)) from storage.objects o
+   cross join lateral (select v.version_id, v.object_id, v.state from file_search.file_version v
+    where v.object_id=o.id and v.state not in ('retired','purged') order by v.queued_at desc limit 1) l
+   join file_search.chunk c on c.version_id=l.version_id and not c.graph_read and not c.superseded and not c.withheld
+   where o.bucket_id=p_bucket and l.state='extracted'
+    and not exists (select 1 from file_search.chunk_extraction_attempt a where a.chunk_id=c.chunk_id and a.state='failed')))
+$$;
+-- The running counts give what a recount gives, in each bucket of the checks, for each kind.
+create function pg_temp.tally_holds(p_when text) returns void language plpgsql as $$
+declare bk text; k text; got jsonb; want jsonb;
+begin
+ foreach bk in array array['work_a','work_b','jobs_a'] loop
+  got:=file_search.work_counts(array[bk], array[bk], null);
+  want:=pg_temp.recount(bk);
+  foreach k in array array['parts','sentences','connections'] loop
+   if (got->k->>'waiting')::bigint<>least((want->k->>'waiting')::bigint, 100000) or (got->k->>'files')::bigint<>(want->k->>'files')::bigint then
+    perform pg_temp.fail('the running count of '||k||' in '||bk||' is not what its rows give, '||p_when,
+     jsonb_build_object('running', got->k, 'rows', want->k)); end if;
+  end loop;
+ end loop;
+ raise notice 'ok - the running counts of parts, sentences and connections are what their rows give, %', p_when;
+end $$;
+do $t$
+declare v record; c record; vec text:='['||array_to_string(array_fill(0.01::float8, array[384]),',')||']';
+ pt bigint:=pg_temp.waiting('pat', 'text'); at bigint:=pg_temp.waiting('admin', 'text');
+ pp bigint:=pg_temp.waiting('pat', 'parts'); ap bigint:=pg_temp.waiting('admin', 'parts');
+ pc bigint:=pg_temp.waiting('pat', 'connections'); pdone bigint:=(pg_temp.work('pat', 'parts')->>'done_last_hour')::bigint;
+ got jsonb; n int:=0;
+begin
+ perform pg_temp.clear();
+ insert into storage.objects(bucket_id, name, metadata) select 'work_a', 'notes/w'||i||'.md', jsonb_build_object('eTag','w'||i) from generate_series(1,5) i;
+ insert into storage.objects(bucket_id, name, metadata) select 'work_b', 'notes/x'||i||'.md', jsonb_build_object('eTag','x'||i) from generate_series(1,2) i;
+ got:=pg_temp.work('pat', 'text');
+ if (got->>'waiting')::bigint<>pt+5 or pg_temp.waiting('admin', 'text')<>at+7 or got->'now'<>'["database"]'::jsonb then
+  perform pg_temp.fail('the files waiting for their text are not counted by the scopes each person reads', got); end if;
+ raise notice 'ok - five files waiting for their text count for Pat, who reads work_a, and seven for the administrator: %', got;
+ -- The hosted worker reads each file's text, as file-search-worker records it: two parts a file.
+ for v in select version_id from file_search.file_version where bucket_id in ('work_a','work_b') and state='waiting' loop
+  perform file_search.record_file_text(v.version_id, 'extracted',
+   '[{"ordinal":0,"place":"A","body":"Rent is due. The keys are here.","section":0},{"ordinal":1,"place":"B","body":"The boiler was serviced. Gas is safe.","section":0}]',
+   null, '[{"ordinal":0,"place":"A","body":"Rent is due. The keys are here. The boiler was serviced. Gas is safe."}]', file_search.current_chunker());
+ end loop;
+ got:=pg_temp.work('pat', 'parts');
+ if pg_temp.waiting('pat', 'text')<>pt or (got->>'waiting')::bigint<>pp+10 or pg_temp.waiting('admin', 'parts')<>ap+14
+  or pg_temp.waiting('pat', 'connections')<>pc+10 then
+  perform pg_temp.fail('once their text is read, the files'' parts are not counted waiting for their vectors and connections',
+   jsonb_build_object('text', pg_temp.work('pat', 'text'), 'parts', got, 'connections', pg_temp.work('pat', 'connections'))); end if;
+ raise notice 'ok - once the worker reads the text, Pat''s ten parts wait for their vectors and their connections: %', got;
+ -- The worker's embed job takes every part waiting past worker_wait, here at once.
+ update file_search.worker_settings set worker_wait=interval '0';
+ loop
+  select count(*) into n from (select file_search.record_chunk_vector(k.chunk_id, vec, null) from file_search.claim_chunks(50) k) x;
+  exit when n=0;
+ end loop;
+ update file_search.worker_settings set worker_wait=interval '1 hour';
+ got:=pg_temp.work('pat', 'parts');
+ if (got->>'waiting')::bigint<>0 or (got->>'done_last_hour')::bigint<pdone+10 or got->'now'<>'[]'::jsonb then
+  perform pg_temp.fail('the parts the worker made vectors for still count as waiting, or not as done in the last hour', got); end if;
+ raise notice 'ok - once the worker makes their vectors, no part waits and the last hour counts them: %', got;
+end $t$;
+select pg_temp.tally_holds('once files are read and their parts embedded');
+
+-- With files waiting for their connections, the graph reader comes on and the schedule closes their connections jobs.
+-- The connections count holds, with the business's database doing the work, and falls as the reader saves each part.
+do $t$
+declare before jsonb; got jsonb; ch uuid; n bigint;
+begin
+ before:=pg_temp.work('pat', 'connections');
+ if (select count(*) from fabrik_private.job where kind='connections' and state='waiting')=0 then
+  perform pg_temp.fail('no connections job waits for the files', before); end if;
+ perform vault.create_secret('sk-ant-jobs-check', 'anthropic_api_key');
+ perform fabrik_private.jobs_dispatch();
+ got:=pg_temp.work('pat', 'connections');
+ if exists (select 1 from fabrik_private.job where kind='connections' and state='waiting')
+  or got->'waiting'<>before->'waiting' or got->'now'<>'["database"]'::jsonb then
+  perform pg_temp.fail('the connections count fell when their jobs closed, or does not name the business''s database', jsonb_build_object('before', before, 'after', got)); end if;
+ raise notice 'ok - with the reader on and its jobs closed, % parts still wait for their connections, read by the business''s database', got->'waiting';
+ for ch in select k.chunk_id from file_search.chunk k join storage.objects o on o.id=k.object_id where o.bucket_id='work_a' order by k.chunk_id limit 3 loop
+  perform file_search.save_extraction(ch, '[]', '[]', (select actor from jobs_check.who where k='admin'), 'Graph reader');
+ end loop;
+ perform file_search.save_extraction(ch, '[]', '[]', (select actor from jobs_check.who where k='admin'), 'Graph reader', true);
+ got:=pg_temp.work('pat', 'connections');
+ n:=(before->>'waiting')::bigint-(got->>'waiting')::bigint;
+ if n<>3 or (got->>'done_last_hour')::bigint<(before->>'done_last_hour')::bigint+3 then
+  perform pg_temp.fail('the connections count did not fall by the three parts the reader saved', jsonb_build_object('before', before, 'after', got)); end if;
+ raise notice 'ok - as the reader saves three parts, one of them twice, the count falls by three: %', got;
+ delete from vault.secrets where name='anthropic_api_key';
+end $t$;
+select pg_temp.tally_holds('once the graph reader saves three parts');
+
+-- A part whose read failed waits for its connections no more, and waits again once the failure is cleared. A newer
+-- version of a file takes its older version's parts out of the count, and retiring it brings them back.
+do $t$
+declare ch uuid; obj uuid; ver uuid; before bigint;
+begin
+ select c.chunk_id, c.object_id into ch, obj from file_search.chunk c join storage.objects o on o.id=c.object_id
+ where o.bucket_id='work_a' and not c.graph_read order by c.chunk_id limit 1;
+ before:=pg_temp.waiting('admin', 'connections');
+ insert into file_search.chunk_extraction_attempt(chunk_id, object_id, attempts, state, error) values (ch, obj, 5, 'failed', 'Check');
+ perform pg_temp.tally_holds('once a part''s read fails');
+ update file_search.chunk_extraction_attempt set state='waiting' where chunk_id=ch;
+ perform pg_temp.tally_holds('once a failed read waits again');
+ update file_search.chunk_extraction_attempt set state='failed' where chunk_id=ch;
+ delete from file_search.chunk_extraction_attempt where chunk_id=ch;
+ if pg_temp.waiting('admin', 'connections')<>before then
+  perform pg_temp.fail('a failed read cleared did not bring its part back to the connections count', before); end if;
+ perform pg_temp.tally_holds('once a failed read is cleared');
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name)
+  select o.id, 'newer', o.bucket_id, o.name from storage.objects o where o.id=obj returning version_id into ver;
+ perform pg_temp.tally_holds('once a newer version of a file waits for its text');
+ update file_search.file_version set state='retired', finished_at=clock_timestamp() where version_id=ver;
+ perform pg_temp.tally_holds('once that newer version is retired');
+ if pg_temp.waiting('admin', 'connections')<>before then
+  perform pg_temp.fail('retiring a newer version did not bring its file''s parts back to the connections count', before); end if;
+end $t$;
+
+-- Parts deleted while their version is still the file's latest, as purge and requeue_stale delete them before they
+-- change the version: a deleted part's failed read goes first, by its cascade, so the part was never counted as
+-- waiting for its connections and is not taken off the count again.
+reset role;
+set session_replication_role=replica;
+insert into storage.objects(bucket_id, name, metadata) values ('work_a', 'tally/deleted.md', '{"eTag":"d1"}');
+set session_replication_role=origin;
+set role postgres;
+do $t$
+declare obj uuid; ver uuid;
+begin
+ select o.id into obj from storage.objects o where o.bucket_id='work_a' and o.name='tally/deleted.md';
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name) values (obj, 'd1', 'work_a', 'tally/deleted.md')
+  returning version_id into ver;
+ insert into file_search.chunk(version_id, object_id, ordinal, body) select ver, obj, g, 'A part to delete.' from generate_series(0,9) g;
+ update file_search.file_version set state='extracted', finished_at=clock_timestamp() where version_id=ver;
+ insert into file_search.chunk_extraction_attempt(chunk_id, object_id, attempts, state, error)
+  select c.chunk_id, obj, 3, 'failed', 'Check' from file_search.chunk c where c.version_id=ver and c.ordinal<2;
+ perform pg_temp.tally_holds('once two of a file''s ten parts fail their read');
+ delete from file_search.chunk where version_id=ver and ordinal<4;
+ perform pg_temp.tally_holds('once four of a file''s parts are deleted, two with a failed read, while its version is the latest');
+end $t$;
+
+-- A backlog of 200,000 parts waiting for their vectors and their connections. One fabrik_work_status call reads a handful
+-- of the parts' pages, through indexes that hold only what waits, and stops each count at 100,000.
+do $t$
+declare obj uuid; ver uuid;
+begin
+ perform pg_temp.clear();
+ insert into storage.objects(bucket_id, name, metadata) values ('work_a', 'notes/large.md', '{"eTag":"l1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', '[{"ordinal":0,"place":"Large","body":"A large file.","section":0}]',
+  null, '[{"ordinal":0,"place":"Large","body":"A large file."}]', file_search.current_chunker());
+ insert into file_search.chunk(version_id, object_id, ordinal, place, body)
+  select ver, obj, i, 'Large', 'Part '||i||' of a large file, waiting for its vector and its connections.' from generate_series(1, 199999) i;
+end $t$;
+reset role;
+-- The visibility map is set, as autovacuum keeps it for parts that no longer change, so each count reads its index
+-- alone. A part that changed since the last vacuum is read from the table, at most the 100,000 of each count. One
+-- vacuum that freezes the new parts leaves most of their pages unmarked on the stand-in, from 0 to 2,782 of 7,135 in
+-- three runs, and the second marks them all.
+vacuum (freeze, analyze) file_search.chunk;
+vacuum file_search.chunk;
+set role postgres;
+select pg_stat_force_next_flush();
+create table jobs_check.work_io as select heap_blks_read+heap_blks_hit as heap, (select relpages from pg_class where oid='file_search.chunk'::regclass) as pages,
+ clock_timestamp() as began from pg_statio_all_tables where relid='file_search.chunk'::regclass;
+create table jobs_check.work_got as select pg_temp.as_person('admin', 'select fabrik.fabrik_work_status()') as got, clock_timestamp() as ended;
+select pg_stat_force_next_flush();
+do $t$
+declare touched bigint; pages int; took interval; got jsonb; parts jsonb; conn jsonb;
+begin
+ select s.heap_blks_read+s.heap_blks_hit-b.heap, b.pages, g.ended-b.began, g.got into touched, pages, took, got
+  from pg_statio_all_tables s, jobs_check.work_io b, jobs_check.work_got g where s.relid='file_search.chunk'::regclass;
+ select x into parts from jsonb_array_elements(got->'work') x where x->>'kind'='parts';
+ select x into conn from jsonb_array_elements(got->'work') x where x->>'kind'='connections';
+ if (parts->>'waiting')::bigint<>100000 or not (parts->>'at_least')::boolean
+  or (conn->>'waiting')::bigint<>100000 or not (conn->>'at_least')::boolean then
+  perform pg_temp.fail('a count of 200,000 waiting parts did not stop at 100,000 with at_least', jsonb_build_object('parts', parts, 'connections', conn)); end if;
+ raise notice 'ok - 200,000 waiting parts count as at least 100,000 for their vectors and their connections';
+ if pages<2000 or touched>pages/10 then
+  perform pg_temp.fail('one fabrik_work_status call read the parts'' backlog', jsonb_build_object('pages', pages, 'touched', touched)); end if;
+ raise notice 'ok - one fabrik_work_status call touches % of the % pages of 200,000 waiting parts, in %', touched, pages, took;
+end $t$;
+select pg_temp.tally_holds('with 200,000 parts waiting');
+
+-- File search's upgrade 0020-work-tally. A business's parts change every minute while computers and the worker make
+-- their vectors, so most pages of what waits and of what was done in the last hour changed since the last vacuum, and a count that read
+-- them fetched each one from its table, from disk when the cache was cold, past Supabase's 8-second limit on a
+-- call. 30,000 of the waiting parts are claimed and 30,000 embedded after the last
+-- vacuum. One call reads no page of the parts, sentences or saved reads.
+update file_search.chunk set claimed_by=gen_random_uuid(), claimed_at=clock_timestamp()
+ where chunk_id in (select chunk_id from file_search.chunk where state='waiting' and place='Large' order by ordinal limit 30000);
+update file_search.chunk set state='embedded', embedded_at=clock_timestamp()
+ where chunk_id in (select chunk_id from file_search.chunk where state='waiting' and place='Large' order by ordinal desc limit 30000);
+select pg_stat_force_next_flush();
+create table jobs_check.churn_io as select sum(heap_blks_read+heap_blks_hit) as heap, clock_timestamp() as began
+ from pg_statio_all_tables where relid in ('file_search.chunk'::regclass, 'file_search.chunk_sentence'::regclass, 'file_search.chunk_extraction'::regclass);
+create table jobs_check.churn_got as select pg_temp.as_person('admin', 'select fabrik.fabrik_work_status()') as got, clock_timestamp() as ended;
+select pg_stat_force_next_flush();
+do $t$
+declare touched bigint; took interval; parts jsonb;
+begin
+ select (select sum(s.heap_blks_read+s.heap_blks_hit) from pg_statio_all_tables s
+   where s.relid in ('file_search.chunk'::regclass, 'file_search.chunk_sentence'::regclass, 'file_search.chunk_extraction'::regclass))-b.heap,
+  g.ended-b.began, (select x from jsonb_array_elements(g.got->'work') x where x->>'kind'='parts')
+  into touched, took, parts from jobs_check.churn_io b, jobs_check.churn_got g;
+ if (parts->>'done_last_hour')::bigint<30000 or not (parts->'now' ? 'other') then
+  perform pg_temp.fail('30,000 parts embedded and 30,000 claimed are not counted', parts); end if;
+ if touched>0 then
+  perform pg_temp.fail('one fabrik_work_status call read the parts, sentences or saved reads from their tables', touched); end if;
+ raise notice 'ok - with 60,000 parts changed since the last vacuum, one fabrik_work_status call reads no page of the parts, sentences or saved reads, in %: %', took, parts;
+end $t$;
+select pg_temp.tally_holds('once 30,000 parts are claimed and 30,000 embedded');
+
+-- 20,000 files, each with five parts whose vectors were made in the last hour. Each call stays quick however many
+-- times it runs: a count of what was done finds each part's file by its id, never in an array of every file, which a
+-- generic plan, from a session's sixth call on, searches row by row and took 5 seconds a call here.
+reset role;
+set session_replication_role=replica;
+insert into storage.objects(bucket_id, name, metadata) select 'work_a', 'many/f'||i||'.md', jsonb_build_object('eTag','m'||i) from generate_series(1,20000) i;
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
+ select o.id, 'm', o.bucket_id, o.name, 'extracted', clock_timestamp() from storage.objects o where o.name like 'many/%';
+set session_replication_role=origin;
+-- The parts go in with their triggers on, as file search makes them, so the running counts hold them.
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, state, embedded_at, graph_read)
+ select v.version_id, v.object_id, g, 'Many', 'A part of one of many files.', 'embedded', clock_timestamp(), true
+ from file_search.file_version v cross join generate_series(0,4) g where v.name like 'many/%';
+vacuum analyze file_search.chunk;
+vacuum analyze file_search.file_version;
+vacuum analyze storage.objects;
+set role postgres;
+do $t$
+declare t0 timestamptz; took interval; slowest interval:=interval '0'; got jsonb;
+begin
+ for i in 1..8 loop
+  t0:=clock_timestamp();
+  got:=pg_temp.as_person('admin', 'select fabrik.fabrik_work_status()');
+  took:=clock_timestamp()-t0;
+  slowest:=greatest(slowest, took);
+ end loop;
+ got:=(select x from jsonb_array_elements(got->'work') x where x->>'kind'='parts');
+ if (got->>'done_last_hour')::bigint<100000 or not (got->>'at_least')::boolean then
+  perform pg_temp.fail('the parts of 20,000 files made in the last hour are not counted', got); end if;
+ if slowest>interval '2 seconds' then
+  perform pg_temp.fail('an fabrik_work_status call over 20,000 files took more than 2 seconds', slowest); end if;
+ raise notice 'ok - over 20,000 files, eight fabrik_work_status calls each take at most %', slowest;
+end $t$;
+
+-- File search's upgrade 0020-work-tally. A sentence is held while its part is superseded, withheld or failed, and the count of
+-- waiting sentences leaves it out, as the claims do. It comes back when its part does.
+do $t$
+declare obj uuid; ver uuid; p1 uuid; p2 uuid; p3 uuid; n0 bigint; n bigint; steps jsonb:='[]';
+begin
+ insert into storage.objects(bucket_id, name, metadata) values ('work_a', 'held/h1.md', '{"eTag":"h1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ update file_search.file_version set state='extracted', finished_at=clock_timestamp() where version_id=ver;
+ insert into file_search.chunk(version_id, object_id, ordinal, place, body) values (ver, obj, 0, 'H', 'Part one.') returning chunk_id into p1;
+ insert into file_search.chunk(version_id, object_id, ordinal, place, body) values (ver, obj, 1, 'H', 'Part two.') returning chunk_id into p2;
+ insert into file_search.chunk(version_id, object_id, ordinal, place, body) values (ver, obj, 2, 'H', 'Part three.') returning chunk_id into p3;
+ insert into file_search.chunk_sentence(chunk_id, object_id, ordinal, body)
+  select c, obj, o, 'A sentence.' from unnest(array[p1,p2,p3]) c cross join generate_series(0,1) o;
+ n0:=pg_temp.waiting('admin', 'sentences');
+ update file_search.chunk set superseded=true where chunk_id=p1;
+ n:=pg_temp.waiting('admin', 'sentences'); steps:=steps||jsonb_build_object('superseded', n0-n);
+ if n<>n0-2 then perform pg_temp.fail('a superseded part''s sentences still count as waiting', steps); end if;
+ update file_search.chunk set superseded=false where chunk_id=p1;
+ n:=pg_temp.waiting('admin', 'sentences'); steps:=steps||jsonb_build_object('current again', n0-n);
+ if n<>n0 then perform pg_temp.fail('a part current again did not bring its sentences back', steps); end if;
+ update file_search.chunk set withheld=true where chunk_id=p2;
+ update file_search.chunk set state='failed' where chunk_id=p3;
+ n:=pg_temp.waiting('admin', 'sentences'); steps:=steps||jsonb_build_object('withheld and failed', n0-n);
+ if n<>n0-4 then perform pg_temp.fail('a withheld or failed part''s sentences still count as waiting', steps); end if;
+ insert into file_search.chunk_sentence(chunk_id, object_id, ordinal, body) values (p2, obj, 2, 'A later sentence.');
+ n:=pg_temp.waiting('admin', 'sentences'); steps:=steps||jsonb_build_object('made for a withheld part', n0-n);
+ if n<>n0-4 or not (select held from file_search.chunk_sentence where chunk_id=p2 and ordinal=2) then
+  perform pg_temp.fail('a sentence made for a withheld part is not held', steps); end if;
+ raise notice 'ok - a superseded, withheld or failed part''s sentences leave the waiting count, and come back with their part: %', steps;
+end $t$;
+
+-- 120,000 sentences of 4,000 files waiting for their vectors. One fabrik_work_status call counts them from the running
+-- counts, never reading each sentence and its part from their tables, which took seconds a call with over 100,000
+-- sentences waiting.
+reset role;
+insert into file_search.chunk_sentence(chunk_id, object_id, ordinal, body)
+ select c.chunk_id, c.object_id, 10+g, 'A waiting sentence of one of many files.'
+ from file_search.chunk c join storage.objects o on o.id=c.object_id cross join generate_series(0,5) g
+ where o.name like 'many/%' and substring(o.name from 'many/f([0-9]+)')::int<=4000;
+-- Both tables are vacuumed twice, as the parts' backlog above is, so the visibility map is set.
+vacuum (freeze, analyze) file_search.chunk_sentence, file_search.chunk;
+vacuum file_search.chunk_sentence, file_search.chunk;
+set role postgres;
+select pg_stat_force_next_flush();
+create table jobs_check.sentence_io as select sum(heap_blks_read+heap_blks_hit) as heap,
+ (select sum(relpages) from pg_class where oid in ('file_search.chunk'::regclass, 'file_search.chunk_sentence'::regclass)) as pages,
+ clock_timestamp() as began from pg_statio_all_tables where relid in ('file_search.chunk'::regclass, 'file_search.chunk_sentence'::regclass);
+create table jobs_check.sentence_got as select pg_temp.as_person('admin', 'select fabrik.fabrik_work_status()') as got, clock_timestamp() as ended;
+select pg_stat_force_next_flush();
+do $t$
+declare touched bigint; pages bigint; took interval; se jsonb;
+begin
+ select (select sum(s.heap_blks_read+s.heap_blks_hit) from pg_statio_all_tables s
+   where s.relid in ('file_search.chunk'::regclass, 'file_search.chunk_sentence'::regclass))-b.heap, b.pages, g.ended-b.began,
+  (select x from jsonb_array_elements(g.got->'work') x where x->>'kind'='sentences')
+  into touched, pages, took, se from jobs_check.sentence_io b, jobs_check.sentence_got g;
+ if (se->>'waiting')::bigint<>100000 or not (se->>'at_least')::boolean then
+  perform pg_temp.fail('120,000 waiting sentences did not count as at least 100,000', se); end if;
+ if touched>pages/10 then
+  perform pg_temp.fail('one fabrik_work_status call read the waiting sentences and their parts from their tables',
+   jsonb_build_object('pages', pages, 'touched', touched)); end if;
+ raise notice 'ok - one fabrik_work_status call over 120,000 waiting sentences of 4,000 files touches % of the % pages of parts and sentences, in %', touched, pages, took;
+end $t$;
+
+select pg_temp.tally_holds('with 120,000 sentences waiting');
+
+-- File search's upgrade 0020-work-tally. A computer records each vector in a call of its own, so each makes a change of its own:
+-- 3,000 parts embedded one by one make 3,000 changes. settle_work folds them into the file's tally once a minute old,
+-- and keeps what was done as one row a minute, so the changes a count reads stay few however fast the vectors come.
+reset role;
+set session_replication_role=replica;
+insert into storage.objects(bucket_id, name, metadata) values ('work_a', 'tally/one-by-one.md', '{"eTag":"o1"}');
+set session_replication_role=origin;
+set role postgres;
+do $t$
+declare obj uuid; ver uuid; r record; made bigint; folded int; left_rows bigint;
+begin
+ select o.id into obj from storage.objects o where o.bucket_id='work_a' and o.name='tally/one-by-one.md';
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
+  values (obj, 'o1', 'work_a', 'tally/one-by-one.md', 'extracted', clock_timestamp()) returning version_id into ver;
+ insert into file_search.chunk(version_id, object_id, ordinal, body, graph_read)
+  select ver, obj, g, 'A part embedded on its own.', true from generate_series(0,3999) g;
+ for r in select c.chunk_id from file_search.chunk c where c.version_id=ver and c.ordinal<3000 loop
+  update file_search.chunk set state='embedded', embedded_at=clock_timestamp() where chunk_id=r.chunk_id;
+ end loop;
+ select count(*) into made from file_search.work_change where object_id=obj and not settled;
+ if made<3000 then perform pg_temp.fail('3,000 parts embedded one by one did not make a change each', made); end if;
+ -- Older than every other change waiting, so this run folds them first.
+ update file_search.work_change set at=at-interval '50 minutes' where object_id=obj and not settled;
+ folded:=file_search.settle_work();
+ select count(*) into left_rows from file_search.work_change where object_id=obj;
+ if exists (select 1 from file_search.work_change where object_id=obj and not settled) or left_rows>4 then
+  perform pg_temp.fail('a settle run left the changes of 3,000 parts embedded one by one', jsonb_build_object('folded', folded, 'rows', left_rows)); end if;
+ -- The bucket's count of what was done stops at 100,000 here, so the file's own settled rows are summed.
+ if (select sum(done) from file_search.work_change where object_id=obj and kind='parts' and at>=clock_timestamp()-interval '1 hour')<>3000 then
+  perform pg_temp.fail('the 3,000 parts done in the last hour are not kept once settled', left_rows); end if;
+ perform pg_temp.tally_holds('once 3,000 parts embedded one by one are settled');
+ raise notice 'ok - % changes of 3,000 parts embedded one by one settle into % rows, and the counts hold', made, left_rows;
+end $t$;
+
+-- settle_work folds at most 10,000 changes a run, oldest first, reading only those. 200,000 changes, ten to each of
+-- 20,000 files that cancel out, all three hours old: one run reads its changes through work_change_at and deletes
+-- them by their place in the table, at most four page reads a change, however many wait. The settled rows of what was
+-- done, all older than an hour, are deleted too. Once every change is folded, the counts are what the rows give.
+reset role;
+update file_search.work_change set at=at-interval '2 hours';
+insert into file_search.work_change(at, object_id, kind, waiting)
+ select clock_timestamp()-interval '3 hours', o.id, 'parts', x.d from storage.objects o cross join (values (1), (-1), (1), (-1), (1), (-1), (1), (-1), (1), (-1)) x(d)
+ where o.name like 'many/%';
+vacuum analyze file_search.work_change;
+set role postgres;
+create table jobs_check.settle_before as select count(*) filter (where not settled) as raw from file_search.work_change;
+select pg_stat_force_next_flush();
+create table jobs_check.settle_io as select heap_blks_read+heap_blks_hit as heap,
+ (select relpages from pg_class where oid='file_search.work_change'::regclass) as pages
+ from pg_statio_all_tables where relid='file_search.work_change'::regclass;
+create table jobs_check.settle_got as select file_search.settle_work() as folded;
+-- Counted in a statement of its own, which sees what the run changed.
+create table jobs_check.settle_after as select count(*) filter (where not settled) as raw from file_search.work_change;
+select pg_stat_force_next_flush();
+do $t$
+declare touched bigint; pages int; folded int; raw bigint; n int; runs int:=1;
+begin
+ select s.heap_blks_read+s.heap_blks_hit-b.heap, b.pages, g.folded, r.raw-f.raw into touched, pages, folded, raw
+  from pg_statio_all_tables s, jobs_check.settle_io b, jobs_check.settle_got g, jobs_check.settle_before r, jobs_check.settle_after f
+  where s.relid='file_search.work_change'::regclass;
+ if raw<>10000 then perform pg_temp.fail('a settle run did not fold 10,000 changes', raw); end if;
+ if pages<2000 or touched>folded*4 then
+  perform pg_temp.fail('a settle run read the changes'' backlog', jsonb_build_object('pages', pages, 'touched', touched)); end if;
+ raise notice 'ok - a settle run folds 10,000 of over 200,000 old changes, and deletes % in all with % page reads', folded, touched;
+ loop
+  n:=file_search.settle_work(); runs:=runs+1;
+  exit when n=0;
+ end loop;
+ if exists (select 1 from file_search.work_change where at<clock_timestamp()-interval '1 hour') then
+  perform pg_temp.fail('changes older than an hour are left once settle_work has nothing more to fold', runs); end if;
+ raise notice 'ok - % settle runs fold every change older than an hour', runs;
+end $t$;
+select pg_temp.tally_holds('once every change older than an hour is folded');
+
 do $$ begin raise notice 'PASS: jobs'; end $$;

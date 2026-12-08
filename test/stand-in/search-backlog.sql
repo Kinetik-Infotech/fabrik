@@ -1,4 +1,4 @@
--- Upgrade 0020-search-by-index: one file search over a project's backlog reads its parts, entities and relations through
+-- Upgrade 0021-search-by-index: one file search over a project's backlog reads its parts, entities and relations through
 -- their indexes, never every part of the files searched. A project with 150,000 parts, their vectors and a graph made
 -- the same day ran one search past two minutes, and it failed: the search held every part the person could open in a
 -- table of its own and read that table whole at each step, and once for each entity and relation the graph reached.

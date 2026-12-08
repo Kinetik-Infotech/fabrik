@@ -7,6 +7,13 @@
 begin;
 create temp table own_fixture(p uuid, sa uuid, sb uuid);
 create temp table own_times(phase text, k text, ms numeric, ids uuid[]);
+-- The writer's row-level checks, which a save makes for its one record, would take most of this script's time for the
+-- fixture's 5,500, and change none of the rows written. They are off while the fixture is written, and on again before
+-- any read; the transaction is rolled back at the end.
+set local role fabrik_owner;
+alter table fabrik.record disable row level security;
+alter table fabrik.record_version disable row level security;
+reset role;
 do $t$
 declare h uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); admin_id uuid; person_id uuid; other_id uuid;
  sa uuid; sb uuid; zp uuid; zo uuid; zob uuid; n int; mine uuid[];
@@ -38,6 +45,10 @@ begin
  perform set_config('request.jwt.claims','{}',true);
  insert into own_fixture values(p,sa,sb);
 end $t$;
+set local role fabrik_owner;
+alter table fabrik.record enable row level security;
+alter table fabrik.record_version enable row level security;
+reset role;
 analyze fabrik.record, fabrik.record_version, fabrik.actor, fabrik.authorisation;
 
 -- The person's reads, each timed three times, with the fastest kept, and the records each found.

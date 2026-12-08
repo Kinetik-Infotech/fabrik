@@ -1,5 +1,5 @@
--- 0020-search-by-index
--- base: 293d045
+-- 0021-search-by-index
+-- base: ba5dacd
 -- redeploy: none
 -- file_search.search reaches every part through an index. It held every part the user can open in one table of its
 -- own and read that table whole at each step, and the graph's steps read it again for each entity and relation they
@@ -7,40 +7,14 @@
 -- from chunk_words, its nearest parts and entities from the half-precision vector indexes chunk_meaning and
 -- entity_meaning, and the graph by its keys, each part checked against the versions searched, held once in a hash.
 -- Its word search ranks every part whose words match and reads no other part, through word_matches, and each count of
--- what waits reads an index that holds only what waits, and stops at 100, named in at_least. A part keeps graph_read, true once chunk_extraction
--- holds it, so the count of parts waiting for the graph reads only those. The same text is in file-search.sql. Safe to
--- run twice. Run as postgres.
+-- what waits reads an index that holds only what waits, and stops at 100, named in at_least: the parts waiting for the
+-- graph through chunk_graph_waiting, from upgrade 0020-work-tally. The same text is in file-search.sql. Safe to run
+-- twice. Run as postgres.
 -- Building chunk_meaning blocks writes to file_search.chunk while it builds: 14 seconds for 150,000 parts on the
 -- stand-in, with the memory set below.
 
 set local maintenance_work_mem='256MB';
 set local max_parallel_maintenance_workers=2;
-alter table file_search.chunk add column if not exists graph_read boolean not null default false;
-update file_search.chunk c set graph_read=true
-where not c.graph_read and exists (select 1 from file_search.chunk_extraction x where x.chunk_id=c.chunk_id);
--- claimable_chunk names each of a chunk's columns, so it is made again to hold graph_read.
-create or replace view file_search.claimable_chunk with (security_invoker=true) as
- select w.* from file_search.chunk w join file_search.file_version v on v.version_id=w.version_id
- where w.state='waiting' and not w.superseded and not w.withheld and v.state not in ('retired','purged') and file_search.may_try(w.attempts, w.last_attempt_at)
-  and not file_search.device_holds(w.claimed_at)
-  and (w.object_id is null or coalesce(v.finished_at, '-infinity')<clock_timestamp()-file_search.worker_wait());
-revoke all on file_search.claimable_chunk from public, anon, authenticated;
--- A part's graph_read follows chunk_extraction: true once its entities and relations are saved, false again while a
--- replacement takes them away.
-create or replace function file_search.chunk_graph_read() returns trigger
-language plpgsql set search_path=pg_catalog as $$
-begin
- if tg_op='INSERT' then
-  update file_search.chunk set graph_read=true where chunk_id=new.chunk_id and not graph_read;
- else
-  update file_search.chunk set graph_read=false where chunk_id=old.chunk_id and graph_read;
- end if;
- return null;
-end $$;
-revoke all on function file_search.chunk_graph_read() from public, anon, authenticated;
-drop trigger if exists chunk_graph_read on file_search.chunk_extraction;
-create trigger chunk_graph_read after insert or delete on file_search.chunk_extraction
- for each row execute function file_search.chunk_graph_read();
 -- Each part's and each entity's vector, in half precision, in an hnsw index, from which a search takes the nearest.
 -- Half precision halves the index, so a project's index builds in memory.
 create index if not exists chunk_meaning on file_search.chunk
@@ -50,9 +24,6 @@ create index if not exists entity_meaning on file_search.entity
 -- The parts waiting for a vector or whose vector failed, by version, which a search counts for the files searched.
 create index if not exists chunk_search_waiting on file_search.chunk(version_id, state)
  where state in ('waiting','failed') and not superseded and not withheld;
--- The parts not yet read for the graph, by version, which a search counts for the files searched.
-create index if not exists chunk_graph_waiting on file_search.chunk(version_id) include (chunk_id)
- where not graph_read and not superseded and not withheld;
 -- The parts whose read for the graph failed, which a search counts and lists.
 create index if not exists chunk_extraction_failed on file_search.chunk_extraction_attempt(chunk_id) where state='failed';
 
@@ -144,7 +115,7 @@ begin
  -- Every part is reached through an index: its words through chunk_words, its vector through chunk_meaning, the graph's
  -- entities through entity_meaning and their relations and sources by their keys. A part is searched when its file's
  -- or record's version is in ready, which is read once and held in a hash, so no step reads every part the user can
- -- open. Upgrade 0020-search-by-index.
+ -- open. Upgrade 0021-search-by-index.
  with recursive visible as materialized (
   -- Each file the user can open in the buckets searched, at its latest version not retired, and each record's latest
   -- version. apart marks a file or a record in a bucket ranked apart, in a search across every bucket. A file's bucket
@@ -433,4 +404,4 @@ end $$;
 revoke all on function file_search.search(text,real[],text,integer,boolean) from public, anon;
 grant execute on function file_search.search(text,real[],text,integer,boolean) to authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0020-search-by-index') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0021-search-by-index') on conflict (id) do nothing;

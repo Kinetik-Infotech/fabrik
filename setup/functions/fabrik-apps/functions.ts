@@ -32,6 +32,8 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_show_record: "read",
   fabrik_waiting_embedding: "read",
   fabrik_waiting_jobs: "read",
+  // Where each kind of the business's own work stands: what waits, what was done in the last hour and who does it now.
+  fabrik_work_status: "read",
   fabrik_find_entities: "read",
   fabrik_get_entity: "read",
   fabrik_get_same_as: "read",

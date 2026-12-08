@@ -3,12 +3,11 @@
 // name is refused before anything is saved. Each node becomes a record in General, saved with fabrik_save_version;
 // each relationship a link, a record's links saved together with fabrik_link_many; each file a Storage object in General's bucket, sent with
 // upload_file. A task, job, event or run that is over is saved as evidence, not as open work. A trashed node is saved,
-// then deleted with fabrik_delete_record. The public agent's KNOWLEDGE.md is
-// drafted from every non-Person node's compiledTruthPublic. A record whose maxy-code id fabrik already holds is left
+// then deleted with fabrik_delete_record. A draft of a public agent's KNOWLEDGE.md is
+// written to the folder from every non-Person node's compiledTruthPublic. A record whose maxy-code id fabrik already holds is left
 // as it is, so a second run loads nothing. The report goes to import-report.json in the folder.
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,8 +16,8 @@ export const SYSTEM = "maxy-code";
 export const LABEL_MAP = fileURLToPath(new URL("../../import/maxy-labels.json", import.meta.url));
 export const REPORT_FILE = "import-report.json";
 export const KNOWLEDGE_FILE = "KNOWLEDGE.md";
-/** The public agent's bucket. */
-export const PUBLIC_AGENT_BUCKET = "public-agent";
+/** Why the draft is written to the export folder: a sign-in cannot write the public agent's bucket. */
+export const KNOWLEDGE_WHY = "only the public-agent function writes a public agent's KNOWLEDGE.md: save it to an agent with public_knowledge_save";
 /** Calls in flight at once. On the stand-in, 12 nodes, 10 relationships and 2 files took 42 calls in 1.5 s, one record per call. */
 export const CONCURRENCY = 8;
 // fabrik's text limits: a title, a payload's text field, a link's note.
@@ -545,18 +544,10 @@ export async function importMaxy(folder, { call, upload, map, log = () => {}, no
   if (!draft) report.knowledge = { sections: 0, written: "nowhere: no node outside Person has a compiledTruthPublic" };
   else {
     const sections = draft.split("\n").filter(l => l.startsWith("## ")).length;
-    const place = mkdtempSync(join(tmpdir(), "fabrik-knowledge-"));
-    try {
-      writeFileSync(join(place, KNOWLEDGE_FILE), draft);
-      const sent = await upload(PUBLIC_AGENT_BUCKET, KNOWLEDGE_FILE, join(place, KNOWLEDGE_FILE)).catch(err => ({ ok: false, problem: err instanceof Error ? err.message : String(err) }));
-      if (sent.ok) report.knowledge = { sections, written: `the ${PUBLIC_AGENT_BUCKET} bucket` };
-      else if (/already exists|duplicate/i.test(sent.problem ?? "")) report.knowledge = { sections, written: `nowhere: the ${PUBLIC_AGENT_BUCKET} bucket already holds a ${KNOWLEDGE_FILE}, which was left as it is` };
-      else {
-        writeFileSync(join(folder, KNOWLEDGE_FILE), draft);
-        report.knowledge = { sections, written: join(folder, KNOWLEDGE_FILE),
-          why: /bucket not found/i.test(sent.problem ?? "") ? `fabrik has no ${PUBLIC_AGENT_BUCKET} bucket yet` : `the ${PUBLIC_AGENT_BUCKET} bucket refused it: ${sent.problem}` };
-      }
-    } finally { rmSync(place, { recursive: true, force: true }); }
+    // Only the public-agent hosted function writes the public-agent bucket, so the draft goes to the export folder,
+    // for the owner to save to a public agent with the fabrik-apps connector's public_knowledge_save.
+    writeFileSync(join(folder, KNOWLEDGE_FILE), draft);
+    report.knowledge = { sections, written: join(folder, KNOWLEDGE_FILE), why: KNOWLEDGE_WHY };
   }
 
   report.finishedAt = now().toISOString();
