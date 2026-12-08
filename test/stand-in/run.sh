@@ -76,7 +76,10 @@ DB=fabrik
 psql() { "$PG/psql" -h "$SOCK" -p "$PORT" -d "$DB" -v ON_ERROR_STOP=1 "$@"; }
 
 # A step runs in the background, with its own work folder and its output kept apart, and a step that needs the build on
-# its own copy of it.
+# its own copy of it. The step's own subshell writes its exit status to $OUT/<name>.status as it ends, and that file
+# alone says whether the step passed: the shell's wait is no record of it, since /bin/sh forgets a finished step's job
+# when a later child of the run takes its process id, and wait then answers 127, "not a child of this shell", for a step
+# that passed.
 ORDER=""
 start() {
   case "$NAMED" in *" $1 "*) ;; *) return ;; esac
@@ -86,16 +89,28 @@ start() {
     "$PG/psql" -h "$SOCK" -p "$PORT" -d fabrik -U supabase_admin -q -c "grant create on database $(echo "$1" | tr - _) to postgres;" || exit 1 ;;
   esac
   ( WORK=$WORK/$1; DB=$(echo "$1" | tr - _); mkdir -p "$WORK"; began=$(date +%s); ( "step_$(echo "$1" | tr - _)" ); status=$?
-    echo "$1 $(( $(date +%s) - began ))s" >"$OUT/$1.time"; echo "-- $1: $(( $(date +%s) - began )) s"; exit $status ) >"$OUT/$1.out" 2>&1 &
+    echo "$1 $(( $(date +%s) - began ))s" >"$OUT/$1.time"; echo "-- $1: $(( $(date +%s) - began )) s"
+    echo "$status" >"$OUT/$1.status.new" && mv "$OUT/$1.status.new" "$OUT/$1.status"; exit $status ) >"$OUT/$1.out" 2>&1 &
   echo "$!" >"$OUT/$1.pid"; ORDER="$ORDER $1"
+}
+# STAND_IN_FORGET_JOBS=1, for the runner's own check, makes the shell forget every step's job once they are started, as
+# a reused process id does, so that a run shows it takes each step's result from its status file.
+forget() { [ -z "${STAND_IN_FORGET_JOBS:-}" ] || disown -a; }
+# Waits until the step has written its status: wait while the shell still holds its job, and a second at a time once it
+# no longer does. A step whose process has gone without writing one, as a killed step does, failed.
+ended() {
+  until [ -f "$OUT/$1.status" ]; do
+    if ! kill -0 "$(cat "$OUT/$1.pid")" 2>/dev/null; then [ -f "$OUT/$1.status" ] || echo 1 >"$OUT/$1.status"; break; fi
+    wait "$(cat "$OUT/$1.pid")" 2>/dev/null || sleep 1
+  done
 }
 # Waits for every step, then runs each ALONE step named, on its own, then prints each step's output in the order they
 # started, then each step's time, and exits 1 if any failed.
 finish() {
-  for name in $ORDER; do wait "$(cat "$OUT/$name.pid")"; echo $? >"$OUT/$name.status"; done
+  for name in $ORDER; do ended "$name"; done
   for name in $ALONE; do
     case "$NAMED" in *" $name "*) ;; *) continue ;; esac
-    start "$name"; wait "$(cat "$OUT/$name.pid")"; echo $? >"$OUT/$name.status"
+    start "$name"; forget; ended "$name"
   done
   failed=""
   for name in $ORDER; do
@@ -731,6 +746,7 @@ BUILD=""
 for name in $NAMED; do case " $NO_BUILD " in *" $name "*) ;; *) BUILD=yes ;; esac; done
 if [ -z "$BUILD" ]; then
   for name in $STEPS; do start "$name"; done
+  forget
   finish
   exit 0
 fi
@@ -755,4 +771,5 @@ psql -U postgres -q -c analyze || exit 1
 echo "build $(( $(date +%s) - began ))s" >"$OUT/build.time"
 
 for name in $STEPS; do case " $NO_BUILD $ALONE " in *" $name "*) ;; *) start "$name" ;; esac; done
+forget
 finish

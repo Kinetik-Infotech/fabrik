@@ -1,7 +1,7 @@
 #!/bin/sh
 # Each upgrade must bring a project built before it to the same schema as a new build. For fabrik's
-# upgrades and file search's alike: for each file, build its base, the build file at the commit
-# its header names, or the current build file for a base of "new", apply it and every later
+# upgrades and file search's alike: for each file, build its base, the build file as test/stand-in/bases/ keeps it for
+# the commit its header names, or the current build file for a base of "new", apply it and every later
 # upgrade twice, and compare the schemas with a new build of the current file. A new build must list
 # every upgrade in its ledger. Run by run.sh.
 #
@@ -112,14 +112,18 @@ JOBS=""
 job() {
   name=$1; shift
   read -r _ <&4
-  ( "$@" ) >"$OUT/$name.out" 2>&1 &
+  ( ( "$@" ) >"$OUT/$name.out" 2>&1
+    echo $? >"$OUT/$name.status.new"; mv "$OUT/$name.status.new" "$OUT/$name.status" ) &
   echo "$!" >"$OUT/$name.pid"; JOBS="$JOBS $name"
 }
-# Waits for every job in order, printing its output, and exits 1 once all have ended if any failed.
+# Waits for every job in order, printing its output, and exits 1 once all have ended if any failed. Each job's result is
+# the status file it writes as it ends, never the shell's wait, which can answer 127, "not a child of this shell", for a
+# job it has forgotten once a later child takes its process id.
 jobs_done() {
   failed=""
   for name in $JOBS; do
-    wait "$(cat "$OUT/$name.pid")" || failed="$failed $name"
+    until [ -f "$OUT/$name.status" ]; do wait "$(cat "$OUT/$name.pid")" 2>/dev/null || sleep 1; done
+    [ "$(cat "$OUT/$name.status")" = 0 ] || failed="$failed $name"
     cat "$OUT/$name.out"
   done
   JOBS=""
@@ -156,15 +160,13 @@ one_upgrade() {
     id=$(basename "$file" .sql)
     base=$(sed -n 's/^-- base: //p' "$file" | head -1)
     [ -n "$base" ] || { echo "FAIL $id names no base"; exit 1; }
-    found=
     if [ "$base" = new ]; then
-      cp "$ROOT/$build" "$W/base.sql" && found=$build
+      cp "$ROOT/$build" "$W/base.sql" || exit 1
     else
-      for path in $build $earlier; do
-        git -C "$ROOT" show "$base:$path" > "$W/base.sql" 2>/dev/null && { found=$path; break; }
-      done
+      # The base as this repository keeps it, from test/stand-in/upgrade-base.sh, never from a commit a clone may lack.
+      stored=$(sh "$HERE/upgrade-base.sh" "$key" "$id" "$base") || { echo "$stored"; exit 1; }
+      cp "$stored" "$W/base.sql" || exit 1
     fi
-    [ -n "$found" ] || { echo "FAIL $id's base $base is not in this repository"; exit 1; }
     start
     run "$W/base.sql" "$id's base does not build"
     later=""
@@ -194,7 +196,8 @@ check "file search" $FABRIK/file-search-upgrades $FABRIK/file-search.sql \
 agent_check() {
   trap 'echo >&4' EXIT
   W=$(mktemp -d "$OUT/work.XXXXXX")
-  git -C "$ROOT" show "682e03d:setup/setup.sql" > "$W/base.sql" || { echo "FAIL 0014's base is not in this repository"; exit 1; }
+  stored=$(sh "$HERE/upgrade-base.sh" agent 0014-public-agents 682e03d) || { echo "$stored"; exit 1; }
+  cp "$stored" "$W/base.sql" || exit 1
   start
   run "$W/base.sql" "0014's base does not build"
   echo "update fabrik_private.public_agent_setting set model = 'claude-sonnet-5-5', daily_cap_tokens = 7000;
