@@ -241,6 +241,8 @@ Each item's triage holds:
 
 An email the person sent has `sent` true. Triage reads it only for promises the person made that name a date, such as "You'll have the certificates before 1 January". Its class is `promise`, with `why` the promise and `due` its date, or `noise`. A sent email with no dated promise is shown to no one. `fabrik_save_triage` refuses a promise with no `due`, a promise for an item the person didn't send, and `action` or `know` for one they sent.
 
+A chat file shows each message the person sent as from Me. Only another person's line can ask the person to do something. A question, offer or promise in the person's own line is never an action for them, and a line that answers it is read as that answer. When every new line of a chat is the person's own, its class is `know` or `noise`.
+
 An email is `suspect` when it asks for a password, a payment detail, a change of bank details or a sign-in at a link. It is also `suspect` when it copies a known sender's style from a different address. The subagent weighs the item's `suspect` list too. Each entry is a check the mailbox's check made on the message's headers, flags, addresses and links:
 
 - the mail server that received it says it failed DMARC, or failed SPF with no valid DKIM signature;

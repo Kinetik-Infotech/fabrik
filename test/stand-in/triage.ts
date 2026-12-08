@@ -49,7 +49,7 @@ Deno.env.set("SUPABASE_DB_URL", DB);
 let handler: ((req: Request) => Promise<Response>) | undefined;
 const serve = Deno.serve;
 (Deno as unknown as { serve: unknown }).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown() {} }; };
-const { seam, baseName, itemMessage, ADDED_LINE } = await import(FUNCTION.href);
+const { seam, baseName, itemMessage, ADDED_LINE, OWN_LINE, classesFor, readTriage } = await import(FUNCTION.href);
 (Deno as unknown as { serve: unknown }).serve = serve;
 seam.client = () => ({
   messages: {
@@ -75,6 +75,23 @@ try {
   const addedAsk = chatItem({ title: "1 new message in Harbour", added: true });
   check("an item holding a file's added lines tells triage to summarise those alone, and another item does not",
     addedAsk.endsWith(`\n\n${ADDED_LINE}`) && addedAsk.includes("title: 1 new message in Harbour") && !chatItem({ title: "harbour.md" }).includes(ADDED_LINE), addedAsk);
+
+  // A chat's new lines that are all the person's own, from Me, can't be an action for them: their own question or offer
+  // asks nothing of them. A chat with another person's line keeps every class, and either kind tells triage whose lines are whose.
+  const mine = "- 08:12 **Me:** Have you mended the nets? Say when and I'll start the boat. <!-- wa:A1 -->";
+  const theirs = "- 08:20 **Robin:** Done, mended this morning. <!-- wa:A2 -->";
+  const ownAsk = itemMessage({ item_id: "i", scope_id: "s", bucket: "b", source: "files", object: "b", key: "whatsapp/partners.md",
+    label: { title: "1 new message in Partners", added: true }, item_date: "2026-12-08", text: mine, attachments: [], triage: null, history: false, sent: false }, [], []);
+  check("a chat whose new lines are all the person's own may be know or noise alone, and triage is told whose lines are theirs",
+    JSON.stringify(classesFor({ sent: false, text: mine })) === JSON.stringify(["know", "noise"]) && ownAsk.endsWith(`\n\n${OWN_LINE}`)
+      && !chatItem({ title: "harbour.md" }).includes(OWN_LINE), { classes: classesFor({ sent: false, text: mine }), ownAsk });
+  const ownAction = readTriage(JSON.stringify({ class: "action", summary: "Asks whether the nets are mended.", why: "Reply", due: null, related: [] }),
+    classesFor({ sent: false, text: mine }), []);
+  check("an action for a chat whose new lines are all the person's own is refused", "error" in ownAction, ownAction);
+  check("a chat with another person's new line, or no chat lines at all, keeps every class",
+    JSON.stringify(classesFor({ sent: false, text: `${mine}\n${theirs}` })) === JSON.stringify(["action", "know", "noise", "suspect"])
+      && JSON.stringify(classesFor({ sent: false, text: "Please sign." })) === JSON.stringify(["action", "know", "noise", "suspect"])
+      && JSON.stringify(classesFor({ sent: true, text: mine })) === JSON.stringify(["promise", "noise"]), null);
 
   // An administrator, the systems scope, Data mapper, the business's key and the jobs' secret.
   const h = crypto.randomUUID();
