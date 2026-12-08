@@ -55,7 +55,10 @@ export function extractContent(message) {
 
 /** A name safe on one line of Markdown: no newlines, no brackets or asterisks, at most 64 characters. */
 export function cleanName(name) {
-  return String(name ?? "").replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ").replace(/[[\]*_`<>]/g, "").trim().slice(0, 64);
+  const clean = String(name ?? "").replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ").replace(/[[\]*_`<>]/g, "").trim().slice(0, 64);
+  // Me is the person alone: triage reads a line from Me as a message they sent. A contact who calls themselves Me, in any
+  // case or width, or with letters that only look like it, is saved as Me (contact).
+  return /^[mм𝐦ｍ][eеｅ𝐞]$/iu.test(clean.normalize("NFKC")) ? `${clean} (contact)` : clean;
 }
 
 /** "keep" for a message the chat file holds, else "ignore". */

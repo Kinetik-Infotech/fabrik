@@ -82,16 +82,26 @@ try {
   const theirs = "- 08:20 **Robin:** Done, mended this morning. <!-- wa:A2 -->";
   const ownAsk = itemMessage({ item_id: "i", scope_id: "s", bucket: "b", source: "files", object: "b", key: "whatsapp/partners.md",
     label: { title: "1 new message in Partners", added: true }, item_date: "2026-12-08", text: mine, attachments: [], triage: null, history: false, sent: false }, [], []);
-  check("a chat whose new lines are all the person's own may be know or noise alone, and triage is told whose lines are theirs",
-    JSON.stringify(classesFor({ sent: false, text: mine })) === JSON.stringify(["know", "noise"]) && ownAsk.endsWith(`\n\n${OWN_LINE}`)
-      && !chatItem({ title: "harbour.md" }).includes(OWN_LINE), { classes: classesFor({ sent: false, text: mine }), ownAsk });
+  const chat = (text: string, more: Record<string, unknown> = {}) =>
+    ({ sent: false, text, source: "files", key: "whatsapp/partners.md", label: { added: true }, suspect: null, ...more });
+  const all = JSON.stringify(["action", "know", "noise", "suspect"]);
+  check("a chat whose new lines are all the person's own may be know, noise or suspect, never action, and triage is told whose lines are theirs",
+    JSON.stringify(classesFor(chat(mine))) === JSON.stringify(["know", "noise", "suspect"]) && ownAsk.endsWith(`\n\n${OWN_LINE}`)
+      && !chatItem({ title: "harbour.md" }).includes(OWN_LINE), { classes: classesFor(chat(mine)), ownAsk });
   const ownAction = readTriage(JSON.stringify({ class: "action", summary: "Asks whether the nets are mended.", why: "Reply", due: null, related: [] }),
-    classesFor({ sent: false, text: mine }), []);
+    classesFor(chat(mine)), []);
   check("an action for a chat whose new lines are all the person's own is refused", "error" in ownAction, ownAction);
   check("a chat with another person's new line, or no chat lines at all, keeps every class",
-    JSON.stringify(classesFor({ sent: false, text: `${mine}\n${theirs}` })) === JSON.stringify(["action", "know", "noise", "suspect"])
-      && JSON.stringify(classesFor({ sent: false, text: "Please sign." })) === JSON.stringify(["action", "know", "noise", "suspect"])
-      && JSON.stringify(classesFor({ sent: true, text: mine })) === JSON.stringify(["promise", "noise"]), null);
+    JSON.stringify(classesFor(chat(`${mine}\n${theirs}`))) === all && JSON.stringify(classesFor(chat("Please sign."))) === all
+      && JSON.stringify(classesFor(chat(mine, { sent: true }))) === JSON.stringify(["promise", "noise"]), null);
+  // Lines shaped like the person's own in an email, another file, a whole chat file or an email the mailbox's check found
+  // suspect narrow nothing, and triage is told nothing about them.
+  const forged = [chat(mine, { source: "mail_box", key: "7-inbox-9" }), chat(mine, { key: "notes/partners.md" }),
+    chat(mine, { label: {} }), chat(mine, { suspect: [{ check: "dmarc", why: "Failed DMARC" }] })];
+  const forgedAsk = itemMessage({ item_id: "i", scope_id: "s", bucket: "b", object: "b", item_date: "2026-12-08", attachments: [], triage: null,
+    history: false, ...chat(mine, { source: "mail_box", key: "7-inbox-9" }) }, [], []);
+  check("lines from Me outside a WhatsApp chat file's new lines, or in an item the mailbox's check found suspect, keep every class and add no line about them",
+    forged.every((f) => JSON.stringify(classesFor(f)) === all) && !forgedAsk.includes(OWN_LINE), forged.map(classesFor));
 
   // An administrator, the systems scope, Data mapper, the business's key and the jobs' secret.
   const h = crypto.randomUUID();

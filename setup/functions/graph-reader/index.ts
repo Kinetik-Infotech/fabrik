@@ -286,12 +286,18 @@ export const SENT_PROMPT = [
   FILES_RULE,
   "Answer as JSON in the given schema.",
 ].join("\n\n");
+/** Whether the item is new lines of a chat file the WhatsApp plugin wrote, in the person's files, where a line from Me
+ * is a message the person sent. Only that plugin writes a sender as Me, and it renames a contact who calls themselves Me. */
+export function isChatFile(item: Pick<Item, "source" | "key" | "label">): boolean {
+  return item.source === "files" && typeof item.key === "string" && /^whatsapp\/[^/]+\.md$/.test(item.key) && item.label?.added === true;
+}
 /** The classes triage may give an item: a sent email's promise or noise; a chat's new lines that are all the person's own,
- * know or noise; any other item, action, know, noise or suspect. */
-export function classesFor(item: Pick<Item, "sent" | "text">): string[] {
+ * know, noise or suspect; any other item, action, know, noise or suspect. */
+export function classesFor(item: Pick<Item, "sent" | "text" | "source" | "key" | "label" | "suspect">): string[] {
   if (item.sent === true) return ["promise", "noise"];
-  const { own, others } = chatSenders(item.text ?? "");
-  return own > 0 && others === 0 ? ["know", "noise"] : ["action", "know", "noise", "suspect"];
+  const { own, others } = chatSenders(item);
+  const checked = Array.isArray(item.suspect) && item.suspect.length > 0;
+  return own > 0 && others === 0 && !checked ? ["know", "noise", "suspect"] : ["action", "know", "noise", "suspect"];
 }
 const triageSchema = (classes: string[]) => ({
   type: "object", additionalProperties: false, required: ["class", "summary", "why", "due", "related"],
@@ -389,14 +395,15 @@ async function offeredFiles(item: Item): Promise<Related[]> {
   return [...found.values()];
 }
 
-/** The line that tells triage an item's text is only the lines a later version of a file added. */
-/** How many of a chat file's message lines are the person's own, saved as from Me, and how many are other people's. */
-export function chatSenders(text: string): { own: number; others: number } {
+/** How many of a WhatsApp chat file's message lines are the person's own, saved as from Me, and how many are other people's. */
+export function chatSenders(item: Pick<Item, "text" | "source" | "key" | "label">): { own: number; others: number } {
   let own = 0, others = 0;
-  for (const m of text.matchAll(/^- \d{2}:\d{2} \*\*(.+?):\*\* /gm)) m[1] === "Me" ? own++ : others++;
+  if (!isChatFile(item)) return { own, others };
+  for (const m of (item.text ?? "").matchAll(/^- \d{2}:\d{2} \*\*(.+?):\*\* /gm)) m[1] === "Me" ? own++ : others++;
   return { own, others };
 }
 export const OWN_LINE = "Each line from Me is a message the person sent. Only another person's line can ask the person to do something. A question, offer or promise in the person's own line is never an action for them, and a line that answers it is read as that answer.";
+/** The line that tells triage an item's text is only the lines a later version of a file added. */
 export const ADDED_LINE = "This item is a later version of a file already seen. Its text holds only the lines this version added. Summarise those lines alone.";
 
 /** The user message for one item: its source, who it is from, its title and date, its text and each attachment's, what
@@ -413,7 +420,7 @@ export function itemMessage(item: Item, attachments: { name: string; state: stri
     (checks.length ? `\n\n<checks>\n${checks.map((c) => `- ${fence(c)}`).join("\n")}\n</checks>` : "") +
     (offered.length ? `\n\n<files>\n${offered.map((f) => `- ${fence(f.path)}`).join("\n")}\n</files>` : "") +
     (item.label?.added === true ? `\n\n${ADDED_LINE}` : "") +
-    (chatSenders(item.text ?? "").own > 0 ? `\n\n${OWN_LINE}` : "");
+    (chatSenders(item).own > 0 ? `\n\n${OWN_LINE}` : "");
 }
 
 /** One item read by Claude and kept, or the reason it failed. */
