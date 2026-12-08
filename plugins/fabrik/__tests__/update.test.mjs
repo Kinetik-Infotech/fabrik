@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { aboutOf, update } from "../cli/update.mjs";
 import { functionHash, PROJECT_FILE, SETUP_FOLDER } from "../cli/owner-setup.mjs";
 import { startManagementApi } from "./stand-in-management-api.mjs";
+import { COMPUTE_STOP } from "../cli/management.mjs";
 
 const REF = "abcdefghijklmnopqrst";
 const TOKEN = "sbp_madeup0000token1111for2222tests";
@@ -405,4 +406,26 @@ test("the release's FUNCTIONS.sha256 and content.json are what build.mjs makes, 
   for (const file of [join(SETUP_FOLDER, "functions", "FUNCTIONS.sha256"), join(SETUP_FOLDER, "content", "content.json")]) {
     assert.ok(verify(null, readFileSync(file), key, Buffer.from(readFileSync(`${file}.sig`, "utf8").trim(), "base64")), `${file}.sig doesn't verify: sign it with node scripts/sign-upgrade.mjs --beside`);
   }
+});
+
+test("update --apply on Nano compute applies no upgrade that builds a vector index, and says to move the database to Micro; on Micro it applies it", async t => {
+  const api = await startManagementApi({ ref: REF, token: TOKEN, compute: { [REF]: "ci_nano" } });
+  t.after(() => api.stop());
+  // A copy of setup with one more file search upgrade, which builds an index.
+  const setup = mkdtempSync(join(tmpdir(), "fabrik-update-index-"));
+  t.after(() => rmSync(setup, { recursive: true, force: true }));
+  cpSync(SETUP_FOLDER, setup, { recursive: true });
+  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sql"), "-- A made-up upgrade that builds an index.\ncreate index made_up on file_search.chunk using hnsw (embedding vector_cosine_ops);\n");
+  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sig"), "made-up-signature\n");
+  const folder = projectOf(t, setup);
+  const nano = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const stopped = await update(["--apply"], folder, nano.call, { setup, askHidden: noToken, base: api.url, cli: noCli, keys: keychain(TOKEN) });
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.problem, COMPUTE_STOP);
+  assert.ok(!nano.sent.some(b => b.sql), "no upgrade was sent");
+  api.state.compute[REF] = "ci_micro";
+  const micro = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const applied = await update(["--apply"], folder, micro.call, { setup, askHidden: noToken, base: api.url, cli: noCli, keys: keychain(TOKEN) });
+  assert.equal(applied.ok, true, applied.problem);
+  assert.deepEqual(applied.applied, ["9999-made-up-index"]);
 });

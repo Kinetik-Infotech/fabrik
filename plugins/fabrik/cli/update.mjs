@@ -29,6 +29,9 @@
 // process's memory. A kept token Supabase refuses is deleted, and update asks again. With no function changed, it uses
 // no CLI and asks for no token.
 //
+// Before an upgrade that builds a vector index, --apply reads the project's compute size with the token kept in the login
+// Keychain, or the one it asked for, and applies no upgrade on Nano, whose memory is too small for the index.
+//
 // --forget deletes the token kept in the login Keychain for the project, and says to delete it on Supabase's account
 // tokens page too.
 import { createHash, createPublicKey, verify } from "node:crypto";
@@ -37,7 +40,7 @@ import process from "node:process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { functionHash, PROJECT_FILE, readProject, SETUP_FOLDER } from "./owner-setup.mjs";
-import { API, apiBase, askHidden as terminalHidden, deployFunction, functionsList, managementClient, Refused } from "./management.mjs";
+import { API, apiBase, askHidden as terminalHidden, COMPUTE_STOP, computeCheck, deployFunction, functionsList, managementClient, Refused } from "./management.mjs";
 import { cliDeploy, cliFor, cliList } from "./lib/supabase-cli.mjs";
 import { forgetToken, keepToken, keptToken, keeper } from "./lib/keychain.mjs";
 import { TOKEN_PAGE } from "./connector-settings.mjs";
@@ -165,6 +168,9 @@ function cliFor_(cmd) {
   return { has: ref => cliFor(ref, { cmd }), deploy: (ref, f) => cliDeploy(ref, f, { cmd }), list: ref => cliList(ref, { cmd }) };
 }
 
+/** Whether an upgrade builds a vector index, whose build needs more memory than Nano compute has. */
+export const buildsIndex = u => /\busing\s+(hnsw|ivfflat)\b/i.test(u.sql) || /\bmaintenance_work_mem\b/i.test(u.sql);
+
 /** update --check. */
 async function check(where, call, setup) {
   const { ledgers, content: stored } = await listOf(call);
@@ -290,6 +296,15 @@ async function apply(where, call, setup, { askHidden, say, base, cli, keys }) {
   };
   try {
     for (const f of functions.filter(f => f.name === "fabrik-upgrade")) await deploy(f);
+    // No upgrade that builds a vector index applies on Nano compute: it would stop part way for lack of memory. The size is
+    // read with the token kept in the login Keychain, or the one this run asked for, when such an upgrade is pending.
+    const pending = missing((await ledgersOf(call)) ?? {}, setup).filter(buildsIndex);
+    const reader = pending.length ? (way?.c ? way : await keys.kept(project.ref).then(t => t ? { c: managementClient(t, base) } : null)) : null;
+    if (reader) {
+      const compute = await computeCheck(reader.c, project.ref);
+      if (compute.nano) return { ok: false, deployed, applied: [], problem: COMPUTE_STOP };
+      if (compute.problem) say(compute.problem);
+    }
     const up = await upgrades(call, setup);
     for (const id of up.applied) say(`Applied upgrade ${id}.`);
     if (!up.ok) return { ...up, deployed };

@@ -32,7 +32,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   API, apiBase, askHidden as terminalHidden, askLine, createProject, deployFunction, exposeFabrik, functionsList, profileEmail, managementClient,
-  organization, organizations, PAUSED, PROJECT_REF, ProjectStuck, projects, publishableKey, query, Refused, waitHealthy,
+  COMPUTE_ASK, COMPUTE_TASK_STEPS, COMPUTE_TASK_TITLE, computeCheck, moveToMicro, organization, organizations, paidPlan, PAUSED, PROJECT_REF, ProjectStuck,
+  projects, publishableKey, query, Refused, waitHealthy,
 } from "./management.mjs";
 import { AGAIN, makeSettings, SITE, TOKEN_PAGE } from "./connector-settings.mjs";
 import { ownerSignIn } from "./lib/sign-in-flow.mjs";
@@ -273,6 +274,25 @@ export async function ownerSetup(argv, {
 
     doing = "Waiting for your project to be ready";
     await waitReady(ref);
+
+    // The compute size. A project on a paid plan still on Nano is moved to Micro once the owner agrees.
+    doing = "Reading your project's compute size";
+    if (!orgInfo && project.organization) orgInfo = await organization(c, project.organization);
+    const compute = await computeCheck(c, ref);
+    if (compute.problem) say(`${compute.problem} Check in Supabase that the project is on Micro compute or larger, under Project Settings, Compute and Disk.`);
+    else if (compute.nano && paidPlan(orgInfo?.plan ?? null)) {
+      say(COMPUTE_ASK);
+      const yes = (await ask("Type 'yes' to move the database to Micro compute: ")).trim().toLowerCase();
+      if (yes === "yes") {
+        doing = "Moving your database to Micro compute";
+        await moveToMicro(c, ref);
+        say("Moving your database to Micro compute. The database restarts, and is offline for a few minutes.");
+        await new Promise(r => setTimeout(r, Math.min(30000, Math.max(100, waitMs / 20))));
+        ready.delete(ref);
+        await waitReady(ref);
+        say("Moving your database to Micro compute: done.");
+      } else say(`The database stays on Nano compute, and fabrik update applies no upgrade there. ${COMPUTE_TASK_TITLE}: ${COMPUTE_TASK_STEPS}`);
+    }
 
     doing = "Reading where your project stands";
     const state = await oneRow(ref, read("state.sql"));

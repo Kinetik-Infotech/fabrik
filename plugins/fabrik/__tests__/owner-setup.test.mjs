@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownerSetup, PROJECT_FILE, readProject, REGIONS } from "../cli/owner-setup.mjs";
-import { API } from "../cli/management.mjs";
+import { API, COMPUTE_ASK, COMPUTE_TASK_TITLE } from "../cli/management.mjs";
 import { organization, startManagementApi } from "./stand-in-management-api.mjs";
 
 const TOKEN = "sbp_madeup0000owner1111setup2222";
@@ -179,4 +179,31 @@ test("a project whose state.sql answers no row: one plain line, not a JavaScript
   const ran = await ownerRun(t, { projects, rows: () => [], healthyAfter: 0 }, [], { name: "fabrik", ref: "abcdefghijklmnopqrst", organization: "acme-homes-org" });
   assert.equal(ran.code, 1);
   assert.equal(ran.said.at(-1), "Reading where your project stands: failed. Supabase's answer held no row. Run this command again to carry on.");
+});
+
+const SAVED = { name: "fabrik", ref: "abcdefghijklmnopqrst", organization: "acme-homes-org" };
+const PROMPT = "Type 'yes' to move the database to Micro compute: ";
+const moves = api => api.calls.filter(c => c.method === "PATCH" && c.path.endsWith("/billing/addons"));
+
+test("a project on a paid plan left on Nano compute: setup asks, and on yes moves it to Micro and waits for it", async t => {
+  const ran = await ownerRun(t, { organizations: [organization("acme-homes-org", "Acme Homes", "pro")], compute: { abcdefghijklmnopqrst: "ci_nano" } }, ["yes"], SAVED,
+    { FABRIK_TEST_HEALTH_WAIT_MS: "2000" });
+  assert.ok(ran.said.includes(COMPUTE_ASK), ran.said.join("\n"));
+  assert.ok(ran.asked.includes(PROMPT), ran.asked.join("\n"));
+  assert.deepEqual(moves(ran.api).map(c => c.body), [{ addon_type: "compute_instance", addon_variant: "ci_micro" }]);
+  assert.ok(ran.said.includes("Moving your database to Micro compute: done."), ran.said.join("\n"));
+});
+
+test("a paid project on Nano whose owner says no: nothing moves, and setup says how to move it", async t => {
+  const ran = await ownerRun(t, { organizations: [organization("acme-homes-org", "Acme Homes", "team")], compute: { abcdefghijklmnopqrst: "ci_nano" } }, ["no"], SAVED);
+  assert.equal(moves(ran.api).length, 0);
+  assert.ok(ran.said.some(line => line.includes(`${COMPUTE_TASK_TITLE}: In Supabase`)), ran.said.join("\n"));
+});
+
+test("a Free project on Nano, and a paid one on Micro: no question, and no move", async t => {
+  for (const [plan, size] of [["free", "ci_nano"], ["pro", "ci_micro"]]) {
+    const ran = await ownerRun(t, { organizations: [organization("acme-homes-org", "Acme Homes", plan)], compute: { abcdefghijklmnopqrst: size } }, [], SAVED);
+    assert.ok(!ran.asked.includes(PROMPT), `${plan}: ${ran.asked.join("\n")}`);
+    assert.equal(moves(ran.api).length, 0, plan);
+  }
 });
