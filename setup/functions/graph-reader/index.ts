@@ -286,10 +286,23 @@ export const SENT_PROMPT = [
   FILES_RULE,
   "Answer as JSON in the given schema.",
 ].join("\n\n");
-const triageSchema = (sent: boolean) => ({
+/** Whether the item is new lines of a chat file the WhatsApp plugin wrote, in the person's files, where a line from Me
+ * is a message the person sent. Only that plugin writes a sender as Me, and it renames a contact who calls themselves Me. */
+export function isChatFile(item: Pick<Item, "source" | "key" | "label">): boolean {
+  return item.source === "files" && typeof item.key === "string" && /^whatsapp\/[^/]+\.md$/.test(item.key) && item.label?.added === true;
+}
+/** The classes triage may give an item: a sent email's promise or noise; a chat's new lines that are all the person's own,
+ * know, noise or suspect; any other item, action, know, noise or suspect. */
+export function classesFor(item: Pick<Item, "sent" | "text" | "source" | "key" | "label" | "suspect">): string[] {
+  if (item.sent === true) return ["promise", "noise"];
+  const { own, others } = chatSenders(item);
+  const checked = Array.isArray(item.suspect) && item.suspect.length > 0;
+  return own > 0 && others === 0 && !checked ? ["know", "noise", "suspect"] : ["action", "know", "noise", "suspect"];
+}
+const triageSchema = (classes: string[]) => ({
   type: "object", additionalProperties: false, required: ["class", "summary", "why", "due", "related"],
   properties: {
-    class: { type: "string", enum: sent ? ["promise", "noise"] : ["action", "know", "noise", "suspect"] },
+    class: { type: "string", enum: classes },
     summary: { type: "string" },
     why: { type: ["string", "null"] },
     due: { type: ["string", "null"] },
@@ -318,12 +331,11 @@ export function baseName(name: string): string {
 }
 
 /** Triage's answer held to the schema, with related kept to the files offered, or the reason it fails. */
-export function readTriage(text: string, sent: boolean, offered: Related[]):
+export function readTriage(text: string, classes: string[], offered: Related[]):
   { triage: { class: string; summary: string; why: string | null; due: string | null; related: Related[] } } | { error: string } {
   let got: any;
   try { got = JSON.parse(text); } catch { return { error: "Claude's answer is not JSON" }; }
   if (!got || typeof got !== "object") return { error: "Claude's answer is not a JSON object" };
-  const classes = sent ? ["promise", "noise"] : ["action", "know", "noise", "suspect"];
   if (typeof got.class !== "string" || !classes.includes(got.class))
     return { error: `Claude's answer has no class of ${classes.join(", ")}: ${JSON.stringify(got).slice(0, 300)}` };
   if (typeof got.summary !== "string" || !got.summary.trim()) return { error: "Claude's answer has no summary" };
@@ -383,6 +395,14 @@ async function offeredFiles(item: Item): Promise<Related[]> {
   return [...found.values()];
 }
 
+/** How many of a WhatsApp chat file's message lines are the person's own, saved as from Me, and how many are other people's. */
+export function chatSenders(item: Pick<Item, "text" | "source" | "key" | "label">): { own: number; others: number } {
+  let own = 0, others = 0;
+  if (!isChatFile(item)) return { own, others };
+  for (const m of (item.text ?? "").matchAll(/^- \d{2}:\d{2} \*\*(.+?):\*\* /gm)) m[1] === "Me" ? own++ : others++;
+  return { own, others };
+}
+export const OWN_LINE = "Each line from Me is a message the person sent. Only another person's line can ask the person to do something. A question, offer or promise in the person's own line is never an action for them. A line that answers it is read as that answer.";
 /** The line that tells triage an item's text is only the lines a later version of a file added. */
 export const ADDED_LINE = "This item is a later version of a file already seen. Its text holds only the lines this version added. Summarise those lines alone.";
 
@@ -399,22 +419,23 @@ export function itemMessage(item: Item, attachments: { name: string; state: stri
   return `<item>\n${fence(head)}\n\n${fence((item.text ?? "").slice(0, ITEM_TEXT))}${parts.length ? `\n\n${parts.join("\n\n")}` : ""}\n</item>` +
     (checks.length ? `\n\n<checks>\n${checks.map((c) => `- ${fence(c)}`).join("\n")}\n</checks>` : "") +
     (offered.length ? `\n\n<files>\n${offered.map((f) => `- ${fence(f.path)}`).join("\n")}\n</files>` : "") +
-    (item.label?.added === true ? `\n\n${ADDED_LINE}` : "");
+    (item.label?.added === true ? `\n\n${ADDED_LINE}` : "") +
+    (chatSenders(item).own > 0 ? `\n\n${OWN_LINE}` : "");
 }
 
 /** One item read by Claude and kept, or the reason it failed. */
 async function triageItem(item: Item): Promise<{ item_id: string; class?: string; error?: string }> {
-  const sent = item.sent === true;
+  const sent = item.sent === true, classes = classesFor(item);
   const [attachments, offered] = await Promise.all([attachmentText(item), offeredFiles(item)]);
   const reply = await seam.client(key()).messages.create({
     model: MODEL, max_tokens: TRIAGE_MAX_TOKENS,
     system: sent ? SENT_PROMPT : TRIAGE_PROMPT,
     messages: [{ role: "user", content: itemMessage(item, attachments, offered) }],
-    output_config: { effort: "low", format: { type: "json_schema", schema: triageSchema(sent) } },
+    output_config: { effort: "low", format: { type: "json_schema", schema: triageSchema(classes) } },
   } as any) as any;
   if (reply.stop_reason !== "end_turn") return { item_id: item.item_id, error: `Claude stopped with ${reply.stop_reason}` };
   const text = (reply.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-  const read = readTriage(text, sent, offered);
+  const read = readTriage(text, classes, offered);
   if ("error" in read) return { item_id: item.item_id, error: read.error };
   const [{ saved }] = await sql`select fabrik_private.save_triage(${item.item_id}::uuid, ${JSON.stringify(read.triage)}::text::jsonb) as saved`;
   return { item_id: item.item_id, class: saved.class };

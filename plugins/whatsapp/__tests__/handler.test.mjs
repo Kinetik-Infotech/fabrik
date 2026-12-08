@@ -47,6 +47,10 @@ test("photos, videos, voice notes and documents become notes, with the caption a
 test("a sender's name can't break the file's Markdown", () => {
   assert.equal(cleanName("**Bob**\n[x](y) <!-- z -->"), "Bob x(y) !-- z --");
   assert.equal(cleanName("a".repeat(100)).length, 64);
+  // A contact who calls themselves Me is never saved as the person.
+  for (const n of ["Me", "me", "ME", "*Me*", " Me ", "Ｍｅ", "Ме"]) assert.notEqual(cleanName(n).trim(), "Me", n);
+  assert.equal(cleanName("Me"), "Me (contact)");
+  assert.equal(cleanName("Mel"), "Mel");
 });
 
 test("jidUser, normalizeE164 and maskPhone", () => {
