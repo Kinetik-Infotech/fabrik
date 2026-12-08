@@ -32,10 +32,10 @@ create index if not exists chunk_extraction_failed on file_search.chunk_extracti
 -- that could give a row away, as a question's words could, so chunk_words could serve no search and each read every
 -- part. This reads chunk_words as file search's owner instead, and keeps only the versions named that the person may
 -- read, so no one who learns a version's id can probe its file's words. A scope's bucket is checked with storage's own
--- read rule for fabrik's scopes, the bucket test of its select policy on storage.objects. Any other bucket is trusted
--- only as one the search read as the person. A record's version is kept when readable_records gives its record. A
--- common word matches a part in five, and the planner would then read every part rather than the pages that hold a
--- match, so it may not.
+-- read rule for fabrik's scopes, the bucket test of its select policy on storage.objects. A record's version is kept
+-- when readable_records gives its record, and a version in any other bucket only when the person uploaded its file. No
+-- version passes because the caller named it. A common word matches a part in five, and the planner would then read
+-- every part rather than the pages that hold a match, so it may not.
 -- Its body names fabrik and fabrik_storage, which a build of file search alone does not have, so it is checked when it
 -- runs.
 set check_function_bodies=off;
@@ -46,7 +46,7 @@ language sql stable security definer set search_path=pg_catalog set enable_seqsc
   select v.version_id from file_search.file_version v join storage.objects o on o.id=v.object_id
   where v.version_id=any(p_versions)
    and (o.bucket_id in (select fabrik_storage.usable_buckets('read'))
-    or not exists (select 1 from fabrik.scope s where s.code=o.bucket_id))
+    or (o.owner_id=auth.uid()::text and not exists (select 1 from fabrik.scope s where s.code=o.bucket_id)))
   union all
   select v.version_id from file_search.file_version v
   where v.version_id=any(p_versions) and v.record_id in (select file_search.readable_records()))

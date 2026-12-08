@@ -162,7 +162,15 @@ begin
 end $t$;
 reset role;
 -- word_matches keeps only the versions the person may read, whatever ids they name: a signed-in person with no grant,
--- given every version's id as postgres reads them, gets none of the 45,000 parts, and a search gives them no hit.
+-- given every version's id as postgres reads them, gets none of the 45,000 parts, and a search gives them no hit. Nor
+-- do they get a part of a file in a bucket that is no scope's, which someone else uploaded.
+insert into storage.buckets(id, name, public) values ('search_outside', 'search_outside', false);
+insert into storage.objects(id, bucket_id, name, metadata) values (gen_random_uuid(), 'search_outside', 'files/outside.md', '{"eTag":"e"}');
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
+ select id, 'e', bucket_id, name, 'extracted', now() from storage.objects where bucket_id='search_outside';
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, state)
+ select version_id, object_id, 0, 'Part 0', 'A property brochure kept outside every scope.', 'waiting'
+ from file_search.file_version where bucket_id='search_outside';
 insert into search_check.who values ('nobody', gen_random_uuid(), null);
 set role postgres;
 do $t$
