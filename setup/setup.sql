@@ -10403,9 +10403,9 @@ revoke all on function fabrik_private.embedding_buckets() from public, anon, aut
 
 -- How many parts wait for their vector that the person's computer may make, claimed or not, as waiting. Also how many
 -- more wait in the scopes they only read, as waiting_for_others: someone who may add or change files there makes
--- those. Each is counted on its own. With file search's upgrade 0023-claims-by-index each count stops at 10,000, so a
+-- those. Each is counted on its own. With file search's upgrade 0021-claims-by-index each count stops at 10,000, so a
 -- subtraction of two stopped counts would give 0. at_least is true when a count stopped. Upgrade
--- 0053-claim-counts-by-file.
+-- 0052-claim-counts-by-file.
 create or replace function fabrik_private.embedding_waiting(p_buckets text[]) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 declare w jsonb:=file_search.waiting_for_device(p_buckets);
@@ -13605,7 +13605,7 @@ language sql stable security definer set search_path=pg_catalog as $$
 $$;
 revoke all on function fabrik_private.slack_actor_ok(uuid) from public, anon, authenticated, service_role;
 
--- Approvals sent to Slack, as upgrade 0055 adds them. slack_approval keeps each change sent to a person's Slack for
+-- Approvals sent to Slack, as upgrade 0054 adds them. slack_approval keeps each change sent to a person's Slack for
 -- their approval: who asked, who approves, the exact request, why, when it expires, and where in Slack it went. A click
 -- of Approve gives the approver's own approval of the exact request, with fabrik_approve_change, and keeps its id here.
 -- Only the slack-events function reads or changes it.
@@ -13742,7 +13742,7 @@ revoke all on function fabrik_private.slack_approval_ask(text,jsonb,text), fabri
  fabrik_private.slack_approval_decide(uuid,text,text,text), fabrik_private.slack_approval_status(uuid,uuid)
  from public, anon, authenticated, service_role;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0053-claim-counts-by-file'), ('0054-archived-chats-not-triaged'), ('0055-slack-approvals');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope
