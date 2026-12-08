@@ -70,8 +70,8 @@ export function stepsSvg(steps: string[], at: number, width = 420): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${h}" width="${width}" height="${h}">${motion}${parts.join('')}</svg>`
 }
 
-/** The drawing while fabrik has nothing to do on this computer: the document at the start of the line, the line all
- * green, and a green tick at its end that glows slowly, width wide. With reduced motion asked for, it stands still. */
+/** The drawing while fabrik has nothing to do on this computer, width wide. The document starts a green line, and a
+ * green tick at its end glows slowly. With reduced motion asked for, it stands still. */
 export function restSvg(width = 420): string {
   const h = 72
   const cy = 34

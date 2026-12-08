@@ -382,8 +382,8 @@ test("the work pane shows the work in the person's fabrik project, read once a m
   expect(text).toContain("It couldn't be read just now. The last good read was 1 minute ago.")
 })
 
-// With nothing to do on this computer, the pane keeps the busy pane's shape: a card drawn at rest, then the work in the
-// person's fabrik project.
+// With nothing to do on this computer, the pane keeps the busy pane's shape. A card shows this computer at rest, and
+// the work in the person's fabrik project follows it.
 test('the work pane at rest draws a card for this computer, then the work in the fabrik project', async ($, on) => {
   engine(on)
   const clock = mock.clock(on, { now: 1_000_000 })

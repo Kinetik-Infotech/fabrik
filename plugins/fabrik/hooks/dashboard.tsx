@@ -149,7 +149,7 @@ export const register: Register = on => {
     const Svg = drawn ? ($.ui.resolve(e) as { Svg?: typeof Box }).Svg : undefined
     const width = Math.max(30, Math.min(60, e.props.bodyColumns - 2))
     const tick = (ok: boolean) => (ok ? <Text color="success">✓</Text> : <Text color="error">✗</Text>)
-    // A row with its label, a dotted leader and its value, as WAITING and IN YOUR FABRIK PROJECT draw them.
+    // A row with its label, a dotted leader and its value, as WAITING draws them.
     const leader = (key: string, label: string, value: string) => (
       <Text key={key}>
         {label} <Text dimColor>{'.'.repeat(Math.max(2, width - label.length - value.length - 2))}</Text> {value}
@@ -191,8 +191,8 @@ export const register: Register = on => {
       </Box>
     ) : null
 
-    // With nothing to do here, the pane keeps the busy pane's shape: a card for this computer, drawn at rest, then the
-    // work in the person's fabrik project.
+    // With nothing to do here, the pane keeps the busy pane's shape. A card shows this computer at rest, and the work in
+    // the person's fabrik project follows it.
     if (!status) {
       return (
         <Box flexDirection="column" gap="sm" paddingY="sm">
