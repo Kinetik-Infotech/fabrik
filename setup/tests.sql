@@ -1,4 +1,4 @@
--- fabrik_tests 1.20.0
+-- fabrik_tests 1.21.0
 -- fabrik: setup tests, installed as stored functions in their own schema, fabrik_tests.
 -- Install this file once, as the postgres login, then run the checks part by part, in order:
 --   select fabrik_tests.parts();
@@ -1386,6 +1386,7 @@ begin
   ('fabrik.fabrik_find_actors(text)','fabrik_reader'),
   ('fabrik.fabrik_get_record(uuid,bigint)','fabrik_reader'),
   ('fabrik.fabrik_get_authorisations(uuid,uuid,integer)','fabrik_reader'),
+  ('fabrik_task.standing_grant(uuid,text,uuid,text[])','fabrik_reader'),
   ('fabrik.fabrik_get_history(uuid,bigint,bigint,integer)','fabrik_reader'),
   ('fabrik.fabrik_get_progress(bigint,timestamptz,uuid,integer,uuid)','fabrik_reader'),
   ('fabrik.fabrik_get_progress(bigint,timestamptz,uuid,integer)','fabrik_reader'),
@@ -5648,4 +5649,4 @@ end $run$;
 
 revoke execute on all functions in schema fabrik_tests from public, anon, authenticated, service_role;
 
-comment on function fabrik_tests.run() is 'fabrik_tests 1.20.0';
+comment on function fabrik_tests.run() is 'fabrik_tests 1.21.0';

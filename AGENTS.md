@@ -24,7 +24,7 @@ A function a schedule runs, such as `jobs_dispatch` or file search's `dispatch`,
 
 ## Permission checks
 
-fabrik checks who may read what on sets, in `setup/setup.sql`. `fabrik_private.read_grants()` gives the person's live read grants, and `fabrik_private.readable_records` finds every record they may read from those grants in one query. For a grant limited to the person's own records, it reads them from `fabrik_private.own_records_of`, once for each read. `is_own_record` checks one record. Change who may read what only in a plan that says so. Stored check suite 43 checks that every seat reads the same records as before.
+fabrik checks who may read what on sets, in `setup/setup.sql`. `fabrik_private.read_grants()` gives the person's live read grants, and `fabrik_private.readable_records` finds every record they may read from those grants in one query. For a grant limited to the person's own records, it reads them from `fabrik_private.own_records_of`, once for each read. `is_own_record` checks one record. Change who may read what only in a plan that says so. Stored check suite 43 checks that every seat reads the same records as before. A save's grant check, `fabrik_task.grant_for`, finds the person's grant with `fabrik_task.standing_grant`, one read through `authorisation_standing_idx`, however many grants and used approvals they hold, from upgrade `0050-grant-lookup`. A task function that reads a list a page at a time, such as `fabrik_task.scopes`, keeps each page and joins them once with `fabrik_task.joined`, and never copies the list again with each page. The stand-in's `grant-lookup.sql` counts the grant check's page reads.
 
 ## Messaging importers
 

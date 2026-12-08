@@ -61,6 +61,7 @@ test/stand-in/side-by-side.sql                      saves-side-by-side
 test/stand-in/work-requests.sql                     work-requests
 test/stand-in/relation-types.sql                    work-requests
 test/stand-in/permission-checks.sql                 work-requests
+test/stand-in/grant-lookup.sql                      work-requests
 test/stand-in/work-tally-race.sql                   jobs
 test/stand-in/own-records-*                         own-records-times
 test/stand-in/state-machine*                        drawings
