@@ -4,12 +4,14 @@
 # its header names, or the current build file for a base of "new", apply it and every later
 # upgrade twice, and compare the schemas with a new build of the current file. A new build must list
 # every upgrade in its ledger. Run by run.sh.
+#
+# Each upgrade's check runs on a cluster of its own, since each build makes the same roles, and UPGRADE_JOBS of them, by
+# default 4, run side by side. Their lines print in the upgrades' order. Each cluster takes any free port.
 set -u
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
 PG=${PG_BIN:-/usr/local/opt/postgresql@17/bin}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-PORT=${UPGRADE_PORT:-54339}
 
 # The catalogue of the given schemas ($1, a quoted SQL list) and the ledger ($2): the schemas'
 # privileges; functions with their source, settings, owner, grants and comment; relations with
@@ -51,69 +53,134 @@ order by 1
 SQL
 }
 
-# Starts a throwaway cluster standing in for a new Supabase project.
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+# Starts a throwaway cluster standing in for a new Supabase project, in a folder under OUT, which the trap clears.
+# Each cluster takes a port free when it starts, tried again on another if a cluster beside it took the port first.
+# The cluster is a copy of the template, made once below with supabase.sql in it: on APFS a clone, which takes no time,
+# where initdb and supabase.sql take a second or more for each of the checks.
 start() {
-  DIR=$(mktemp -d)
-  "$PG/initdb" -D "$DIR/data" -U supabase_admin -A trust --lc-messages=C >/dev/null || exit 1
-  "$PG/pg_ctl" -D "$DIR/data" -o "-p $PORT -k $DIR -h 127.0.0.1" -l "$DIR/log" -w start >/dev/null || exit 1
-  "$PG/createdb" -h "$DIR" -p "$PORT" -U supabase_admin fabrik || exit 1
-  "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U supabase_admin -q -v ON_ERROR_STOP=1 -f "$HERE/supabase.sql" >/dev/null || exit 1
+  DIR=$(mktemp -d "$OUT/cluster.XXXXXX")
+  cp -cR "$OUT/template" "$DIR/data" 2>/dev/null || cp -R "$OUT/template" "$DIR/data" || exit 1
+  for try in 1 2 3; do
+    PORT=$(free_port)
+    "$PG/pg_ctl" -D "$DIR/data" -o "-p $PORT -k $DIR -h 127.0.0.1" -l "$DIR/log" -w start >/dev/null && break
+    [ "$try" -lt 3 ] || { echo "FAIL a cluster would not start:"; tail -5 "$DIR/log"; exit 1; }
+  done
 }
 stop() { "$PG/pg_ctl" -D "$DIR/data" stop -m immediate >/dev/null 2>&1; rm -rf "$DIR"; }
 run() {
   "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -q -v ON_ERROR_STOP=1 -1 -f "$1" >"$DIR/out" 2>&1 \
     || { echo "FAIL $2"; grep -v NOTICE "$DIR/out"; stop; exit 1; }
 }
+# run_all <message> <file...>: each file in a transaction of its own, in one session, stopping at the first error.
+# discard all before each file clears the role, settings and temporary tables the one before left, as a new session
+# would, so a file that leaves its role set does not hide a later one that forgot to set its own.
+run_all() {
+  message=$1; shift
+  for f in "$@"; do printf 'discard all;\nbegin;\n\\i %s\ncommit;\n' "$f"; done \
+    | "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -q -v ON_ERROR_STOP=1 >"$DIR/out" 2>&1 \
+    || { echo "FAIL $message"; grep -v NOTICE "$DIR/out"; stop; exit 1; }
+}
 signature() { signature_sql "$1" "$2" | "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -tA -f - > "$3"; }
 # The upgrade's number, from the first four characters of its file name.
 number() { basename "$1" | cut -c1-4; }
 
-OUT=$(mktemp -d)
-trap 'rm -rf "$OUT"' EXIT
+# mktemp -d on macOS takes no notice of TMPDIR unless it is in the template.
+OUT=$(mktemp -d "${TMPDIR:-/tmp}/upgrades.XXXXXX")
+# Every cluster still running under OUT is stopped when the script ends, or is stopped, and every check waited for: a
+# cluster left running once its folder is gone holds shared memory until a restart.
+stop_clusters() {
+  find "$OUT" -name postmaster.pid 2>/dev/null | while read -r pid; do "$PG/pg_ctl" -D "$(dirname "$pid")" stop -m immediate >/dev/null 2>&1; done
+}
+trap 'stop_clusters; wait; stop_clusters; rm -rf "$OUT"' EXIT
+trap 'exit 130' INT TERM HUP
+
+# The template every check's cluster is copied from: a stopped cluster holding supabase.sql's database.
+"$PG/initdb" -D "$OUT/template" -U supabase_admin -A trust --lc-messages=C >/dev/null || exit 1
+DIR=$OUT/template-run; mkdir -p "$DIR"; PORT=$(free_port)
+"$PG/pg_ctl" -D "$OUT/template" -o "-p $PORT -k $DIR -h 127.0.0.1" -l "$DIR/log" -w start >/dev/null || { tail -5 "$DIR/log"; exit 1; }
+"$PG/createdb" -h "$DIR" -p "$PORT" -U supabase_admin fabrik || exit 1
+"$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U supabase_admin -q -v ON_ERROR_STOP=1 -f "$HERE/supabase.sql" >/dev/null || exit 1
+"$PG/pg_ctl" -D "$OUT/template" -m fast stop >/dev/null || exit 1
+
+# Checks side by side: each holds one of UPGRADE_JOBS slots, lines in a pipe, while it runs.
+mkfifo "$OUT/slots" && exec 4<>"$OUT/slots" || exit 1
+slot=0
+while [ "$slot" -lt "${UPGRADE_JOBS:-4}" ]; do echo >&4; slot=$((slot+1)); done
+JOBS=""
+# job <name> <command...>: runs the command in the background once a slot is free, with its output in $OUT/<name>.out.
+job() {
+  name=$1; shift
+  read -r _ <&4
+  ( "$@" ) >"$OUT/$name.out" 2>&1 &
+  echo "$!" >"$OUT/$name.pid"; JOBS="$JOBS $name"
+}
+# Waits for every job in order, printing its output, and exits 1 once all have ended if any failed.
+jobs_done() {
+  failed=""
+  for name in $JOBS; do
+    wait "$(cat "$OUT/$name.pid")" || failed="$failed $name"
+    cat "$OUT/$name.out"
+  done
+  JOBS=""
+  [ -z "$failed" ] || exit 1
+}
 
 # check <label> <upgrades folder> <build file> <schemas> <ledger> <build file's earlier paths...>, the
 # paths relative to ROOT. A base commit that has no build file at its path has it at an earlier path.
 check() {
   label=$1; folder=$ROOT/$2; build=$3; schemas=$4; ledger=$5; shift 5; earlier=$*
   files=$(ls "$folder"/[0-9][0-9][0-9][0-9]-*.sql 2>/dev/null)
+  key=$(echo "$label" | tr ' ' -)
   start
   run "$ROOT/$build" "the current $(basename "$build") does not build"
-  signature "$schemas" "$ledger" "$OUT/new"
+  signature "$schemas" "$ledger" "$OUT/new-$key"
   stop
   if [ -z "$files" ]; then echo "ok - $label has no upgrades yet, and a new build builds"; return; fi
   for file in $files; do
-    grep -qx "ledger $(basename "$file" .sql)" "$OUT/new" || { echo "FAIL a new build does not list $(basename "$file" .sql) in its ledger"; exit 1; }
+    grep -qx "ledger $(basename "$file" .sql)" "$OUT/new-$key" || { echo "FAIL a new build does not list $(basename "$file" .sql) in its ledger"; exit 1; }
   done
   echo "ok - a new build lists every $label upgrade in its ledger"
   for file in $files; do
+    job "$key-$(basename "$file" .sql)" one_upgrade "$label" "$file" "$build" "$schemas" "$ledger" "$files" "$earlier"
+  done
+}
+
+# one_upgrade <label> <file> <build file> <schemas> <ledger> <every upgrade> <earlier paths>: the upgrade, and every later
+# one, applied twice over its base, matches a new build. Signals the slot free as it ends.
+one_upgrade() {
+  label=$1; file=$2; build=$3; schemas=$4; ledger=$5; files=$6; earlier=$7; key=$(echo "$label" | tr ' ' -)
+  trap 'echo >&4' EXIT
+  W=$(mktemp -d "$OUT/work.XXXXXX")
+  (
     id=$(basename "$file" .sql)
     base=$(sed -n 's/^-- base: //p' "$file" | head -1)
     [ -n "$base" ] || { echo "FAIL $id names no base"; exit 1; }
     found=
     if [ "$base" = new ]; then
-      cp "$ROOT/$build" "$OUT/base.sql" && found=$build
+      cp "$ROOT/$build" "$W/base.sql" && found=$build
     else
       for path in $build $earlier; do
-        git -C "$ROOT" show "$base:$path" > "$OUT/base.sql" 2>/dev/null && { found=$path; break; }
+        git -C "$ROOT" show "$base:$path" > "$W/base.sql" 2>/dev/null && { found=$path; break; }
       done
     fi
     [ -n "$found" ] || { echo "FAIL $id's base $base is not in this repository"; exit 1; }
     start
-    run "$OUT/base.sql" "$id's base does not build"
+    run "$W/base.sql" "$id's base does not build"
+    later=""
+    for f in $files; do [ "$(number "$f")" -lt "$(number "$file")" ] || later="$later $f"; done
     for pass in first second; do
-      for later in $files; do
-        [ "$(number "$later")" -lt "$(number "$file")" ] && continue
-        run "$later" "$(basename "$later" .sql) did not apply the $pass time over $id's base"
-      done
+      # shellcheck disable=SC2086
+      run_all "$id and the upgrades after it did not apply the $pass time over $id's base, at the file psql names:" $later
     done
-    signature "$schemas" "$ledger" "$OUT/upgraded"
+    signature "$schemas" "$ledger" "$W/upgraded"
     stop
-    if ! diff "$OUT/new" "$OUT/upgraded" > "$OUT/diff"; then
-      echo "FAIL a project upgraded from $id's base differs from a new build:"; cat "$OUT/diff"; exit 1
+    if ! diff "$OUT/new-$key" "$W/upgraded" > "$W/diff"; then
+      echo "FAIL a project upgraded from $id's base differs from a new build:"; cat "$W/diff"; exit 1
     fi
     if [ "$base" = new ]; then echo "ok - $id, applied twice over a new build, matches a new build"
     else echo "ok - $id, applied twice over its base, matches a new build"; fi
-  done
+  )
 }
 
 FABRIK=setup
@@ -125,13 +192,15 @@ check "file search" $FABRIK/file-search-upgrades $FABRIK/file-search.sql \
 # Upgrade 0014 over a project whose chat box answered visitors: the agent chat takes the settings' model and cap and
 # the day's tokens, and the settings lose both. Over a project that never used the chat box, it makes no agent.
 agent_check() {
-  git -C "$ROOT" show "682e03d:setup/setup.sql" > "$OUT/base.sql" || { echo "FAIL 0014's base is not in this repository"; exit 1; }
+  trap 'echo >&4' EXIT
+  W=$(mktemp -d "$OUT/work.XXXXXX")
+  git -C "$ROOT" show "682e03d:setup/setup.sql" > "$W/base.sql" || { echo "FAIL 0014's base is not in this repository"; exit 1; }
   start
-  run "$OUT/base.sql" "0014's base does not build"
+  run "$W/base.sql" "0014's base does not build"
   echo "update fabrik_private.public_agent_setting set model = 'claude-sonnet-5-5', daily_cap_tokens = 7000;
     insert into fabrik_private.public_agent_usage(day, tokens) values ('2026-11-19', 1234);
-    insert into storage.objects(bucket_id, name) values ('public-agent', 'KNOWLEDGE.md');" > "$OUT/used.sql"
-  run "$OUT/used.sql" "the base's public agent settings could not be set"
+    insert into storage.objects(bucket_id, name) values ('public-agent', 'KNOWLEDGE.md');" > "$W/used.sql"
+  run "$W/used.sql" "the base's public agent settings could not be set"
   run "$ROOT/setup/upgrades/0014-public-agents.sql" "0014 did not apply over a used chat box"
   run "$ROOT/setup/upgrades/0014-public-agents.sql" "0014 did not apply twice over a used chat box"
   got=$("$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -tA -c "select string_agg(a.slug||' '||a.name||' '||a.model||' '||a.daily_cap_tokens||' '||u.slug||' '||u.tokens, ';')
@@ -141,11 +210,12 @@ agent_check() {
     || { echo "FAIL 0014 over a used chat box gives the agents and tokens: $got"; exit 1; }
   echo "ok - 0014 over a used chat box makes the agent chat, with the settings' model and cap and the day's tokens"
   start
-  run "$OUT/base.sql" "0014's base does not build"
+  run "$W/base.sql" "0014's base does not build"
   run "$ROOT/setup/upgrades/0014-public-agents.sql" "0014 did not apply over an unused chat box"
   got=$("$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -tA -c "select count(*) from fabrik_private.public_agent")
   stop
   [ "$got" = 0 ] || { echo "FAIL 0014 over a chat box never used makes $got agents"; exit 1; }
   echo "ok - 0014 over a chat box never used makes no agent"
 }
-agent_check
+job agent-0014 agent_check
+jobs_done

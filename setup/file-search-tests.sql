@@ -1,4 +1,4 @@
--- file_search checks 1.7.0
+-- file_search checks 1.7.1
 -- File search: checks that file-search.sql works as its skill says, installed as a stored
 -- function. Install this file as postgres, after file-search.sql, then run the checks with:
 --   select file_search.run_checks();
@@ -842,4 +842,4 @@ end $checks$;
 
 revoke execute on function file_search.run_checks() from public, anon, authenticated, service_role;
 
-comment on function file_search.run_checks() is 'file_search checks 1.7.0';
+comment on function file_search.run_checks() is 'file_search checks 1.7.1';

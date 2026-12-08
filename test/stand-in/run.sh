@@ -3,12 +3,17 @@
 # file-search.sql and file-search-scopes.sql, as the setup skill runs them, then analyze it, as a project
 # that holds data has its tables' statistics. Then each step runs on its own copy of that build, made with
 # createdb -T, side by side with the others. Each step's output is kept apart and printed in order once all
-# have ended. Exits 1 if any step fails. Needs PostgreSQL 17, pgvector, Deno, python3 and openssl, e.g.
-# `brew install postgresql@17 pgvector` and Deno's own installer.
+# have ended, then each step's time. Exits 1 if any step fails. Needs PostgreSQL 17, pgvector, Deno, python3,
+# Node and openssl, e.g. `brew install postgresql@17 pgvector` and Deno's own installer.
 #
-#   sh run.sh                 every step
+#   sh run.sh --changed       the steps that cover the files changed against origin/main, as steps.map gives them
 #   sh run.sh <step> ...      the build, then the named steps only
 #   sh run.sh --list          the steps' names
+#   sh run.sh                 every step, when a person asks for the full run by hand
+#
+# --changed takes the files committed on this branch since it left origin/main, changed and not committed, or new.
+# steps.map names the steps that cover each file, and a file it does not cover fails the run, naming it. The versions
+# step checks that every file of the repository is in the map. A run of steps that need no build builds nothing.
 #
 # PG_BIN and DENO override where PostgreSQL's programs and Deno are. DRAWING overrides where the
 # graph and board page tools' scripts are, which the drawing checks run, and PRINT where the print skill's are.
@@ -24,45 +29,82 @@ SEARCH=$SETUP
 DRAWING=${DRAWING:-$HERE/../../plugins/fabrik/pages}
 PRINT=${PRINT:-$HERE/../../plugins/fabrik/skills/print}
 
+# The steps, in the order their output is printed. Those in NO_BUILD need no build: upgrades and setup-flow start
+# clusters of their own. The plugins' node tests need no database, and are no step: node scripts/test.mjs runs them.
+NO_BUILD="versions upgrades setup-flow"
+# Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
+# each runs on its own once every other step has ended.
+ALONE="permission-times"
 STEPS="versions claim-once jobs sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
+if [ "${1:-}" = --changed ]; then
+  [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
+  picked=$(python3 "$HERE/steps.py" changed "$ROOT" $STEPS) || { echo "$picked"; exit 1; }
+  if [ -z "$picked" ]; then echo "ok - no step covers the files changed against origin/main, so none runs"; exit 0; fi
+  echo "== the steps that cover the files changed against origin/main: $(echo $picked)"
+  set -- $picked
+fi
 for name in "$@"; do
   case " $STEPS " in *" $name "*) ;; *) echo "FAIL $name is not a step. sh run.sh --list names them."; exit 2 ;; esac
 done
 if [ $# -gt 0 ]; then NAMED=" $* "; else NAMED=" $STEPS "; fi
 [ -x "$DENO" ] || { echo "Deno is not installed"; exit 1; }
 
-WORK=$(mktemp -d)
+# A short folder in /tmp, since a Unix socket's path, the cluster's or one a test makes in its own folder, takes at most
+# 104 characters, and macOS's own temp folder is long.
+WORK=$(mktemp -d /tmp/stand-in.XXXXXX)
 SOCK=$WORK
 OUT=$WORK/parts
 mkdir -p "$OUT"
-PORT=${PORT:-54329}
-trap '"$PG/pg_ctl" -D "$SOCK/data" stop -m immediate >/dev/null 2>&1; rm -rf "$SOCK"' EXIT
-"$PG/initdb" -D "$WORK/data" -U supabase_admin -A trust --lc-messages=C >/dev/null || exit 1
-"$PG/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK -h 127.0.0.1" -l "$WORK/log" -w start >/dev/null || exit 1
-"$PG/createdb" -h "$SOCK" -p "$PORT" -U supabase_admin fabrik || exit 1
+# Every temp folder a step makes, and the clusters upgrades.sh and setup-flow.sh start, go inside WORK, which the trap
+# removes, so a run leaves nothing behind.
+export TMPDIR="$WORK/tmp" TMP="$WORK/tmp" TEMP="$WORK/tmp"
+mkdir -p "$TMPDIR"
+# A port no other program holds, for this run's cluster and for each the steps start, so runs side by side don't meet.
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+PORT=${PORT:-$(free_port)}
+export SETUP_FLOW_PORT=${SETUP_FLOW_PORT:-$(free_port)}
+# Every cluster under WORK is stopped, the steps' own clusters too, so a step still running on one ends, then each step
+# is waited for. A cluster left running once its folder is gone holds shared memory until a restart, and macOS has
+# little: after a few, no new cluster starts. A run stopped with Ctrl-C does the same.
+stop_clusters() {
+  find "$WORK" -name postmaster.pid 2>/dev/null | while read -r pid; do "$PG/pg_ctl" -D "$(dirname "$pid")" stop -m immediate >/dev/null 2>&1; done
+}
+trap 'stop_clusters; wait; stop_clusters; rm -rf "$WORK"' EXIT
+trap 'exit 130' INT TERM HUP
 DB=fabrik
 psql() { "$PG/psql" -h "$SOCK" -p "$PORT" -d "$DB" -v ON_ERROR_STOP=1 "$@"; }
 
-# A step runs in the background on its own copy of the build, with its own work folder, and its output kept apart.
+# A step runs in the background, with its own work folder and its output kept apart, and a step that needs the build on
+# its own copy of it.
 ORDER=""
 start() {
   case "$NAMED" in *" $1 "*) ;; *) return ;; esac
-  "$PG/createdb" -h "$SOCK" -p "$PORT" -U supabase_admin -T fabrik "$(echo "$1" | tr - _)" || exit 1
-  # A database's grants are not copied with it: supabase.sql's grant to postgres, made again.
-  "$PG/psql" -h "$SOCK" -p "$PORT" -d fabrik -U supabase_admin -q -c "grant create on database $(echo "$1" | tr - _) to postgres;" || exit 1
-  ( WORK=$WORK/$1; DB=$(echo "$1" | tr - _); mkdir -p "$WORK"; began=$(date +%s); "step_$(echo "$1" | tr - _)"; status=$?
-    echo "-- $1: $(( $(date +%s) - began )) s"; exit $status ) >"$OUT/$1.out" 2>&1 &
+  case " $NO_BUILD " in *" $1 "*) ;; *)
+    "$PG/createdb" -h "$SOCK" -p "$PORT" -U supabase_admin -T fabrik "$(echo "$1" | tr - _)" || exit 1
+    # A database's grants are not copied with it: supabase.sql's grant to postgres, made again.
+    "$PG/psql" -h "$SOCK" -p "$PORT" -d fabrik -U supabase_admin -q -c "grant create on database $(echo "$1" | tr - _) to postgres;" || exit 1 ;;
+  esac
+  ( WORK=$WORK/$1; DB=$(echo "$1" | tr - _); mkdir -p "$WORK"; began=$(date +%s); ( "step_$(echo "$1" | tr - _)" ); status=$?
+    echo "$1 $(( $(date +%s) - began ))s" >"$OUT/$1.time"; echo "-- $1: $(( $(date +%s) - began )) s"; exit $status ) >"$OUT/$1.out" 2>&1 &
   echo "$!" >"$OUT/$1.pid"; ORDER="$ORDER $1"
 }
-# Waits for every step, prints each one's output in order, and exits 1 if any failed.
+# Waits for every step, then runs each ALONE step named, on its own, then prints each step's output in the order they
+# started, then each step's time, and exits 1 if any failed.
 finish() {
+  for name in $ORDER; do wait "$(cat "$OUT/$name.pid")"; echo $? >"$OUT/$name.status"; done
+  for name in $ALONE; do
+    case "$NAMED" in *" $name "*) ;; *) continue ;; esac
+    start "$name"; wait "$(cat "$OUT/$name.pid")"; echo $? >"$OUT/$name.status"
+  done
   failed=""
   for name in $ORDER; do
-    wait "$(cat "$OUT/$name.pid")"; status=$?
     cat "$OUT/$name.out"
-    [ "$status" -eq 0 ] || failed="$failed $name"
+    [ "$(cat "$OUT/$name.status")" -eq 0 ] || failed="$failed $name"
   done
+  echo "== each step's time, the build's first"
+  cat "$OUT/build.time" 2>/dev/null
+  for name in $ORDER; do cat "$OUT/$name.time" 2>/dev/null; done
   if [ -n "$failed" ]; then echo "FAIL steps:$failed"; exit 1; fi
   echo "PASS: every step passed:$ORDER"
 }
@@ -152,7 +194,10 @@ step_versions() {
   echo "ok - extract.ts imports sheetjs-0.20.3 from its vendor folder, and build.mjs deploys both files with it"
   # Every upgrade signed beside it, and the plugin's version raised with any change it ships.
   node "$HERE/release.mjs" "$ROOT" || exit 1
+  # Every file of the repository is in steps.map, so --changed runs the steps that cover it.
+  python3 "$HERE/steps.py" check "$ROOT" $STEPS || exit 1
 }
+
 
 # A file-search claim takes at most the rows it asks for, under the plan dead rows and stale statistics bring,
 # and two claims never take one row. It ends in a PASS notice, and a failure stops psql.
@@ -646,6 +691,21 @@ step_public_agent() {
     --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys --allow-import "$HERE/public-agent.ts" || exit 1
 }
 
+# A run of steps that need no build builds nothing.
+BUILD=""
+for name in $NAMED; do case " $NO_BUILD " in *" $name "*) ;; *) BUILD=yes ;; esac; done
+if [ -z "$BUILD" ]; then
+  for name in $STEPS; do start "$name"; done
+  finish
+  exit 0
+fi
+
+# The steps that need no build start first, beside it.
+for name in $NO_BUILD; do start "$name"; done
+began=$(date +%s)
+"$PG/initdb" -D "$WORK/data" -U supabase_admin -A trust --lc-messages=C >/dev/null || exit 1
+"$PG/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK -h 127.0.0.1" -l "$WORK/log" -w start >/dev/null || exit 1
+"$PG/createdb" -h "$SOCK" -p "$PORT" -U supabase_admin fabrik || exit 1
 psql -U supabase_admin -q -f "$HERE/supabase.sql" || exit 1
 build "$SETUP/setup.sql"
 build "$SEARCH/file-search.sql"
@@ -657,6 +717,7 @@ grep -qx 0 "$WORK/out" || { echo "FAIL a new build's reference tables are not em
 echo "ok - a new build's glossary and data dictionary tables are empty"
 # Statistics, as a project that holds data has them: without them Postgres picks joins that take seconds.
 psql -U postgres -q -c analyze || exit 1
+echo "build $(( $(date +%s) - began ))s" >"$OUT/build.time"
 
-for name in $STEPS; do start "$name"; done
+for name in $STEPS; do case " $NO_BUILD $ALONE " in *" $name "*) ;; *) start "$name" ;; esac; done
 finish
