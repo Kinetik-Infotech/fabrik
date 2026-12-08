@@ -2473,6 +2473,21 @@ reset role;
 grant create on schema fabrik to fabrik_reader;
 
 set role fabrik_reader;
+-- The caller's live standing grant in the scope that covers the kind, the record and every action: one not limited to
+-- the caller's own records first, then the soonest expiry. One read through authorisation_standing_idx, however many
+-- grants and approvals the caller has ever held.
+create or replace function fabrik_task.standing_grant(p_scope uuid, p_kind text, p_record uuid, p_actions text[]) returns uuid
+language sql stable security definer set search_path=pg_catalog as $$
+ select z.authorisation_id from fabrik.authorisation z
+ where z.executor_actor_id=(fabrik_private.read_actor()).actor_id and z.scope_id=p_scope
+  and z.mode='standing_permission' and z.revoked_at is null
+  and (z.expires_at is null or z.expires_at>clock_timestamp())
+  and p_kind=any(z.record_kinds)
+  and (z.record_id is null or z.record_id=p_record)
+  and z.allowed_actions@>coalesce(p_actions,'{}'::text[])
+ order by z.own_records,z.expires_at nulls last,z.authorisation_id limit 1
+$$;
+
 -- A version's links, each with its target's record and kind, and the title, index and id of the
 -- target's latest version, as the caller may read them.
 create or replace function fabrik_task.version_links(p_version_id uuid) returns jsonb
@@ -2503,18 +2518,24 @@ revoke create on schema fabrik_task from fabrik_writer;
 reset role;
 
 set role fabrik_owner;
+-- The items of each page, in the pages' order, joined once: each page is copied once, however many there are.
+create or replace function fabrik_task.joined(p_pages jsonb[]) returns jsonb
+language sql immutable set search_path=pg_catalog as $$
+ select coalesce(jsonb_agg(x order by p.n,e.m),'[]'::jsonb)
+ from unnest(p_pages) with ordinality p(items,n) cross join lateral jsonb_array_elements(p.items) with ordinality e(x,m)
+$$;
 -- Every scope, from fabrik_get_scopes.
 create or replace function fabrik_task.scopes() returns jsonb
 language plpgsql stable set search_path=pg_catalog as $$
-declare page jsonb; cur uuid; acc jsonb:='[]'::jsonb;
+declare page jsonb; cur uuid; pages jsonb[]:='{}';
 begin
  loop
   page:=fabrik.fabrik_get_scopes(cur,100);
-  acc:=acc||(page->'items');
+  pages:=array_append(pages,page->'items');
   cur:=(page->>'next_cursor')::uuid;
   exit when cur is null;
  end loop;
- return acc;
+ return fabrik_task.joined(pages);
 end $$;
 
 -- The scope named by its id, then its code, then its name, in any case.
@@ -2707,16 +2728,16 @@ end $$;
 -- The activities in a scope, from fabrik_get_progress.
 create or replace function fabrik_task.activities(p_scope_id uuid) returns jsonb
 language plpgsql stable set search_path=pg_catalog as $$
-declare page jsonb; cut bigint; obs timestamptz; cur uuid; acc jsonb:='[]'::jsonb;
+declare page jsonb; cut bigint; obs timestamptz; cur uuid; pages jsonb[]:='{}';
 begin
  loop
   page:=fabrik.fabrik_get_progress(cut,obs,cur,100,p_scope_id);
   cut:=(page->>'cutoff')::bigint; obs:=(page->>'observed_at')::timestamptz;
-  acc:=acc||(page->'items');
+  pages:=array_append(pages,page->'items');
   cur:=(page->>'next_cursor')::uuid;
   exit when cur is null;
  end loop;
- return acc;
+ return fabrik_task.joined(pages);
 end $$;
 
 -- A task's parent plan, and the indexes of the plan's activities.
@@ -5023,27 +5044,14 @@ end $$;
 -- grant in the request's scope that covers its kind, its record and every action, soonest expiry first.
 create or replace function fabrik_task.grant_for(p_request jsonb, p_actions text[]) returns uuid
 language plpgsql stable set search_path=pg_catalog as $$
-declare me jsonb:=fabrik.fabrik_get_actor(); page jsonb; cur uuid; acc jsonb:='[]'::jsonb; g uuid; private boolean;
+declare me jsonb:=fabrik.fabrik_get_actor(); g uuid; private boolean;
 begin
  if (me->>'requires_human_approval')::boolean then return null; end if;
  if me->>'actor_kind'='human' and me->>'authority_class'='administrator' then
   private:=coalesce((select (x->>'is_private')::boolean from jsonb_array_elements(fabrik_task.scopes()) x where x->>'scope_id'=p_request->>'scope_id'),false);
   if not private then return null; end if;
  end if;
- loop
-  page:=fabrik.fabrik_get_authorisations((me->>'actor_id')::uuid,cur,100);
-  acc:=acc||(page->'items');
-  cur:=(page->>'next_cursor')::uuid;
-  exit when cur is null;
- end loop;
- select (z->>'authorisation_id')::uuid into g from jsonb_array_elements(acc) z
- where z->>'mode'='standing_permission' and z->>'revoked_at' is null
-  and (z->>'expires_at' is null or (z->>'expires_at')::timestamptz>clock_timestamp())
-  and z->>'scope_id'=p_request->>'scope_id'
-  and (z->'record_kinds') ? (p_request->>'kind')
-  and (z->>'record_id' is null or z->>'record_id'=p_request->>'record_id')
-  and (select coalesce(bool_and((z->'allowed_actions') ? x),true) from unnest(p_actions) x)
- order by (z->>'own_records')::boolean,(z->>'expires_at')::timestamptz nulls last,z->>'authorisation_id' limit 1;
+ g:=fabrik_task.standing_grant((p_request->>'scope_id')::uuid,p_request->>'kind',(p_request->>'record_id')::uuid,p_actions);
  if g is null then
   private:=coalesce(private,(select (x->>'is_private')::boolean from jsonb_array_elements(fabrik_task.scopes()) x where x->>'scope_id'=p_request->>'scope_id'),false);
   raise exception 'No grant of yours covers % on % records in %. %',
@@ -7909,17 +7917,18 @@ notify pgrst, 'reload schema';
 set role fabrik_owner;
 create or replace function fabrik_task.record_id(p_record text, p_scope uuid) returns uuid
 language plpgsql stable set search_path=pg_catalog as $$
-declare t text:=btrim(coalesce(p_record,'')); page jsonb; cut bigint; cur bigint; hits jsonb:='[]'::jsonb; live jsonb;
+declare t text:=btrim(coalesce(p_record,'')); page jsonb; cut bigint; cur bigint; pages jsonb[]:='{}'; hits jsonb; live jsonb;
 begin
  if t='' then raise exception 'Name a record by its id or its title' using errcode='22023'; end if;
  if t ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then return t::uuid; end if;
  loop
   page:=fabrik.fabrik_find_records(null,p_scope,t,cut,cur,100);
   cut:=(page->>'cutoff')::bigint;
-  hits:=hits||coalesce((select jsonb_agg(x) from jsonb_array_elements(page->'items') x where lower(btrim(x->>'title'))=lower(t)),'[]'::jsonb);
+  pages:=array_append(pages,coalesce((select jsonb_agg(x) from jsonb_array_elements(page->'items') x where lower(btrim(x->>'title'))=lower(t)),'[]'::jsonb));
   cur:=(page->>'next_cursor')::bigint;
   exit when cur is null;
  end loop;
+ hits:=fabrik_task.joined(pages);
  if jsonb_array_length(hits)=1 then return (hits->0->>'record_id')::uuid; end if;
  if jsonb_array_length(hits)=0 then raise exception 'Record unavailable: no record you can read has the title "%"',t using errcode='42501'; end if;
  -- Only where more than one has the title is each read for whether it is trashed.
@@ -13553,7 +13562,7 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope
