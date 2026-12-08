@@ -286,14 +286,14 @@ export const SENT_PROMPT = [
   FILES_RULE,
   "Answer as JSON in the given schema.",
 ].join("\n\n");
-/** Whether the item is new lines of a chat file the WhatsApp plugin wrote, in the person's files, where a line from Me
+/** Whether the item is new lines of a chat file the WhatsApp plugin wrote, in the person's private scope, where a line from Me
  * is a message the person sent. Only that plugin writes a sender as Me, and it renames a contact who calls themselves Me. */
-export function isChatFile(item: Pick<Item, "source" | "key" | "label">): boolean {
-  return item.source === "files" && typeof item.key === "string" && /^whatsapp\/[^/]+\.md$/.test(item.key) && item.label?.added === true;
+export function isChatFile(item: Pick<Item, "source" | "key" | "label" | "private">): boolean {
+  return item.private === true && item.source === "files" && typeof item.key === "string" && /^whatsapp\/[^/]+\.md$/.test(item.key) && item.label?.added === true;
 }
 /** The classes triage may give an item: a sent email's promise or noise; a chat's new lines that are all the person's own,
  * know, noise or suspect; any other item, action, know, noise or suspect. */
-export function classesFor(item: Pick<Item, "sent" | "text" | "source" | "key" | "label" | "suspect">): string[] {
+export function classesFor(item: Pick<Item, "sent" | "text" | "source" | "key" | "label" | "suspect" | "private">): string[] {
   if (item.sent === true) return ["promise", "noise"];
   const { own, others } = chatSenders(item);
   const checked = Array.isArray(item.suspect) && item.suspect.length > 0;
@@ -315,6 +315,8 @@ type Item = {
   item_date: Date | string | null; text: string | null; attachments: Record<string, unknown>[]; triage: unknown; history: boolean; sent: boolean;
   /** The reasons a mailbox's check found the email suspect, or null. */
   suspect?: { check?: string; why?: string }[] | null;
+  /** Whether the item's scope is a person's private scope, where the WhatsApp plugin saves their chats. */
+  private?: boolean;
 };
 type Related = { name: string; path: string };
 
@@ -396,7 +398,7 @@ async function offeredFiles(item: Item): Promise<Related[]> {
 }
 
 /** How many of a WhatsApp chat file's message lines are the person's own, saved as from Me, and how many are other people's. */
-export function chatSenders(item: Pick<Item, "text" | "source" | "key" | "label">): { own: number; others: number } {
+export function chatSenders(item: Pick<Item, "text" | "source" | "key" | "label" | "private">): { own: number; others: number } {
   let own = 0, others = 0;
   if (!isChatFile(item)) return { own, others };
   for (const m of (item.text ?? "").matchAll(/^- \d{2}:\d{2} \*\*(.+?):\*\* /gm)) m[1] === "Me" ? own++ : others++;
@@ -458,7 +460,7 @@ async function triage() {
     let carried: Item[] = [];
     try {
       const items = await sql`select i.item_id, i.scope_id, s.code as bucket, i.source, i.object, i.key, i.label, i.item_date, i.text, i.attachments,
-          i.triage, i.history, i.sent, i.suspect
+          i.triage, i.history, i.sent, i.suspect, s.is_private as private
         from fabrik_private.new_item i join fabrik.scope s on s.scope_id = i.scope_id
         where i.item_id = any(${ids}::uuid[]) and i.triage is null and not i.history order by i.copied_at, i.item_id` as unknown as Item[];
       for (const [at, item] of items.entries()) {

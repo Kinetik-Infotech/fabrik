@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classifyInbound, formatInbound, jidUser, mediaNote, cleanName } from "../mcp/handler.mjs";
+import { senderName, entry } from "../mcp/archive.mjs";
 import { normalizeE164, maskPhone } from "../mcp/normalize.mjs";
 
 const DM = "447700900123@s.whatsapp.net";
@@ -51,6 +52,13 @@ test("a sender's name can't break the file's Markdown", () => {
   for (const n of ["Me", "me", "ME", "*Me*", " Me ", "Ｍｅ", "Ме"]) assert.notEqual(cleanName(n).trim(), "Me", n);
   assert.equal(cleanName("Me"), "Me (contact)");
   assert.equal(cleanName("Mel"), "Mel");
+  // The file names Me only for a message the person sent, whatever name a stored record carries.
+  assert.equal(senderName({ fromMe: true, from: "Me" }), "Me");
+  assert.equal(senderName({ fromMe: false, from: "Me" }), "Me (contact)");
+  assert.equal(senderName({ from: "ｍｅ" }), "ｍｅ (contact)");
+  assert.equal(senderName({ from: "Sam" }), "Sam");
+  // Nor can a stored name close the bold early, so that the line reads as from Me.
+  assert.doesNotMatch(entry({ id: "A1", at: Date.UTC(2026, 11, 8, 8), from: "Me:** x", text: "hi" }, "UTC"), /^- \d{2}:\d{2} \*\*Me:\*\* /);
 });
 
 test("jidUser, normalizeE164 and maskPhone", () => {

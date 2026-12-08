@@ -46,10 +46,13 @@ export const oneLine = text => plain(text).replace(/\n+/g, " ");
 /** A message id as the file holds it: letters, digits and _ . - only. */
 export const safeId = id => String(id).replace(/[^A-Za-z0-9_.-]/g, "_");
 
-/** Who sent a message, as the file shows them: their name or number, else the id WhatsApp knows them by, never as a
+/** Who sent a message, as the file shows them: Me for a message the person sent, else their name or number, cleaned
+ * again so no stored name can read as Me or close the bold around it, else the id WhatsApp knows them by, never as a
  * phone number. */
 export function senderName(m) {
-  if (m.from) return m.from;
+  if (m.fromMe) return "Me";
+  const name = cleanName(m.from);
+  if (name) return name;
   const id = jidUser(m.sender);
   return id ? `Unknown (WhatsApp id ${id})` : "Unknown";
 }
