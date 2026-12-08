@@ -29,6 +29,7 @@ test/stand-in/steps.*                               versions
 # fabrik's and file search's upgrades: signed, applied over their bases, bundled by the connector and applied by setup.
 setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow fabrik-apps own-records-times
 setup/upgrades/0051-slack.*                          versions upgrades setup-flow fabrik-apps slack
+setup/upgrades/0052-slack-approvals.*                versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps
 setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once
 test/stand-in/upgrades.sh                           upgrades
