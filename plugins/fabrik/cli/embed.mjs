@@ -131,11 +131,13 @@ export function describe(result) {
     : "Made no vectors: nothing was waiting for one."];
   if (result.failed) lines.push(`${count(result.failed, "vector", "vectors")} could not be made, and ${result.failed === 1 ? "waits" : "wait"} to be tried again in 10 minutes.`);
   if (result.passed_over) lines.push(`${count(result.passed_over, "part was", "parts were")} passed over, because the file changed or fabrik did not take the vector. ${result.passed_over === 1 ? "It waits" : "They wait"} to be tried again in 10 minutes.`);
+  // fabrik stops each count at 10,000 and says at_least, from file search's upgrade 0023-claims-by-index.
+  const atLeast = w => (w?.at_least ? "At least " : "");
   const others = waitingCount(result.waiting_for_others);
-  if (others) lines.push(`${others} more wait in scopes where you may only read files. Someone who may add or change files there makes them, or fabrik itself within the hour.`);
+  if (others) lines.push(`${atLeast(result.waiting_for_others)}${others} more wait in scopes where you may only read files. Someone who may add or change files there makes them, or fabrik itself within the hour.`);
   const left = waitingCount(result.waiting);
-  if (result.stopped === "time limit") lines.push(`Stopped after 10 minutes. ${left} still wait: run fabrik embed again to make them.`);
-  else lines.push(left ? `${left} still wait, held by another computer or waiting to be tried again.` : "Nothing else waits.");
+  if (result.stopped === "time limit") lines.push(`Stopped after 10 minutes. ${atLeast(result.waiting)}${left} still wait: run fabrik embed again to make them.`);
+  else lines.push(left ? `${atLeast(result.waiting)}${left} still wait, held by another computer or waiting to be tried again.` : "Nothing else waits.");
   return lines;
 }
 

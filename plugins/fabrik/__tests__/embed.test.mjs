@@ -1,7 +1,7 @@
 // fabrik embed's run: each part it claims gets its vector or its reason, even when the run's time is up.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { embedWaiting } from "../cli/embed.mjs";
+import { describe, embedWaiting } from "../cli/embed.mjs";
 
 const unit = () => { const v = new Array(384).fill(0); v[0] = 1; return v; };
 
@@ -22,4 +22,13 @@ test("a run whose time is up part-way through a claim keeps each part it claimed
   assert.equal(claims, 1);
   assert.equal(result.stopped, "time limit");
   assert.equal(result.embedded.chunk, 5);
+});
+
+test("a count fabrik stopped at 10,000 is said as at least that many", () => {
+  const result = { embedded: { chunk: 50, sentence: 0 }, seconds: 3, runtime: "native", failed: 0, passed_over: 0,
+    waiting: { chunks: 10000, sentences: 10000, at_least: true }, waiting_for_others: { chunks: 5, sentences: 0, at_least: false } };
+  const lines = describe(result);
+  assert.ok(lines.includes("At least 20000 still wait, held by another computer or waiting to be tried again."), lines.join("\n"));
+  assert.ok(lines.some(line => line.startsWith("5 more wait in scopes")), lines.join("\n"));
+  assert.ok(describe({ ...result, stopped: "time limit" }).includes("Stopped after 10 minutes. At least 20000 still wait: run fabrik embed again to make them."));
 });
