@@ -150,6 +150,59 @@ export async function waitHealthy(c, ref, { timeoutMs = 600000, everyMs = 10000,
   }
 }
 
+// ---- Compute size ----
+//
+// A project's compute size, from its billing add-ons, as https://supabase.com/docs/guides/platform/compute-and-disk gives
+// them. Nano has 0.5 GB of memory, too little for file search's vector indexes: an upgrade that builds one stops part way
+// with "No space left on device". On a paid plan Supabase bills Nano at Micro's price, and the plan's $10 compute credit
+// covers one Micro project, so setup moves a paid project to Micro once the owner agrees, and update applies no upgrade
+// on Nano.
+
+export const NANO = "ci_nano";
+export const MICRO = "ci_micro";
+export const COMPUTE_TASK_TITLE = "Move the database to Micro compute";
+/** The steps a person follows in Supabase's dashboard. */
+export const COMPUTE_TASK_STEPS = "In Supabase, open the project, then Project Settings, then Compute and Disk. Choose Micro, and confirm. "
+  + "The database restarts, and is offline for a few minutes. On Supabase's Free plan, first move the organisation to Pro, whose compute credit covers Micro.";
+/** The line a check that stops on Nano gives. */
+export const COMPUTE_STOP = `The project's database is on Nano compute, which has too little memory for the upgrades. ${COMPUTE_TASK_TITLE}: ${COMPUTE_TASK_STEPS} Then run this again.`;
+/** What setup tells the owner before it asks to move a paid project to Micro. */
+export const COMPUTE_ASK = "Your project's database is on Nano compute, with 0.5 GB of memory, too little for file search. "
+  + "On a paid plan, Supabase charges Nano at Micro's price, and the plan's compute credit covers one Micro project. "
+  + "Moving it to Micro restarts the database, which is offline for a few minutes.";
+
+/** Whether a plan is a paid one: any plan Supabase gives but free. An organisation whose plan is not given counts as paid. */
+export const paidPlan = plan => plan !== "free";
+
+/**
+ * The project's compute size: the variant id of its compute_instance add-on, such as ci_micro, or ci_nano when it has none,
+ * as a project on Nano has. GET /v1/projects/{ref}/billing/addons.
+ */
+export async function computeSize(c, ref) {
+  const addons = await c.call("GET", `/v1/projects/${encodeURIComponent(ref)}/billing/addons`);
+  const compute = (addons?.selected_addons ?? []).find(a => a?.type === "compute_instance");
+  return typeof compute?.variant?.id === "string" ? compute.variant.id : NANO;
+}
+
+/**
+ * The compute size as a check reads it: { size, nano }, or { size: null, nano: false, problem } when Supabase refuses the
+ * read, as it does a token for Edge Functions alone, so the check says why it could not tell.
+ */
+export async function computeCheck(c, ref) {
+  try {
+    const size = await computeSize(c, ref);
+    return { size, nano: size === NANO };
+  } catch (err) {
+    if (!(err instanceof Refused)) throw err;
+    return { size: null, nano: false, problem: `Supabase did not give the project's compute size: ${err.message}` };
+  }
+}
+
+/** Moves the project to Micro compute. PATCH /v1/projects/{ref}/billing/addons. The database restarts. */
+export async function moveToMicro(c, ref) {
+  await c.call("PATCH", `/v1/projects/${encodeURIComponent(ref)}/billing/addons`, { addon_type: "compute_instance", addon_variant: MICRO });
+}
+
 /** Runs sql in the project's database, and returns its rows. POST /v1/projects/{ref}/database/query. */
 export async function query(c, ref, sql) {
   const rows = await c.call("POST", `/v1/projects/${encodeURIComponent(ref)}/database/query`, { query: sql });

@@ -102,7 +102,10 @@ export function itemsLine(result) {
       .filter(c => !c.startsWith("0 "));
     parts.push(`fabrik: ${plural(items.length, "new item has", "new items have")} arrived that the person hasn't been shown: ${counts.join(", ")}${noise ? `, and ${noise} noise, counted and not listed` : ""}. `
       + "Before answering, show them on the new-items card: call the connector's show_card with kind new, person, drawn_at, title, "
-      + `noise, ${noise}, and items, as given below. It takes no file.\n\n`
+      + `noise, ${noise}, and items, as given below. It takes no file. `
+      + "Give each item that isn't suspect its actions: up to 3 buttons that fit what it is, each { label, text }, such as Add to calendar for a fixture or meeting, "
+      + "Draft reply for a message that needs an answer, Make a task for something due, or Save attachment for one that wasn't saved. "
+      + "text is the request a press puts in the person's message box, naming the item in full, with no web address.\n\n"
       + `Then call fabrik_mark_notified through run_function, with p_item_ids set to the item_id of each item shown${noiseIds.length ? `, and these noise items: ${marked(noiseIds)}` : ""}. `
       + "For a promise, propose a task with its due date, for the person to approve. "
       + "For each attachment that wasn't saved, other than one skipped as suspect or a suspect item's, offer to save it into the scope's files, then to download it to the person's computer with mail_download_attachment. Ask one at a time, each with Yes and No. "
