@@ -1,5 +1,5 @@
 -- 0053-archived-chats-not-triaged
--- base: 074c1a4
+-- base: 668f3a9
 -- redeploy: none
 -- A message in a WhatsApp chat the person archived went to triage like any other. The whatsapp plugin now marks an
 -- archived chat's file with the line <!-- wa-archived -->, and each save of a marked chat is history, shown to no one.
