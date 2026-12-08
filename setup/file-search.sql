@@ -3082,7 +3082,7 @@ revoke all on function file_search.work_counts(text[],text[],uuid) from public, 
 
 -- ===================================================================
 -- Claims and counts of what waits for a vector, through indexes of the person's own files, from upgrade
--- 0023-claims-by-index.
+-- 0021-claims-by-index.
 -- ===================================================================
 -- Each bucket's files, as their versions name them.
 create index if not exists file_version_bucket_file on file_search.file_version(bucket_id, object_id) where object_id is not null;
@@ -3097,7 +3097,7 @@ create index if not exists sentence_device_waiting on file_search.chunk_sentence
 -- files once, by their versions. For each kind it walks chunk_device_waiting or sentence_device_waiting for those
 -- files. It looks at 1,000 rows at most, leaving out rows tried in the last 5 minutes or claimed in the last 10. It
 -- checks each row again in that order and takes the first it may, file by file. So a claim reads a bounded number of
--- pages however much waits. Upgrade 0023-claims-by-index.
+-- pages however much waits. Upgrade 0021-claims-by-index.
 create or replace function file_search.claim_for_device(p_claimant uuid, p_buckets text[], p_limit integer, p_object uuid default null)
 returns table(kind text, id uuid, body text)
 language plpgsql volatile set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
@@ -3156,7 +3156,7 @@ end $$;
 -- is superseded or withheld. A sentence counts unless it is held, so its part waits or has its vector. A retired
 -- version's waiting parts and sentences are retired with it, so the count reads no version. Each count walks
 -- chunk_device_waiting or sentence_device_waiting for the buckets' files. It stops at 10,000, and at_least is then
--- true. Upgrade 0023-claims-by-index.
+-- true. Upgrade 0021-claims-by-index.
 create or replace function file_search.waiting_for_device(p_buckets text[]) returns jsonb
 language plpgsql stable set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
 declare cap constant integer:=10000; files uuid[]; ch bigint; se bigint;
@@ -3173,4 +3173,4 @@ revoke all on function file_search.claim_for_device(uuid,text[],integer,uuid), f
  from public, anon, authenticated;
 
 -- The upgrades this build already contains, so a new project has none pending.
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0023-claims-by-index') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index') on conflict (id) do nothing;

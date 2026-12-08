@@ -1,4 +1,4 @@
--- Checks file search's upgrade 0023-claims-by-index and fabrik's 0053-claim-counts-by-file. fabrik_claim_embedding is
+-- Checks file search's upgrade 0021-claims-by-index and fabrik's 0052-claim-counts-by-file. fabrik_claim_embedding is
 -- the call each computer makes to claim parts for their vectors and to count what still waits. It must read a bounded
 -- number of pages however much waits. Before these upgrades, its count read every waiting part and sentence of the
 -- person's scopes, and again of every scope they read. Its claim walked every waiting part and sentence of the project
@@ -81,7 +81,7 @@ create function pg_temp.after(p_step text) returns void language sql as $$
 $$;
 -- Each call's pages of every table together stay under p_most. The tables are vacuumed before each call. Then a
 -- count's index-only walk fetches no row that an earlier claim changed. Such fetches are at most one for each row
--- walked, 10,001, however much waits. A call that reads a table whole, as the counts and claims before upgrade 0023
+-- walked, 10,001, however much waits. A call that reads a table whole, as the counts and claims before upgrade 0021
 -- did, reads more than 8,000.
 create function pg_temp.bounded(p_step text, p_most bigint) returns jsonb language plpgsql as $$
 declare g claim_check.got; total bigint;

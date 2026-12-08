@@ -1,4 +1,4 @@
--- 0054-archived-chats-not-triaged
+-- 0053-archived-chats-not-triaged
 -- base: 074c1a4
 -- redeploy: none
 -- A message in a WhatsApp chat the person archived went to triage like any other. The whatsapp plugin now marks an
@@ -114,4 +114,4 @@ begin
 end $$;
 revoke all on function fabrik_private.file_new_items() from public, anon, authenticated;
 
-insert into fabrik_private.schema_upgrade(id) values ('0054-archived-chats-not-triaged') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0053-archived-chats-not-triaged') on conflict (id) do nothing;
