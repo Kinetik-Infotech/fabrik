@@ -13562,7 +13562,42 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup');
+-- Ask in Slack, as upgrade 0051 adds it. slack_person ties a Slack user, in one workspace, to one actor. Only the
+-- slack-events function's Sign in with Slack callback writes a row, once the person's own Slack sign-in gives the email
+-- they sign in to fabrik with. Their Disconnect deletes it, and no administrator and no tool writes one. slack_event_seen
+-- keeps each Slack event's id, and each Slack sign-in's state once it is used, for an hour, so a retried event is
+-- answered once and a sign-in link works once. Neither holds a question or an answer. Only the slack-events function
+-- reads or changes them.
+set role fabrik_owner;
+create table if not exists fabrik_private.slack_person (
+ team_id text not null check (team_id ~ '^[TE][A-Z0-9]{2,30}$'),
+ slack_user text not null check (slack_user ~ '^[UW][A-Z0-9]{2,30}$'),
+ actor_id uuid not null,
+ at timestamptz not null default now(),
+ primary key (team_id, slack_user)
+);
+create index if not exists slack_person_actor on fabrik_private.slack_person (actor_id);
+create table if not exists fabrik_private.slack_event_seen (
+ event_id text primary key check (length(event_id) between 1 and 200),
+ at timestamptz not null default now()
+);
+create index if not exists slack_event_seen_at on fabrik_private.slack_event_seen (at);
+alter table fabrik_private.slack_person enable row level security;
+alter table fabrik_private.slack_event_seen enable row level security;
+revoke all on fabrik_private.slack_person, fabrik_private.slack_event_seen from public, anon, authenticated;
+reset role;
+
+-- The Auth user an actor's Slack questions are read as, or null: the actor has a sign-in, and it and the person
+-- accountable for it are enabled. The slack-events function calls it, as the postgres login, before it ties a Slack user
+-- to the actor and before each answer.
+create or replace function fabrik_private.slack_actor_ok(p_actor uuid) returns uuid
+language sql stable security definer set search_path=pg_catalog as $$
+ select a.auth_user_id from fabrik.actor a join fabrik.actor h on h.actor_id=a.accountable_human_id
+ where a.actor_id=p_actor and a.enabled and h.enabled and a.auth_user_id is not null
+$$;
+revoke all on function fabrik_private.slack_actor_ok(uuid) from public, anon, authenticated, service_role;
+
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

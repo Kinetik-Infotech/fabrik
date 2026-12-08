@@ -368,8 +368,8 @@ try {
   // Each hosted function, as setup deploys it: a name, an entrypoint, verify_jwt and its files.
   let ran = await run([BUILD, "functions"]);
   const listed = JSON.parse(ran.out) as { name: string; verify_jwt: boolean; entrypoint_path: string; files: { name: string; path: string }[] }[];
-  check("build.mjs functions lists fabrik-setup, file search's three functions, fabrik-upgrade, graph-reader, public-agent, source-pull, source-watch, source-alert, source-query and fabrik-apps, in the order setup deploys them",
-    listed.map(f => f.name).join(",") === "fabrik-setup,file-search-worker,file-search,file-search-purge,fabrik-upgrade,graph-reader,public-agent,source-pull,source-watch,source-alert,source-query,fabrik-apps", listed.map(f => f.name));
+  check("build.mjs functions lists fabrik-setup, file search's three functions, fabrik-upgrade, graph-reader, public-agent, slack-events, source-pull, source-watch, source-alert, source-query and fabrik-apps, in the order setup deploys them",
+    listed.map(f => f.name).join(",") === "fabrik-setup,file-search-worker,file-search,file-search-purge,fabrik-upgrade,graph-reader,public-agent,slack-events,source-pull,source-watch,source-alert,source-query,fabrik-apps", listed.map(f => f.name));
   for (const f of listed) {
     // A function that imports _shared is deployed under <name>/, beside _shared/, so each import resolves as on disk.
     const own = f.entrypoint_path === "index.ts" ? "" : `${f.name}/`;

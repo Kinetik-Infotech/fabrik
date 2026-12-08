@@ -518,7 +518,7 @@ try {
   // fabrik's skills, served under the MCP Skills extension, in the instructions' index and through read_skill, to a
   // person with no grant, since they read no records.
   const SKILL_NAMES = ["board", "brand", "business", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
-    "notion-import", "obsidian-import", "outstanding", "projects", "public-agent", "purpose", "records", "reference", "sources", "substack-import", "support", "writing", "x-import"];
+    "notion-import", "obsidian-import", "outstanding", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
   const URIS = SKILL_NAMES.map((n) => `skill://fabrik/${n}/SKILL.md`);
   const { SKILLS: SKILL_FILES } = await import("../../setup/functions/fabrik-apps/skills.ts");
   const skillsList = await mcp(outsiderToken, "skills/list");
@@ -538,7 +538,7 @@ try {
     init.body?.result?.capabilities?.resources !== undefined && skillExt !== undefined && skillExt.directoryRead !== true, init.body?.result?.capabilities);
   // deno-lint-ignore no-explicit-any
   const listedSkills = (skillsList.body?.result?.skills ?? []) as any[];
-  check("skills/list gives a person with no grant the 23 skills' URIs, each file with a sha256 digest",
+  check("skills/list gives a person with no grant the 24 skills' URIs, each file with a sha256 digest",
     JSON.stringify(listedSkills.map((s) => s.uri)) === JSON.stringify(URIS)
       && listedSkills.every((s) => Array.isArray(s.resources) && s.resources.length > 0 && s.resources.every((r: { digest: string }) => /^sha256:[0-9a-f]{64}$/.test(r.digest))),
     skillsList.body);
@@ -585,9 +585,9 @@ try {
     listed.length > 0 && listed.every((t) => t.inputSchema?.additionalProperties === false), listed.filter((t) => t.inputSchema?.additionalProperties !== false).map((t) => t.name));
   const DESTRUCTIVE = ["unlink_records", "vault_call", "run_function", "delete_record", "workflow_delete", "contact_delete", "group_manage", "mail_setup_save", "connections_setup_save", "connections_off", "sources_setup_save", "sources_off",
     "sources_feed_save", "sources_feed_remove", "sources_alert_save", "sources_alert_remove", "mail_watch_set",
-    "public_agent_setup_save", "public_agent_off", "public_knowledge_save", "public_instructions_save", "public_agent_change", "public_agent_remove", "public_conversations_delete", "public_agent_settings_change", "mail_draft_edit", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "mail_signature_set", "login_save", "login_remove"].sort();
+    "public_agent_setup_save", "public_agent_off", "public_knowledge_save", "public_instructions_save", "public_agent_change", "public_agent_remove", "public_conversations_delete", "public_agent_settings_change", "mail_draft_edit", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "mail_signature_set", "login_save", "login_remove", "slack_setup_save", "slack_off", "slack_disconnect"].sort();
   const OUTSIDE = ["mail_read", "mail_search", "mail_fetch_body", "mail_fetch_attachment", "mail_save_attachment", "mail_check", "mail_setup_save", "card_call", "show_connections_setup", "connections_setup_save",
-    "show_public_agent_setup", "public_agent_setup_save", "public_agent_settings_change", "mail_draft", "mail_draft_edit", "mail_draft_list", "mail_draft_send", "mail_send", "mail_reply", "mail_delete"].sort();
+    "show_public_agent_setup", "public_agent_setup_save", "public_agent_settings_change", "mail_draft", "mail_draft_edit", "mail_draft_list", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "slack_setup_save"].sort();
   check("tools/list gives every tool a title and a hint: read-only tools, the show cards among them, readOnlyHint true; deleting, removing, replacing and sending tools destructiveHint true",
     listed.length > 0 && listed.every((t) => typeof t.title === "string" && t.title.length > 0 && typeof t.annotations?.readOnlyHint === "boolean"
       && (t.annotations.readOnlyHint || typeof t.annotations.destructiveHint === "boolean"))

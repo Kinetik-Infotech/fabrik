@@ -1,0 +1,49 @@
+<style>
+.sc-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sc-buttons a.fk-btn { text-decoration: none; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Slack</h2></div>
+  <div id="fk-body">
+    <p class="fk-sub">Ask your fabrik agent in Slack, in a direct message to the app or by mentioning it in a channel. Each answer comes to you alone, in a direct message, and reads only what you can open in fabrik. In Slack it only reads: ask for changes in Claude.</p>
+    <p id="sc-state"></p>
+    <div class="sc-buttons">
+      <a class="fk-btn" id="sc-connect" target="_blank" rel="noopener noreferrer" hidden>Connect</a>
+      <button class="fk-btn" id="sc-disconnect" type="button" hidden>Disconnect</button>
+    </div>
+    <p id="sc-said" aria-live="polite"></p>
+  </div>
+</div>
+<script>
+// The Slack card: whether the person's own Slack account is connected, from show_slack_connect's result. Connect opens
+// the person's own Sign in with Slack, which connects only when Slack confirms the email they sign in to fabrik with.
+// The link works for ten minutes and once, so the card asks slack_connect_link for a new one after each press.
+// Disconnect calls slack_disconnect.
+function say(text, refused) { var p = $("sc-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function show(given) {
+  var connected = given.connected === true, setUp = given.set_up === true;
+  $("sc-state").textContent = !setUp ? "Slack isn't set up for fabrik yet. Ask your administrator to set it up."
+    : connected ? "Your Slack account is connected." : "Your Slack account isn't connected yet.";
+  $("sc-disconnect").hidden = !connected;
+  $("sc-connect").hidden = !setUp || connected || !given.link;
+  if (given.link) $("sc-connect").href = given.link;
+}
+$("sc-connect").addEventListener("click", function () {
+  say("Sign in with Slack in the new tab. Use the account with the email you sign in to fabrik with.", false);
+  reported("slack_connect", true, "Connect was pressed.", {});
+  setTimeout(function () {
+    read("slack_connect_link", {}).then(function (d) { if (d.link) $("sc-connect").href = d.link; }, function () {});
+  }, 500);
+});
+$("sc-disconnect").addEventListener("click", function () {
+  $("sc-disconnect").disabled = true;
+  card.call("slack_disconnect", {}).then(function (r) {
+    if (r && !r.isError) {
+      var line = "Your Slack account is disconnected.";
+      say(line, false); reported("slack_disconnect", true, line, {});
+      read("slack_connect_link", {}).then(function (d) { show({ set_up: true, connected: false, link: d.link }); }, function () { show({ set_up: true, connected: false }); });
+    } else { var why = textOf(r) || "fabrik gave nothing back."; say("Not disconnected: " + why, true); reported("slack_disconnect", false, why, {}); }
+  }, function (e) { say("Not disconnected: " + String(e && e.message || e), true); }).then(function () { $("sc-disconnect").disabled = false; });
+});
+onResult(function (given) { show(given); });
+</script>
