@@ -6,7 +6,8 @@
 // source-watch's mail mode, against fake-imap.ts on implicit TLS, copies only the messages new since its last check,
 // reads nothing more than STATUS while the inbox is unchanged, and copies the last 30 days again after a new
 // UIDVALIDITY; and that its calendar mode copies a feed once, then copies nothing on a 304 or on a body with the same
-// SHA-256, and removes the copy of a day whose events went. Storage and the feed's server are answered here. run.sh runs
+// SHA-256, and removes the copy of a day whose events went; and that fabrik_queue_due_pulls queues a pull only for a
+// connector copy over 15 minutes old. Storage and the feed's server are answered here. run.sh runs
 // it with the certificates it made, trusted through DENO_CERT.
 import postgres from "npm:postgres@3.4.9";
 import { createHash, createHmac } from "node:crypto";
@@ -424,6 +425,43 @@ try {
   const gone = await admin({ action: "remove_feed", label: "work" });
   const [left] = await sql`select count(*)::int as n from vault.secrets where name = 'calendar_feed_work'`;
   check("removing the feed takes its address out of the Vault", gone.body?.address === "removed" && left.n === 0, { gone, left });
+
+  // 4. Connector copies due again: fabrik_queue_due_pulls queues a session pull for each object copied over 15 minutes
+  // ago, once its history is in, in the scopes where the person may change files, and never twice.
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const dueObject = (name: string, minutes: number | string, history = true) => ({ name, key: "id", date: "updated_at", cursor: "c1", rows: 3,
+    last_copy: typeof minutes === "number" ? ago(minutes) : minutes, history_done: history });
+  for (const [scope, name, objects] of [
+    ["systems", "notes", [dueObject("pages", 120), dueObject("fresh", 1), dueObject("loading", 120, false), dueObject("odd", "soon"), dueObject("bad", "2026-13-45T00:00:00Z")]],
+    ["systems_payroll", "ledger", [dueObject("entries", 60)]],
+    ["systems", "billing", [dueObject("invoices", 120)]],
+    ["systems", "mail_post", [dueObject("messages", 120)]],
+  ] as const) {
+    const [{ r }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_add_record(${scope}, 'model', ${"Source: " + name}, 'Keep current check', ${tx.json(source(name, objects as unknown[]) as never)}) as r`);
+    if (!r?.record_id) throw new Error(`the source ${name} was not saved: ${JSON.stringify(r)}`);
+  }
+  await sql`insert into fabrik_private.source_hosted(source, hosted, changed_by) values ('billing', true, ${owner}::uuid)`;
+  await sql`insert into fabrik_private.mailbox(name, host, port, username, watch) values ('post', 'localhost', ${fake.port}, ${USER}, false)`;
+  const due = async (auth: string) => (await as(auth, (tx) => tx`select fabrik.fabrik_queue_due_pulls() as r`))[0].r;
+  const pulls = async () => (await sql`select dedupe_key from fabrik_private.job where kind = 'pull' and lane = 'session' and state = 'waiting' order by dedupe_key`)
+    .map((r) => r.dedupe_key).join(",");
+  const rory4 = await due(roryAuth);
+  check("Rory, who only reads systems, queues no pull", rory4?.due === 0 && rory4?.waiting === 0 && await pulls() === "", { rory4, pulls: await pulls() });
+  const firstDue = await due(patAuth);
+  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time or a date that is not one, a hosted source or a mailbox",
+    firstDue?.due === 2 && firstDue?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { firstDue, pulls: await pulls() });
+  const dueAgain = await due(patAuth);
+  check("a second call queues no pull twice", dueAgain?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { dueAgain, pulls: await pulls() });
+  const oneDue = await as(patAuth, (tx) => tx`select fabrik.fabrik_queue_due_pulls(1) as r`);
+  check("p_limit caps how many objects one call takes", oneDue[0].r?.due === 1, oneDue);
+  await sql`update fabrik_private.job set state = 'done', finished_at = clock_timestamp() where dedupe_key = 'pull:notes:pages' and state = 'waiting'`;
+  const afterDone = await due(patAuth);
+  check("a pull that ended in the last 15 minutes is not queued again, though its last copy is still old",
+    afterDone?.waiting === 1 && await pulls() === "pull:ledger:entries", { afterDone, pulls: await pulls() });
+  await sql`update fabrik_private.job set finished_at = clock_timestamp() - interval '16 minutes' where dedupe_key = 'pull:notes:pages'`;
+  const later = await due(patAuth);
+  check("15 minutes after it ended, the object's pull is queued again", later?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages",
+    { later, pulls: await pulls() });
 } finally {
   await fake.close();
   await sql.end();

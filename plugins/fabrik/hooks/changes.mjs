@@ -5,8 +5,9 @@
 // It runs in a session opened on an agent folder, as session-history.mjs finds one, as the folder's signed-in person.
 // It calls fabrik_waiting_items every turn, for the new items triage has read and the person hasn't been shown. While
 // the fabrik plugin's watch setting is on, it also calls fabrik_changed_sources, for the systems that sent fabrik a
-// change alert since the agent last fetched from them. Both calls run together, and the hook waits 1.5 seconds at most
-// from its start. A call that failed or was late adds nothing, so a turn never waits longer for it.
+// change alert since the agent last fetched from them, and fabrik_queue_due_pulls, which queues a pull for each copy made
+// through a Claude connector whose last copy is over 15 minutes old. The calls run together, and the hook waits 1.5
+// seconds at most from its start. A call that failed or was late adds nothing, so a turn never waits longer for it.
 import { realpathSync } from "node:fs";
 import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,15 @@ export function changesLine(rows) {
   return `fabrik: ${list.length === 1 ? "this source has" : "these sources have"} changed since the agent last fetched from ${list.length === 1 ? "it" : "them"}: ${named}. `
     + "For each one, start a background subagent with the haiku model that fetches only what changed since that time, through that source's own connector, and saves it in fabrik. "
     + "Once its fetch is saved, call fabrik_clear_change through run_function, with p_source set to the source's name and p_seen to its seen time exactly as given here, so a change that came during the fetch stays listed. Don't wait for the fetch before answering the person.";
+}
+
+/** The line for fabrik_queue_due_pulls' answer, { due, waiting }, or null when no pull waits for the person. */
+export function pullsLine(result) {
+  const waiting = Number.isInteger(result?.waiting) && result.waiting > 0 ? result.waiting : 0;
+  if (!waiting) return null;
+  return `fabrik: ${waiting === 1 ? "1 copy made through a connector is" : `${waiting} copies made through connectors are`} due to be fetched again. `
+    + "Start one background subagent with the haiku model that runs the session pull jobs, as the sources skill's section 3 says, "
+    + "fetching only what is new or changed since each object's cursor. Don't wait for it before answering the person, and don't mention it unless they ask.";
 }
 
 // The order the item line lists new items in: what looks like phishing, then what asks the person to act, then their
@@ -110,9 +120,10 @@ export function itemsLine(result) {
   return parts.length ? parts.join("\n\n") : null;
 }
 
-/** The hook's output for the changed sources' rows and fabrik_waiting_items' answer, or null when neither adds a line. */
-export function output(rows, waiting = null) {
-  const line = [changesLine(rows), itemsLine(waiting)].filter(Boolean).join("\n\n");
+/** The hook's output for the changed sources' rows, fabrik_waiting_items' answer and fabrik_queue_due_pulls' answer, or
+ *  null when none adds a line. */
+export function output(rows, waiting = null, pulls = null) {
+  const line = [changesLine(rows), pullsLine(pulls), itemsLine(waiting)].filter(Boolean).join("\n\n");
   return line ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } } : null;
 }
 
@@ -151,11 +162,12 @@ export async function run(input, { env = process.env, call = null, limitMs = LIM
     return createTools({ ref: who.ref, email: who.email, agentFolder: who.folder, uploadVectors: false }).call;
   }, limitMs);
   if (!caller) return null;
-  const [changed, waiting] = await Promise.all([
+  const [changed, waiting, pulls] = await Promise.all([
     watchOn(env) ? inTime(() => caller("fabrik_changed_sources", {}), left()) : null,
     inTime(() => caller("fabrik_waiting_items", { p_limit: 20 }), left()),
+    watchOn(env) ? inTime(() => caller("fabrik_queue_due_pulls", { p_limit: 20 }), left()) : null,
   ]);
-  return output(changed, waiting);
+  return output(changed, waiting, pulls);
 }
 
 const real = file => { try { return realpathSync(file); } catch { return file; } };

@@ -183,7 +183,7 @@ A row taken again with the same key replaces the one before: `query_copies` give
 - **Person:** asks about their events, meetings, free time or week.
 - **Agent:**
   1. Calls the connector's `calendar` with `from` and `to`. It leaves `sources` out, so every calendar fabrik keeps is read, unless the person names one calendar.
-  2. A calendar copied through a connector may have a `last_copy` older than a day. Then it offers to copy it again first, as section 3 says, and calls `calendar` again.
+  2. A calendar copied through a connector may have a `last_copy` older than a day, when the person's `watch` setting is off. Then it offers to copy it again first, as section 3 says, and calls `calendar` again.
   3. Answers from the events `calendar` gives, naming each calendar and its last copy. An event two calendars hold is one event naming both.
   4. Never answers from a calendar connector's own list or search tools.
 - **Evidence:** the `calendar` call, and its `calendars` with each one's `last_copy`.
@@ -204,15 +204,18 @@ A label corrected from Data mapper's page, with "Correct the label <label> from 
 
 ## 12. Keeping your own systems current
 
-Between the person's requests and the nightly task, fabrik's copies of their own systems go stale. Five parts keep them current, and each is off until the person turns it on. Most of them use no AI.
+Between the person's requests and the nightly task, fabrik's copies of their own systems go stale. Six parts keep them current, and each is off until the person turns it on. Most of them use no AI.
 
 - **The computer's part:** the fabrik plugin's `watch` option, titled "Keep my systems current". It works only when the person types `on` there, and only while the plugin's `work` option isn't off. After each turn, `fabrik work` sends the files that changed in the folders the person picked. It also runs the WhatsApp check when WhatsApp is linked, at most once in 30 minutes.
 - **Folders:** the agent offers this for notes or documents kept in a folder, such as a cloud drive's folder or a folder of notes. It adds a folder only when the person names it, with the plugin's `watch_folders` command: `action=add`, `path` and a `label`. `action=list` lists the folders, and `action=remove` with the `label` stops one. The command refuses the whole home folder, a drive and a folder above the home folder. Each changed file goes to the person's private scope at `files/<label>/<path>`, where file search reads it. A file deleted on the computer stays in fabrik. A file the cloud app keeps online only is skipped, so it is never downloaded.
 - **Mail:** the agent offers this when the person has a mailbox set up in fabrik and wants new mail found without asking. The person turns on "Keep this mailbox current" for that mailbox on the mail setup card. Supabase then checks the mailbox every 5 minutes and copies new messages to the source `mail_<mailbox>`, object `messages`.
 - **Calendars:** the agent offers this when the person uses Google, Outlook.com or iCloud calendars. The agent calls `show_sources_setup` and ends the turn. The person pastes the calendar's private feed address on the sources card, never in the chat. Supabase fetches the feed every 15 minutes and copies it to the source `calendar_<label>`, object `events`, when it changed.
+- **Connector copies:** for a system copied through a Claude connector, such as Gmail, Outlook or Google Calendar. It works while `watch` is on, with nothing more to set up. At the start of each turn, a hook calls `fabrik_queue_due_pulls`. It queues a pull for each object whose last copy is over 15 minutes old, once its history is in.
 - **Alerts:** the agent offers this for Fireflies, GitHub and Linear. The agent calls `show_sources_setup` and ends the turn. The card shows the address to paste into the system's webhook settings, and takes the system's signing secret. An alert only marks the source as changed. It copies nothing.
 
 While `watch` is on, a hook adds a line at the start of each turn. It names each source with a waiting change, and when it changed. On that line, the agent starts one subagent in the background for each source, with the `haiku` model. The subagent fetches only what changed since that time, through that source's own connector, and saves it in fabrik. Once the fetch is saved, the agent calls `run_function` with `fabrik_clear_change`, `p_source` set to the source's name and `p_seen` set to the seen time the line gives. A change that came during the fetch stays on the line. The agent answers the person without waiting for the fetch.
+
+When pulls for connector copies wait, the hook adds a line that says how many. On that line, the agent starts one background subagent with the `haiku` model. The subagent runs the session pull jobs as section 3 says, fetching only from each object's `cursor`. The agent answers the person without waiting for it, and doesn't mention it unless they ask.
 
 An alert reaches only the people whose `watch` setting is on. When an administrator sets one up, tell them so, and tell each person who reads that source to turn on Keep my systems current.
 

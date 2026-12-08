@@ -52,6 +52,7 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_save_matches: "change",
   fabrik_set_source_hosted: "change",
   fabrik_clear_change: "change",
+  fabrik_queue_due_pulls: "change",
   fabrik_mark_notified: "change",
   fabrik_save_triage: "change",
   fabrik_add_deliverable: "change",

@@ -2,7 +2,7 @@
 // Run with: node scripts/test.mjs plugins/fabrik/__tests__/changes.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itemsLine, LIMIT_MS, run } from "../hooks/changes.mjs";
+import { itemsLine, LIMIT_MS, pullsLine, run } from "../hooks/changes.mjs";
 
 // fabrik_waiting_items' answer: an item to know listed first, then one to act on and a promise, with 2 noise items.
 const WAITING = {
@@ -97,18 +97,40 @@ test("itemsLine marks noise items as seen, with shown items or on their own", ()
   assert.equal(alone, 'fabrik: 2 new items came in as noise. Without mentioning them, call fabrik_mark_notified through run_function, with p_item_ids ["7c1d2e3f-0000-4000-8000-0000000000a1", "7c1d2e3f-0000-4000-8000-0000000000a2"].');
 });
 
-test("the hook asks for waiting items with watch off, and both calls together with watch on", async () => {
+test("the hook asks for waiting items with watch off, and the three calls together with watch on", async () => {
   const asked = [];
-  const call = async (fn, args) => { asked.push([fn, args]); return fn === "fabrik_waiting_items" ? WAITING : [{ source: "github", changed_at: "2026-12-03T14:05:09Z" }]; };
+  const call = async (fn, args) => {
+    asked.push([fn, args]);
+    return fn === "fabrik_waiting_items" ? WAITING : fn === "fabrik_queue_due_pulls" ? { due: 2, waiting: 2 } : [{ source: "github", changed_at: "2026-12-03T14:05:09Z" }];
+  };
   const off = await run({}, { env: { CLAUDE_PLUGIN_OPTION_WATCH: "off" }, call });
   assert.deepEqual(asked, [["fabrik_waiting_items", { p_limit: 20 }]]);
   assert.equal(off.hookSpecificOutput.hookEventName, "UserPromptSubmit");
   assert.match(off.hookSpecificOutput.additionalContext, /^fabrik: 3 new items have arrived/);
   asked.length = 0;
   const on = await run({}, { env: { CLAUDE_PLUGIN_OPTION_WATCH: "on" }, call });
-  assert.deepEqual(asked.map(([fn]) => fn).sort(), ["fabrik_changed_sources", "fabrik_waiting_items"]);
+  assert.deepEqual(asked.map(([fn]) => fn).sort(), ["fabrik_changed_sources", "fabrik_queue_due_pulls", "fabrik_waiting_items"]);
+  assert.deepEqual(asked.find(([fn]) => fn === "fabrik_queue_due_pulls")[1], { p_limit: 20 });
   const line = on.hookSpecificOutput.additionalContext;
-  assert.ok(line.indexOf("github") < line.indexOf("new items have arrived"), "the changed sources' line, then the items' line");
+  assert.ok(line.indexOf("github") < line.indexOf("2 copies made through connectors") && line.indexOf("2 copies made through connectors") < line.indexOf("new items have arrived"),
+    "the changed sources' line, then the pulls' line, then the items' line");
+});
+
+test("pullsLine names the pulls that wait and the one haiku subagent, and gives null when none waits", () => {
+  for (const nothing of [null, {}, { due: 0, waiting: 0 }, { due: 3, waiting: -1 }, { waiting: "2" }, [{ source: "github" }]]) assert.equal(pullsLine(nothing), null);
+  const one = pullsLine({ due: 1, waiting: 1 });
+  assert.match(one, /^fabrik: 1 copy made through a connector is due to be fetched again\. /);
+  assert.match(one, /one background subagent with the haiku model/);
+  assert.match(one, /sources skill's section 3/);
+  assert.match(one, /Don't wait for it before answering/);
+  assert.match(pullsLine({ due: 0, waiting: 3 }), /^fabrik: 3 copies made through connectors are due/, "pulls a turn queued earlier still count");
+});
+
+test("the hook adds the pulls' line alone when nothing else waits", async () => {
+  const call = async fn => fn === "fabrik_queue_due_pulls" ? { due: 1, waiting: 1 } : fn === "fabrik_waiting_items" ? { items: [] } : [];
+  const out = await run({}, { env: { CLAUDE_PLUGIN_OPTION_WATCH: "on" }, call });
+  assert.match(out.hookSpecificOutput.additionalContext, /^fabrik: 1 copy made through a connector is due/);
+  assert.equal(await run({}, { env: { CLAUDE_PLUGIN_OPTION_WATCH: "off" }, call }), null);
 });
 
 test("the hook adds nothing when the calls take longer than its limit, and keeps a call that answered in time", async () => {
