@@ -8,7 +8,8 @@ import {
   KIND_STEPS,
   kindLabel,
   namesFabrikAgent,
-  projectLine,
+  projectDetail,
+  projectWaiting,
   projectWork,
   settingsPath,
   splitPath,
@@ -19,7 +20,7 @@ import {
   workStatus,
   workStopPath,
 } from './folder.ts'
-import { busySvg, stepsSvg } from './work-art.ts'
+import { busySvg, restSvg, stepsSvg } from './work-art.ts'
 import { FABRIK_ICON_PNG, FABRIK_ICON_SVG } from './icon.ts'
 import { makeColors } from './make-colors.js'
 import { definition, HELP_TEXT, HOME_TEXT } from './look.mjs'
@@ -148,18 +149,39 @@ export const register: Register = on => {
     const Svg = drawn ? ($.ui.resolve(e) as { Svg?: typeof Box }).Svg : undefined
     const width = Math.max(30, Math.min(60, e.props.bodyColumns - 2))
     const tick = (ok: boolean) => (ok ? <Text color="success">✓</Text> : <Text color="error">✗</Text>)
-    // fabrik's own work, under this computer's jobs.
+    // A row with its label, a dotted leader and its value, as WAITING and IN YOUR FABRIK PROJECT draw them.
+    const leader = (key: string, label: string, value: string) => (
+      <Text key={key}>
+        {label} <Text dimColor>{'.'.repeat(Math.max(2, width - label.length - value.length - 2))}</Text> {value}
+      </Text>
+    )
+    // fabrik's own work, under this computer's jobs: each kind a row, with what was done and who does it under it.
     const owned = await read($, project)
     const now_ = await $.clock.now()
     const inProject = owned ? (
-      <Box key="project" flexDirection="column">
+      <Box key="project" flexDirection="column" gap="xs" borderStyle="round" borderColor="subtle" paddingX="md" paddingY="sm">
         <Text dimColor size="footnote">
           IN YOUR FABRIK PROJECT
         </Text>
         {owned.lines.length ? (
-          owned.lines.map(l => <Text key={`p-${l.kind}`}>{projectLine(l)}</Text>)
+          owned.lines.map(l => (
+            <Box key={`p-${l.kind}`} flexDirection="column">
+              <Progress
+                label={l.label}
+                value={l.done}
+                max={l.done + l.waiting}
+                valueText={`${projectWaiting(l)} waiting`}
+                color={l.waiting === 0 ? 'success' : 'claude'}
+              />
+              <Text dimColor size="footnote">
+                {projectDetail(l)}
+              </Text>
+            </Box>
+          ))
         ) : owned.failed ? null : (
-          <Text>Nothing waits.</Text>
+          <Text>
+            <Text color="success">✓</Text> Nothing waits.
+          </Text>
         )}
         {owned.failed ? (
           <Text dimColor>
@@ -169,12 +191,26 @@ export const register: Register = on => {
       </Box>
     ) : null
 
+    // With nothing to do here, the pane keeps the busy pane's shape: a card for this computer, drawn at rest, then the
+    // work in the person's fabrik project.
     if (!status) {
       return (
-        <Box flexDirection="column" gap="xs" paddingY="sm">
-          <Text>fabrik has nothing to do on this computer right now.</Text>
-          <Text dimColor>It picks up its jobs again after your next message.</Text>
+        <Box flexDirection="column" gap="sm" paddingY="sm">
+          <Text>fabrik is keeping your knowledge base up to date.</Text>
+          <Box key="rest" flexDirection="column" gap="xs" borderStyle="round" borderColor="success" paddingX="md" paddingY="sm">
+            <Text dimColor size="footnote">
+              THIS COMPUTER  ·  ALL DONE
+            </Text>
+            <Text bold>fabrik has nothing to do on this computer right now.</Text>
+            {Svg ? (
+              <Svg source={restSvg()} alt="Up to date" />
+            ) : (
+              <Text color="success">✓ Up to date</Text>
+            )}
+            <Text dimColor>It picks up its jobs again after your next message.</Text>
+          </Box>
           {inProject}
+          <Text dimColor>It only works in scopes you can change, and pauses while this computer runs on its battery.</Text>
         </Box>
       )
     }
@@ -223,17 +259,7 @@ export const register: Register = on => {
     ) : null
 
     // Each kind of job that waits, and how many.
-    const waitRow = ([kind, n]: [string, number]) => {
-      const value = String(n)
-      const label = kindLabel(kind)
-      const dots = Math.max(2, width - label.length - value.length - 2)
-
-      return (
-        <Text key={`k-${kind}`}>
-          {label} <Text dimColor>{'.'.repeat(dots)}</Text> {value}
-        </Text>
-      )
-    }
+    const waitRow = ([kind, n]: [string, number]) => leader(`k-${kind}`, kindLabel(kind), String(n))
 
     // The files the run finished last, newest first.
     const ended = status.recent.map((r, i) => (

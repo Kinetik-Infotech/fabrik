@@ -217,10 +217,15 @@ const DOERS: Record<string, string> = {
   session: 'a Claude Code session',
 }
 
-/** The pane's line for one kind of fabrik's own work. */
-export function projectLine(l: ProjectLine): string {
-  const by = l.now.map(d => DOERS[d]).filter(Boolean)
-  const unit = l.waiting === 1 && !l.atLeast ? l.unit.replace(/s$/, '') : l.unit
+/** How many of one kind of fabrik's own work wait, as the pane's row gives it. */
+export function projectWaiting(l: ProjectLine): string {
+  return `${l.waiting.toLocaleString('en-GB')}${l.atLeast ? '+' : ''}`
+}
 
-  return `${l.label}: ${l.waiting.toLocaleString('en-GB')}${l.atLeast ? ' or more' : ''} ${unit} waiting, ${l.done.toLocaleString('en-GB')} done in the last hour${by.length ? `, by ${by.join(' and ')}` : ''}`
+/** The pane's line under a kind's row: how many were done in the last hour, and who does it. */
+export function projectDetail(l: ProjectLine): string {
+  const by = l.now.map(d => DOERS[d]).filter(Boolean)
+  const unit = l.done === 1 ? l.unit.replace(/s$/, '') : l.unit
+
+  return `${l.done.toLocaleString('en-GB')} ${unit} done in the last hour${by.length ? ` · by ${by.join(' and ')}` : ''}`
 }
