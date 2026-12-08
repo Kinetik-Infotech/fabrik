@@ -427,19 +427,22 @@ try {
   check("removing the feed takes its address out of the Vault", gone.body?.address === "removed" && left.n === 0, { gone, left });
 
   // 4. Connector copies due again: fabrik_queue_due_pulls queues a session pull for each object copied over 15 minutes
-  // ago, once its history is in, in the scopes where the person may change files, and never twice.
+  // ago, once its history is in, in the scopes where the person may change files, and never twice. A connector source
+  // that names no account is never queued.
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const dueObject = (name: string, minutes: number | string, history = true) => ({ name, key: "id", date: "updated_at", cursor: "c1", rows: 3,
     last_copy: typeof minutes === "number" ? ago(minutes) : minutes, history_done: history });
-  for (const [scope, name, objects, via] of [
+  const dueSources: [string, string, unknown[], string?, string?][] = [
     ["systems", "notes", [dueObject("pages", 120), dueObject("fresh", 1), dueObject("loading", 120, false), dueObject("odd", "soon"), dueObject("bad", "2026-13-45T00:00:00Z")]],
     ["systems_payroll", "ledger", [dueObject("entries", 60)]],
     ["systems", "billing", [dueObject("invoices", 120)]],
     ["systems", "mail_post", [dueObject("messages", 120)]],
     ["systems", "chats", [dueObject("messages", 120)], "device"],
-  ] as const) {
-    const fields = { ...source(name, objects as unknown[]) };
-    if (via) fields.properties = { ...fields.properties, via };
+    ["systems", "diary", [dueObject("events", 120)], "connector", " "],
+  ];
+  for (const [scope, name, objects, via, account = "pat@example.test"] of dueSources) {
+    const fields = { ...source(name, objects) };
+    fields.properties = { ...fields.properties, ...(via ? { via } : {}), account } as typeof fields.properties;
     const [{ r }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_add_record(${scope}, 'model', ${"Source: " + name}, 'Keep current check', ${tx.json(fields as never)}) as r`);
     if (!r?.record_id) throw new Error(`the source ${name} was not saved: ${JSON.stringify(r)}`);
   }
@@ -451,8 +454,12 @@ try {
   const rory4 = await due(roryAuth);
   check("Rory, who only reads systems, queues no pull", rory4?.due === 0 && rory4?.waiting === 0 && await pulls() === "", { rory4, pulls: await pulls() });
   const firstDue = await due(patAuth);
-  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time or a date that is not one, a hosted source, a mailbox or a source a plugin copies on the computer",
+  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time or a date that is not one, a hosted source, a mailbox, a source a plugin copies on the computer or a source that names no account",
     firstDue?.due === 2 && firstDue?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { firstDue, pulls: await pulls() });
+  const listed = (await as(patAuth, (tx) => tx`select fabrik.fabrik_list_sources() as r`))[0].r?.items ?? [];
+  const accountOf = (n: string) => listed.find((i: { source: string }) => i.source === n)?.account;
+  check("fabrik_list_sources gives each source's account, and none for one that names only spaces",
+    accountOf("ledger") === "pat@example.test" && accountOf("diary") === null, listed);
   const dueAgain = await due(patAuth);
   check("a second call queues no pull twice", dueAgain?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { dueAgain, pulls: await pulls() });
   const oneDue = await as(patAuth, (tx) => tx`select fabrik.fabrik_queue_due_pulls(1) as r`);
