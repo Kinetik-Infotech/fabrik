@@ -8,6 +8,12 @@
 # file gets its line in the same change. Most files here are none because the stand-in's steps check them, as
 # test/stand-in/steps.map says.
 
+# Each wrangler.toml, and each Markdown file no line below gives, are checked for the account and the deploy command by
+# the Cloudflare account test.
+*wrangler.toml                         scripts/__tests__/cloudflare-account.test.mjs
+README.md                              scripts/__tests__/cloudflare-account.test.mjs
+AGENTS.md                              scripts/__tests__/cloudflare-account.test.mjs
+
 # Read by listing their folders.
 setup/upgrades/*                       plugins/fabrik/__tests__/update.test.mjs
 setup/file-search-upgrades/*           plugins/fabrik/__tests__/update.test.mjs
@@ -41,7 +47,6 @@ test/*                                 none
 scripts/*                              none
 workers/*                              none
 brand/*                                none
-README.md                              none
-AGENTS.md                              none
 LICENSE                                none
 .gitignore                             none
+*.md                                   scripts/__tests__/cloudflare-account.test.mjs

@@ -23,7 +23,7 @@
 // Names come the same way. WhatsApp names many people only by a LID, an internal id that is not a phone number. The
 // connection hands onContacts what it learns of them: the LID and phone number pairs and the contacts history brings,
 // with the push names its PUSH_NAME sync carries, Baileys' contact and LID events, and group names from history's
-// chats and Baileys' group events.
+// chats and Baileys' group events. Each chat's archive state comes from history's chats and Baileys' chat events.
 //
 // It only reads. It connects with markOnlineOnConnect false, so it never shows the person online or sends read
 // receipts. It calls nothing that sends a message, a receipt or a presence. Media is noted, never downloaded.
@@ -79,18 +79,21 @@ const RECENT = 3;
 const PUSH_NAME = 4;
 
 /**
- * What a set of contacts, chats and LID pairs names: { lids: { lid: phone }, names: { jid: name }, groups: { jid: name } }.
- * A contact's saved name comes before the name they gave WhatsApp.
+ * What a set of contacts, chats and LID pairs names: { lids: { lid: phone }, names: { jid: name }, groups: { jid: name },
+ * archived: { jid: true or false } }. A contact's saved name comes before the name they gave WhatsApp. `archived` holds
+ * each chat whose archive state WhatsApp gave.
  */
 export function contactsOf({ contacts = [], chats = [], lidPnMappings = [] } = {}) {
   const lids = {};
   const names = {};
   const groups = {};
+  const archived = {};
   const text = v => (typeof v === "string" ? v.trim() : "");
   // A JID without its device: "447…:12@s.whatsapp.net" is "447…@s.whatsapp.net".
   const bare = jid => { const [user, server] = text(jid).split("@"); return server ? `${user.split(":")[0]}@${server}` : ""; };
   const pair = (lid, pn) => { if (bare(lid).endsWith("@lid") && bare(pn).endsWith("@s.whatsapp.net")) lids[bare(lid)] = bare(pn); };
   for (const m of lidPnMappings ?? []) pair(m?.lid, m?.pn);
+  for (const c of chats ?? []) if (bare(c?.id) && typeof c.archived === "boolean") archived[bare(c.id)] = c.archived;
   for (const c of [...(contacts ?? []), ...(chats ?? [])]) {
     const id = bare(c?.id);
     if (!id) continue;
@@ -105,7 +108,7 @@ export function contactsOf({ contacts = [], chats = [], lidPnMappings = [] } = {
     const name = text(c.name) || text(c.notify) || text(c.verifiedName);
     if (name) for (const jid of [id, bare(lid), bare(pn)]) if (jid) names[jid] = name;
   }
-  return { lids, names, groups };
+  return { lids, names, groups, archived };
 }
 
 /** Whether the keys belong to a linked device, and its number: { linked, number }. Only a finished pairing writes
@@ -194,6 +197,7 @@ export async function pullWhatsApp({
       sock.ev.on("contacts.upsert", contacts => learn({ contacts }));
       sock.ev.on("contacts.update", contacts => learn({ contacts }));
       sock.ev.on("chats.upsert", chats => learn({ chats }));
+      sock.ev.on("chats.update", chats => learn({ chats }));
       sock.ev.on("groups.upsert", groups => learn({ chats: groups }));
       sock.ev.on("groups.update", groups => learn({ chats: groups }));
       sock.ev.on("lid-mapping.update", pair => learn({ lidPnMappings: [pair] }));

@@ -23,13 +23,16 @@
 // phone number, so each LID is looked up in what the check has learnt: lids.json, the LID and phone pairs, and
 // names.json, the names from contacts and messages. Both are filled from history, Baileys' events and its own store of
 // LIDs, and the person's own LID and number come from the link's keys.
+//
+// Each chat the person archived in WhatsApp is marked so before a batch is saved, from archived.json: the archive state
+// WhatsApp last gave for each of the chat's names, with when it was learnt. The newest wins.
 import { appendFileSync, closeSync, openSync, readFileSync, writeFileSync, renameSync, chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { formatInbound, chatKind, jidUser, cleanName, isLid, isPhone } from "./handler.mjs";
 import { pullWhatsApp as defaultPull } from "./baileys.mjs";
 import { namesToGive, readChats } from "./archive.mjs";
-import { readChoice, sortByChoice } from "./choice.mjs";
+import { namesOf, readChoice, sortByChoice } from "./choice.mjs";
 
 export const PENDING = "pending.jsonl";
 export const LOCK = "check.lock";
@@ -40,6 +43,8 @@ export const CHATS_PER_CHECK = 20;
 export const LIDS = "lids.json";
 /** The names learnt for people, by JID, from contacts and from the names people gave WhatsApp. */
 export const NAMES = "names.json";
+/** Each chat's archive state, by JID, as { archived, at }: whether WhatsApp last said it was archived, and when. */
+export const ARCHIVED_CHATS = "archived.json";
 
 const phoneJid = jid => `${jidUser(jid)}@s.whatsapp.net`;
 const readMap = (dir, name) => { try { const map = JSON.parse(readFileSync(join(dir, name), "utf8")); return map && typeof map === "object" ? map : {}; } catch { return {}; } };
@@ -94,6 +99,16 @@ export function withAlias(r, lids) {
   const alt = pn ?? lid;
   if (!alt) return r;
   return { ...r, alt, number: r.number || jidUser(pn ?? r.chat) };
+}
+
+/** Whether a record's chat is archived: the newest state learnt under any of its names. */
+export function isArchived(r, states, lids = {}) {
+  let newest = null;
+  for (const jid of namesOf(r.chat, r.alt, lids)) {
+    const s = states[jid];
+    if (typeof s?.archived === "boolean" && (!newest || (s.at ?? 0) >= (newest.at ?? 0))) newest = s;
+  }
+  return newest?.archived === true;
 }
 
 /** The chats waiting to be saved. */
@@ -232,16 +247,19 @@ export function createWhatsAppPull({ authDir, archive, log = () => {}, pullImpl 
       let ignored = 0;
       const fromHistory = { chats: new Set(), messages: 0 };
       // What this run learns of people and groups: pairs, contacts' names, push names, group names.
-      const learnt = { lids: {}, names: {}, pushNames: {}, groups: {} };
-      const onContacts = ({ lids = {}, names = {}, groups = {} } = {}) => {
+      const learnt = { lids: {}, names: {}, pushNames: {}, groups: {}, archived: {} };
+      const onContacts = ({ lids = {}, names = {}, groups = {}, archived = {} } = {}) => {
         Object.assign(learnt.lids, lids);
         Object.assign(learnt.names, names);
         Object.assign(learnt.groups, groups);
+        const at = now();
+        for (const [jid, state] of Object.entries(archived)) if (typeof state === "boolean") learnt.archived[jid] = { archived: state, at };
       };
       const keepLearnt = () => {
         saveLids(authDir, learnt.lids);
         addToMap(authDir, NAMES, learnt.names, learnt.pushNames);
         saveGroups(authDir, learnt.groups);
+        addToMap(authDir, ARCHIVED_CHATS, learnt.archived);
       };
       const onMessage = (waMessage, meta) => {
         let record = formatInbound(waMessage);
@@ -315,7 +333,8 @@ export function createWhatsAppPull({ authDir, archive, log = () => {}, pullImpl 
       const groupNamesKnown = { ...readGroups(authDir), ...names };
       if ((sorted.save.length || namesToGive(authDir, groupNamesKnown)) && archive && trigger !== "link") {
         try {
-          report = await archive(nextBatch(sorted.save), groupNamesKnown);
+          const states = readMap(authDir, ARCHIVED_CHATS);
+          report = await archive(nextBatch(sorted.save).map(m => ({ ...m, archived: isArchived(m, states, lids) })), groupNamesKnown);
           const done = new Set((report?.saved ?? []).map(m => `${m.chat} ${m.id}`));
           const left = kept.filter(m => !done.has(`${m.chat} ${m.id}`));
           saved = kept.length - left.length;

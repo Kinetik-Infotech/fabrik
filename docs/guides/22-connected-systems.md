@@ -57,6 +57,8 @@ After you save a key, a calendar or a secret on a card, press **Done** under Cla
 
 AI sorts each new item into act, know or noise as it arrives, and Claude shows them on your next turn. When a file you already have changes, its new item holds only what was added. A WhatsApp chat's item reads like "2 new messages in Harbour". A meeting you've already accepted or declined is something to know, not to act on. A meeting's Drive files, such as its notes or recording, show as links. Mail that looks like phishing comes first, without links or attachments.
 
+A chat you archived in WhatsApp is still saved, but its new messages aren't sorted or shown.
+
 ## What each costs
 
 - **Your Claude plan** pays for copying through connectors and for working out what fields mean.

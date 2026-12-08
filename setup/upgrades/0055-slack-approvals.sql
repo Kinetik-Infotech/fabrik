@@ -1,12 +1,12 @@
--- 0052-slack-approvals
--- base: 1cb5d58
+-- 0055-slack-approvals
+-- base: b504584
 -- redeploy: fabrik-apps, slack-events
 -- Approvals sent to Slack: a change that needs another person's approval is sent to their direct message from the
 -- business's own Slack app, with Approve and Reject. The click records the decision as that person, through
 -- fabrik_approve_change, and the change still runs only through the requester's own save, once, as approved. The same
 -- text is in setup.sql. Safe to run twice. Run as the postgres login.
 
--- Approvals sent to Slack, as upgrade 0052 adds them. slack_approval keeps each change sent to a person's Slack for
+-- Approvals sent to Slack, as upgrade 0055 adds them. slack_approval keeps each change sent to a person's Slack for
 -- their approval: who asked, who approves, the exact request, why, when it expires, and where in Slack it went. A click
 -- of Approve gives the approver's own approval of the exact request, with fabrik_approve_change, and keeps its id here.
 -- Only the slack-events function reads or changes it.
@@ -143,4 +143,4 @@ revoke all on function fabrik_private.slack_approval_ask(text,jsonb,text), fabri
  fabrik_private.slack_approval_decide(uuid,text,text,text), fabrik_private.slack_approval_status(uuid,uuid)
  from public, anon, authenticated, service_role;
 
-insert into fabrik_private.schema_upgrade(id) values ('0052-slack-approvals') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0055-slack-approvals') on conflict (id) do nothing;

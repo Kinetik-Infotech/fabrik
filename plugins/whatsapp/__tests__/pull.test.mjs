@@ -122,3 +122,27 @@ test("an unlink while a check runs is busy, and doesn't take the check's result"
   release();
   assert.equal((await check).reason, null);
 });
+
+test("marks each message of a chat the person archived, by the newest state WhatsApp gave under any of its names", async () => {
+  const authDir = dir();
+  writeFileSync(join(authDir, "lids.json"), JSON.stringify({ "900@lid": "447222000222@s.whatsapp.net" }));
+  let clock = 1000;
+  const handed = [];
+  const pull = createWhatsAppPull({
+    authDir,
+    now: () => (clock += 1),
+    pullImpl: async ({ onMessage, onContacts, afterDrain }) => {
+      onContacts({ archived: { "447111000111@s.whatsapp.net": true, "900@lid": true, "447333000333@s.whatsapp.net": true } });
+      onContacts({ archived: { "447333000333@s.whatsapp.net": false } });
+      onMessage(dm("A", "in the archive"));
+      onMessage(dm("B", "archived under its LID", { jid: "447222000222@s.whatsapp.net" }));
+      onMessage(dm("C", "taken out again", { jid: "447333000333@s.whatsapp.net" }));
+      onMessage(dm("D", "never archived", { jid: "447444000444@s.whatsapp.net" }));
+      await afterDrain?.({});
+      return { count: 4, received: 4, reason: null, linked: true };
+    },
+    archive: async records => { handed.push(...records.map(r => [r.id, r.archived])); return { saved: records }; },
+  });
+  await pull.run();
+  assert.deepEqual(handed.sort(), [["A", true], ["B", true], ["C", false], ["D", false]]);
+});
