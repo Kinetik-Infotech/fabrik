@@ -431,13 +431,16 @@ try {
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const dueObject = (name: string, minutes: number | string, history = true) => ({ name, key: "id", date: "updated_at", cursor: "c1", rows: 3,
     last_copy: typeof minutes === "number" ? ago(minutes) : minutes, history_done: history });
-  for (const [scope, name, objects] of [
+  for (const [scope, name, objects, via] of [
     ["systems", "notes", [dueObject("pages", 120), dueObject("fresh", 1), dueObject("loading", 120, false), dueObject("odd", "soon"), dueObject("bad", "2026-13-45T00:00:00Z")]],
     ["systems_payroll", "ledger", [dueObject("entries", 60)]],
     ["systems", "billing", [dueObject("invoices", 120)]],
     ["systems", "mail_post", [dueObject("messages", 120)]],
+    ["systems", "chats", [dueObject("messages", 120)], "device"],
   ] as const) {
-    const [{ r }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_add_record(${scope}, 'model', ${"Source: " + name}, 'Keep current check', ${tx.json(source(name, objects as unknown[]) as never)}) as r`);
+    const fields = { ...source(name, objects as unknown[]) };
+    if (via) fields.properties = { ...fields.properties, via };
+    const [{ r }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_add_record(${scope}, 'model', ${"Source: " + name}, 'Keep current check', ${tx.json(fields as never)}) as r`);
     if (!r?.record_id) throw new Error(`the source ${name} was not saved: ${JSON.stringify(r)}`);
   }
   await sql`insert into fabrik_private.source_hosted(source, hosted, changed_by) values ('billing', true, ${owner}::uuid)`;
@@ -448,7 +451,7 @@ try {
   const rory4 = await due(roryAuth);
   check("Rory, who only reads systems, queues no pull", rory4?.due === 0 && rory4?.waiting === 0 && await pulls() === "", { rory4, pulls: await pulls() });
   const firstDue = await due(patAuth);
-  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time or a date that is not one, a hosted source or a mailbox",
+  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time or a date that is not one, a hosted source, a mailbox or a source a plugin copies on the computer",
     firstDue?.due === 2 && firstDue?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { firstDue, pulls: await pulls() });
   const dueAgain = await due(patAuth);
   check("a second call queues no pull twice", dueAgain?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { dueAgain, pulls: await pulls() });

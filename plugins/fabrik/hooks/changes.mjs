@@ -39,7 +39,7 @@ export function pullsLine(result) {
   if (!waiting) return null;
   return `fabrik: ${waiting === 1 ? "1 copy made through a connector is" : `${waiting} copies made through connectors are`} due to be fetched again. `
     + "Start one background subagent with the haiku model that runs the session pull jobs, as the sources skill's section 3 says, "
-    + "fetching only what is new or changed since each object's cursor. Don't wait for it before answering the person, and don't mention it unless they ask.";
+    + "fetching only what is new or changed since each object's cursor. A pull no connector in the session can run ends with fabrik_finish_job and p_error, never fabrik_release_job. Don't wait for it before answering the person, and don't mention it unless they ask.";
 }
 
 // The order the item line lists new items in: what looks like phishing, then what asks the person to act, then their
