@@ -402,7 +402,7 @@ export function chatSenders(item: Pick<Item, "text" | "source" | "key" | "label"
   for (const m of (item.text ?? "").matchAll(/^- \d{2}:\d{2} \*\*(.+?):\*\* /gm)) m[1] === "Me" ? own++ : others++;
   return { own, others };
 }
-export const OWN_LINE = "Each line from Me is a message the person sent. Only another person's line can ask the person to do something. A question, offer or promise in the person's own line is never an action for them, and a line that answers it is read as that answer.";
+export const OWN_LINE = "Each line from Me is a message the person sent. Only another person's line can ask the person to do something. A question, offer or promise in the person's own line is never an action for them. A line that answers it is read as that answer.";
 /** The line that tells triage an item's text is only the lines a later version of a file added. */
 export const ADDED_LINE = "This item is a later version of a file already seen. Its text holds only the lines this version added. Summarise those lines alone.";
 
