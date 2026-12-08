@@ -32,11 +32,16 @@ The arguments are `person`, `drawn_at`, `title` and `lead`, as the list card's a
 - `why`: one line, or `null`, and `due`: a date, where the item names one;
 - `related`: one `{"name"}` for each file the item updates, shown as "New version of" that file;
 - `attachments`: each one's `filename` and `size` in bytes, with `path` where it was saved. An attachment with no saved file has `skipped`. That is `type` or `size` when it wasn't saved, or `suspect` when its email looks like phishing. It is `reading` while its text is still being read;
-- `reasons`: for a `suspect` item, the lines the hook gives on why it looks like phishing.
+- `reasons`: for a `suspect` item, the lines the hook gives on why it looks like phishing;
+- `actions`: for any other item, up to 3 buttons the agent picks from what the item is, each `{"label", "text"}`.
+
+An item's buttons fit what it is. Add to calendar suits a fixture or meeting, and Draft reply a message that needs an answer. Make a task suits something due, and Save attachment one that wasn't saved. `label` is one line of 24 characters at most. `text` is the request a press puts in the person's message box, one line of 200 characters at most. It names the item in full, such as "Add the U9 fixture on Sat 12 Dec 2026 at 10:00, Elm Lane Primary, to my calendar", and holds no web address.
+
+A press saves and sends nothing. The person sends the request, and the agent does it as any other request, with their approval for each change. Each button is pressed once.
 
 A `suspect` item is an email that looks like phishing. The card shows it in its own group at the top, headed "Looks like phishing", with its reasons. It shows the sender's address, not the name the sender gave. `show_card` takes every web address out of its summary, `why` and reasons, so the card shows no link.
 
-`show_card` refuses a suspect item with no `why` and no `reasons`. The agent never offers to save or download a suspect item's attachments. For each attachment of one that was saved, it offers to delete the file for good, one at a time, with Yes and No.
+`show_card` refuses a suspect item with no `why` and no `reasons`, and one with `actions`. The card gives each suspect item one button of its own, Delete email, whose request moves the email to Trash. The agent never offers to save or download a suspect item's attachments. For each attachment of one that was saved, it offers to delete the file for good, one at a time, with Yes and No.
 
 After the card, the agent calls `fabrik_mark_notified` with the ids of the items it showed.
 
