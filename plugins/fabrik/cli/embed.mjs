@@ -111,9 +111,16 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
 /**
  * A claim's vectors, or the reasons they were not made, kept with fabrik_record_embeddings in one call: "kept", "failed"
  * or "passed over" for each, in order. A part fabrik refuses, which it logs as a refusal, is passed over, as keep() passes
- * over one it refuses. A project without fabrik's upgrade 0052-record-embeddings, or a call that fails,
- * keeps each one with keep() instead, and so does the rest of the run: batches.on is false from then on.
+ * over one it refuses. A project without fabrik's upgrade 0052-record-embeddings, or without file search's
+ * 0022-writes-in-batches, keeps each one with keep() instead, and so does the rest of the run: batches.on is false from
+ * then on. A claim fabrik refuses as not described, such as a vector it cannot read, is kept one at a time, so only the
+ * part at fault is refused. Any other failure, such as a timeout, passes the claim over, to wait out its 10 minutes,
+ * and the run keeps batching: recording each vector on its own is the load that ran the project past its limit.
  */
+// The codes a project without fabrik_record_embeddings, or without file search's record_batch_for_device, answers with:
+// PostgREST's function not found, Postgres's, and fabrik's own refusal naming the upgrade it needs.
+const MISSING = new Set(["PGRST202", "42883", "55000"]);
+
 async function keepAll(call, done, batches) {
   if (!done.length) return [];
   if (batches.on) {
@@ -122,9 +129,9 @@ async function keepAll(call, done, batches) {
         ...(vector ? { embedding: asVector(vector) } : { error: problem }) })) });
       const outcome = new Map((Array.isArray(got?.recorded) ? got.recorded : []).map(r => [`${r.kind} ${r.id}`, r.outcome]));
       return done.map(({ row }) => { const o = outcome.get(`${row.kind} ${row.id}`); return o === "kept" || o === "failed" ? o : "passed over"; });
-    } catch {
-      // A project without the function, or a call that failed: the rest of the run keeps each vector on its own.
-      batches.on = false;
+    } catch (err) {
+      if (MISSING.has(err?.code)) batches.on = false;
+      else if (!String(err?.code ?? "").startsWith("22")) return done.map(() => "passed over");
     }
   }
   const kept = [];

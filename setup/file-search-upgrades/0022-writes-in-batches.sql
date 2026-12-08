@@ -7,8 +7,8 @@
 -- call of its own, so each vector paid that cost and the person's permission checks again. While a business's files
 -- were uploaded 4 at a time and read and embedded on the computer, fabrik_record_text, fabrik_claim_text and
 -- fabrik_claim_embedding ran past the 8-second limit and the project stopped answering until the upload stopped.
--- split_sentences now marks each sentence held from its part as it inserts it. A sentence any other writer inserts is
--- held by one statement trigger, which updates only the new sentences whose part is held, and none when no part is, in
+-- split_sentences now marks each sentence held from its part as it inserts it. A sentence any other writer inserts takes
+-- its part's held from one statement trigger, which updates only the new sentences whose held differs, and none when none does, in
 -- place of a trigger that read each sentence's part again. record_batch_for_device records up to 50 vectors, or the
 -- reasons they were not made, in one statement for each kind, for fabrik_record_embeddings. The same text is in
 -- file-search.sql. Safe to run twice. Run as postgres.
@@ -32,16 +32,18 @@ end $$;
 drop trigger if exists sentence_held_at_insert on file_search.chunk_sentence;
 drop function if exists file_search.sentence_held_at_insert();
 
--- A sentence inserted by any other writer, for a part already superseded, withheld or failed, is held once its
--- statement ends: one update for the statement's sentences whose part is held, and none when no part is, in place of a
--- trigger that read each sentence's part again. Upgrade 0022-writes-in-batches.
+-- A sentence inserted by any other writer takes its part's held once its statement ends: held while the part is
+-- superseded, withheld or failed, and not held otherwise, whatever the insert gave, as the row trigger it replaces set
+-- it. One update for the statement's sentences whose held differs from their part's, and none when none does, in place
+-- of a trigger that read each sentence's part again. Upgrade 0022-writes-in-batches.
 create or replace function file_search.sentences_held_at_insert() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 begin
  if exists(select 1 from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id
-   where not n.held and (c.superseded or c.withheld or c.state='failed')) then
-  update file_search.chunk_sentence s set held=true from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id
-   where s.sentence_id=n.sentence_id and not n.held and (c.superseded or c.withheld or c.state='failed');
+   where n.held is distinct from (c.superseded or c.withheld or c.state='failed')) then
+  update file_search.chunk_sentence s set held=(c.superseded or c.withheld or c.state='failed')
+   from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id
+   where s.sentence_id=n.sentence_id and n.held is distinct from (c.superseded or c.withheld or c.state='failed');
  end if;
  return null;
 end $$;

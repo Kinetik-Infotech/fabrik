@@ -28,6 +28,10 @@ begin
   out:=out||jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('kind', r.kind, 'id', r.id, 'outcome', r.outcome, 'problem', r.problem)));
  end loop;
  return jsonb_build_object('recorded', out);
+exception when data_exception then
+ -- A vector that fits the shape check but does not read, such as 1.2.3, is refused as fabrik_record_embedding refuses it.
+ if sqlstate='22023' then raise; end if;
+ raise exception 'Each embedding is 384 numbers, as ''[n,n,...]'': %', sqlerrm using errcode='22023';
 end $$;
 revoke all on function fabrik.fabrik_record_embeddings(jsonb) from public, anon;
 grant execute on function fabrik.fabrik_record_embeddings(jsonb) to authenticated;

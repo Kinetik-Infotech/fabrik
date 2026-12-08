@@ -32,7 +32,8 @@ function standIn(parts, log, { batches = true } = {}) {
   return async (fn, args) => {
     log.push([fn, args.p_limit ?? args.p_id ?? args.p_rows?.map(r => r.id).join(" ")]);
     if (fn === "fabrik_record_embeddings") {
-      if (!batches) throw new Error("Could not find the function fabrik.fabrik_record_embeddings(p_rows) in the schema cache");
+      // As the real call throws PostgREST's answer for a function the project does not have.
+      if (!batches) throw Object.assign(new Error("Could not find the function fabrik.fabrik_record_embeddings(p_rows) in the schema cache"), { code: "PGRST202", status: 404 });
       return { recorded: args.p_rows.map(r => ({ kind: r.kind, id: r.id, outcome: r.embedding ? "kept" : "failed" })) };
     }
     if (fn === "fabrik_claim_embedding") return { claimed: waiting.splice(0, args.p_limit) };
@@ -80,4 +81,30 @@ test("each part of a claim keeps fabrik's outcome: kept, failed, or passed over 
   assert.deepEqual(rows[0], { kind: "chunk", id: "a", embedding: `[${unit().join(",")}]` });
   assert.deepEqual(rows[1], { kind: "chunk", id: "b", error: "The vector was not made on this computer: no numbers" });
   assert.deepEqual([result.embedded.chunk, result.failed, result.passed_over], [1, 1, 2]);
+});
+
+test("a batch that times out passes its claim over and the run keeps batching; one fabrik refuses as not described is kept one at a time", async () => {
+  const log = [];
+  let claims = 0, batch = 0;
+  const call = async (fn, args) => {
+    log.push([fn, args.p_limit ?? args.p_id ?? args.p_rows?.map(r => r.id).join(" ")]);
+    if (fn === "fabrik_claim_embedding") {
+      const n = claims++;
+      return { claimed: n < 3 ? [{ kind: "chunk", id: `a${n}`, body: "a" }, { kind: "chunk", id: `b${n}`, body: "b" }] : [] };
+    }
+    if (fn === "fabrik_record_embeddings") {
+      batch++;
+      if (batch === 1) throw Object.assign(new Error("HTTP 504"), { status: 504 });
+      if (batch === 2) throw Object.assign(new Error("Each embedding is 384 numbers"), { code: "22023", status: 400 });
+      return { recorded: args.p_rows.map(r => ({ kind: r.kind, id: r.id, outcome: "kept" })) };
+    }
+    if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: 0, sentences: 0 } };
+    return { recorded: true };
+  };
+  const result = await embedWaiting({ call, model: { embed: async () => unit() } });
+  assert.deepEqual(log.filter(([fn]) => fn.startsWith("fabrik_record")), [
+    ["fabrik_record_embeddings", "a0 b0"],
+    ["fabrik_record_embeddings", "a1 b1"], ["fabrik_record_embedding", "a1"], ["fabrik_record_embedding", "b1"],
+    ["fabrik_record_embeddings", "a2 b2"]]);
+  assert.deepEqual([result.embedded.chunk, result.passed_over], [4, 2]);
 });

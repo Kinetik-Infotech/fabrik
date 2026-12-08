@@ -92,6 +92,17 @@ const heldRows = await sql`select c.ordinal, bool_and(s.held) as all_held, bool_
   from file_search.chunk_sentence s join file_search.chunk c using (chunk_id) where c.object_id = ${one.id} and c.ordinal in (0, 1) group by c.ordinal order by c.ordinal`;
 check("a withheld part's sentences are held as they are inserted, and another part's are not",
   heldRows.length === 2 && heldRows[0].all_held === true && heldRows[1].any_held === false, heldRows);
+// Any other writer's sentences take their part's held once the statement ends, whatever the insert gave: held for the
+// withheld part, and not held for a part that is not, as the row trigger it replaces set it.
+await sql`insert into file_search.chunk_sentence(chunk_id, object_id, ordinal, body, held)
+  select c.chunk_id, c.object_id, 100 + g, 'Another writer''s sentence.', c.ordinal = 1
+  from file_search.chunk c cross join generate_series(0, 1) g where c.object_id = ${one.id} and c.ordinal in (0, 1)`;
+const other = await sql`select c.ordinal, bool_and(s.held) as all_held, bool_or(s.held) as any_held
+  from file_search.chunk_sentence s join file_search.chunk c using (chunk_id) where c.object_id = ${one.id} and c.ordinal in (0, 1)
+  and s.ordinal >= 100 group by c.ordinal order by c.ordinal`;
+check("another writer's sentences take their part's held, whatever the insert gave",
+  other.length === 2 && other[0].all_held === true && other[1].any_held === false, { other });
+await sql`delete from file_search.chunk_sentence where object_id = ${one.id} and ordinal >= 100`;
 await sql`update file_search.chunk set withheld = false where object_id = ${one.id} and ordinal = 0`;
 
 // 3. The fabrik command's embed run keeps each claim's vectors in one call, and the tally hears of each claim once for
@@ -164,6 +175,7 @@ const shapes = {
   kind: await refusal([{ kind: "entity", id: ids[1], error: "x" }]),
   both: await refusal([{ ...picked[1], error: "x", embedding: unit }]),
   good_and_bad: await refusal([{ ...picked[2], error: "x" }, { ...picked[1], embedding: "[1,0]" }]),
+  unread: await refusal([{ ...picked[1], embedding: `[1.2.3${",0".repeat(383)}]` }]),
   none: await refusal([]),
   many: await refusal(Array.from({ length: 51 }, () => ({ kind: "chunk", id: crypto.randomUUID(), error: "x" }))),
 };

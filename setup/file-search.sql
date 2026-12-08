@@ -2758,16 +2758,18 @@ create trigger sentence_held after update of superseded, withheld, state on file
  for each row when ((old.superseded or old.withheld or old.state='failed') is distinct from (new.superseded or new.withheld or new.state='failed'))
  execute function file_search.sentence_held();
 revoke all on function file_search.sentence_held() from public, anon, authenticated;
--- A sentence inserted by any other writer, for a part already superseded, withheld or failed, is held once its
--- statement ends: one update for the statement's sentences whose part is held, and none when no part is, in place of a
--- trigger that read each sentence's part again. Upgrade 0022-writes-in-batches.
+-- A sentence inserted by any other writer takes its part's held once its statement ends: held while the part is
+-- superseded, withheld or failed, and not held otherwise, whatever the insert gave, as the row trigger it replaces set
+-- it. One update for the statement's sentences whose held differs from their part's, and none when none does, in place
+-- of a trigger that read each sentence's part again. Upgrade 0022-writes-in-batches.
 create or replace function file_search.sentences_held_at_insert() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 begin
  if exists(select 1 from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id
-   where not n.held and (c.superseded or c.withheld or c.state='failed')) then
-  update file_search.chunk_sentence s set held=true from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id
-   where s.sentence_id=n.sentence_id and not n.held and (c.superseded or c.withheld or c.state='failed');
+   where n.held is distinct from (c.superseded or c.withheld or c.state='failed')) then
+  update file_search.chunk_sentence s set held=(c.superseded or c.withheld or c.state='failed')
+   from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id
+   where s.sentence_id=n.sentence_id and n.held is distinct from (c.superseded or c.withheld or c.state='failed');
  end if;
  return null;
 end $$;
