@@ -5,8 +5,10 @@
 # upgrade twice, and compare the schemas with a new build of the current file. A new build must list
 # every upgrade in its ledger. Run by run.sh.
 #
-# Each upgrade's check runs on a cluster of its own, since each build makes the same roles, and UPGRADE_JOBS of them, by
-# default 4, run side by side. Their lines print in the upgrades' order. Each cluster takes any free port.
+# UPGRADE_JOBS checks, by default 4, run side by side, each slot on a cluster of its own, started once. Each check builds
+# in a new database copied from supabase.sql's, then drops it and every role its build made, since each build makes
+# the same roles, so the cluster is as it started for the next check. Their lines print in the upgrades' order. Each
+# cluster takes any free port.
 set -u
 export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
 PG=${PG_BIN:-/usr/local/opt/postgresql@17/bin}
@@ -59,6 +61,12 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 # The cluster is a copy of the template, made once below with supabase.sql in it: on APFS a clone, which takes no time,
 # where initdb and supabase.sql take a second or more for each of the checks.
 start() {
+  if [ -n "${SLOT:-}" ]; then
+    DIR=$OUT/slot-$SLOT; PORT=$(cat "$DIR/port")
+    "$PG/createdb" -h "$DIR" -p "$PORT" -U supabase_admin -T fabrik_base fabrik || exit 1
+    "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U supabase_admin -q -c "grant create on database fabrik to postgres" || exit 1
+    return
+  fi
   DIR=$(mktemp -d "$OUT/cluster.XXXXXX")
   cp -cR "$OUT/template" "$DIR/data" 2>/dev/null || cp -R "$OUT/template" "$DIR/data" || exit 1
   for try in 1 2 3; do
@@ -67,7 +75,19 @@ start() {
     [ "$try" -lt 3 ] || { echo "FAIL a cluster would not start:"; tail -5 "$DIR/log"; exit 1; }
   done
 }
-stop() { "$PG/pg_ctl" -D "$DIR/data" stop -m immediate >/dev/null 2>&1; rm -rf "$DIR"; }
+# In a check, on its slot's cluster, start and stop make and drop the check's database instead.
+stop() {
+  if [ -n "${SLOT:-}" ]; then
+    "$PG/dropdb" -h "$DIR" -p "$PORT" -U supabase_admin --force fabrik >/dev/null 2>&1
+    # shellcheck disable=SC2016
+    "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik_base -U supabase_admin -q -v ON_ERROR_STOP=1 -c "do \$d\$ declare r text; begin
+      for r in select rolname from pg_roles where rolname <> all(string_to_array('$(cat "$OUT/roles")', ' ')) loop
+        execute format('drop role %I', r); end loop; end \$d\$;" >/dev/null \
+      || { echo "FAIL the roles a check made could not be dropped"; exit 1; }
+    return
+  fi
+  "$PG/pg_ctl" -D "$DIR/data" stop -m immediate >/dev/null 2>&1; rm -rf "$DIR"
+}
 run() {
   "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U postgres -q -v ON_ERROR_STOP=1 -1 -f "$1" >"$DIR/out" 2>&1 \
     || { echo "FAIL $2"; grep -v NOTICE "$DIR/out"; stop; exit 1; }
@@ -101,18 +121,29 @@ DIR=$OUT/template-run; mkdir -p "$DIR"; PORT=$(free_port)
 "$PG/pg_ctl" -D "$OUT/template" -o "-p $PORT -k $DIR -h 127.0.0.1" -l "$DIR/log" -w start >/dev/null || { tail -5 "$DIR/log"; exit 1; }
 "$PG/createdb" -h "$DIR" -p "$PORT" -U supabase_admin fabrik || exit 1
 "$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U supabase_admin -q -v ON_ERROR_STOP=1 -f "$HERE/supabase.sql" >/dev/null || exit 1
+# The roles every cluster starts with, which a check's stop keeps.
+"$PG/psql" -h "$DIR" -p "$PORT" -d fabrik -U supabase_admin -tA -c "select string_agg(rolname, ' ') from pg_roles" >"$OUT/roles" || exit 1
 "$PG/pg_ctl" -D "$OUT/template" -m fast stop >/dev/null || exit 1
 
 # Checks side by side: each holds one of UPGRADE_JOBS slots, lines in a pipe, while it runs.
+# Each slot's line is its number, and its cluster, a copy of the template whose database is renamed fabrik_base, is
+# started here and stopped by the trap.
 mkfifo "$OUT/slots" && exec 4<>"$OUT/slots" || exit 1
 slot=0
-while [ "$slot" -lt "${UPGRADE_JOBS:-4}" ]; do echo >&4; slot=$((slot+1)); done
+while [ "$slot" -lt "${UPGRADE_JOBS:-4}" ]; do
+  start; mv "$DIR" "$OUT/slot-$slot"; echo "$PORT" >"$OUT/slot-$slot/port"
+  "$PG/pg_ctl" -D "$OUT/slot-$slot/data" -m fast stop >/dev/null || exit 1
+  "$PG/pg_ctl" -D "$OUT/slot-$slot/data" -o "-p $PORT -k $OUT/slot-$slot -h 127.0.0.1" -l "$OUT/slot-$slot/log" -w start >/dev/null \
+    || { tail -5 "$OUT/slot-$slot/log"; exit 1; }
+  "$PG/psql" -h "$OUT/slot-$slot" -p "$PORT" -d postgres -U supabase_admin -q -c "alter database fabrik rename to fabrik_base" || exit 1
+  echo "$slot" >&4; slot=$((slot+1))
+done
 JOBS=""
 # job <name> <command...>: runs the command in the background once a slot is free, with its output in $OUT/<name>.out.
 job() {
   name=$1; shift
-  read -r _ <&4
-  ( ( "$@" ) >"$OUT/$name.out" 2>&1
+  read -r free <&4
+  ( SLOT=$free; export SLOT; ( "$@" ) >"$OUT/$name.out" 2>&1
     echo $? >"$OUT/$name.status.new"; mv "$OUT/$name.status.new" "$OUT/$name.status" ) &
   echo "$!" >"$OUT/$name.pid"; JOBS="$JOBS $name"
 }
@@ -157,7 +188,7 @@ check() {
 # one, applied twice over its base, matches a new build. Signals the slot free as it ends.
 one_upgrade() {
   label=$1; file=$2; build=$3; schemas=$4; ledger=$5; files=$6; key=$(echo "$label" | tr ' ' -)
-  trap 'echo >&4' EXIT
+  trap 'echo "$SLOT" >&4' EXIT
   W=$(mktemp -d "$OUT/work.XXXXXX")
   (
     id=$(basename "$file" .sql)
@@ -197,7 +228,7 @@ check "file search" $FABRIK/file-search-upgrades $FABRIK/file-search.sql \
 # Upgrade 0014 over a project whose chat box answered visitors: the agent chat takes the settings' model and cap and
 # the day's tokens, and the settings lose both. Over a project that never used the chat box, it makes no agent.
 agent_check() {
-  trap 'echo >&4' EXIT
+  trap 'echo "$SLOT" >&4' EXIT
   W=$(mktemp -d "$OUT/work.XXXXXX")
   stored=$(sh "$HERE/upgrade-base.sh" agent 0014-public-agents 682e03d) || { echo "$stored"; exit 1; }
   cp "$stored" "$W/base.sql" || exit 1

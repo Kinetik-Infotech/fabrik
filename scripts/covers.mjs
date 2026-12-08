@@ -1,7 +1,8 @@
 // Which node test files cover a change, for `node scripts/test.mjs --changed`.
 //
 // A test file covers a file when it is that file, imports it, or names its path from the repository's root or its file
-// name, or does any of these for a file that imports it, however many imports away. A file no test file names is
+// name, outside a comment, or does any of these for a file that imports it, however many imports away. A file name
+// counts only when no other file of the repository has it: SKILL.md, plugin.json or index.ts names none of the files that share it. A file no test file names is
 // covered by its line in test/tests.map, the first line whose pattern matches its path; a file with no line there is
 // uncovered, and the run fails naming it.
 //
@@ -27,8 +28,12 @@ export function repositoryFiles(root) {
 
 /** The files changed against where this branch left origin/main: committed since, changed and not committed, or new. */
 export function changedFiles(root) {
-  spawnSync("git", ["-C", root, "fetch", "-q", "origin", "main"], { stdio: "ignore", timeout: 20_000 });
-  const [base] = git(root, "merge-base", "origin/main", "HEAD");
+  // CHANGED_BASE, a commit, replaces where the branch left origin/main, as the runners' own test sets it.
+  let base = process.env.CHANGED_BASE;
+  if (!base) {
+    spawnSync("git", ["-C", root, "fetch", "-q", "origin", "main"], { stdio: "ignore", timeout: 20_000 });
+    [base] = git(root, "merge-base", "origin/main", "HEAD");
+  }
   return [...new Set([...git(root, "diff", "--name-only", base), ...git(root, "ls-files", "--others", "--exclude-standard")])].sort();
 }
 
@@ -58,13 +63,20 @@ export function index(root) {
   const text = new Map();
   for (const f of all.filter(f => CODE.test(f))) {
     const body = readFileSync(join(root, f), "utf8");
-    text.set(f, body);
+    text.set(f, withoutComments(body));
     for (const [, spec] of body.matchAll(SPECIFIER)) {
       const to = resolveImport(files, f, spec);
       if (to && to !== f) importers.set(to, new Set([...(importers.get(to) ?? []), f]));
     }
   }
-  return { files, tests, importers, text, map: readMap(root) };
+  const shared = new Map();
+  for (const f of all) shared.set(basename(f), (shared.get(basename(f)) ?? 0) + 1);
+  return { files, tests, importers, text, map: readMap(root), unique: f => shared.get(basename(f)) === 1 };
+}
+
+/** Code without its comments, so a test file's "Run with: node scripts/test.mjs" names no file it runs. */
+function withoutComments(text) {
+  return text.replace(/^\s*(\/\/|\/\*|\*).*$/gm, "").replace(/\s\/\/ .*$/gm, "");
 }
 
 /** The file and every file that imports it, however many imports away. */
@@ -74,9 +86,10 @@ function withImporters(idx, file) {
   return seen;
 }
 
-/** Whether a test file's text names a file, by its path from the root or by its file name. */
-function names(body, file) {
+/** Whether a test file's text names a file, by its path from the root or by its file name, when no other file has it. */
+function names(body, file, unique) {
   if (body.includes(file)) return true;
+  if (!unique(file)) return false;
   const name = basename(file);
   const at = new RegExp(`(^|[^\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w.-])`);
   return at.test(body);
@@ -92,7 +105,7 @@ export function covering(idx, changed) {
     for (const t of idx.tests) {
       if (chain.has(t)) { found.add(t); continue; }
       const body = idx.text.get(t) ?? "";
-      for (const f of chain) if (names(body, f)) { found.add(t); break; }
+      for (const f of chain) if (names(body, f, idx.unique)) { found.add(t); break; }
     }
     if (!found.size) {
       const line = idx.map.find(l => l.match.test(file));
