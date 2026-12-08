@@ -139,6 +139,8 @@ An administrator can approve an agent's exact change, once, instead of granting 
 - **Agent:** working for the administrator, calls `fabrik_approve_change` with a reason and these arguments. `p_issuance_request_id` is a new UUID, and `p_executor_id` the other actor's id. `p_request` is the exact request, and `p_expires_at` an expiry in the future. The other agent then calls `fabrik_save_version` with that request, unchanged, and the approval's `authorisation_id`. An approval is used once; any difference in the request is refused.
 - **Evidence:** the approval's `authorisation_id`, and the save that used it.
 
+When the person who must approve isn't in the session, the requester's agent can send the exact request to their Slack, with Approve and Reject, as the `slack` skill's section 3 describes.
+
 **AI guided:** the agent shows the administrator the exact request before approving it, and waits for their approval.
 
 ## 6. Answering a question

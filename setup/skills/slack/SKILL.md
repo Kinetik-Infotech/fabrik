@@ -1,6 +1,6 @@
 ---
 name: slack
-description: Use for Slack. That covers asking the agent in Slack and a person's Slack connection. Also use when the Slack app says a person isn't connected. Also use when an administrator asks to set up Slack for fabrik, or to turn it off. Covers the Slack setup card and the Slack card. On the first an administrator sets up the business's own Slack app. On the second each person connects their own Slack account.
+description: Use for Slack. That covers asking the agent in Slack, a person's Slack connection, and sending a change to someone's Slack for their approval. Also use when the Slack app says a person isn't connected. Also use when an administrator asks to set up Slack for fabrik, or to turn it off. Covers the Slack setup card and the Slack card. On the first an administrator sets up the business's own Slack app. On the second each person connects their own Slack account.
 ---
 
 # Ask in Slack
@@ -24,6 +24,8 @@ Only an administrator sets Slack up. When `fabrik_get_actor` gives another `auth
 
 Turn off on the card removes every key, and Slack's answers stop. Each person's connection stays, and works again once the keys are saved again.
 
+An app made before approvals came to Slack needs Interactivity, or its Approve and Reject buttons do nothing. The setup card gives the address. At api.slack.com/apps the administrator opens the app, then Interactivity & Shortcuts. They turn Interactivity on, paste the card's Request URL and press Save Changes. The app needs no new scope.
+
 ## 2. Connecting a person's Slack account
 
 1. Call `show_slack_connect`. The card says whether the person's Slack account is connected.
@@ -31,3 +33,15 @@ Turn off on the card removes every key, and Slack's answers stop. Each person's 
 3. Disconnect on the card ends the connection. The Slack app then answers the person "You aren't connected yet. Ask your administrator to connect you." until they connect again.
 
 No administrator and no tool can connect someone else's Slack account. When a person's Slack email isn't their fabrik email, an administrator changes one of them, and the person presses Connect again.
+
+## 3. Sending a change to Slack for approval
+
+Some changes need another person's approval. Examples are a save the person holds no grant for, a save by an actor whose every save needs approval, and a deletion. The person who approves is an administrator, or in a private scope its owner. When that person isn't the one in the session, the agent can send the change to their Slack. They get a direct message from the business's Slack app with the whole change and Approve and Reject buttons.
+
+1. Make the change's preview: `save_record` with `preview` true, or `fabrik_preview_deletion` for a deletion. Show it to the person, and ask who should approve it and why.
+2. Once the person agrees, call `request_approval` with the preview's `request`, unchanged, the approver's sign-in email and why, in a sentence the approver reads. The approver must have connected their Slack account on the Slack card. A change too long for one Slack message isn't sent: the approver then approves it in Claude, as section 5 of the `records` skill's `references/reading-and-saving.md` describes.
+3. Tell the person it was sent, to whom, and that it is good for 72 hours.
+4. When the person asks whether it was approved, call `slack_approval_status` with the `approval_id`. It says `pending`, `approved`, `rejected` or `expired`.
+5. Once it says `approved`, save the same request, unchanged, with `fabrik_save_version`, or `fabrik_delete_record` for a deletion, passing its `authorisation_id` as `p_authorisation_id`. fabrik takes it once, before it expires, and only for that exact request. Any change to the request needs a new approval.
+
+Approving changes nothing on its own: the change is made only by the requester's save. The approver's click counts only from the Slack account the message went to. fabrik checks that they may still approve it when they click, and again when the change is saved. A business that asks administrators for a code from an authenticator app can't approve from Slack, since Slack gives no code. The approver then approves in Claude. Slack keeps the message, and so a copy of the change.

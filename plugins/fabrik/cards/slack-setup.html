@@ -10,7 +10,7 @@
 <div class="fk">
   <div class="fk-head"><h2>Slack</h2></div>
   <div id="fk-body">
-    <p class="fk-sub">People ask their fabrik agent in Slack, and each answer comes to the asker alone, in a direct message, read with their own access. Your business makes its own Slack app. Type the keys here, not in the chat.</p>
+    <p class="fk-sub">People ask their fabrik agent in Slack, and each answer comes to the asker alone, in a direct message, read with their own access. A change that needs someone's approval can go to their Slack, with Approve and Reject. Your business makes its own Slack app. Type the keys here, not in the chat.</p>
     <p id="sl-state"></p>
     <form class="sl-form" id="sl-form" autocomplete="off">
       <h3>1. Make the Slack app</h3>
@@ -42,12 +42,13 @@
       <button class="fk-btn" id="sl-edit" type="button">Edit keys</button>
       <button class="fk-btn" id="sl-off" type="button">Turn off</button>
     </div>
+    <p id="sl-interact" hidden>For approvals in Slack, an app made before they came needs Interactivity. At api.slack.com/apps, open the app, then Interactivity &amp; Shortcuts. Turn Interactivity on and paste this Request URL, then Save Changes: <code id="sl-interact-url"></code></p>
     <p id="sl-said" aria-live="polite"></p>
   </div>
 </div>
 <script>
 // The Slack setup card: it shows the Slack app's manifest with this project's addresses, and which of the app's keys and
-// the Anthropic API key are saved, from show_slack_setup's result. Save calls slack_setup_save with whichever keys are
+// the Anthropic API key are saved, from show_slack_setup's result, with the address Slack posts approvals' clicks to. Save calls slack_setup_save with whichever keys are
 // typed. Turn off calls slack_off, which removes every key. Both send the pass from the result's _meta, which the model
 // never sees. Once every key is saved, the form closes behind Edit keys.
 var PASS = "", KEYS = {};
@@ -99,6 +100,8 @@ $("sl-off").addEventListener("click", function () {
 onResult(function (given, meta) {
   PASS = meta.pass || ""; KEYS = given.keys || {};
   $("sl-manifest").value = JSON.stringify(given.manifest || {}, null, 2);
+  $("sl-interact-url").textContent = given.interact || "";
+  $("sl-interact").hidden = !given.interact;
   showState();
 });
 </script>
