@@ -30,7 +30,8 @@
 // no CLI and asks for no token.
 //
 // Before an upgrade that builds a vector index, --apply reads the project's compute size with the token kept in the login
-// Keychain, or the one it asked for, and applies no upgrade on Nano, whose memory is too small for the index.
+// Keychain, or the one it asked for, and applies no upgrade on Nano, whose memory is too small for the index. With no
+// token, or when Supabase refuses the read, it says it could not tell, and carries on.
 //
 // --forget deletes the token kept in the login Keychain for the project, and says to delete it on Supabase's account
 // tokens page too.
@@ -171,6 +172,11 @@ function cliFor_(cmd) {
 /** Whether an upgrade builds a vector index, whose build needs more memory than Nano compute has. */
 export const buildsIndex = u => /\busing\s+(hnsw|ivfflat)\b/i.test(u.sql) || /\bmaintenance_work_mem\b/i.test(u.sql);
 
+/** What update says when an index upgrade is pending and it has no token to read the compute size with. */
+export const COMPUTE_UNREAD = "fabrik could not read the project's compute size, as it has no token for Supabase. "
+  + "An upgrade that builds a search index stops part way on Nano compute. If it stops, check in Supabase that the project is on Micro compute or larger, "
+  + "under Project Settings, Compute and Disk, and run this again.";
+
 /** update --check. */
 async function check(where, call, setup) {
   const { ledgers, content: stored } = await listOf(call);
@@ -304,7 +310,7 @@ async function apply(where, call, setup, { askHidden, say, base, cli, keys }) {
       const compute = await computeCheck(reader.c, project.ref);
       if (compute.nano) return { ok: false, deployed, applied: [], problem: COMPUTE_STOP };
       if (compute.problem) say(compute.problem);
-    }
+    } else if (pending.length) say(COMPUTE_UNREAD);
     const up = await upgrades(call, setup);
     for (const id of up.applied) say(`Applied upgrade ${id}.`);
     if (!up.ok) return { ...up, deployed };

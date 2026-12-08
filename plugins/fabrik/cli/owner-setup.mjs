@@ -285,12 +285,21 @@ export async function ownerSetup(argv, {
       const yes = (await ask("Type 'yes' to move the database to Micro compute: ")).trim().toLowerCase();
       if (yes === "yes") {
         doing = "Moving your database to Micro compute";
-        await moveToMicro(c, ref);
-        say("Moving your database to Micro compute. The database restarts, and is offline for a few minutes.");
-        await new Promise(r => setTimeout(r, Math.min(30000, Math.max(100, waitMs / 20))));
-        ready.delete(ref);
-        await waitReady(ref);
-        say("Moving your database to Micro compute: done.");
+        // Supabase gives no OAuth scope for the billing add-ons, so a refused move is said, and setup carries on.
+        let moved = true;
+        try { await moveToMicro(c, ref); }
+        catch (err) {
+          if (!(err instanceof Refused)) throw err;
+          moved = false;
+          say(`Supabase did not move the database to Micro compute: ${err.message} ${COMPUTE_TASK_TITLE}: ${COMPUTE_TASK_STEPS}`);
+        }
+        if (moved) {
+          say("Moving your database to Micro compute. The database restarts, and is offline for a few minutes.");
+          await new Promise(r => setTimeout(r, Math.min(30000, Math.max(100, waitMs / 20))));
+          ready.delete(ref);
+          await waitReady(ref);
+          say("Moving your database to Micro compute: done.");
+        }
       } else say(`The database stays on Nano compute, and fabrik update applies no upgrade there. ${COMPUTE_TASK_TITLE}: ${COMPUTE_TASK_STEPS}`);
     }
 

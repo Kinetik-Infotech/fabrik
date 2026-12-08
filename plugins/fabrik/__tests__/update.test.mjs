@@ -411,13 +411,7 @@ test("the release's FUNCTIONS.sha256 and content.json are what build.mjs makes, 
 test("update --apply on Nano compute applies no upgrade that builds a vector index, and says to move the database to Micro; on Micro it applies it", async t => {
   const api = await startManagementApi({ ref: REF, token: TOKEN, compute: { [REF]: "ci_nano" } });
   t.after(() => api.stop());
-  // A copy of setup with one more file search upgrade, which builds an index.
-  const setup = mkdtempSync(join(tmpdir(), "fabrik-update-index-"));
-  t.after(() => rmSync(setup, { recursive: true, force: true }));
-  cpSync(SETUP_FOLDER, setup, { recursive: true });
-  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sql"), "-- A made-up upgrade that builds an index.\ncreate index made_up on file_search.chunk using hnsw (embedding vector_cosine_ops);\n");
-  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sig"), "made-up-signature\n");
-  const folder = projectOf(t, setup);
+  const { setup, folder } = withIndexUpgrade(t);
   const nano = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
   const stopped = await update(["--apply"], folder, nano.call, { setup, askHidden: noToken, base: api.url, cli: noCli, keys: keychain(TOKEN) });
   assert.equal(stopped.ok, false);
@@ -428,4 +422,37 @@ test("update --apply on Nano compute applies no upgrade that builds a vector ind
   const applied = await update(["--apply"], folder, micro.call, { setup, askHidden: noToken, base: api.url, cli: noCli, keys: keychain(TOKEN) });
   assert.equal(applied.ok, true, applied.problem);
   assert.deepEqual(applied.applied, ["9999-made-up-index"]);
+});
+
+/** A copy of setup with one more file search upgrade, which builds an index, and a project folder for it. */
+function withIndexUpgrade(t) {
+  const setup = mkdtempSync(join(tmpdir(), "fabrik-update-index-"));
+  t.after(() => rmSync(setup, { recursive: true, force: true }));
+  cpSync(SETUP_FOLDER, setup, { recursive: true });
+  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sql"), "-- A made-up upgrade that builds an index.\ncreate index made_up on file_search.chunk using hnsw (embedding vector_cosine_ops);\n");
+  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sig"), "made-up-signature\n");
+  return { setup, folder: projectOf(t, setup) };
+}
+
+test("update --apply where Supabase refuses to read the compute size: it says it could not tell, and applies the index upgrade", async t => {
+  const api = await startManagementApi({ ref: REF, token: TOKEN, compute: { [REF]: "ci_nano" },
+    refuse: { method: "GET", path: "/billing/addons", status: 403, message: "Your token lacks the scope for billing." } });
+  t.after(() => api.stop());
+  const { setup, folder } = withIndexUpgrade(t);
+  const lines = [];
+  const run = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const out = await update(["--apply"], folder, run.call, { setup, askHidden: noToken, say: l => lines.push(l), base: api.url, cli: noCli, keys: keychain(TOKEN) });
+  assert.equal(out.ok, true, out.problem);
+  assert.deepEqual(out.applied, ["9999-made-up-index"]);
+  assert.ok(lines.includes("Supabase did not give the project's compute size: Your token lacks the scope for billing."), lines.join("\n"));
+});
+
+test("update --apply with an index upgrade and no token to read the compute size: it says it could not tell, and applies it", async t => {
+  const { setup, folder } = withIndexUpgrade(t);
+  const lines = [];
+  const run = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const out = await update(["--apply"], folder, run.call, { setup, askHidden: noToken, say: l => lines.push(l), base: "http://127.0.0.1:9", cli: noCli, keys: keychain() });
+  assert.equal(out.ok, true, out.problem);
+  assert.deepEqual(out.applied, ["9999-made-up-index"]);
+  assert.ok(lines.some(l => l.startsWith("fabrik could not read the project's compute size")), lines.join("\n"));
 });

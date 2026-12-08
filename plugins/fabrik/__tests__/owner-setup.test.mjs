@@ -207,3 +207,21 @@ test("a Free project on Nano, and a paid one on Micro: no question, and no move"
     assert.equal(moves(ran.api).length, 0, plan);
   }
 });
+
+test("Supabase refuses to read the compute size: setup says it could not tell, asks nothing, and carries on", async t => {
+  const ran = await ownerRun(t, { organizations: [organization("acme-homes-org", "Acme Homes", "pro")], compute: { abcdefghijklmnopqrst: "ci_nano" },
+    refuse: { method: "GET", path: "/billing/addons", status: 403, message: "Your token lacks the scope for billing." } }, [], SAVED);
+  assert.ok(ran.said.some(line => line.startsWith("Supabase did not give the project's compute size: Your token lacks the scope for billing.")), ran.said.join("\n"));
+  assert.ok(!ran.asked.includes(PROMPT), ran.asked.join("\n"));
+  assert.equal(moves(ran.api).length, 0);
+  assert.ok(ran.api.calls.some(c => c.path.endsWith("/database/query")), "setup carried on to read where the project stands");
+});
+
+test("Supabase refuses to move a paid Nano project: setup says how to move it, and carries on", async t => {
+  const ran = await ownerRun(t, { organizations: [organization("acme-homes-org", "Acme Homes", "pro")], compute: { abcdefghijklmnopqrst: "ci_nano" },
+    refuse: { method: "PATCH", path: "/billing/addons", status: 403, message: "Your token lacks the scope for billing." } }, ["yes"], SAVED);
+  assert.ok(ran.said.some(line => line.startsWith("Supabase did not move the database to Micro compute: Your token lacks the scope for billing.")
+    && line.includes(`${COMPUTE_TASK_TITLE}: In Supabase`)), ran.said.join("\n"));
+  assert.ok(!ran.said.includes("Moving your database to Micro compute: done."), ran.said.join("\n"));
+  assert.ok(ran.api.calls.some(c => c.path.endsWith("/database/query")), "setup carried on to read where the project stands");
+});
