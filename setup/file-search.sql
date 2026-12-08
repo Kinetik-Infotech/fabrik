@@ -3146,16 +3146,23 @@ create index if not exists chunk_extraction_failed on file_search.chunk_extracti
 -- The parts whose words match a question, in the versions named whose file or record the signed-in person may read,
 -- each with its rank by those words. A search runs as the person, and a table's row rule is checked before any test
 -- that could give a row away, as a question's words could, so chunk_words could serve no search and each read every
--- part. This reads chunk_words as file search's owner instead, and keeps only the versions whose file's bucket the
--- person may read, the rule by which storage gives them a file and so a part, and the versions of the records
--- readable_records gives them. A common word matches a part in five, and the planner would then read every part rather
--- than the pages that hold a match, so it may not.
+-- part. This reads chunk_words as file search's owner instead, and keeps only the versions named that the person may
+-- read, so no one who learns a version's id can probe its file's words. A scope's bucket is checked with storage's own
+-- read rule for fabrik's scopes, the bucket test of its select policy on storage.objects. Any other bucket is trusted
+-- only as one the search read as the person. A record's version is kept when readable_records gives its record. A
+-- common word matches a part in five, and the planner would then read every part rather than the pages that hold a
+-- match, so it may not.
+-- Its body names fabrik and fabrik_storage, which a build of file search alone does not have, so it is checked when it
+-- runs.
+set check_function_bodies=off;
 create or replace function file_search.word_matches(p_query tsquery, p_versions uuid[])
 returns table(chunk_id uuid, version_id uuid, score real)
 language sql stable security definer set search_path=pg_catalog set enable_seqscan=off as $$
  with allowed as materialized (
   select v.version_id from file_search.file_version v join storage.objects o on o.id=v.object_id
-  where v.version_id=any(p_versions) and o.bucket_id in (select fabrik_storage.usable_buckets('read'))
+  where v.version_id=any(p_versions)
+   and (o.bucket_id in (select fabrik_storage.usable_buckets('read'))
+    or not exists (select 1 from fabrik.scope s where s.code=o.bucket_id))
   union all
   select v.version_id from file_search.file_version v
   where v.version_id=any(p_versions) and v.record_id in (select file_search.readable_records()))
@@ -3165,5 +3172,6 @@ language sql stable security definer set search_path=pg_catalog set enable_seqsc
 $$;
 revoke all on function file_search.word_matches(tsquery,uuid[]) from public, anon;
 grant execute on function file_search.word_matches(tsquery,uuid[]) to authenticated;
+reset check_function_bodies;
 
 insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-search-by-index') on conflict (id) do nothing;

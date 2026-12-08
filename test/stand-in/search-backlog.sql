@@ -6,8 +6,8 @@
 -- five. One search reads the parts whose words match and a bounded number of other pages of each table, writes no
 -- temporary file, and its counts of what waits stop at 100. A file added after all the others ranks first by its words
 -- when it matches them best, as on a project whose people upload files after a first import. A person with no grant
--- gets no part from word_matches. run.sh runs it as supabase_admin on its own copy of a new build. It ends in a PASS notice, and a
--- failure is an error.
+-- gets nothing from word_matches, though they name every version, and no hit from a search. run.sh runs it as
+-- supabase_admin on its own copy of a new build. It ends in a PASS notice, and a failure is an error.
 \set ON_ERROR_STOP on
 create schema search_check authorization postgres;
 set role postgres;
@@ -161,16 +161,19 @@ begin
  raise notice 'ok - the file added after 45,000 parts, which matches the words best, is the first hit';
 end $t$;
 reset role;
--- word_matches reads the parts as file search's owner, so it gives a person only the parts of files they may open,
--- whatever versions they name: a signed-in person with no grant gets none of the 45,000.
+-- word_matches keeps only the versions the person may read, whatever ids they name: a signed-in person with no grant,
+-- given every version's id as postgres reads them, gets none of the 45,000 parts, and a search gives them no hit.
 insert into search_check.who values ('nobody', gen_random_uuid(), null);
 set role postgres;
 do $t$
-declare got jsonb:=pg_temp.as_person('nobody', format('select to_jsonb(count(*)) from file_search.word_matches(%L::tsquery, %L::uuid[])',
- websearch_to_tsquery('english'::regconfig, 'brochure'), (select array_agg(version_id) from file_search.file_version)));
+declare matches jsonb; hits jsonb;
 begin
- if got::int<>0 then perform pg_temp.fail('word_matches gave a person with no grant parts of files they may not open', got); end if;
- raise notice 'ok - word_matches gives a person with no grant none of the parts, though they name every version';
+ matches:=pg_temp.as_person('nobody', format('select to_jsonb(count(*)) from file_search.word_matches(%L::tsquery, %L::uuid[])',
+  websearch_to_tsquery('english'::regconfig, 'brochure'), (select array_agg(version_id) from file_search.file_version)));
+ hits:=pg_temp.as_person('nobody', format('select to_jsonb(jsonb_array_length(file_search.search(%L, null::real[], null, 5)->''hits''))', 'brochure'));
+ if matches::int<>0 or coalesce(hits::int,0)<>0 then
+  perform pg_temp.fail('a person with no grant got parts or hits', jsonb_build_object('word_matches', matches, 'hits', hits)); end if;
+ raise notice 'ok - a person with no grant gets % parts from word_matches, though they name every version, and % hits from a search', matches, coalesce(hits::int,0);
 end $t$;
 reset role;
 do $$ begin raise notice 'PASS: search backlog'; end $$;
