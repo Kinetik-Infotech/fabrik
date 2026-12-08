@@ -21,7 +21,7 @@ A save with `p_replace` true replaces a part's tags too, so the agent gives the 
 
 **Connections jobs.** While connections are off, fabrik adds a connections job for each file whose text it takes, in the scopes it reads when connections are on. The job waits until a person's agent claims it. `fabrik_waiting_jobs` gives how many jobs wait, by `lane` and `kind`. A person claims a job only in a scope where they may open files and add or change them.
 
-The agent names a part not yet read as "waiting to be read for connections". It names a part still waiting for its text or its vector as one fabrik is still preparing. It names a failed part as one fabrik could not read, with its reason.
+How far along the reading is, across every scope the person reads, is `fabrik_work_status`'s `connections` line, as section 24 says, which holds while connections are on and their jobs are closed. The agent names a part not yet read as "waiting to be read for connections". It names a part still waiting for its text or its vector as one fabrik is still preparing. It names a failed part as one fabrik could not read, with its reason.
 
 - **Responsible:** fabrik, for each new part of a scope it reads while connections are on. The actor whose agent reads a part, or who corrects one.
 - **Person:** uploads a file, or asks for a scope's waiting parts to be read. The agent reads each part by section 19, and saves it with `fabrik_save_extraction`, with `p_replace` true to correct a part.
@@ -135,3 +135,24 @@ Save the part with `fabrik_save_extraction`. In this example, the glossary has t
 A part with nothing to save is saved with two empty lists, and counts as read.
 
 fabrik refuses an entity whose type is not a class, and one of a class with listed terms that is none of them. It refuses a relation whose `relationship` is not in the glossary, and one whose ends' classes are not the relationship's `from_class` and `to_class`. It merges an entity with one already saved of the same name and type, in any case and spacing. It keeps each part's description beside the others.
+
+## 24. How far along the business's own work is
+
+The business's fabrik project does some of its own work: its hosted worker reads files' text and prepares their parts to be found by meaning, and fabrik, while connections are on, reads each part for connections. Computers signed in and Claude Code sessions do the rest, through the job queue. `fabrik_work_status` gives where each kind of that work stands, in the scopes the person reads. It is a read with no arguments, through `run_function`. Its `work` lists each kind:
+
+- `text`: files waiting for their text, in files.
+- `parts` and `sentences`: parts and sentences waiting to be found by meaning.
+- `connections`: parts of each file's latest content waiting to be read for connections.
+- `triage`, and each other kind of job in the job queue, in jobs.
+
+Each kind gives `waiting`, `done_last_hour`, and `now`, who does it now: `you`, a computer signed in as the person; `other`, another person's computer; `database`, the business's own fabrik project; and `session`, a Claude Code session. A count stops at 100,000, and `at_least` is then true. A count is a number alone, never a file's name. `jobs` gives the job queue's own counts by kind and lane, `reader` whether connections are on, and `hosted` the hosted worker's two switches.
+
+`fabrik_waiting_jobs` counts jobs alone. A connections job closes the moment connections are turned on, while each of its file's parts still waits, and an embed job counts a file only once its last part is ready, so `fabrik_waiting_jobs` alone says nothing about how far along the work is.
+
+- **Responsible:** the person who asks.
+- **Person:** asks "How far along is it?", or presses the home card's Work tile. In Claude Code, the work pane shows the same under "In your fabrik project", read once a minute while it is open.
+- **Agent:**
+  1. Asked how far along fabrik's work is, how long until the files are ready, or whether fabrik is reading for connections, calls `fabrik_work_status`, never `fabrik_waiting_jobs` alone.
+  2. Answers with one line for each kind that waits: what waits, how many were done in the last hour, and who does it, such as "Connections: 3,248 parts waiting, 410 read in the last hour by your fabrik project." It says "at least" where `at_least` is true. Where a kind waits with nothing done in the last hour and no one doing it, it says so, and names who could: a computer signed in, with `fabrik embed`, or connections, through the `fabrik:connections` skill.
+  3. Gives no estimate of when the work ends beyond what the last hour's count shows, and says that the count covers the scopes the person reads.
+- **Evidence:** the `fabrik_work_status` result, quoted.

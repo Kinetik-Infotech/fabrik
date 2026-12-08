@@ -92,8 +92,8 @@ authenticator app: it prints the secret and the otpauth:// address to add to the
 --folder with no --email signs in again as the person that folder was signed in as.
 
 import maxy loads a maxy-code account, as scripts/maxy-export.mjs wrote it to a folder, into your fabrik, signed in as
-its owner: each node a record in General, each relationship a link, each file into General's bucket, and a draft of the
-public agent's KNOWLEDGE.md. It writes import-report.json in the folder, and exits 1 when something was left out for a
+its owner: each node a record in General, each relationship a link, each file into General's bucket, and a draft of a
+public agent's KNOWLEDGE.md in the folder, to save with public_knowledge_save. It writes import-report.json in the folder, and exits 1 when something was left out for a
 reason other than a label the import skips or a link with a missing end. Run again, it loads nothing twice.
 
 chat-page builds a chat page for each public agent in your brand, from the Brand record, and a page that lists them. It

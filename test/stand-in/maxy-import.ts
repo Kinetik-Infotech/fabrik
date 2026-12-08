@@ -14,6 +14,8 @@ const REPO = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const FABRIK = `${REPO}/plugins/fabrik/cli/fabrik.mjs`;
 const REF = "standinmaxyimport000";
 const KEY = "sb_publishable_maxyimport";
+// Why the KNOWLEDGE.md draft stays in the export folder: only the public-agent hosted function writes that bucket.
+const KNOWLEDGE_WHY = "only the public-agent function writes a public agent's KNOWLEDGE.md: save it to an agent with public_knowledge_save";
 const EMAIL = "owner@firm.example";
 const WORK = await Deno.makeTempDir({ prefix: "fabrik-maxy-import-" });
 const HOME = `${WORK}/home`;
@@ -302,9 +304,10 @@ try {
   check("the files are in General's bucket under their paths, oven.bin whole", JSON.stringify(objects.map(o => [o.name, o.size])) === `[["notes/opening.md","30"],["price-list.csv","10"],["uploads/oven.bin","${6.5 * MB}"]]`
     && stored.get("general/uploads/oven.bin")?.length === 6.5 * MB && stored.get("general/uploads/oven.bin")?.every(b => b === 7), objects);
   const knowledge = await Deno.readTextFile(`${EXPORT}/KNOWLEDGE.md`).catch(() => "");
-  check("with no public-agent bucket, the KNOWLEDGE.md draft is written to the export folder, Organization and Project sections only, and the report says why",
+  check("the KNOWLEDGE.md draft is written to the export folder, Organization and Project sections only, and the report says why: a sign-in cannot write the public-agent bucket",
     knowledge === "## Acme Bakery\n\nAcme bakes bread every morning from 6am.\n\n## New shop\n\nA second shop opens in spring.\n"
-      && report.knowledge.why === "fabrik has no public-agent bucket yet" && ran.out.includes("because fabrik has no public-agent bucket yet"), { knowledge, k: report.knowledge });
+      && report.knowledge.why === KNOWLEDGE_WHY && ran.out.includes(`because ${KNOWLEDGE_WHY}`)
+      && (await sql`select 1 from storage.objects where bucket_id = 'public-agent'`).length === 0, { knowledge, k: report.knowledge });
 
   // ---- 2. A second run loads nothing ----
   const after = await counts();

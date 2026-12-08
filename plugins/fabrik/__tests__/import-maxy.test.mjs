@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanProperties, classifyNode, decodeValue, importMaxy, knowledgeDraft, LABEL_MAP, payloadFor, recordIdFor, relationCode, relationFor, relationsFor,
+import { cleanProperties, classifyNode, decodeValue, importMaxy, knowledgeDraft, KNOWLEDGE_WHY, LABEL_MAP, payloadFor, recordIdFor, relationCode, relationFor, relationsFor,
   titleFor, unknownLabels, verifyExport, isSystemFile, isDotPath } from "../cli/lib/import-maxy.mjs";
 
 const map = JSON.parse(readFileSync(LABEL_MAP, "utf8"));
@@ -136,21 +136,14 @@ test("a refused save fails the import; a skipped label and a missing end do not"
   assert.match(out.report.problems[0].reason, /fabrik_save_version refused/);
 });
 
-test("the draft goes to the public agent's bucket when it holds none, is left when it holds one, and goes to the folder when there is no bucket", async () => {
+test("the draft goes to the export folder, never the public agent's bucket, which only the public-agent function writes", async () => {
   const nodes = [{ elementId: "4:x:1", labels: ["Organization"], properties: { name: "Acme", compiledTruthPublic: "Bread." } }];
-  const run = async (answer) => {
-    const dir = writeExport(nodes);
-    const out = await importMaxy(dir, { ...fabrik({ upload: (bucket) => bucket === "public-agent" ? answer : { ok: true } }), map });
-    return { knowledge: out.report.knowledge, inFolder: existsSync(join(dir, "KNOWLEDGE.md")) };
-  };
-  let r = await run({ ok: true });
-  assert.deepEqual(r, { knowledge: { sections: 1, written: "the public-agent bucket" }, inFolder: false });
-  r = await run({ ok: false, problem: "The resource already exists" });
-  assert.match(r.knowledge.written, /already holds a KNOWLEDGE.md, which was left as it is/);
-  assert.equal(r.inFolder, false);
-  r = await run({ ok: false, problem: "Bucket not found" });
-  assert.equal(r.knowledge.why, "fabrik has no public-agent bucket yet");
-  assert.equal(r.inFolder, true);
+  const dir = writeExport(nodes);
+  const buckets = [];
+  const out = await importMaxy(dir, { ...fabrik({ upload: (bucket) => { buckets.push(bucket); return { ok: true }; } }), map });
+  assert.deepEqual(out.report.knowledge, { sections: 1, written: join(dir, "KNOWLEDGE.md"), why: KNOWLEDGE_WHY });
+  assert.equal(readFileSync(join(dir, "KNOWLEDGE.md"), "utf8"), "## Acme\n\nBread.\n");
+  assert.equal(buckets.includes("public-agent"), false);
 });
 
 test("system files are left out, as not the person's data, wherever they are, and do not fail the import", async () => {

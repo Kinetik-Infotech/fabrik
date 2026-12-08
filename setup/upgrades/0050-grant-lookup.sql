@@ -1,5 +1,5 @@
--- 0048-grant-lookup
--- base: 293d045
+-- 0050-grant-lookup
+-- base: ba5dacd
 -- redeploy: none
 -- A save's grant check read every grant and approval the person had ever held, a page at a time, and copied the list
 -- again with each page, so its time grew with the square of their count. fabrik_task.standing_grant now finds the grant in one
@@ -121,4 +121,4 @@ begin
 end $$;
 reset role;
 
-insert into fabrik_private.schema_upgrade(id) values ('0048-grant-lookup') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0050-grant-lookup') on conflict (id) do nothing;

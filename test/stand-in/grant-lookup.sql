@@ -3,7 +3,7 @@
 -- preview in the second scope is given the grant not limited to their own records, and never pages through their
 -- grants with fabrik_get_authorisations. A preview in a scope they may only read is refused as before. The counts
 -- are the functions' calls in this transaction, from pg_stat_xact_user_functions. Run.sh grants postgres
--- track_functions. Upgrade 0048-grant-lookup. Ends in an error, so nothing is kept.
+-- track_functions. Upgrade 0050-grant-lookup. Ends in an error, so nothing is kept.
 begin;
 set local track_functions = 'all';
 -- The calls of a fabrik function so far in this transaction.

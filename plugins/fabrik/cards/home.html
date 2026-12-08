@@ -17,6 +17,7 @@
 .hc-tiles:empty { display: none; }
 .hc-tile { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; align-items: start; background: var(--hc-surface); border-radius: 14px; padding: 12px 14px; min-width: 0; }
 .hc-tile .fk-ic { grid-row: span 3; }
+.hc-tile > :not(.fk-ic) { grid-column: 2; min-width: 0; }
 .hc-tile b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
 .hc-tile span { font-size: 13px; color: var(--muted); }
 .hc-tile .fk-btn { justify-self: start; margin-top: 4px; }
@@ -118,9 +119,10 @@ function drawHome(h) {
   home = h;
   $("hc-title").textContent = h.title || "Your tasks";
   $("hc-day").textContent = h.day;
-  // The New tile, while items wait that the person hasn't been shown; a tile for each system Data mapper has read,
+  // The New tile, while items wait that the person hasn't been shown; the Work tile, while the business's own work
+  // waits in the scopes the person reads; a tile for each system Data mapper has read,
   // opening its page; then what waits for the person, each after a dot.
-  $("hc-tiles").innerHTML = newTile(h.news) + (h.tiles || []).map(function (t) {
+  $("hc-tiles").innerHTML = newTile(h.news) + workTile(h.work) + (h.tiles || []).map(function (t) {
     var name = String(t.system).toLowerCase();
     return '<div class="hc-tile">' + icon(t.icon) + "<b>fabrik learned your " + esc(name) + "</b><span>" +
       esc(counted(t.labels, "label") + " from " + Number(t.rows || 0).toLocaleString("en-GB") + " " + t.object) + "</span>" +
@@ -144,6 +146,19 @@ function newTile(n) {
   var line = parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0];
   return '<div class="hc-tile" id="hc-new">' + icon("message") + "<b>" + esc((n.more ? n.total + " or more" : n.total) + " new item" + (n.total === 1 && !n.more ? "" : "s")) +
     "</b><span>" + esc(line) + '</span><button type="button" class="fk-btn" data-act="news">Show what\u2019s new</button></div>';
+}
+// The Work tile: each kind of the business's own work still waiting, in the scopes the person reads, with how many were
+// done in the last hour and who does it now. Its button asks Claude "How far along is fabrik's work?".
+// A unit such as "files" said of one, as "file".
+function one(unit, n, more) { unit = String(unit || ""); return Number(n) === 1 && !more ? unit.replace(/s$/, "") : unit; }
+var DOERS = { you: "your computer", other: "another computer", database: "your fabrik project", session: "a session" };
+function workTile(w) {
+  if (!w || !w.length) return "";
+  return '<div class="hc-tile" id="hc-work">' + icon("folder") + "<b>Work under way</b>" + w.map(function (k) {
+    var by = (k.now || []).map(function (d) { return DOERS[d]; }).filter(Boolean);
+    return "<span>" + esc(k.label + ": " + Number(k.waiting).toLocaleString("en-GB") + (k.at_least ? " or more" : "") + " " + one(k.unit, k.waiting, k.at_least) +
+      " waiting, " + Number(k.done_last_hour).toLocaleString("en-GB") + " done in the last hour" + (by.length ? ", by " + by.join(" and ") : "")) + "</span>";
+  }).join("") + '<button type="button" class="fk-btn" data-act="work">How far along is it?</button></div>';
 }
 function load() {
   return readFirst("home_state", {}).then(drawHome, function (e) { failed($("hc-rows"), e); });
@@ -248,6 +263,7 @@ $("fk-body").addEventListener("click", function (e) {
   if (act === "board" && /^[0-9a-f-]{36}$/i.test(openTask.project_id || "")) return askClaude("Show the board for the project with record id " + openTask.project_id + ".");
   if (act === "logins") return askClaude("Show my shared logins.");
   if (act === "news") return askClaude("Show what's new.");
+  if (act === "work") return askClaude("How far along is fabrik's work?");
   // A system's page, named by the system's name only where that is a plain name, as it reaches Claude as the person's words.
   if (el.dataset.learned && PLAIN_NAME.test(el.dataset.learned)) return askClaude("Show what fabrik learned from my " + el.dataset.learned + ".");
 });
