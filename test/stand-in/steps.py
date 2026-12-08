@@ -14,6 +14,8 @@ Two words of steps.map read what changed in a file, not only that it changed:
   by-sql    a file of SQL statements. Each statement a changed line falls in, in the file now or as it was, names the
             database objects it makes or changes: a function, a table, a view, a policy's table, a trigger's function.
             Each function of the SQL files that build the database and names one of them is changed with it, and so on.
+            A table changes with a function a trigger or policy on it calls. That holds when the function's code
+            changed, or a function it calls changed, and not when it names a changed function only in a string.
             The steps are those whose files, as steps.map gives them, or whose part of run.sh, name one of those objects.
   by-step   run.sh itself. A changed line in a step's part runs that step. A changed line in a shell function, or in a
             setting the steps read, runs the steps that call or read it. A changed line in the build runs the step
@@ -211,6 +213,12 @@ OBJECT = [
 ]
 OBJECT = [re.compile(p.replace("NAME", NAME), re.I | re.S) for p in OBJECT]
 TRIGGER_RUNS = re.compile(r"execute\s+(?:function|procedure)\s+(?P<o>NAME)".replace("NAME", NAME), re.I)
+# A trigger runs its function, and a policy the functions its conditions call, whenever its table is read or written.
+ATTACHES = re.compile(r"create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\s+\w+\s+.*?\bon\s+(?P<table>NAME).*?"
+                      r"execute\s+(?:function|procedure)\s+(?P<runs>NAME)"
+                      r"|(?:create|alter)\s+policy\s+(?:\"[^\"]*\"|\w+)\s+on\s+(?P<ptable>NAME)(?P<conditions>.*)"
+                      .replace("NAME", NAME), re.I | re.S)
+STRING = re.compile(r"'(?:[^']|'')*'")
 KEYWORDS = {"if", "not", "exists", "only", "or", "replace", "public", "all", "set", "select", "where", "the"}
 
 
@@ -288,24 +296,49 @@ class Build:
     def __init__(self, root, paths):
         self.functions = []
         self.schemas = set()
+        attached = []
         for path in paths:
             text = text_now(root, path)
             self.schemas |= {s.lower() for s in re.findall(r"create\s+schema\s+(?:if\s+not\s+exists\s+)?\"?(\w+)", text, re.I)}
             for _, _, body in statements(text):
-                m = re.match(r"\s*create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+" + NAME, re.sub(r"--[^\n]*", "", body).strip(), re.I)
+                plain = re.sub(r"--[^\n]*", "", body).strip()
+                m = re.match(r"create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+" + NAME, plain, re.I)
                 if m and m.group(1):
-                    self.functions.append(((m.group(1).lower(), m.group(2).lower()), words(re.sub(r"--[^\n]*", "", body))))
+                    # Its names, and those outside its strings: a message such as 'Use fabrik_save_version', or a
+                    # value it compares, names no function it calls.
+                    self.functions.append(((m.group(1).lower(), m.group(2).lower()), words(plain), words(STRING.sub("''", plain))))
+                else:
+                    m = ATTACHES.match(plain)
+                    if m and m.group("table"):
+                        # Each NAME is three groups: schema, name, and a bare name; a table is taken only with its schema.
+                        attached.append((m.group(2, 3), words(m.group("runs"))))
+                    elif m and m.group("ptable"):
+                        attached.append((m.group(10, 11), words(m.group("conditions"))))
         self.schemas |= {"auth", "storage", "public", "extensions", "vault", "cron"}
+        # A table changes with the function a trigger on it runs, or a policy on it calls.
+        self.attached = [((schema.lower(), name.lower()), held) for (schema, name), held in attached if schema]
 
     def callers(self, objects):
-        """The objects, and each function of the build that names one of them, and so on."""
-        seen, queue = set(objects), list(objects)
+        """The objects, each function of the build that names one of them, and so on, and each table whose trigger or
+        policy runs one of them. A function a trigger runs changes its table's every save only when it, or a function it
+        calls, changed, not when it names a changed function only in a string, as a trigger that reads which function
+        saved a version does: so a table is taken only for a function reached through names outside strings."""
+        seen, code, queue = set(objects), set(objects), list(objects)
         while queue:
             obj = queue.pop()
-            for caller, held in self.functions:
+            for caller, held, outside in self.functions:
                 if caller not in seen and named_in(obj, held):
                     seen.add(caller)
                     queue.append(caller)
+                if obj in code and caller not in code and named_in(obj, outside):
+                    code.add(caller)
+                    queue.append(caller)
+            if obj in code:
+                for table, held in self.attached:
+                    if table not in code and named_in(obj, held):
+                        seen.add(table)
+                        code.add(table)
+                        queue.append(table)
         return seen
 
 
@@ -412,7 +445,7 @@ def run_sh_list(text, name):
 
 
 def database_steps(root, steps):
-    """The steps that run OKB's functions: each with a copy of the build, and each that sets a database up itself."""
+    """The steps that run fabrik's database functions: each with a copy of the build, and each that sets a database up itself."""
     text = text_now(root, RUN_SH)
     own = set(run_sh_list(text, "OWN_DATABASE"))
     return [s for s in steps if s not in run_sh_list(text, "NO_BUILD") or s in own]
@@ -433,8 +466,9 @@ def step_texts(root, lines, steps):
     for path in git(root, "ls-files").split("\n"):
         if not path or path in build_sql(lines) or path.endswith(".md") or "/upgrades/" in path or "-upgrades/" in path:
             continue
-        if not re.search(r"\.(sql|ts|mjs|js|py|sh|json|html|toml)$", path) or special(line_for(path, lines)):
+        if not re.search(r"\.(sql|ts|mjs|js|py|sh|json|html|toml)$", path):
             continue
+        # A file-named line gives the step its file is named for, as plain_steps reads it; none and the readers, none.
         covered = plain_steps(path, lines, steps) or []
         own = path.startswith("test/stand-in/") or "/__tests__/" in path or path.endswith("tests.sql")
         if covered and (own or len(covered) <= 3):

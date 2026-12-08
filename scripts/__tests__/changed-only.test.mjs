@@ -66,15 +66,37 @@ test("a change to one function in setup.sql runs the steps and test files that n
     const body = text.indexOf("begin", at);
     return `${text.slice(0, body)}begin\n  -- a made-up change\n${text.slice(body + 5)}`;
   });
-  assert.ok(steps.length < STEPS.length / 2, `${steps.length} of ${STEPS.length} steps: ${steps.join(" ")}`);
   // The stored checks, the steps whose files name the function or a caller, the upgrades checked against the new build,
-  // and the plugin's version, which a change under setup/ raises.
-  for (const step of ["versions", "stored-checks", "drawings", "file-search", "upgrades"]) assert.ok(steps.includes(step), `${step} is not among ${steps.join(" ")}`);
+  // and the plugin's version, which a change under setup/ raises. intake.sql calls fabrik_add_record, which saves
+  // through fabrik_task.save, which calls the function.
+  for (const step of ["versions", "stored-checks", "drawings", "file-search", "upgrades", "intake"]) assert.ok(steps.includes(step), `${step} is not among ${steps.join(" ")}`);
   // Steps whose files never name fabrik_save_term or a function that calls it.
-  for (const step of ["claim-once", "jobs", "permission-times", "own-records-times", "mail", "relay", "public-agent"]) assert.ok(!steps.includes(step), `${step} ran: ${steps.join(" ")}`);
+  for (const step of ["claim-once", "own-records-times", "mail", "relay", "public-agent"]) assert.ok(!steps.includes(step), `${step} ran: ${steps.join(" ")}`);
   const tests = listed();
   assert.ok(tests.includes("plugins/fabrik/__tests__/skills.test.mjs"), tests.join(" "));
   assert.ok(tests.length <= 3, `${tests.length} test files: ${tests.join(" ")}`);
+});
+
+test("a change to a trigger's function in setup.sql runs the steps that write its table, though no function calls it", () => {
+  // guard_version runs on each insert into fabrik.record, which every save makes, and no function names it.
+  const { steps } = picked("setup/setup.sql", text => {
+    const at = text.indexOf("create function fabrik_private.guard_version()");
+    assert.ok(at >= 0, "setup.sql has no fabrik_private.guard_version");
+    const body = text.indexOf("begin", at);
+    return `${text.slice(0, body)}begin\n  -- a made-up change\n${text.slice(body + 5)}`;
+  });
+  for (const step of ["stored-checks", "saves-side-by-side", "sources", "upgrades"]) assert.ok(steps.includes(step), `${step} is not among ${steps.join(" ")}`);
+});
+
+test("a change to a function a step's own file calls runs that step, though only steps.map's file-named line gives it the file", () => {
+  // permission-times.sql, test/stand-in/* in steps.map, times reads through fabrik_private.readable_records.
+  const { steps } = picked("setup/setup.sql", text => {
+    const at = text.lastIndexOf("create or replace function fabrik_private.readable_records() returns setof uuid");
+    assert.ok(at >= 0, "setup.sql has no fabrik_private.readable_records()");
+    const body = text.indexOf("$$\n", at) + 3;
+    return `${text.slice(0, body)} -- a made-up change\n${text.slice(body)}`;
+  });
+  for (const step of ["permission-times", "own-records-times", "stored-checks"]) assert.ok(steps.includes(step), `${step} is not among ${steps.join(" ")}`);
 });
 
 test("a change to the runner's own lines in run.sh runs no step, and the runner's own test", () => {
