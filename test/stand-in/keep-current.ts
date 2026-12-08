@@ -432,7 +432,7 @@ try {
   const dueObject = (name: string, minutes: number | string, history = true) => ({ name, key: "id", date: "updated_at", cursor: "c1", rows: 3,
     last_copy: typeof minutes === "number" ? ago(minutes) : minutes, history_done: history });
   for (const [scope, name, objects] of [
-    ["systems", "notes", [dueObject("pages", 120), dueObject("fresh", 1), dueObject("loading", 120, false), dueObject("odd", "soon")]],
+    ["systems", "notes", [dueObject("pages", 120), dueObject("fresh", 1), dueObject("loading", 120, false), dueObject("odd", "soon"), dueObject("bad", "2026-13-45T00:00:00Z")]],
     ["systems_payroll", "ledger", [dueObject("entries", 60)]],
     ["systems", "billing", [dueObject("invoices", 120)]],
     ["systems", "mail_post", [dueObject("messages", 120)]],
@@ -448,12 +448,20 @@ try {
   const rory4 = await due(roryAuth);
   check("Rory, who only reads systems, queues no pull", rory4?.due === 0 && rory4?.waiting === 0 && await pulls() === "", { rory4, pulls: await pulls() });
   const firstDue = await due(patAuth);
-  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time, a hosted source or a mailbox",
+  check("Pat's call queues a pull for each copy over 15 minutes old with its history in, in both scopes Pat changes, and none for a fresh copy, one still loading, one with no time or a date that is not one, a hosted source or a mailbox",
     firstDue?.due === 2 && firstDue?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { firstDue, pulls: await pulls() });
   const dueAgain = await due(patAuth);
   check("a second call queues no pull twice", dueAgain?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages", { dueAgain, pulls: await pulls() });
   const oneDue = await as(patAuth, (tx) => tx`select fabrik.fabrik_queue_due_pulls(1) as r`);
   check("p_limit caps how many objects one call takes", oneDue[0].r?.due === 1, oneDue);
+  await sql`update fabrik_private.job set state = 'done', finished_at = clock_timestamp() where dedupe_key = 'pull:notes:pages' and state = 'waiting'`;
+  const afterDone = await due(patAuth);
+  check("a pull that ended in the last 15 minutes is not queued again, though its last copy is still old",
+    afterDone?.waiting === 1 && await pulls() === "pull:ledger:entries", { afterDone, pulls: await pulls() });
+  await sql`update fabrik_private.job set finished_at = clock_timestamp() - interval '16 minutes' where dedupe_key = 'pull:notes:pages'`;
+  const later = await due(patAuth);
+  check("15 minutes after it ended, the object's pull is queued again", later?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages",
+    { later, pulls: await pulls() });
 } finally {
   await fake.close();
   await sql.end();
