@@ -13624,8 +13624,9 @@ revoke all on fabrik_private.slack_approval from public, anon, authenticated;
 reset role;
 
 -- The approval of a change, kept for the slack-events function to send to the approver's Slack. It runs as the
--- requester, whose sign-in the function has set in request.jwt.claims, and checks the request's shape, that the record
--- and every link's target are ones the requester reads in the request's scope, that the approver is the person who
+-- requester, whose sign-in the function has set in request.jwt.claims, and checks the request's shape, the scope checks
+-- fabrik_approve_change makes of the requester, with assert_request_scope, so a scope or record the requester can't use is
+-- refused before anything is kept or sent, that the approver is the person who
 -- approves changes there (its owner in a private scope, else an administrator), that the approver is not the
 -- requester, and that the approver's Slack account is connected. One refusal covers every way the approver fails, so
 -- it tells nobody who is an administrator or who has connected Slack. It answers what the direct message shows: the
@@ -13633,7 +13634,7 @@ reset role;
 -- 100 a call.
 create or replace function fabrik_private.slack_approval_ask(p_approver_email text, p_request jsonb, p_reason text) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
-declare r fabrik.actor; p fabrik.actor; own uuid; s fabrik.scope; rec fabrik.record; latest text; team text; slack_user text; links jsonb:='[]'; linked boolean; id uuid:=gen_random_uuid();
+declare r fabrik.actor; p fabrik.actor; own uuid; s fabrik.scope; rec fabrik.record; latest text; team text; slack_user text; links jsonb:='[]'; id uuid:=gen_random_uuid();
  why text:=btrim(coalesce(p_reason,'')); exp timestamptz:=clock_timestamp()+interval '72 hours';
 begin
  r:=fabrik_private.current_actor();
@@ -13641,24 +13642,19 @@ begin
  if why='' or length(why)>2000 then raise exception 'Say why the change is asked for, in at most 2000 characters' using errcode='22023'; end if;
  if p_request ? 'operation' then perform fabrik_private.validate_deletion(p_request);
  else perform fabrik_private.validate_shape(p_request); end if;
+ -- The checks fabrik_approve_change makes of the requester when the approver approves: the scope is enabled, the record
+ -- is one they read there, or a new one they may make there, and each link's target is one they read in that scope.
+ perform fabrik_private.assert_request_scope(p_request, r.actor_id);
  select * into s from fabrik.scope where scope_id=(p_request->>'scope_id')::uuid and enabled;
- if not found then raise exception 'Scope or record unavailable' using errcode='42501'; end if;
  select * into rec from fabrik.record where record_id=(p_request->>'record_id')::uuid;
  if found then
-  if rec.scope_id<>s.scope_id or rec.kind<>p_request->>'kind' or rec.deleted_at is not null
-   or not fabrik_private.scope_read_for(r.actor_id, s.scope_id, rec.kind, rec.record_id) then
-   raise exception 'Scope or record unavailable' using errcode='42501';
-  end if;
   select v.title into latest from fabrik.record_version v where v.record_id=rec.record_id order by v.version_number desc limit 1;
  end if;
  if not p_request ? 'operation' then
   select coalesce(jsonb_agg(jsonb_build_object('relation', l->>'relation', 'to', v.title, 'note', l->>'note', 'locator', l->>'locator')
-   order by n), '[]'), bool_and(t.record_id is not null and t.scope_id=s.scope_id and t.deleted_at is null
-   and fabrik_private.scope_read_for(r.actor_id, s.scope_id, t.kind, t.record_id))
-  into links, linked from jsonb_array_elements(coalesce(p_request->'links', '[]')) with ordinality as e(l, n)
-  left join fabrik.record_version v on v.version_id=(l->>'target_version_id')::uuid
-  left join fabrik.record t on t.record_id=v.record_id;
-  if linked is false then raise exception 'Link target unavailable' using errcode='42501'; end if;
+   order by n), '[]')
+  into links from jsonb_array_elements(coalesce(p_request->'links', '[]')) with ordinality as e(l, n)
+  left join fabrik.record_version v on v.version_id=(l->>'target_version_id')::uuid;
  end if;
  own:=fabrik_private.scope_owner(s.scope_id);
  select x.* into p from fabrik.actor x join auth.users u on u.id=x.auth_user_id

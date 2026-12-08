@@ -312,12 +312,20 @@ try {
   check("an email no one signs in with gets the same refusal as any approver who can't approve",
     res.status === 422 && /can't approve this change in Slack/.test(res.body.problem), res);
   const [{ v: beaVersion }] = await sql`select version_id::text as v from fabrik.record_version where record_id=${hidden.record_id}::uuid`;
-  res = await act(aUser, { action: "request_approval", request: { ...wanted, links: [{ target_version_id: beaVersion, relation: "supports" }] },
+  const linking = await act(aUser, { action: "request_approval", request: { ...wanted, links: [{ target_version_id: beaVersion, relation: "supports" }] },
     approver_email: "owner@joinery.example", reason: "Links B's record." });
-  const leaked = JSON.stringify(posts).includes("Bea salary note");
+  const leaked = JSON.stringify(posts).includes("Bea salary note") || JSON.stringify(linking.body).includes("Bea salary note");
   res = await act(aUser, { action: "request_approval", request: { ...wanted, record_id: hidden.record_id, scope_id: scopeA }, approver_email: "owner@joinery.example", reason: "B's record." });
   check("a request naming a record, or linking to one, that Ann can't read is refused, and no title of it is sent",
-    res.status === 422 && /unavailable/.test(res.body.problem) && !leaked && !JSON.stringify(posts).includes("Bea salary note") && posts.length === 0, { res, posts });
+    linking.status === 422 && /unavailable/.test(linking.body.problem) && res.status === 422 && /unavailable/.test(res.body.problem)
+      && !leaked && !JSON.stringify(res.body).includes("Bea salary note") && posts.length === 0, { linking, res, posts });
+  // A new record in a scope Ann can't read: the scope's name isn't answered to Ann, nor sent to anyone.
+  const [{ id: scopeB, name: scopeBName }] = await sql`select scope_id::text as id, display_name as name from fabrik.scope where code='slack_b'`;
+  res = await act(aUser, { action: "request_approval", request: { ...newRecord("Ann's note in B"), scope_id: scopeB }, approver_email: "owner@joinery.example", reason: "A note in B." });
+  console.log(`   observed a new record in slack_b: ${res.status} ${JSON.stringify(res.body).slice(0, 300)}; posts ${posts.length}`);
+  check("a new record in a scope Ann can't read is refused, with the scope's name neither answered nor sent, and nothing kept",
+    res.status === 422 && /unavailable/.test(res.body.problem) && !JSON.stringify(res.body).includes(scopeBName) && posts.length === 0
+      && (await sql`select count(*)::int as n from fabrik_private.slack_approval`)[0].n === 0, { res, posts });
   res = await act(admin, { action: "request_approval", request: wanted, approver_email: "owner@joinery.example", reason: "Mine." });
   check("a person can't send their own change to themselves", res.status === 422 && /Approve your own change in Claude/.test(res.body.problem), res);
   const huge = { ...newRecord("A very long note"), payload: { ...note("A long note."), properties: { a: "word ".repeat(10_000), b: "word ".repeat(10_000), c: "word ".repeat(10_000) } } };
