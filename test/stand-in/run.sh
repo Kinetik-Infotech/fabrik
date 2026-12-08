@@ -398,6 +398,11 @@ psql -U supabase_admin -q -c "grant set on parameter track_functions to postgres
 psql -U postgres -f "$HERE/permission-checks.sql" >"$WORK/out" 2>&1
 grep -E "ERROR|FAIL|PASS" "$WORK/out" | tail -1
 grep -q "ERROR:  PASS: permission checks" "$WORK/out" || exit 1
+# A save's grant check finds the grant in one query, for a person with 1,002 grants, and refuses as before.
+echo "== grant-lookup.sql"
+psql -U postgres -f "$HERE/grant-lookup.sql" >"$WORK/out" 2>&1
+grep -E "ERROR|FAIL|PASS" "$WORK/out" | tail -1
+grep -q "ERROR:  PASS: grant lookup" "$WORK/out" || exit 1
 }
 
 # Each read and save of a restricted person on a 1,000-record project finishes within 200 ms, and a day's
