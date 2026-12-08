@@ -122,7 +122,11 @@ job() {
 jobs_done() {
   failed=""
   for name in $JOBS; do
-    until [ -f "$OUT/$name.status" ]; do wait "$(cat "$OUT/$name.pid")" 2>/dev/null || sleep 1; done
+    # A job whose process has gone without writing its status, as a killed one does, failed.
+    until [ -f "$OUT/$name.status" ]; do
+      if ! kill -0 "$(cat "$OUT/$name.pid")" 2>/dev/null; then [ -f "$OUT/$name.status" ] || echo 1 >"$OUT/$name.status"; break; fi
+      wait "$(cat "$OUT/$name.pid")" 2>/dev/null || sleep 1
+    done
     [ "$(cat "$OUT/$name.status")" = 0 ] || failed="$failed $name"
     cat "$OUT/$name.out"
   done
@@ -130,10 +134,9 @@ jobs_done() {
   [ -z "$failed" ] || exit 1
 }
 
-# check <label> <upgrades folder> <build file> <schemas> <ledger> <build file's earlier paths...>, the
-# paths relative to ROOT. A base commit that has no build file at its path has it at an earlier path.
+# check <label> <upgrades folder> <build file> <schemas> <ledger>, the paths relative to ROOT.
 check() {
-  label=$1; folder=$ROOT/$2; build=$3; schemas=$4; ledger=$5; shift 5; earlier=$*
+  label=$1; folder=$ROOT/$2; build=$3; schemas=$4; ledger=$5
   files=$(ls "$folder"/[0-9][0-9][0-9][0-9]-*.sql 2>/dev/null)
   key=$(echo "$label" | tr ' ' -)
   start
@@ -146,14 +149,14 @@ check() {
   done
   echo "ok - a new build lists every $label upgrade in its ledger"
   for file in $files; do
-    job "$key-$(basename "$file" .sql)" one_upgrade "$label" "$file" "$build" "$schemas" "$ledger" "$files" "$earlier"
+    job "$key-$(basename "$file" .sql)" one_upgrade "$label" "$file" "$build" "$schemas" "$ledger" "$files"
   done
 }
 
-# one_upgrade <label> <file> <build file> <schemas> <ledger> <every upgrade> <earlier paths>: the upgrade, and every later
+# one_upgrade <label> <file> <build file> <schemas> <ledger> <every upgrade>: the upgrade, and every later
 # one, applied twice over its base, matches a new build. Signals the slot free as it ends.
 one_upgrade() {
-  label=$1; file=$2; build=$3; schemas=$4; ledger=$5; files=$6; earlier=$7; key=$(echo "$label" | tr ' ' -)
+  label=$1; file=$2; build=$3; schemas=$4; ledger=$5; files=$6; key=$(echo "$label" | tr ' ' -)
   trap 'echo >&4' EXIT
   W=$(mktemp -d "$OUT/work.XXXXXX")
   (
