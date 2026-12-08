@@ -23,15 +23,19 @@ plugins/fabrik/__tests__/*             plugins/fabrik/__tests__/cli.test.mjs
 plugins/fabrik/cli/sql/*               plugins/fabrik/__tests__/duckdb.test.mjs
 plugins/fabrik/cli/releases.mjs        plugins/fabrik/__tests__/standalone.test.mjs
 plugins/humanizer/skills/*             plugins/humanizer/__tests__/humanizer.test.mjs
+plugins/cloudflare/skills/*            plugins/cloudflare/mcp/lib/security.test.mjs
+plugins/whatsapp/skills/*              none
 docs/guides/*                          plugins/fabrik/__tests__/skills.test.mjs scripts/__tests__/guide-match.test.mjs
 setup/sign-in/*                        plugins/fabrik/__tests__/sign-in-page.test.mjs
 
-# Checked by the stand-in's steps, or by nothing: words for people, licences, fonts, pictures and the plugins with no
-# tests.
+# Checked by the stand-in's steps, or by nothing: words for people, licences, fonts, pictures, the plugins with no
+# tests, and the other plugins' manifests and package files, which no test reads.
 plugins/fabrik/*                       none
 plugins/animator/*                     none
 plugins/trip-agent/*                   none
-plugins/whatsapp/package-lock.json     none
+plugins/whatsapp/*                     none
+plugins/cloudflare/*                   none
+plugins/humanizer/*                    none
 setup/*                                none
 test/*                                 none
 scripts/*                              none
