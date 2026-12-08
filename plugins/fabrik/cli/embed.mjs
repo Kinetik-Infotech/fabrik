@@ -110,7 +110,8 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
 
 /**
  * A claim's vectors, or the reasons they were not made, kept with fabrik_record_embeddings in one call: "kept", "failed"
- * or "passed over" for each, in order. A project without fabrik's upgrade 0052-record-embeddings, or a call that fails,
+ * or "passed over" for each, in order. A part fabrik refuses, which it logs as a refusal, is passed over, as keep() passes
+ * over one it refuses. A project without fabrik's upgrade 0052-record-embeddings, or a call that fails,
  * keeps each one with keep() instead, and so does the rest of the run: batches.on is false from then on.
  */
 async function keepAll(call, done, batches) {

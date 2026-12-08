@@ -52,21 +52,22 @@ revoke all on function file_search.sentences_held_at_insert() from public, anon,
 
 -- Up to 50 claimed rows' vectors, each as '[n,n,...]' of 384 numbers, or the reasons they were not made, from the
 -- person who claimed them, as record_for_device keeps one: p_rows is [{kind, id, embedding}] or [{kind, id, error}],
--- kind chunk or sentence. Each kind is recorded in one statement. A row another person claimed, whose claim is older
--- than 10 minutes, whose file's bucket is no longer one p_buckets names, or that no longer waits, is passed over and
--- left as it is. A vector that is not of unit length, as gte-small's normalised vectors are, is kept as the reason it
--- was refused. Gives each row's outcome: kept, failed or passed over. Rows that are not as described are refused whole,
--- so a caller can record them one at a time. Upgrade 0022-writes-in-batches.
+-- kind chunk or sentence. Each kind is recorded in one statement. A row record_for_device refuses is refused here
+-- under the same rules, left as it is, and given with its problem and its file's bucket, for the caller to log: one
+-- another person claimed, whose claim is older than 10 minutes or that no one claimed, a record's, or one whose bucket
+-- p_buckets no longer names. A row that no longer waits is passed over. A vector that is not of unit length, as
+-- gte-small's normalised vectors are, is kept as the reason it was refused. Gives each row's outcome: kept, failed,
+-- refused or passed over. Rows that are not as described are refused whole, so a caller can record them one at a
+-- time. Upgrade 0022-writes-in-batches.
 create or replace function file_search.record_batch_for_device(p_claimant uuid, p_buckets text[], p_rows jsonb)
-returns table(kind text, id uuid, outcome text)
+returns table(kind text, id uuid, outcome text, problem text, bucket text)
 language plpgsql volatile set search_path=pg_catalog as $$
 #variable_conflict use_column
 declare
  -- Postgres repeats a pattern at most 255 times, so the 384 numbers are counted by their commas.
  shape constant text:='^\[[-+0-9.eE]+(,[-+0-9.eE]+)*\]$';
  uuid_shape constant text:='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
- refused constant text:='fabrik refused the vector made on this computer: it is not of unit length, as gte-small makes it with normalising';
- claim_life constant interval:=interval '10 minutes';
+ too_long constant text:='fabrik refused the vector made on this computer: it is not of unit length, as gte-small makes it with normalising';
 begin
  if p_claimant is null then raise exception 'A record names who claimed the rows' using errcode='22023'; end if;
  if jsonb_typeof(coalesce(p_rows, 'null'))<>'array' or jsonb_array_length(p_rows) not between 1 and 50 then
@@ -83,38 +84,48 @@ begin
 
  return query
  with r as (select (x->>'id')::uuid as id, replace(x->>'embedding', ' ', '') as emb, x->>'error' as err from jsonb_array_elements(p_rows) x where x->>'kind'='chunk'),
- l as materialized (select c.chunk_id,
-   (c.claimed_by=p_claimant and c.claimed_at>=clock_timestamp()-claim_life and c.state='waiting' and c.object_id is not null
-    and exists(select 1 from file_search.file_version f where f.version_id=c.version_id and f.bucket_id=any(coalesce(p_buckets, '{}')))) as mine
-  from file_search.chunk c where c.chunk_id in (select r.id from r) order by c.chunk_id for update of c),
- d as materialized (select r.id, r.emb, case when not coalesce(l.mine, false) then 'passed over'
+ l as materialized (select c.chunk_id, c.claimed_by, c.claimed_at, c.state, c.object_id, f.bucket_id
+  from file_search.chunk c join file_search.file_version f on f.version_id=c.version_id
+  where c.chunk_id in (select r.id from r) order by c.chunk_id for update of c),
+ d as materialized (select r.id, r.emb, l.bucket_id, case
+   when l.chunk_id is null or l.claimed_by is distinct from p_claimant or not file_search.device_holds(l.claimed_at) then 'claim'
+   when l.object_id is null or not coalesce(l.bucket_id=any(coalesce(p_buckets, '{}')), false) then 'scope'
+   when l.state<>'waiting' then 'passed over'
    when r.emb is not null and abs(extensions.vector_norm(r.emb::extensions.vector)-1)<=0.001 then 'kept' else 'failed' end as outcome,
-   coalesce(r.err, refused) as err from r left join l on l.chunk_id=r.id),
+   coalesce(r.err, too_long) as err from r left join l on l.chunk_id=r.id),
  u as (update file_search.chunk c set
    embedding=case when d.outcome='kept' then d.emb::extensions.vector else c.embedding end,
    state=case when d.outcome='kept' then 'embedded' when c.attempts>=5 then 'failed' else 'waiting' end,
    embedded_at=case when d.outcome='kept' then clock_timestamp() else c.embedded_at end,
    error=case when d.outcome='kept' then null else left(d.err, 2000) end
-  from d where c.chunk_id=d.id and d.outcome<>'passed over' returning 1)
- select 'chunk'::text, d.id, d.outcome from d;
+  from d where c.chunk_id=d.id and d.outcome in ('kept','failed') returning 1)
+ select 'chunk'::text, d.id, case when d.outcome in ('claim','scope') then 'refused' else d.outcome end,
+  case d.outcome when 'claim' then 'Refused: this chunk is not claimed by you, or its claim is over 10 minutes old. Claim it again'
+   when 'scope' then 'Refused: you may no longer make vectors for the scope this chunk is in' end,
+  d.bucket_id from d;
 
  return query
  with r as (select (x->>'id')::uuid as id, replace(x->>'embedding', ' ', '') as emb, x->>'error' as err from jsonb_array_elements(p_rows) x where x->>'kind'='sentence'),
- l as materialized (select s.sentence_id,
-   (s.claimed_by=p_claimant and s.claimed_at>=clock_timestamp()-claim_life and s.state='waiting'
-    and exists(select 1 from file_search.chunk c join file_search.file_version f on f.version_id=c.version_id
-     where c.chunk_id=s.chunk_id and c.object_id is not null and f.bucket_id=any(coalesce(p_buckets, '{}')))) as mine
-  from file_search.chunk_sentence s where s.sentence_id in (select r.id from r) order by s.sentence_id for update of s),
- d as materialized (select r.id, r.emb, case when not coalesce(l.mine, false) then 'passed over'
+ l as materialized (select s.sentence_id, s.claimed_by, s.claimed_at, s.state, s.object_id, f.bucket_id
+  from file_search.chunk_sentence s join file_search.chunk c on c.chunk_id=s.chunk_id
+  join file_search.file_version f on f.version_id=c.version_id
+  where s.sentence_id in (select r.id from r) order by s.sentence_id for update of s),
+ d as materialized (select r.id, r.emb, l.bucket_id, case
+   when l.sentence_id is null or l.claimed_by is distinct from p_claimant or not file_search.device_holds(l.claimed_at) then 'claim'
+   when l.object_id is null or not coalesce(l.bucket_id=any(coalesce(p_buckets, '{}')), false) then 'scope'
+   when l.state<>'waiting' then 'passed over'
    when r.emb is not null and abs(extensions.vector_norm(r.emb::extensions.vector)-1)<=0.001 then 'kept' else 'failed' end as outcome,
-   coalesce(r.err, refused) as err from r left join l on l.sentence_id=r.id),
+   coalesce(r.err, too_long) as err from r left join l on l.sentence_id=r.id),
  u as (update file_search.chunk_sentence s set
    embedding=case when d.outcome='kept' then d.emb::extensions.vector else s.embedding end,
    state=case when d.outcome='kept' then 'embedded' when s.attempts>=5 then 'failed' else 'waiting' end,
    embedded_at=case when d.outcome='kept' then clock_timestamp() else s.embedded_at end,
    error=case when d.outcome='kept' then null else left(d.err, 2000) end
-  from d where s.sentence_id=d.id and d.outcome<>'passed over' returning 1)
- select 'sentence'::text, d.id, d.outcome from d;
+  from d where s.sentence_id=d.id and d.outcome in ('kept','failed') returning 1)
+ select 'sentence'::text, d.id, case when d.outcome in ('claim','scope') then 'refused' else d.outcome end,
+  case d.outcome when 'claim' then 'Refused: this sentence is not claimed by you, or its claim is over 10 minutes old. Claim it again'
+   when 'scope' then 'Refused: you may no longer make vectors for the scope this sentence is in' end,
+  d.bucket_id from d;
 end $$;
 revoke all on function file_search.record_batch_for_device(uuid,text[],jsonb) from public, anon, authenticated;
 

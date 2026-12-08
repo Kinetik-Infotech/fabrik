@@ -65,18 +65,19 @@ test("a project without fabrik_record_embeddings keeps each vector in a call of 
   assert.deepEqual(result.embedded, { chunk: 2, sentence: 1 });
 });
 
-test("each part of a claim keeps fabrik's outcome: kept, failed or passed over, and a part the model could not embed is sent as its reason", async () => {
+test("each part of a claim keeps fabrik's outcome: kept, failed, or passed over when fabrik passed it over or refused it, and a part the model could not embed is sent as its reason", async () => {
   let claims = 0, rows;
   const call = async (fn, args) => {
     if (fn === "fabrik_claim_embedding") return { claimed: claims++ === 0
-      ? [{ kind: "chunk", id: "a", body: "a" }, { kind: "chunk", id: "b", body: "broken" }, { kind: "sentence", id: "c", body: "c" }] : [] };
+      ? [{ kind: "chunk", id: "a", body: "a" }, { kind: "chunk", id: "b", body: "broken" }, { kind: "sentence", id: "c", body: "c" }, { kind: "sentence", id: "d", body: "d" }] : [] };
     if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: 0, sentences: 0 } };
     rows = args.p_rows;
-    return { recorded: [{ kind: "chunk", id: "a", outcome: "kept" }, { kind: "chunk", id: "b", outcome: "failed" }, { kind: "sentence", id: "c", outcome: "passed over" }] };
+    return { recorded: [{ kind: "chunk", id: "a", outcome: "kept" }, { kind: "chunk", id: "b", outcome: "failed" }, { kind: "sentence", id: "c", outcome: "passed over" },
+      { kind: "sentence", id: "d", outcome: "refused", problem: "Refused: this sentence is not claimed by you, or its claim is over 10 minutes old. Claim it again" }] };
   };
   const model = { embed: async text => { if (text === "broken") throw new Error("no numbers"); return unit(); } };
   const result = await embedWaiting({ call, model });
   assert.deepEqual(rows[0], { kind: "chunk", id: "a", embedding: `[${unit().join(",")}]` });
   assert.deepEqual(rows[1], { kind: "chunk", id: "b", error: "The vector was not made on this computer: no numbers" });
-  assert.deepEqual([result.embedded.chunk, result.failed, result.passed_over], [1, 1, 1]);
+  assert.deepEqual([result.embedded.chunk, result.failed, result.passed_over], [1, 1, 2]);
 });

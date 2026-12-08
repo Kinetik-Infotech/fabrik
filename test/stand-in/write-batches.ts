@@ -7,8 +7,9 @@
 // vectors through the fabrik command's own embed run, embed.mjs's embedWaiting, as that person. No file search function
 // runs once for each sentence, the vectors are kept in one call for each claim, and the tally is told of each claim's
 // vectors once for each kind. The outcomes of a batch are then checked: a row another person claimed, or whose claim is
-// stale, is passed over, a vector that is not of unit length is kept as its reason, and rows not as described are
-// refused whole. run.sh runs it as postgres on its own copy of the build.
+// stale, is refused and logged as a refusal, as fabrik_record_embedding refuses and logs it, a row that no longer waits
+// is passed over, a vector that is not of unit length is kept as its reason, and rows not as described are refused
+// whole. run.sh runs it as postgres on its own copy of the build.
 import postgres from "npm:postgres@3.4.9";
 import { embedWaiting } from "../../plugins/fabrik/cli/embed.mjs";
 
@@ -121,7 +122,7 @@ check("each sentence's vector is stored with its time and no error", stored.n ==
 
 // 4. A batch's outcomes, row by row.
 const two = await recordFile("second");
-const claimed = await call("fabrik_claim_embedding", { p_limit: 4, p_file: two.id });
+const claimed = await call("fabrik_claim_embedding", { p_limit: 5, p_file: two.id });
 const picked: { kind: string; id: string }[] = (claimed?.claimed ?? []).map((r: { kind: string; id: string }) => ({ kind: r.kind, id: r.id }));
 const ids = picked.map((r) => r.id);
 /** One claimed row's table and key, as file search keeps it. */
@@ -129,6 +130,8 @@ const where = (r: { kind: string }) => r.kind === "chunk" ? { table: "file_searc
 const setRow = (r: { kind: string; id: string }, set: string) => sql.unsafe(`update ${where(r).table} set ${set} where ${where(r).key} = $1`, [r.id]);
 await setRow(picked[2], "claimed_by = gen_random_uuid()");
 await setRow(picked[3], "claimed_at = clock_timestamp() - interval '11 minutes'");
+await setRow(picked[4], "state = 'embedded'");
+const [{ refusalsBefore }] = await sql`select count(*)::int as "refusalsBefore" from fabrik.refusal_event where actor_id = ${a}`;
 const unit = `[${vectorFor("kept").join(",")}]`;
 const long = `[${vectorFor("long").map((x) => x * 2).join(",")}]`;
 const got = await call("fabrik_record_embeddings", { p_rows: [
@@ -136,15 +139,23 @@ const got = await call("fabrik_record_embeddings", { p_rows: [
   { ...picked[1], embedding: long },
   { ...picked[2], embedding: unit },
   { ...picked[3], embedding: unit },
+  { ...picked[4], embedding: unit },
 ] });
 const outcome = Object.fromEntries((got?.recorded ?? []).map((r: { id: string; outcome: string }) => [r.id, r.outcome]));
 const now: Record<string, { state: string; error: string | null; has: boolean }> = {};
 for (const r of picked) [now[r.id]] = await sql.unsafe(`select state, error, embedding is not null as has from ${where(r).table} where ${where(r).key} = $1`, [r.id]);
-check("a batch keeps a unit vector, fails one that is not of unit length with its reason, and passes over another person's claim and a stale one",
-  ids.length === 4 && outcome[ids[0]] === "kept" && now[ids[0]].state === "embedded" && now[ids[0]].has
+check("a batch keeps a unit vector, fails one that is not of unit length with its reason, refuses another person's claim and a stale one, and passes over a row that no longer waits",
+  ids.length === 5 && outcome[ids[0]] === "kept" && now[ids[0]].state === "embedded" && now[ids[0]].has
     && outcome[ids[1]] === "failed" && now[ids[1]].state === "waiting" && /not of unit length/.test(now[ids[1]].error ?? "") && !now[ids[1]].has
-    && outcome[ids[2]] === "passed over" && now[ids[2]].state === "waiting" && !now[ids[2]].has
-    && outcome[ids[3]] === "passed over" && now[ids[3]].state === "waiting" && !now[ids[3]].has, { picked, got, now });
+    && outcome[ids[2]] === "refused" && now[ids[2]].state === "waiting" && !now[ids[2]].has
+    && outcome[ids[3]] === "refused" && now[ids[3]].state === "waiting" && !now[ids[3]].has
+    && outcome[ids[4]] === "passed over" && now[ids[4]].state === "embedded" && !now[ids[4]].has, { picked, got, now });
+const refusals = await sql`select function_name, problem, (select code from fabrik.scope where scope_id = e.scope_id) as scope
+  from fabrik.refusal_event e where actor_id = ${a} order by problem`;
+check("each refused row is logged as a refusal, with the problem and scope fabrik_record_embedding logs, and nothing else is",
+  refusals.length - refusalsBefore === 2 && refusals.every((r) => r.function_name === "fabrik_record_embeddings" && r.scope === "batch_a"
+    && /^Refused: this (chunk|sentence) is not claimed by you, or its claim is over 10 minutes old\. Claim it again$/.test(r.problem)),
+  { refusalsBefore, refusals });
 
 const refusal = async (rows: unknown) => { try { await call("fabrik_record_embeddings", { p_rows: rows }); return "taken"; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
 const shapes = {

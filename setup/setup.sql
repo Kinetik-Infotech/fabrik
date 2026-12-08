@@ -10477,19 +10477,24 @@ notify pgrst, 'reload schema';
 
 -- Keeps up to 50 claimed parts' vectors, each 384 numbers as '[n,n,...]', or the reasons they were not made, in one
 -- call: p_rows is [{kind, id, embedding}] or [{kind, id, error}], kind chunk or sentence, as the claim gave them. Gives
--- each row's outcome: kept, failed, or passed over for a part another person claimed, whose claim is over 10 minutes
--- old, in a scope where the person may no longer open and change files, or that no longer waits. A vector not of unit
--- length is kept as the reason it was refused. Rows not as described are refused whole. Upgrade 0052-record-embeddings.
+-- each row's outcome: kept; failed, for a vector not of unit length, kept as the reason it was refused; passed over,
+-- for a part that no longer waits; or refused, with its problem, for a part fabrik_record_embedding refuses: one
+-- another person claimed, whose claim is over 10 minutes old, or in a scope where the person may no longer open and
+-- change files. Each refused part is logged as a refusal, as fabrik_record_embedding logs one. Rows not as described
+-- are refused whole. Upgrade 0052-record-embeddings.
 create or replace function fabrik.fabrik_record_embeddings(p_rows jsonb) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare a fabrik.actor;
+declare a fabrik.actor; r record; out jsonb:='[]'::jsonb;
 begin
  a:=fabrik_private.current_actor();
  if to_regprocedure('file_search.record_batch_for_device(uuid,text[],jsonb)') is null then
   raise exception 'This project''s file search records each vector on its own: ask the administrator to apply file search''s upgrade 0022-writes-in-batches' using errcode='55000';
  end if;
- return jsonb_build_object('recorded', coalesce((select jsonb_agg(jsonb_build_object('kind', r.kind, 'id', r.id, 'outcome', r.outcome))
-  from file_search.record_batch_for_device(a.actor_id, fabrik_private.embedding_buckets(), p_rows) r), '[]'::jsonb));
+ for r in select * from file_search.record_batch_for_device(a.actor_id, fabrik_private.embedding_buckets(), p_rows) loop
+  if r.outcome='refused' then perform fabrik_private.log_refusal('fabrik_record_embeddings', r.problem, r.bucket, null, null); end if;
+  out:=out||jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('kind', r.kind, 'id', r.id, 'outcome', r.outcome, 'problem', r.problem)));
+ end loop;
+ return jsonb_build_object('recorded', out);
 end $$;
 revoke all on function fabrik.fabrik_record_embeddings(jsonb) from public, anon;
 grant execute on function fabrik.fabrik_record_embeddings(jsonb) to authenticated;
