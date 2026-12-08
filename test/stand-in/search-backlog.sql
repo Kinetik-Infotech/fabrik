@@ -286,7 +286,7 @@ do $t$ declare r record; got jsonb:=(select got from search_check.got_b); begin
 end $t$;
 reset role;
 
--- Upgrade 0023-waiting-entities-by-entity: a firm whose graph reader is off holds every entity waiting for a vector, and
+-- Upgrade 0024-waiting-entities-by-entity: a firm whose graph reader is off holds every entity waiting for a vector, and
 -- the count of the entities waiting that a search gives read every part of the files searched once, since the function
 -- is planned without knowing it stops at 100, and a search of a firm's bucket of 3,000 files ran past a minute. With
 -- every entity of the graph waiting, the count reads the parts of the entities it counts, and stops at 100.

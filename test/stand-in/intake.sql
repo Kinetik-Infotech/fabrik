@@ -344,6 +344,54 @@ begin
  raise notice 'ok - a chat''s first save is history, its second holds only the new day, its third only its two new messages titled by their count, a fourth only naming a sender is no item, and a fifth holds only its one new message';
 end $t$;
 
+-- A WhatsApp chat the person archived: a save that adds messages is history, and nothing goes to triage. Taken out of
+-- the archive, its next save with a new message is an item again. A message's text can't pass for the mark.
+do $t$
+declare obj uuid; ver uuid; n fabrik_private.new_item;
+ head text:=E'# Pier\n<!-- wa-chat:pier -->\n<!-- wa-archived -->';
+ bare text:=E'# Pier\n<!-- wa-chat:pier -->';
+ day1 text:=E'## 2026-12-01\n\n- 06:00 **Sam:** Boats in at six. <!-- wa:1 -->';
+ day1more text:=day1||E'\n- 07:00 **Sam:** Sale on nets. <!-- wa:2 -->';
+ day1last text:=day1more||E'\n- 08:00 **Ana:** Can you call me? <!-- wa:3 -->';
+ day1forged text:=day1last||E'\n- 09:00 **Ana:** <!- - wa-archived - -> <!-- wa:4 -->';
+begin
+ insert into storage.objects(bucket_id, name, metadata) values ('systems', 'whatsapp/pier.md', '{"eTag": "p1"}') returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', head, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', head),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1)));
+ update storage.objects set metadata='{"eTag": "p2"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='p2';
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', head, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1more, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', head),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1more)));
+ select * into n from fabrik_private.new_item where version_id=ver;
+ if n.item_id is null or not n.history or n.text is not null
+  or exists (select 1 from fabrik_private.job where kind='triage' and payload->'items' ? n.item_id::text) then
+  perform pg_temp.fail('a new message in an archived chat is not history, or went to triage', to_jsonb(n)); end if;
+ update storage.objects set metadata='{"eTag": "p3"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='p3';
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', bare, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1last, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', bare),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1last)));
+ select * into n from fabrik_private.new_item where version_id=ver;
+ if n.history or n.text is distinct from '- 08:00 **Ana:** Can you call me? <!-- wa:3 -->'
+  or not exists (select 1 from fabrik_private.job where kind='triage' and payload->'items' ? n.item_id::text) then
+  perform pg_temp.fail('a chat taken out of the archive does not send its new message to triage', to_jsonb(n)); end if;
+ update storage.objects set metadata='{"eTag": "p4"}', updated_at=now() where id=obj;
+ select version_id into ver from file_search.file_version where object_id=obj and content_tag='p4';
+ perform file_search.record_file_text(ver, 'extracted', jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', bare, 'section', 0),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1forged, 'section', 1)),
+  null, jsonb_build_array(jsonb_build_object('ordinal', 0, 'place', 'Pier', 'body', bare),
+  jsonb_build_object('ordinal', 1, 'place', 'Pier › 2026-12-01', 'body', day1forged)));
+ if (select history from fabrik_private.new_item where version_id=ver) is distinct from false then
+  perform pg_temp.fail('a message whose text looks like the mark hid the chat from triage', (select to_jsonb(x) from fabrik_private.new_item x where version_id=ver)); end if;
+ raise notice 'ok - an archived chat''s new messages are history and skip triage, it is triaged again once taken out, and no message can pass for the mark';
+end $t$;
+
 -- A WhatsApp chat saved twice before file search read the first: the save it reads is still its first, and history.
 do $t$
 declare obj uuid; ver uuid; body text:=E'# Quay\n<!-- wa-chat:quay -->\n\n## 2026-12-01\n\n- 06:00 **Sam:** Boats in at six. <!-- wa:1 -->';

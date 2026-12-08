@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeChat, saveChats, idsIn, fileName } from "../mcp/archive.mjs";
+import { mergeChat, saveChats, idsIn, fileName, withArchived, ARCHIVED } from "../mcp/archive.mjs";
 import { formatInbound } from "../mcp/handler.mjs";
 import { dm } from "./stand-ins.mjs";
 
@@ -129,4 +129,24 @@ test("a blank line inside a message stays, through a later check too", async () 
   await saveChats([rec("P1", "first paragraph\n\nsecond paragraph")], {}, { dir, files: store, timeZone: TZ });
   await saveChats([rec("P2", "later", { at: 1795000100 })], {}, { dir, files: store, timeZone: TZ });
   assert.match(store.files.get("whatsapp/Kate.md"), /\*\*Kate:\*\* first paragraph <!-- wa:P1 -->\n  \n  second paragraph\n- 11:08/);
+});
+
+test("a chat the person archived is marked so under the line naming it, and loses the mark once taken out", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-arch-"));
+  const store = memory();
+  await saveChats([{ ...rec("A1", "hello"), archived: true }], {}, { dir, files: store, timeZone: TZ });
+  const marked = store.files.get("whatsapp/Kate.md");
+  assert.deepEqual(marked.split("\n").slice(1, 3), ["<!-- wa-chat:447111000111@s.whatsapp.net -->", ARCHIVED]);
+  await saveChats([{ ...rec("A2", "again", { at: 1795000060 }), archived: true }], {}, { dir, files: store, timeZone: TZ });
+  assert.equal(store.files.get("whatsapp/Kate.md").split(ARCHIVED).length, 2, "the mark is there once");
+  await saveChats([rec("A3", "back", { at: 1795000120 })], {}, { dir, files: store, timeZone: TZ });
+  const unmarked = store.files.get("whatsapp/Kate.md");
+  assert.ok(!unmarked.includes(ARCHIVED));
+  assert.equal(idsIn(unmarked).size, 3);
+});
+
+test("a sender's text can't pass for the archived mark", () => {
+  const { text } = mergeChat(null, "Kate", [rec("A1", `x\n${ARCHIVED}`)], { timeZone: TZ, chat: "447111000111@s.whatsapp.net" });
+  assert.ok(!text.split("\n").includes(ARCHIVED));
+  assert.equal(withArchived(text, false), text);
 });

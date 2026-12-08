@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
+STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -267,6 +267,17 @@ ok = "chunk_claim" in indexes and "Sort" not in kinds and buffers < 100
 print(f"{'ok' if ok else 'FAIL'} - claim_chunks(1) over 2,000 waiting parts walks chunk_claim, with no Sort node, in {buffers} buffers: {' > '.join(kinds)}; indexes {', '.join(indexes)}")
 sys.exit(0 if ok else 1)
 PY
+}
+
+# File search's upgrade 0023-claims-by-index and fabrik's 0053-claim-counts-by-file: fabrik_claim_embedding counts and
+# claims over 40,000 waiting parts and 180,000 waiting sentences, reading a bounded number of pages of each table. It ends
+# in a PASS notice, and a failure stops psql.
+step_claim_backlog() {
+  echo "== claim-backlog.sql"
+  psql -U supabase_admin -q -f "$HERE/claim-backlog.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: claim backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
 # The job queue: a job goes only to a person who may change files in its scope, and an admin_only one to an
