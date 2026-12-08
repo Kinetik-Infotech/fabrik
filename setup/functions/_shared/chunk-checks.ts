@@ -95,6 +95,19 @@ Deno.test("a calendar row uses the calendar's fields, its organiser read from th
   assertEquals(got[0].text, "Supplier visit\nstart: 2026-12-03T09:00:00Z\nlocation: Unit 4\norganiser: Alex Sample <alex@example.com>\n\nBring the samples.");
 });
 
+Deno.test("a calendar row gives the person's own response, from the attendee marked self, as Google Calendar keeps it", () => {
+  const row = (attendees: unknown) => ({ id: "g1", summary: "Access review", description: "Let me know if this time doesn't work!", attendees });
+  const spec = { system: "example_cal", object: "events", key: "id", date: null };
+  const text = (attendees: unknown) => rowSections([row(attendees)], CALENDAR_TEXT, spec)[0].text;
+  const two = (status: string) => [{ email: "sam@example.com", organizer: true, responseStatus: "accepted" }, { email: "kim@example.com", self: true, responseStatus: status }];
+  assertEquals(text(two("accepted")), "Access review\nYour response: accepted\n\nLet me know if this time doesn't work!");
+  assertEquals(text(JSON.stringify(two("declined"))).split("\n")[1], "Your response: declined", "attendees kept as JSON text");
+  assertEquals(text(two("needsAction")).split("\n")[1], "Your response: not answered");
+  assertEquals(text(two("tentative")).split("\n")[1], "Your response: maybe");
+  assertEquals(text([{ email: "sam@example.com", responseStatus: "accepted" }]), "Access review\n\nLet me know if this time doesn't work!", "no attendee is the person");
+  assertEquals(rowSections([{ key: "m", subject: "Hi", text: "x", attendees: two("accepted") }], MAIL_TEXT, { ...MAIL, date: null })[0].text, "Hi\n\nx", "only a calendar row");
+});
+
 Deno.test("a short row is one chunk carrying its key and the SHA-256 of its text", async () => {
   const rows = [{ key: "k1", subject: "Hello", text: "Short note." }];
   const chunks = await rowChunks(rowSections(rows, MAIL_TEXT, { ...MAIL, date: null }), MAIL_TEXT, rows);

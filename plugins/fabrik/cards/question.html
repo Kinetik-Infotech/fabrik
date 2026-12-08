@@ -119,12 +119,13 @@ function sizeText(n) {
 var CLASS_NAMES = { suspect: "Suspect", action: "To act on", promise: "Promise", know: "To know" };
 var CLASS_ICONS = { suspect: "lock", action: "note", promise: "calendar", know: "message" };
 var SKIPPED_TEXT = { type: "not saved: fabrik doesn't read this type of file", size: "not saved: over 20 MB", reading: "still being read",
-  suspect: "not saved: the email looks like phishing" };
+  suspect: "not saved: the email looks like phishing", link: "a link, not a file" };
 
 /** An attachment's sub-row: its name and size, then where it was saved, that it is still being read, or why it wasn't
  *  saved. */
 function attachmentHtml(a) {
-  return '<li class="qc-sub"><span class="qc-subname">' + esc(a.filename) + '</span> <span class="qc-code">' + esc(sizeText(a.size)) + "</span>" +
+  return '<li class="qc-sub"><span class="qc-subname">' + esc(a.filename) + "</span>" +
+    (a.skipped === "link" || !(a.size >= 0) ? "" : ' <span class="qc-code">' + esc(sizeText(a.size)) + "</span>") +
     (a.path ? '<span class="qc-why">Saved as ' + esc(a.path) + "</span>"
       : '<span class="qc-why' + (a.skipped === "reading" ? "" : " qc-old") + '">' + esc(SKIPPED_TEXT[a.skipped] || "not saved") + "</span>") + "</li>";
 }

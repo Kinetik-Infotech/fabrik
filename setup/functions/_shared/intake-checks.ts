@@ -37,3 +37,24 @@ Deno.test("an attachment saved before the rows keeps its path only inside its ro
   assertEquals((rows[0].attachments as { path?: string }[]).map((a) => a.path ?? null), [`${folder}a.pdf`, null, null]);
   assertEquals(uploaded, ["sources/mail_box/messages/2026-12-01/1.parquet"]);
 });
+
+Deno.test("a calendar event's Drive links are kept as links, by their titles, and nothing is fetched or saved for them", async () => {
+  const rows = [{
+    id: "ev1", updated: "2026-12-07T15:28:42Z", attachments: [
+      { fileUrl: "https://drive.example.com/file/1/view", title: "Review - Recording" },
+      { fileUrl: "https://docs.example.com/document/2/edit", title: "Meeting notes" },
+    ],
+  }];
+  const uploaded: string[] = [];
+  let fetched = 0;
+  const out = await intake(sql, "systems", "calendar_work", "events", rows, {
+    history: true, text: null, key: "id", date: "updated", path: (day) => `sources/calendar_work/events/${day}/1.parquet`,
+    upload: (_b, path) => { uploaded.push(path); return Promise.resolve(); },
+    attachment: () => { fetched++; return Promise.resolve(new Uint8Array(1)); },
+  });
+  assertEquals((rows[0].attachments as unknown as { filename: string; skipped?: string; fileUrl: string }[]).map((a) => [a.filename, a.skipped, a.fileUrl]), [
+    ["Review - Recording", "link", "https://drive.example.com/file/1/view"], ["Meeting notes", "link", "https://docs.example.com/document/2/edit"]]);
+  assertEquals(out.attachments, { saved: 0, skipped: 2 });
+  assertEquals(fetched, 0);
+  assertEquals(uploaded, ["sources/calendar_work/events/2026-12-07/1.parquet"]);
+});
