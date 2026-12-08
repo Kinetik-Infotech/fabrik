@@ -3476,7 +3476,8 @@ try {
         date: "2026-12-04T08:40:00Z", summary: "Alex sent draft v5 of the supply agreement.", why: "Comment on draft v5 by Friday.",
         related: [{ name: "Supply agreement draft v4.docx" }],
         attachments: [{ filename: "Supply agreement draft v5.docx", size: 48213, path: "sources/example_mail/attachments/12/Supply agreement draft v5.docx" },
-          { filename: "photos.zip", size: 3_500_000, skipped: "type" }, { filename: "Schedule.pdf", size: 900, skipped: "reading" }] },
+          { filename: "photos.zip", size: 3_500_000, skipped: "type" }, { filename: "Schedule.pdf", size: 900, skipped: "reading" },
+          { filename: "Meeting notes", skipped: "link" }] },
       { item_id: "7c1d2e3f-0000-4000-8000-000000000002", class: "promise", source: "example_mail", from_or_title: "Re: Certificates",
         date: "2026-12-03T16:02:00Z", summary: "You said the certificates would reach Sam.", why: "Send the certificates.", due: "2027-01-12", related: [], attachments: [] },
     ] };
@@ -3499,7 +3500,8 @@ try {
     l: { band: lCard.doc.querySelector(".qc-q") !== null, slim: lCard.doc.querySelectorAll(".qc-part.slim").length, count: within(lCard, ".qc-count"), why: within(lCard, ".qc-part.slim:nth-child(2) .qc-why"),
       struct: lCard.result?.structuredContent },
     n: { text: nCard.text(), items: [...nCard.doc.querySelectorAll(".qc-class")].map((e: { textContent: string }) => e.textContent), phish: within(nCard, ".qc-phish-head"),
-      links: nCard.doc.querySelectorAll("a, [href]").length, noise: within(nCard, ".qc-noise"), subs: nCard.doc.querySelectorAll(".qc-sub").length, data: nCard.result?.["_meta"]?.card_data },
+      links: nCard.doc.querySelectorAll("a, [href]").length, noise: within(nCard, ".qc-noise"), subs: nCard.doc.querySelectorAll(".qc-sub").length,
+      link: [...nCard.doc.querySelectorAll(".qc-sub")].map((e: { textContent: string }) => e.textContent).find((t: string) => t.startsWith("Meeting notes")), data: nCard.result?.["_meta"]?.card_data },
   };
   if (OBSERVE) console.log(`== showCard\n${JSON.stringify(shownCard, null, 1)}`);
   await qCard.close(); await lCard.close(); await nCard.close();
@@ -3516,7 +3518,9 @@ try {
       && shownCard.n.text.includes("billing@examp1e.test") && !shownCard.n.text.includes("Alex Example <billing") && !/pay-check|secure-pay/.test(JSON.stringify(shownCard.n.data) + shownCard.n.text)
       && shownCard.n.data.items[1].attachments[0].filename === "a web address invoice.pdf" && shownCard.n.data.items[1].related[0].name === "a web address.docx"
       && shownCard.n.text.includes("Saved as sources/example_mail/attachments/12/Supply agreement draft v5.docx") && shownCard.n.text.includes("not saved: the email looks like phishing")
-      && shownCard.n.noise === "3 items were noise, counted and not listed." && shownCard.n.subs >= 6, shownCard.n);
+      && shownCard.n.noise === "3 items were noise, counted and not listed." && shownCard.n.subs >= 7, shownCard.n);
+  check("a link on the new-items card shows its title and that it is a link, with no size",
+    shownCard.n.links === 0 && shownCard.n.link === "Meeting notesa link, not a file", shownCard.n.link);
   const refusedCard = async (args: Record<string, unknown>) => { const r = await tool(ownerToken, "show_card", args); return { said: said(r), meta: r?.["_meta"] ?? null }; };
   const { person: _p, ...noPerson } = QUESTION;
   const cardRefusals = {
