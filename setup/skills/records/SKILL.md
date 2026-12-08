@@ -74,10 +74,11 @@ This file holds the mode. Every other section is in one of the skill's supportin
 - Section 16. Deleting an empty scope
 - Section 17. Earlier sessions
 
-**`references/connections.md`**, the connections between what a scope's files name, and how a part is read for them:
+**`references/connections.md`**, the connections between what a scope's files name, how a part is read for them, and how far along the business's own work is:
 
 - Section 18. Connections in a file's parts
 - Section 19. Reading a part for its connections
+- Section 24. How far along the business's own work is
 
 **`references/access.md`**, private scopes, access templates, shared logins and adding a person:
 

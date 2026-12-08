@@ -117,6 +117,22 @@ checks() {
   echo "ok - $(basename "$file") $version, checked against origin/main at $commit"
 }
 
+# Two sessions side by side. A session runs $(hold) inside its transaction and keeps it open until released. held waits
+# until a session holds. release ends the hold and waits until it has ended. Each wait gives up after 20 seconds. The
+# sessions are named for the step's database, so steps side by side do not see each other's.
+hold() {
+  until="exists(select 1 from pg_stat_activity where application_name='$DB-done')"
+  echo "reset role; select set_config('application_name','$DB-hold',false); do \$h\$ declare t timestamptz:=clock_timestamp(); begin
+   while not ($until) loop if clock_timestamp()-t>interval '20 s' then raise exception 'FAIL the hold was never released'; end if; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$h\$;"
+}
+await() {
+  "$PG/psql" -h "$SOCK" -p "$PORT" -d "$DB" -U supabase_admin -q -v ON_ERROR_STOP=1 -c "set application_name='$1'" -c "do \$w\$ declare t timestamptz:=clock_timestamp(); begin
+   while $2 exists(select 1 from pg_stat_activity where application_name='$DB-hold') loop
+    if clock_timestamp()-t>interval '20 s' then raise exception 'FAIL a session side by side never came'; end if; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$w\$;" || exit 1
+}
+held() { await "$DB-wait" not; }
+release() { await "$DB-done" ""; }
+
 # Each step proves one of fabrik's rules, named in its first comment.
 
 # The stored checks' version rises with every change to them and at no other time, and each function that reads files'
@@ -201,6 +217,20 @@ step_jobs() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: jobs" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+  # File search's upgrade 0020-work-tally: a newer version of a file arrives while the graph reader's change to three of
+  # its parts is not yet committed, and settle_work counts the file again once both have.
+  echo "== work-tally-race.sql"
+  race() { psql -U supabase_admin -v part="$1" -f "$HERE/work-tally-race.sql" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }; }
+  race setup
+  psql -U supabase_admin -q -c "begin; update file_search.chunk set graph_read=false
+    where object_id='0a17a11e-0000-4000-8000-000000000001' and ordinal<3; $(hold) commit;" >"$WORK/side" 2>&1 &
+  side=$!
+  held
+  race version
+  release
+  wait "$side" || { cat "$WORK/side"; exit 1; }
+  race check
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
 }
 
 # Sources and their matches: only a person who reads a source's scope reads its matches, a match without a reason is

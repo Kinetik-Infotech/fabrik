@@ -3431,6 +3431,33 @@ try {
       && newsAsked === "It's in your message box. Press Enter to send it." && newsCard.asked.at(-1) === "Show what's new." && v(home.newsShown)?.news === null,
     { noNews: v(home.noNews)?.news, news: v(home.news)?.news, newsTile, newsAsked, shown: v(home.newsShown)?.news });
 
+  // ---- The home card's Work tile: a file added to General waits for its text; run_function reads fabrik_work_status
+  // as the owner, and the Work tile gives the same counts for each kind still waiting, never a file's name. Its button
+  // asks Claude "How far along is fabrik's work?" ----
+  const workFile = `notes/work-tile-${Date.now()}.md`;
+  await sql`insert into storage.objects(bucket_id, name, metadata) values ('general', ${workFile}, ${sql.json({ eTag: "wt1" })})`;
+  home.workStatus = await tool(ownerToken, "run_function", { function: "fabrik_work_status", args: {} });
+  // deno-lint-ignore no-explicit-any
+  const waitingKinds = ((v(home.workStatus)?.work ?? []) as any[]).filter((w) => Number(w.waiting) > 0);
+  home.work = await tool(ownerToken, "card_call", { card: "home", name: "home_state", arguments: {} });
+  // deno-lint-ignore no-explicit-any
+  const workLines = (v(home.work)?.work ?? []) as any[];
+  const workCard = await openCard(ownerToken, "show_home", {});
+  await until(() => workCard.doc.querySelector("#hc-work [data-act=work]") !== null, "the Work tile", workCard);
+  const workTileText = within(workCard, "#hc-work");
+  workCard.press(workCard.doc.querySelector("#hc-work [data-act=work]"));
+  await until(() => within(workCard, "#hc-box .hc-said").startsWith("It's in your message box"), "the Work tile's question to Claude", workCard);
+  await workCard.close();
+  console.log(`  fabrik_work_status's waiting kinds: ${JSON.stringify(waitingKinds.map((w) => [w.kind, w.waiting, w.done_last_hour, w.now]))}`);
+  console.log(`  the home card's Work tile: ${workTileText}`);
+  check("run_function reads fabrik_work_status, and the home card's Work tile gives each kind still waiting with the same counts, names no file, and asks Claude \"How far along is fabrik's work?\"",
+    ok(home.workStatus) && waitingKinds.some((w) => w.kind === "text" && w.waiting >= 1)
+      && JSON.stringify(workLines.map((w) => [w.kind, w.waiting, w.done_last_hour])) === JSON.stringify(waitingKinds.map((w) => [w.kind, w.waiting, w.done_last_hour]))
+      && /Reading files' text: [0-9,]+ files? waiting, [0-9,]+ done in the last hour/.test(workTileText)
+      && !JSON.stringify(home.work).includes("work-tile-") && !workTileText.includes("work-tile-")
+      && workCard.asked.at(-1) === "How far along is fabrik's work?",
+    { status: v(home.workStatus), work: workLines, workTileText, asked: workCard.asked });
+
   // ---- The help card, opened as Claude opens it, as the owner. Each tile sends its request to Claude as the person;
   // where Claude takes no message from the card, the card says what to type. ----
   const helpCard = await openCard(ownerToken, "show_help", {});

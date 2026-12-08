@@ -37,6 +37,8 @@ Each system Data mapper reads gets a page of its own, which you can open again a
 
 Your work runs when you ask for it, or on a schedule you set in Claude. While you're signed in, your computer also helps with fabrik's own jobs, but only in scopes you may change. Ask Claude to turn that off. Claude also offers a nightly task that works through waiting jobs for up to an hour.
 
+The work pane opens from the button beside the Dashboard button. It also shows the work your fabrik project does itself, as "Files and search" says.
+
 Work that must stay current, such as a shop's orders, can run on your Supabase project. An administrator switches it on for one system and types its API key on a card. It's off until then.
 
 ## Keeping your own systems current
