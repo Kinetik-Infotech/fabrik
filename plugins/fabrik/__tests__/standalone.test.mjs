@@ -15,7 +15,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { options, signIn, USAGE } from "../cli/lib/sign-in-flow.mjs";
 import { sessionPath, uploadSource } from "../cli/lib/session.mjs";
-import { ACTOR_FILE } from "../cli/lib/actor-file.mjs";
+import { ACTOR_FILE, readActorFile, writeActorFile } from "../cli/lib/actor-file.mjs";
+import { createTools } from "../cli/lib/tools.mjs";
 import { spawnSync } from "node:child_process";
 
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -104,6 +105,8 @@ async function supabase() {
       return send(200, USER);
     }
     if (url.pathname === "/rest/v1/rpc/get_scopes") return send(200, [{ scope: "sales" }]);
+    // A project with no brand set answers fabrik_brand as one without the function does.
+    if (url.pathname === "/rest/v1/rpc/fabrik_brand" && state.brand) return send(200, { brand: state.brand });
     if (url.pathname === "/rest/v1/rpc/echo_args") return send(200, { received: json });
     if (url.pathname === "/rest/v1/rpc/get_version") return send(200, { cutoff: 7, version: { version_id: "v-1", version_number: 2, title: "A model", payload: { graph: { nodes: [1, 2, 3] } } }, links: [{}, {}] });
     if (url.pathname === "/functions/v1/echo") return send(200, { received: json, as: bearer });
@@ -559,3 +562,60 @@ test("sign-in --folder refuses a folder that does not exist before any question,
   assert.doesNotMatch(USAGE, /upload/);
 });
 
+
+test("the actor file takes brand beagle or fabrik beside each shape, and keeps it only for the same project", () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "fabrik-actor-")));
+  const file = join(folder, ACTOR_FILE);
+  for (const extra of [{}, { connector: "local" }, { upload_folder: "/x" }]) {
+    for (const brand of ["fabrik", "beagle"]) {
+      writeFileSync(file, JSON.stringify({ project_ref: REF, auth_email: USER.email, ...extra, brand }));
+      assert.equal(readActorFile(folder).value.brand, brand);
+    }
+  }
+  for (const brand of ["Beagle", "other", null, 1]) {
+    writeFileSync(file, JSON.stringify({ project_ref: REF, auth_email: USER.email, brand }));
+    assert.equal(readActorFile(folder).ok, false, String(brand));
+  }
+  writeFileSync(file, JSON.stringify({ project_ref: REF, auth_email: USER.email }));
+  assert.equal(readActorFile(folder).value.brand, undefined);
+
+  writeActorFile(folder, { projectRef: REF, email: USER.email, brand: "beagle" });
+  writeActorFile(folder, { projectRef: REF, email: USER.email, local: true });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { project_ref: REF, auth_email: USER.email, connector: "local", brand: "beagle" });
+  writeActorFile(folder, { projectRef: REF, email: USER.email, brand: "fabrik" });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { project_ref: REF, auth_email: USER.email, connector: "local" });
+  writeActorFile(folder, { projectRef: REF, email: USER.email, brand: "beagle" });
+  writeActorFile(folder, { projectRef: "tsrqponmlkjihgfedcba", email: USER.email });
+  assert.equal(readActorFile(folder).value.brand, undefined);
+  assert.throws(() => writeActorFile(folder, { projectRef: REF, email: USER.email, brand: "other" }), /other is not a brand/);
+});
+
+test("sign-in --folder and whoami keep the project's brand in the actor file, and a project without one is fabrik", async () => {
+  home();
+  const project = await supabase();
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "fabrik-brand-")));
+  const brandThere = () => readActorFile(folder).value.brand;
+  const whoami = async () => JSON.parse((await createTools({ ref: REF, email: USER.email, agentFolder: folder }).callTool("whoami", {})).content[0].text).result.brand;
+  try {
+    project.brand = "beagle";
+    await signIn({ url: project.url, key: KEY, email: USER.email, newPassword: false, folder }, answers(REF, "first-password").ask, () => {});
+    assert.equal(brandThere(), "beagle");
+
+    project.brand = "fabrik";
+    assert.equal(await whoami(), "fabrik");
+    assert.equal(brandThere(), undefined);
+
+    project.brand = "beagle";
+    assert.equal(await whoami(), "beagle");
+    assert.equal(brandThere(), "beagle");
+
+    project.brand = undefined;
+    assert.equal(await whoami(), "fabrik");
+    assert.equal(brandThere(), undefined);
+    await signIn({ url: project.url, key: KEY, email: USER.email, newPassword: false, folder }, answers(REF, "first-password").ask, () => {});
+    assert.equal(brandThere(), undefined);
+    assert.ok(project.calls.some(c => c.path === "/rest/v1/rpc/fabrik_brand" && c.headers["content-profile"] === "fabrik"));
+  } finally {
+    await project.close();
+  }
+});

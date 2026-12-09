@@ -44,8 +44,12 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_waiting_items: "read",
   fabrik_get_new_items: "read",
   fabrik_attachment_folder: "read",
+  // The project's brand, fabrik or beagle.
+  fabrik_brand: "read",
 
   fabrik_add_blocker: "change",
+  // An administrator's change of the project's brand.
+  fabrik_set_brand: "change",
   fabrik_add_source_job: "change",
   fabrik_confirm_match: "change",
   fabrik_map_dictionary: "change",

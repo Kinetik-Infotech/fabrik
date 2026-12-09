@@ -18,6 +18,24 @@ export function namesFabrikAgent(text: unknown): boolean {
   }
 }
 
+/** The folder's actor file, as cli/lib/actor-file.mjs writes it. Its `brand` gives the look. */
+export function actorPath(cwd: string): string {
+  return `${cwd.replace(/\/$/, '')}/.fabrik-actor.json`
+}
+
+/** The brand the actor file's text holds: `beagle` when it says so, and `fabrik` for anything else, a missing file,
+ * text that is not JSON and a file with no brand included. */
+export function brandOf(text: unknown): 'fabrik' | 'beagle' {
+  try {
+    return JSON.parse(String(text))?.brand === 'beagle' ? 'beagle' : 'fabrik'
+  } catch {
+    return 'fabrik'
+  }
+}
+
+/** The product's name a person reads for a brand: Beagle or fabrik. */
+export const productOf = (brand: string): string => (brand === 'beagle' ? 'Beagle' : 'fabrik')
+
 /** The lock file fabrik work holds in the agent folder while it runs device jobs, as cli/work.mjs writes it. */
 export function workLockPath(cwd: string): string {
   return `${cwd.replace(/\/$/, '')}/.fabrik-work.json`
@@ -104,8 +122,8 @@ export function workStatus(
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-/** The dashboard row's line for n jobs. */
-export const workingLine = (n: number): string => `fabrik doing ${plural(n, 'job', 'jobs')}`
+/** The dashboard row's line for n jobs, with the product's name. */
+export const workingLine = (n: number, product = 'fabrik'): string => `${product} doing ${plural(n, 'job', 'jobs')}`
 
 /** What each kind of device job does, in the person's words, as the work pane lists them. */
 const KIND_LABELS: Record<string, string> = {
@@ -226,7 +244,7 @@ export function projectWork(stdout: unknown): ProjectLine[] | null {
 const DOERS: Record<string, string> = {
   you: 'your computer',
   other: "another person's computer",
-  database: 'your fabrik project',
+  database: 'your {product} project',
   session: 'a Claude Code session',
 }
 
@@ -235,9 +253,9 @@ export function projectWaiting(l: ProjectLine): string {
   return `${l.waiting.toLocaleString('en-GB')}${l.atLeast ? '+' : ''}`
 }
 
-/** The pane's line under a kind's row: how many were done in the last hour, and who does it. */
-export function projectDetail(l: ProjectLine): string {
-  const by = l.now.map(d => DOERS[d]).filter(Boolean)
+/** The pane's line under a kind's row: how many were done in the last hour, and who does it, with the product's name. */
+export function projectDetail(l: ProjectLine, product = 'fabrik'): string {
+  const by = l.now.map(d => DOERS[d]?.replace('{product}', product)).filter(Boolean)
   const unit = l.done === 1 ? l.unit.replace(/s$/, '') : l.unit
 
   return `${l.done.toLocaleString('en-GB')} ${unit} done in the last hour${by.length ? ` · by ${by.join(' and ')}` : ''}`

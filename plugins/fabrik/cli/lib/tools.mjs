@@ -13,6 +13,8 @@ const READ_LIMIT = 50 * 1024 * 1024;
 import { createHash } from "node:crypto";
 import { agentFiles, agentJson, callFunction, callRpc, contentTypeFor, currentUser, downloadObject, folderPath as placeInFolder, listObjects, placeAt, resumableUpload, sessionAccess, signInLevel, uploadObject, uploadSource, writeAgentFile, PROJECT_REF, ROW_LIMIT, UPLOAD_LIMIT } from "./session.mjs";
 import { sessionFolderStatus } from "./session-folder.mjs";
+import { readActorFile, writeActorFile } from "./actor-file.mjs";
+import { readProjectBrand } from "./brand.mjs";
 
 // The marketplace every client's plugins are installed from, as cli/releases.mjs names it.
 const MARKETPLACE_NAME = "fabrik";
@@ -48,7 +50,7 @@ const STORAGE_PAGE = 1000;
 export const TOOLS = [
   {
     name: "whoami",
-    description: "The Supabase Auth user this agent is signed in as: its id and email address, the project's reference as projectRef, the agent folder, as set and as agentFolderPath, resolved, the files directly inside it, as agentFiles, the newest 50 names, newest first, with agentFileCount, how many there are, the schema rpc uses when a call names none, as defaultSchema, and secondFactor, true when the sign-in gave a code from an authenticator app. upload_file reads a file directly inside the agent folder, rpc reads and writes JSON there, and download_file writes there.",
+    description: "The Supabase Auth user this agent is signed in as: its id and email address, the project's reference as projectRef, the agent folder, as set and as agentFolderPath, resolved, the files directly inside it, as agentFiles, the newest 50 names, newest first, with agentFileCount, how many there are, the schema rpc uses when a call names none, as defaultSchema, secondFactor, true when the sign-in gave a code from an authenticator app, and brand, the project's brand, fabrik or beagle, which it also keeps in the folder's actor file for the desktop app's look. upload_file reads a file directly inside the agent folder, rpc reads and writes JSON there, and download_file writes there.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -292,9 +294,23 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     const user = await currentUser(session.url, session.key, session.token);
     if (!user.ok) return user;
     const files = agentFiles(agentFolder);
+    const brand = await readProjectBrand(call);
+    keepBrand(brand);
     return { ok: true, result: { id: user.body.id, email: user.body.email, projectRef: ref, agentFolder, agentFolderPath: folderPath(agentFolder),
       agentFiles: files?.names ?? null, agentFileCount: files?.count ?? null, ...(files && files.count > files.names.length ? { agentFilesTruncated: `newest ${files.names.length} of ${files.count}` } : {}),
-      defaultSchema: defaultSchema ?? "public", secondFactor: signInLevel(session.token) === "aal2" } };
+      defaultSchema: defaultSchema ?? "public", secondFactor: signInLevel(session.token) === "aal2", brand } };
+  }
+
+  /** Writes brand into the agent folder's actor file when the file names this person in this project and holds
+   * another brand. The desktop app's look reads it there. A file that can't be written keeps its brand. */
+  function keepBrand(brand) {
+    if (!agentFolder) return;
+    try {
+      const actor = readActorFile(agentFolder);
+      if (!actor?.ok || actor.value.project_ref !== ref || actor.value.auth_email !== email) return;
+      if ((actor.value.brand ?? "fabrik") === brand) return;
+      writeActorFile(agentFolder, { projectRef: ref, email, brand });
+    } catch { /* the look keeps the brand the file holds */ }
   }
 
   async function callHostedFunction(args) {

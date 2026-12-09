@@ -5,7 +5,7 @@
 <div class="fk">
   <div class="fk-head"><h2>Slack</h2></div>
   <div id="fk-body">
-    <p class="fk-sub">Ask your fabrik agent in Slack, in a direct message to the app or by mentioning it in a channel. Each answer comes to you alone, in a direct message, and reads only what you can open in fabrik. In Slack it only reads: ask for changes in Claude.</p>
+    <p class="fk-sub">Ask your {{product}} agent in Slack, in a direct message to the app or by mentioning it in a channel. Each answer comes to you alone, in a direct message, and reads only what you can open in {{product}}. In Slack it only reads: ask for changes in Claude.</p>
     <p id="sc-state"></p>
     <ol id="sc-steps" hidden>
       <li>Press Connect. Slack's sign-in page opens in your browser.</li>
@@ -27,7 +27,7 @@
 function say(text, refused) { var p = $("sc-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
 function show(given) {
   var connected = given.connected === true, setUp = given.set_up === true;
-  $("sc-state").textContent = !setUp ? "Slack isn't set up for fabrik yet. Ask your administrator to set it up."
+  $("sc-state").textContent = !setUp ? "Slack isn't set up for {{product}} yet. Ask your administrator to set it up."
     : connected ? "Your Slack account is connected." : "Your Slack account isn't connected yet.";
   $("sc-disconnect").hidden = !connected;
   $("sc-connect").hidden = !setUp || connected || !given.link;
@@ -35,7 +35,7 @@ function show(given) {
   if (given.link) $("sc-connect").href = given.link;
 }
 $("sc-connect").addEventListener("click", function () {
-  say("Sign in with Slack in the new tab. Use the account with the email you sign in to fabrik with.", false);
+  say("Sign in with Slack in the new tab. Use the account with the email you sign in to {{product}} with.", false);
   reported("slack_connect", true, "Connect was pressed.", {});
   setTimeout(function () {
     read("slack_connect_link", {}).then(function (d) { if (d.link) $("sc-connect").href = d.link; }, function () {});
@@ -48,7 +48,7 @@ $("sc-disconnect").addEventListener("click", function () {
       var line = "Your Slack account is disconnected.";
       say(line, false); reported("slack_disconnect", true, line, {});
       read("slack_connect_link", {}).then(function (d) { show({ set_up: true, connected: false, link: d.link }); }, function () { show({ set_up: true, connected: false }); });
-    } else { var why = textOf(r) || "fabrik gave nothing back."; say("Not disconnected: " + why, true); reported("slack_disconnect", false, why, {}); }
+    } else { var why = textOf(r) || "{{product}} gave nothing back."; say("Not disconnected: " + why, true); reported("slack_disconnect", false, why, {}); }
   }, function (e) { say("Not disconnected: " + String(e && e.message || e), true); }).then(function () { $("sc-disconnect").disabled = false; });
 });
 onResult(function (given) { show(given); });

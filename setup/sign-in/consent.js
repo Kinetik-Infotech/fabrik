@@ -1,5 +1,6 @@
 // The sign-in pages for fabrik's connector, one set for each person's project, whose fabrik.js sets window.FABRIK
-// to its project address, publishable key and name. Setup writes fabrik.js and _headers when it makes the folder.
+// to its project address, publishable key, brand, and name: the product's name a person reads, fabrik or Beagle.
+// Setup writes fabrik.js and _headers when it makes the folder. brand.js gives the page the brand's look.
 //
 // oauth/consent: Claude sends the person here through the project's OAuth 2.1 server, with an authorization_id
 // in the address. The person signs in with their fabrik email and password, and gives their authenticator's
@@ -23,7 +24,7 @@ const id = new URLSearchParams(location.search).get("authorization_id");
 let clientId = null;
 const card = document.querySelector(".card");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-// The header names fabrik, so the card holds no tag of its own.
+// The header names the product, so the card holds no tag of its own.
 const show = (html) => { card.innerHTML = html + `<p id="note" role="status"></p>`; };
 // Each line of the note is its own text, so nothing in it is read as markup.
 const note = (text, refused = false, more = null) => {
@@ -49,8 +50,8 @@ async function ask() {
   const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(id);
   if (error) {
     return show(`<h1>This Link Has Expired</h1>
-      <p>fabrik could not find this request: ${esc(error.message)}.</p>
-      <p>Go back to Claude, and press Connect on the fabrik connector again.</p>`);
+      <p>${esc(name)} could not find this request: ${esc(error.message)}.</p>
+      <p>Go back to Claude, and press Connect on the ${esc(name)} connector again.</p>`);
   }
   const { data: { user } } = await supabase.auth.getUser();
   // Fails closed: with no client, the address to follow must be Claude's; otherwise the address Supabase will send the
@@ -65,11 +66,11 @@ async function ask() {
     let shown = back || "an address it did not name";
     try { shown = new URL(back).host || back; } catch { /* shown as given */ }
     show(`<h1>This Is Not Claude</h1>
-      <p class="lead">This request would give your access to ${esc(name)} to <strong>${esc(shown)}</strong>, which is not Claude.</p>
-      <p>Press Deny. To connect fabrik, use Connect on the fabrik connector in Claude.</p>
+      <p class="lead">This request would give your access to ${esc(name)} to <strong><code>${esc(shown)}</code></strong>, which is not Claude.</p>
+      <p>Press Deny. To connect ${esc(name)}, use Connect on the ${esc(name)} connector in Claude.</p>
       <div class="actions"><button id="deny">Deny</button></div>${who}`);
   } else {
-    show(`<h1>Connect Claude to fabrik</h1>
+    show(`<h1>Connect Claude to ${esc(name)}</h1>
       <p class="lead">Claude will work in ${esc(name)} as you.</p>
       <ul class="terms">
         <li>It reads and saves only what your own access allows.</li>
@@ -90,7 +91,7 @@ async function decide(action) {
   note(action === "approve" ? "Connecting…" : "Cancelling…");
   const call = action === "approve" ? supabase.auth.oauth.approveAuthorization : supabase.auth.oauth.denyAuthorization;
   const { data, error } = await call(id, { skipBrowserRedirect: true });
-  if (error) { busy(false); note(`fabrik refused: ${error.message}`, true); return; }
+  if (error) { busy(false); note(`${name} refused: ${error.message}`, true); return; }
   const reply = data?.redirect_url ?? "";
   if (reply && claudeHost(reply)) {
     note(action === "approve" ? "Connected. Taking you back to Claude…" : "Cancelled. Taking you back to Claude…");
@@ -108,11 +109,11 @@ async function decide(action) {
     }
     if (!revokeError) {
       return show(`<h1>This Is Not Claude</h1>
-      <p class="lead">Supabase would have sent your access to ${esc(name)} to <strong>${esc(shown)}</strong>, which is not Claude. fabrik took the access back.</p>
-      <p>Close this page. To connect fabrik, use Connect on the fabrik connector in Claude.</p>`);
+      <p class="lead">Supabase would have sent your access to ${esc(name)} to <strong><code>${esc(shown)}</code></strong>, which is not Claude. ${esc(name)} took the access back.</p>
+      <p>Close this page. To connect ${esc(name)}, use Connect on the ${esc(name)} connector in Claude.</p>`);
     }
     show(`<h1>This Is Not Claude</h1>
-      <p class="lead">Supabase gave your access to ${esc(name)} to <strong>${esc(shown)}</strong>, which is not Claude, and fabrik could not take it back: ${esc(revokeError.message)}.</p>
+      <p class="lead">Supabase gave your access to ${esc(name)} to <strong><code>${esc(shown)}</code></strong>, which is not Claude, and ${esc(name)} could not take it back: ${esc(revokeError.message)}.</p>
       <div class="actions"><button id="revoke">Take It Back</button></div>`);
     document.querySelector("#revoke").onclick = () => { busy(true); takeBack(); };
   };
@@ -121,7 +122,7 @@ async function decide(action) {
 
 /** The authenticator's code, where the person's account has one and this sign-in has not given it. */
 async function secondFactor(then) {
-  const blocked = (why) => show(`<h1>fabrik Could Not Check Your Sign-In</h1><p>fabrik could not check whether your account needs an authenticator code: ${esc(why)}.</p>
+  const blocked = (why) => show(`<h1>${esc(name)} Could Not Check Your Sign-In</h1><p>${esc(name)} could not check whether your account needs an authenticator code: ${esc(why)}.</p>
     <p>Reload this page to try again.</p>`);
   const { data: level, error: levelError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
   if (levelError || !level) return blocked(levelError?.message ?? "no answer");
@@ -130,8 +131,8 @@ async function secondFactor(then) {
   if (factorsError || !factors) return blocked(factorsError?.message ?? "no answer");
   const factor = (factors.totp ?? []).find((f) => f.status === "verified");
   // An account that needs a second factor but has no authenticator app stops here, rather than going on without it.
-  if (!factor) return show(`<h1>fabrik Needs an Authenticator App</h1>
-    <p>Your account asks for a second factor, and the one it has is not an authenticator app. fabrik takes only an authenticator app's six-digit code.</p>
+  if (!factor) return show(`<h1>${esc(name)} Needs an Authenticator App</h1>
+    <p>Your account asks for a second factor, and the one it has is not an authenticator app. ${esc(name)} takes only an authenticator app's six-digit code.</p>
     <p>Add an authenticator app to your account, then open this page again from Claude.</p>`);
   show(`<h1>Enter Your Code</h1>
     <p class="lead">Enter the six-digit code from your authenticator app.</p>
@@ -154,7 +155,7 @@ async function secondFactor(then) {
 }
 
 function signIn(then) {
-  show(`<h1>Sign In to fabrik</h1>
+  show(`<h1>Sign In to ${esc(name)}</h1>
     <p class="lead">Use the email and password you chose when you set ${esc(name)} up. This is not your Claude or Supabase login.</p>
     <form novalidate>
       <label>Email <input name="email" type="email" autocomplete="off" required></label>
@@ -203,9 +204,9 @@ function newPassword() {
 }
 
 function landing() {
-  show(`<h1>Connect fabrik from Claude</h1>
-    <p>This page opens from Claude when you connect the fabrik connector.</p>
-    <p>In Claude, open Settings, then Connectors, and press Connect on fabrik.</p>`);
+  show(`<h1>Connect ${esc(name)} from Claude</h1>
+    <p>This page opens from Claude when you connect the ${esc(name)} connector.</p>
+    <p>In Claude, open Settings, then Connectors, and press Connect on ${esc(name)}.</p>`);
 }
 
 if (location.pathname.endsWith("/oauth/consent") || location.pathname.endsWith("/oauth/consent.html")) {

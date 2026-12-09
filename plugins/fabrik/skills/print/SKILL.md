@@ -12,7 +12,7 @@ A document becomes a PDF in two steps. First it is written as an HTML page in th
 - Any other document, such as a proposal or a roadmap, is written by the agent as a page, as section 3 says.
 - An executive report is written in Markdown, and the fabrik plugin's `report_page` tool makes its page. Its deck is a page of slides, which `print_pdf` prints with `size` `slide`.
 
-A page and a deck take the business's brand, where fabrik holds a `Brand` record in General, as the connector's `brand` skill describes. `draw_reference`, `draw_sop`, `report_page` and `embed_pictures` with `style` `deck` read it as the signed-in person. They give the page the brand's light palette, its fonts and its logo. Each answers `look`, `brand` or `plain`. A page the agent writes takes the brand as section 3 says.
+A page and a deck take the business's brand, where fabrik holds a `Brand` record in General, as the connector's `brand` skill describes. `draw_reference`, `draw_sop`, `report_page` and `embed_pictures` with `style` `deck` read it as the signed-in person. They give the page the brand's light palette, its fonts and its logo. Without a `Brand` record, the page takes the project's own look, fabrik's or Beagle's, as `fabrik_brand` gives it. Either way, the page names the product, fabrik or Beagle, and shows its mark. Each answers `look`, `brand` or `plain`. A page the agent writes takes the brand as section 3 says.
 
 The scripts beside this skill do the work, with Python 3.
 

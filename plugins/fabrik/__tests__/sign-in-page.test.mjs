@@ -170,3 +170,66 @@ test("a project put up before accounts were saved keeps its chat Worker's accoun
   assert.deepEqual(JSON.parse(readFileSync(accountsFile(s.home), "utf8")), { [REF]: { id: "acc-2", name: "Olive's Business" } });
   assert.ok(s.log().filter(x => x.args[0] === "pages").every(x => x.account === "acc-2"), JSON.stringify(s.log()));
 });
+
+// The sign-in page's brand: build.mjs sign-in writes it into prod/fabrik.js, brand.js gives the page its look and
+// name from it, and owner setup's page hash changes with it, so a brand change puts the page up again.
+const SETUP = join(import.meta.dirname, "..", "..", "..", "setup");
+
+test("build.mjs sign-in writes the brand and the product's name into fabrik.js: fabrik by default, Beagle for beagle, and refuses any other", async t => {
+  const { signIn } = await import("../../../setup/build.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "fabrik-sign-in-brand-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const key = "sb_publishable_madeUpKey123";
+  signIn({ ref: REF, key, folder: join(dir, "plain") });
+  signIn({ ref: REF, key, folder: join(dir, "paw"), brand: "beagle" });
+  const read = name => readFileSync(join(dir, name, "prod", "fabrik.js"), "utf8");
+  assert.equal(read("plain"), `window.FABRIK = ${JSON.stringify({ url: `https://${REF}.supabase.co`, key, name: "fabrik", brand: "fabrik" })};\n`);
+  assert.equal(read("paw"), `window.FABRIK = ${JSON.stringify({ url: `https://${REF}.supabase.co`, key, name: "Beagle", brand: "beagle" })};\n`);
+  assert.ok(existsSync(join(dir, "paw", "paw.png")) && existsSync(join(dir, "paw", "brand.js")));
+  assert.throws(() => signIn({ ref: REF, key, folder: join(dir, "other"), brand: "acme" }), /acme is not a brand: it is fabrik or beagle\./);
+});
+
+/** brand.js run on a page as a browser runs it in the head, with the page's header and named elements, then the page read. */
+async function branded(fabrik) {
+  const { runInNewContext } = await import("node:vm");
+  const named = [{ textContent: "fabrik" }, { textContent: "fabrik" }];
+  const img = { src: "/icon.svg" }, icon = { href: "/icon.svg", type: "image/svg+xml" };
+  let loaded = null;
+  const document = {
+    title: "Sign In to fabrik", documentElement: { dataset: {} },
+    querySelector: s => ({ "link[rel=icon]": icon, "header img": img })[s] ?? null,
+    querySelectorAll: s => s === "[data-product]" ? named : [],
+    addEventListener: (event, run) => { if (event === "DOMContentLoaded") loaded = run; },
+  };
+  runInNewContext(readFileSync(join(SETUP, "sign-in", "brand.js"), "utf8"), { window: { FABRIK: fabrik }, document });
+  loaded();
+  return { brand: document.documentElement.dataset.brand, title: document.title, img: img.src, icon: icon.href, named: named.map(n => n.textContent) };
+}
+
+test("brand.js gives a Beagle page Beagle's look, name and paw, and any other page fabrik's", async () => {
+  assert.deepEqual(await branded({ brand: "beagle" }), { brand: "beagle", title: "Sign In to Beagle", img: "/paw.png", icon: "/paw.png", named: ["Beagle", "Beagle"] });
+  for (const fabrik of [{ brand: "fabrik" }, {}, undefined]) {
+    assert.deepEqual(await branded(fabrik), { brand: "fabrik", title: "Sign In to fabrik", img: "/icon.svg", icon: "/icon.svg", named: ["fabrik", "fabrik"] });
+  }
+});
+
+test("sign-in.css holds a token set for each brand, fabrik's near-monochrome and Beagle's cream, navy and gold", () => {
+  const css = readFileSync(join(SETUP, "sign-in", "sign-in.css"), "utf8");
+  const block = selector => css.slice(css.indexOf(selector), css.indexOf("}", css.indexOf(selector)));
+  assert.match(block(':root, :root[data-brand="fabrik"] {'), /--page: #F7F8FA;.*--ink: #141414;.*--btn: #141414;.*--btn-ink: #FFFFFF;.*--serif: 'Inter'/s);
+  assert.match(block(':root[data-brand="beagle"] {'), /--page: #F6F1E7;.*--ink: #1B2433;.*--key: #E3A82B;.*--serif: 'Fraunces'/s);
+  for (const page of ["index.html", "prod/index.html", "prod/oauth/consent.html"]) {
+    const html = readFileSync(join(SETUP, "sign-in", page), "utf8");
+    assert.ok(html.indexOf('src="/prod/fabrik.js"') < html.indexOf('src="/brand.js"') && html.indexOf('src="/brand.js"') < html.indexOf("</head>"), page);
+  }
+});
+
+test("owner setup's page hash changes with the brand, so a brand change puts the page up again", async () => {
+  const { pageHash, connectorAddress } = await import("../cli/owner-setup.mjs");
+  assert.equal(pageHash(SETUP), pageHash(SETUP, "fabrik"));
+  assert.notEqual(pageHash(SETUP, "fabrik"), pageHash(SETUP, "beagle"));
+  assert.equal(connectorAddress(REF), `https://mcp.fabrik.tech/${REF}`);
+  // Until mcp.beagle.bot answers, a Beagle project gets fabrik.tech's address, which works for every project.
+  assert.equal(connectorAddress(REF, "beagle"), `https://mcp.fabrik.tech/${REF}`);
+  assert.equal(connectorAddress(REF, "beagle", true), `https://mcp.beagle.bot/${REF}`);
+});

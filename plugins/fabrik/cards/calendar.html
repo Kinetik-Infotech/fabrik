@@ -149,7 +149,7 @@ function feed(el, on) {
   el.disabled = true;
   card.call("calendar_feed", { calendar: id, on: on, pass: PASS }).then(function (r) {
     el.disabled = false;
-    if (!r || r.isError) { var why = textOf(r) || "fabrik gave nothing back."; reported("calendar_feed", false, why, { calendar_id: id, name: name, on: on }); return said(why, true); }
+    if (!r || r.isError) { var why = textOf(r) || "{{product}} gave nothing back."; reported("calendar_feed", false, why, { calendar_id: id, name: name, on: on }); return said(why, true); }
     var s = { address: (r._meta || {}).address || null };
     reported("calendar_feed", true, textOf(r), { calendar_id: id, name: name, on: on });
     load(view, date).then(function () {

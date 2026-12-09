@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { FABRIK_MARK, fontImport, movingLogoHtml, LOGO_CSS, pairOf, stack } from "./lib/brand.mjs";
+import { brandLook, fontImport, movingLogoHtml, LOGO_CSS, pairOf, productName, stack } from "./lib/brand.mjs";
 import { publishPage, WRANGLER } from "./sign-in-page.mjs";
 import { DomainNotReady, ownDomain } from "./chat-domain.mjs";
 
@@ -31,15 +31,33 @@ export const chatProject = ref => `fabrik-chat-${ref}`;
 /** The line that puts an agent's chat button on any website. */
 export const widgetLine = (site, slug) => `<script src="${site}/widget.js" data-agent="${slug}" async></script>`;
 
-/** fabrik's own look, for each token the brand leaves out: fabrik.tech's paper, navy and gold, Fraunces and Inter. */
-const FABRIK = {
-  ink: ["#1b2433", "#f6f1e7"], paper: ["#f6f1e7", "#111827"], muted: ["#545f70", "#b9c1cd"],
-  rule: ["#d3d0c9", "#3a4150"], accent: ["#e3a82b", "#f0be4c"],
+/** The project's own look, for each token the Brand record leaves out, in light and dark, by the project's brand.
+ * fabrik's is fabrik.tech's near-monochrome ink and page, in Inter. Beagle's is cream, navy and gold, with Fraunces
+ * headings. */
+const DEFAULTS = {
+  fabrik: {
+    tokens: {
+      ink: ["#141414", "#f2f3f5"], paper: ["#f7f8fa", "#0e0f11"], muted: ["#5b6470", "#9aa1ab"],
+      rule: ["rgba(20,20,20,.12)", "rgba(242,243,245,.14)"], accent: ["#141414", "#f2f3f5"],
+    },
+    fonts: {
+      heading: { family: "Inter", google: true, fallback: ["Helvetica Neue", "Arial", "sans-serif"] },
+      body: { family: "Inter", google: true, fallback: ["Helvetica Neue", "Arial", "sans-serif"] },
+    },
+  },
+  beagle: {
+    tokens: {
+      ink: ["#1b2433", "#f6f1e7"], paper: ["#f6f1e7", "#111827"], muted: ["#545f70", "#b9c1cd"],
+      rule: ["#d3d0c9", "#3a4150"], accent: ["#e3a82b", "#f0be4c"],
+    },
+    fonts: {
+      heading: { family: "Fraunces", google: true, fallback: ["Georgia", "serif"] },
+      body: { family: "Inter", google: true, fallback: ["Helvetica Neue", "Arial", "sans-serif"] },
+    },
+  },
 };
-const FABRIK_FONTS = {
-  heading: { family: "Fraunces", google: true, fallback: ["Georgia", "serif"] },
-  body: { family: "Inter", google: true, fallback: ["Helvetica Neue", "Arial", "sans-serif"] },
-};
+/** The project's own look by its brand's name: fabrik's for any name that isn't beagle. */
+const defaultsOf = project => DEFAULTS[project === "beagle" ? "beagle" : "fabrik"];
 
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -56,14 +74,15 @@ export function onColour(hex) {
   return (l + 0.05) / (luminance("#111111") + 0.05) > 1.05 / (l + 0.05) ? "#111111" : "#ffffff";
 }
 
-/** The brand's value of a token in light and dark, or fabrik's own where the brand gives neither. */
-const token = (brand, name) => pairOf(brand, name) ?? FABRIK[name];
+/** The brand's value of a token in light and dark, or the project's own where the brand gives neither. */
+const token = (brand, name, project) => pairOf(brand, name) ?? defaultsOf(project).tokens[name];
 
 /** The page's style: the fonts' @import, then its tokens in light and dark, and the switch to a dark logo where the
- * brand has one. */
-export function pageStyle(brand) {
-  const fonts = { heading: brand?.fonts.heading ?? FABRIK_FONTS.heading, body: brand?.fonts.body ?? FABRIK_FONTS.body };
-  const [ink, paper, muted, rule, accent] = ["ink", "paper", "muted", "rule", "accent"].map(n => token(brand, n));
+ * brand has one. project is the project's brand, fabrik or beagle, whose look fills what the Brand record leaves out. */
+export function pageStyle(brand, project = "fabrik") {
+  const own = defaultsOf(project).fonts;
+  const fonts = { heading: brand?.fonts.heading ?? own.heading, body: brand?.fonts.body ?? own.body };
+  const [ink, paper, muted, rule, accent] = ["ink", "paper", "muted", "rule", "accent"].map(n => token(brand, n, project));
   const pair = ([l, d]) => `light-dark(${l}, ${d})`;
   return `${fontImport({ fonts })}:root {
   color-scheme: light dark;
@@ -132,23 +151,24 @@ export function mainAgent(agents) {
  * agents under a heading for each topic, with the main agent first, chat.js, and widget.js with the brand's accent. agents is
  * [{ slug, name, purpose, topic, greeting }], at least one, and topic and greeting may be left out. An agent's page gives its
  * greeting to chat.js as data-greeting. */
-export function buildChatPage({ brand, address, folder, agents }) {
+export function buildChatPage({ brand, address, folder, agents, project = "fabrik" }) {
   if (!/^https?:\/\/[^\s"'<>]+$/.test(String(address))) throw new Error(`${address} is not the public-agent function's address.`);
   if (!Array.isArray(agents) || !agents.length) throw new Error("fabrik has no public agent yet, so there's no chat page to put up. Add an agent first.");
   for (const a of agents) if (!SLUG.test(String(a?.slug))) throw new Error(`${a?.slug} is not an agent's slug.`);
   const business = brand?.name?.trim() || "";
   const fill = (text, values) => text.replace(/\{\{([A-Z_]+)\}\}/g, (_, k) => values[k]);
   const template = readFileSync(join(SOURCE, "page.html"), "utf8");
-  const style = pageStyle(brand), logo = movingLogoHtml(brand, "logo");
+  const style = pageStyle(brand, project), logo = movingLogoHtml(brand, "logo", project), look = brandLook(project);
   // A page's heading beside a logo that already shows it, the business's own name or the logo's alt text, is kept for
   // screen readers and hidden from view.
   const shown = new Set([business, brand?.logo?.alt ?? ""].map(n => n.trim().toLowerCase()).filter(Boolean));
   const heading = name => `<h1${brand?.logo && shown.has(name.trim().toLowerCase()) ? ' class="in-logo"' : ""}>${esc(name)}</h1>`;
-  // The tab's icon: the brand's logo where it has one, and fabrik's mark otherwise.
-  const icon = esc(brand?.logo?.src || FABRIK_MARK);
+  // The tab's icon: the brand's logo where it has one, and the project's mark otherwise.
+  const icon = esc(brand?.logo?.src || look.mark);
   // The mark beside each answer: the brand's logo, and its dark-mode copy, where it has them. chat.js shows fabrik's mark
-  // where it has none.
-  const marks = `${brand?.logo?.src ? ` data-mark="${esc(brand.logo.src)}"` : ""}${brand?.logo?.dark ? ` data-mark-dark="${esc(brand.logo.dark)}"` : ""}`;
+  // where it has none, so a Beagle project with no logo gives Beagle's paw.
+  const mark = brand?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
+  const marks = `${mark ? ` data-mark="${esc(mark)}"` : ""}${brand?.logo?.dark ? ` data-mark-dark="${esc(brand.logo.dark)}"` : ""}`;
   const groups = topicGroups(agents), topical = groups.some(g => g.topic), main = mainAgent(agents);
   const items = (list, kind = "agents") => `<ul class="${kind}">${list.map(a => `<li><a href="${a.slug}/"><strong>${esc(a.name)}</strong>` +
     `${a.purpose?.trim() ? `<span>${esc(a.purpose.trim())}</span>` : ""}</a></li>`).join("")}</ul>`;
@@ -163,14 +183,14 @@ export function buildChatPage({ brand, address, folder, agents }) {
   // The logo links home, to the main agent's page, on the list and on every other agent's page, as the Close link does.
   // Where there is no main agent, and on the main agent's own page, it links nowhere.
   // Its name starts with the logo's alt text, the label a visitor sees, so a speech-control user can say it.
-  const seen = (brand?.logo?.src ? brand.logo.alt?.trim() || business : "fabrik") || "Logo";
+  const seen = (brand?.logo?.src ? brand.logo.alt?.trim() || business : look.product) || "Logo";
   const logoTo = href => href ? `<a class="home" href="${href}" aria-label="${esc(seen)}: home">${logo}</a>` : logo;
   const slugs = JSON.stringify(agents.map(a => a.slug));
   const back = `<script>(function () { var from = new URLSearchParams(location.search).get("from"), close = document.querySelector("a.close");
   if (close && ${slugs}.indexOf(from) >= 0) { close.href = from + "/"; close.hidden = false; } })();</script>`;
   const root = fill(template, { TITLE: esc(business || "Ask a question"), HEADING: heading(business || "Ask a question"), STYLE: style, LOGO: logoTo(main && `${main.slug}/`), ICON: icon,
     NAV: agents.length > 1 ? close : "", MAIN: list, SCRIPT: agents.length > 1 ? back : "" });
-  const [accent] = token(brand, "accent");
+  const [accent] = token(brand, "accent", project);
   // A widget line from before there were many agents names none, and opens the agent chat, which was that one chat box.
   const fallback = agents.some(a => a.slug === "chat") ? "chat" : "";
   const widget = fill(readFileSync(join(SOURCE, "widget.js"), "utf8"), { ACCENT: accent, ON_ACCENT: onColour(accent), AGENT: fallback });
@@ -207,21 +227,24 @@ export function buildChatPage({ brand, address, folder, agents }) {
 
 /**
  * Builds the chat pages for the project ref and puts them up. url is the project's address. readBrand() gives the
- * brand, null when fabrik holds none, or throws when it can't be read. readAgents() gives the agents, or throws. A
+ * brand, null when fabrik holds none, or throws when it can't be read. readProjectBrand() gives the project's brand,
+ * fabrik or beagle, whose look and mark fill what the Brand record leaves out. readAgents() gives the agents, or throws. A
  * failed read puts nothing up, so a live page never loses its brand or an agent. savePage(site) saves the address with
  * public-agent. domain is --domain's value, if any. The options are putUpPage's, with ownDomain's seams under domains.
  * Returns { site, agents: [{ slug, name, page, widget }], folder }.
  */
-export async function chatPage({ ref, url, readBrand, readAgents, savePage, domain }, { ask, say, wrangler = WRANGLER, home = homedir(), env = process.env, domains = {} } = {}) {
-  let brand, agents;
+export async function chatPage({ ref, url, readBrand, readProjectBrand = async () => "fabrik", readAgents, savePage, domain }, { ask, say, wrangler = WRANGLER, home = homedir(), env = process.env, domains = {} } = {}) {
+  let brand, agents, project;
   try { brand = await readBrand(); }
   catch (err) { throw new Error(`fabrik couldn't read the Brand record, so the chat page wasn't put up: ${err instanceof Error ? err.message : err}`); }
   try { agents = await readAgents(); }
   catch (err) { throw new Error(`fabrik couldn't read the public agents, so the chat page wasn't put up: ${err instanceof Error ? err.message : err}`); }
+  // The project's brand never stops the page going up: a failed read gives fabrik.
+  try { project = (await readProjectBrand()) === "beagle" ? "beagle" : "fabrik"; } catch { project = "fabrik"; }
   const folder = chatFolder(ref, home);
-  buildChatPage({ brand, address: `${url}/functions/v1/public-agent`, folder, agents });
+  buildChatPage({ brand, address: `${url}/functions/v1/public-agent`, folder, agents, project });
   say(brand ? `Built ${agents.length === 1 ? "the chat page" : `${agents.length} chat pages`} in ${brand.name || "the business"}'s brand.`
-    : "Built the chat pages in fabrik's own look, since fabrik holds no Brand record.");
+    : `Built the chat pages in ${productName(project)}'s own look, since ${productName(project)} holds no Brand record.`);
   const put = await publishPage({ ref, name: chatProject(ref), folder, what: "chat page" }, { ask, say, wrangler, home, env });
   // Where the own domain isn't ready, the pages are still up at pages.dev, so the agents' addresses are given there.
   const site = await ownDomain({ ref, project: chatProject(ref), pagesHost: new URL(put.site).host, accountId: put.accountId, token: put.token, given: domain,

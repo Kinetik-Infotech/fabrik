@@ -24,12 +24,12 @@ def names(row):
     return ", ".join(row.get("other_names") or [])
 
 
-def glossary(rows):
+def glossary(rows, product="fabrik"):
     classes = [r for r in rows if r.get("kind") == "class"]
     relationships = [r for r in rows if r.get("kind") == "relationship"]
     terms = [r for r in rows if r.get("kind") == "term"]
     body = [f"<h1>Glossary</h1>",
-            f'<p class="meta">Printed from fabrik on {esc(a4.printed_on())}: {len(terms)} terms, {len(classes)} classes and '
+            f'<p class="meta">Printed from {esc(product)} on {esc(a4.printed_on())}: {len(terms)} terms, {len(classes)} classes and '
             f"{len(relationships)} relationships. A class is a kind of thing records and the file search graph are about. "
             f"A relationship names the classes at its two ends.</p>"]
     lines = ["# Glossary", "", f"{len(terms)} terms, {len(classes)} classes, {len(relationships)} relationships.", ""]
@@ -54,10 +54,10 @@ def glossary(rows):
     return "Glossary", "\n".join(body), lines, findings, counts
 
 
-def dictionary(value):
+def dictionary(value, product="fabrik"):
     tables, columns, sources = value.get("tables") or [], value.get("columns") or [], value.get("sources") or []
     body = [f"<h1>Data dictionary</h1>",
-            f'<p class="meta">Printed from fabrik on {esc(a4.printed_on())}: {len(tables)} record kinds and {len(columns)} fields. '
+            f'<p class="meta">Printed from {esc(product)} on {esc(a4.printed_on())}: {len(tables)} record kinds and {len(columns)} fields. '
             f"Each record kind holds one glossary class, and each field its type, whether it is required, the glossary term it holds and the systems it comes from.</p>"]
     lines = ["# Data dictionary", "", f"{len(tables)} record kinds, {len(columns)} fields.", ""]
     for t in tables:
@@ -93,9 +93,9 @@ def main():
     value = a4.read(source)
     part = value.get("part") if isinstance(value, dict) else None
     if part == "glossary" and isinstance(value.get("rows"), list):
-        title, body, lines, findings, counts = glossary(value["rows"])
+        title, body, lines, findings, counts = glossary(value["rows"], a4.product_of(brand))
     elif part == "dictionary" and isinstance(value.get("tables"), list):
-        title, body, lines, findings, counts = dictionary(value)
+        title, body, lines, findings, counts = dictionary(value, a4.product_of(brand))
     else:
         raise SystemExit("the file is not fabrik_get_reference's result for the glossary or the dictionary; no page was written")
     page = a4.page(title, body, "reference-data", {"part": part, "counts": counts}, brand)

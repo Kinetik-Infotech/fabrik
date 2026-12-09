@@ -60,10 +60,11 @@ With the agent, the person's own instruction replaces a rule of this skill, such
 - **Agent:**
   1. Asks whether fabrik is for a business, for their own life, or both. The question has three answers, so the person types theirs.
   2. Saves the answer as an `evidence` record in General titled `Getting started: who fabrik is for`. Its `summary` is the answer, `standing` is `stated`, `source_reference` is the person's name and `getting started`, `source_date` is today, and `limitations` is `none`. It shows the record first, and saves it once the person approves.
-  3. Calls `profile_get`. When the profile has no `agentName`, it asks whether the person would like to give their agent a name, such as Ada. They can leave it blank. The person types the name, so the question has no buttons.
-  4. When the person gives a name of 1 to 40 characters, it saves it with `profile_update` as `fields.agentName`, once they approve. It uses the name from its next reply on. A blank answer saves nothing, and the agent stays unnamed.
-  5. When the answer to who fabrik is for is the person's own life alone, it skips section 3 and goes to section 4. Otherwise it goes to section 3.
-- **Evidence:** the record's `record_id` and `version_number`, and the profile's `version_number` when the person gave a name.
+  3. Sets the project's brand from the answer. Their own life alone gives `beagle`. A business, or both, gives `fabrik`. It shows the change, and once the person approves, calls `run_function` with `fabrik_set_brand` and `{"p_brand": "<brand>"}`. Only an administrator can set it. For anyone else, and when the brand is already the one the answer gives, it changes nothing and goes on. After a change, it calls `show_home`, so the person sees the new look. From then on it calls the product Beagle for `beagle` and fabrik for `fabrik`. A change saves the open task "Publish the sign-in page again" for the administrator.
+  4. Calls `profile_get`. When the profile has no `agentName`, it asks whether the person would like to give their agent a name, such as Ada. They can leave it blank. The person types the name, so the question has no buttons.
+  5. When the person gives a name of 1 to 40 characters, it saves it with `profile_update` as `fields.agentName`, once they approve. It uses the name from its next reply on. A blank answer saves nothing, and the agent stays unnamed.
+  6. When the answer to who fabrik is for is the person's own life alone, it skips section 3 and goes to section 4. Otherwise it goes to section 3.
+- **Evidence:** the record's `record_id` and `version_number`, the brand `fabrik_set_brand` gave, and the profile's `version_number` when the person gave a name.
 
 A changed answer, such as a person who later starts a business, is a new version of the same record.
 

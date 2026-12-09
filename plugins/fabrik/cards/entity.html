@@ -18,7 +18,7 @@ section h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); }
   <div class="fk-head"><h2 id="en-title">Customer, supplier or person</h2></div>
   <p class="en-names" id="en-names"></p>
   <div class="fk-panel" id="fk-panel" hidden></div>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading fabrik…</p></div>
+  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <p id="en-said" aria-live="polite"></p>
 </div>
 <script>
@@ -111,15 +111,15 @@ function confirm(a, b, same, reason) {
   function notSaved(why) { say("Not saved: " + why, true); reported("card_confirm_match", false, why, ids); }
   card.call("card_confirm_match", { a: side(a), b: b.source ? side(b) : b, same: same, reason: reason }).then(function (r) {
     if (r && !r.isError) {
-      var line = same ? "Saved: they are the same. fabrik keeps them together." : "Saved: they are not the same. fabrik keeps them apart from now on.";
+      var line = same ? "Saved: they are the same. {{product}} keeps them together." : "Saved: they are not the same. {{product}} keeps them apart from now on.";
       say(line, false); reported("card_confirm_match", true, line, ids); load(ENTITY);
     }
-    else notSaved(textOf(r) || "fabrik gave nothing back.");
+    else notSaved(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notSaved(String(e && e.message || e)); });
 }
 function load(entity) {
   ENTITY = entity;
-  $("fk-body").innerHTML = '<p class="fk-sub fk-wait">Reading fabrik…</p>';
+  $("fk-body").innerHTML = '<p class="fk-sub fk-wait">Reading {{product}}…</p>';
   read("card_entity", { entity: entity }).then(draw, function (e) { failed($("fk-body"), e); });
 }
 $("fk-body").addEventListener("click", function (e) {

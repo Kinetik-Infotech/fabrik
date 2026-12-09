@@ -56,6 +56,7 @@ import { z } from "npm:zod@4.3.6";
 import { annotationsOf } from "./annotations.ts";
 import { allScopes, answer, call, type Ctx, type Fabrik, type Project, refused, type Result, scopeOf, type Tool, tool, VERSION } from "./tool.ts";
 import { CARD_TOOLS, registerCards, versionedMeta } from "./cards.ts";
+import { BEAGLE_ICONS, type Brand, brandNow, productName } from "./brand.ts";
 import { UPLOAD_LIMIT, uploadFile } from "./ported.ts";
 import { MEMORY_TOOLS } from "./memory.ts";
 import { WORK_TOOLS } from "./work.ts";
@@ -459,31 +460,37 @@ const guide = tool({
 
 /**
  * What Claude reads about fabrik when it connects, in every Claude app, after the line instructionsFor puts first, which
- * names the business, and before the index of fabrik's skills. All three together stay under 6,000 characters.
+ * names the business, and before the index of fabrik's skills. All three together stay under 6,000 characters. Each
+ * {{product}} is the product's name, fabrik or Beagle, by the project's brand: INSTRUCTIONS is fabrik's, and
+ * instructionsIn gives either.
  */
-export const INSTRUCTIONS = "fabrik is the person's knowledge base in their Supabase project. Its tools act as the signed-in person, " +
+const INSTRUCTIONS_TEXT = "{{product}} is the person's knowledge base in their Supabase project. Its tools act as the signed-in person, " +
   "within their own grants, and save every change as a new version. It holds records, files, projects, tasks, contacts, routines, " +
   "the glossary, a mailbox and the person's writing voice. " +
   "At the start of a conversation, call profile_get before the first reply. When it gives agentName, that is your name: use it when you speak of yourself. " +
   "Before work a routine covers, find that routine's version in force, name it, and do each step with the connector or plugin it names; " +
   "a step assigned to the person stays theirs. " +
-  "The person's work runs when they ask for it, or on a schedule they set in Claude. While they're signed in, their computer also helps with fabrik's own jobs, " +
+  "The person's work runs when they ask for it, or on a schedule they set in Claude. While they're signed in, their computer also helps with {{product}}'s own jobs, " +
   "but only in scopes they may change. Act on what the person asks here, or in a scheduled task they set up in Claude. " +
-  "fabrik maps their connected systems on its own, and says what it saved. Before any other save, a send, a link or a deletion, show them what will change and wait for their approval. In a scheduled run, where " +
+  "{{product}} maps their connected systems on its own, and says what it saved. Before any other save, a send, a link or a deletion, show them what will change and wait for their approval. In a scheduled run, where " +
   "no one can approve, do only the reads, drafts and saves its prompt names, and leave anything that sends, pays, books or deletes for the person. " +
-  "Never ask for a password: the person types one only on fabrik's own sign-in page or card. " +
-  "Answer a question about their records only from what fabrik's tools return. " +
-  "For a customer, supplier or person they name, as in \"show me everything about\" or \"who is\", go to fabrik first. " +
-  "Do so even for a name you know: call show_entity, then search if it finds no one. Answer from your own knowledge only when fabrik finds nothing, and say so. " +
+  "Never ask for a password: the person types one only on {{product}}'s own sign-in page or card. " +
+  "Answer a question about their records only from what {{product}}'s tools return. " +
+  "For a customer, supplier or person they name, as in \"show me everything about\" or \"who is\", go to {{product}} first. " +
+  "Do so even for a name you know: call show_entity, then search if it finds no one. Answer from your own knowledge only when {{product}} finds nothing, and say so. " +
   "For events, call calendar, never a calendar connector. " +
-  "For how to do anything in fabrik, call guide with the person's question, and answer from the guide it gives.";
+  "For how to do anything in {{product}}, call guide with the person's question, and answer from the guide it gives.";
+/** What Claude reads about the product, in the brand's name. */
+export const instructionsIn = (brand?: Brand) => INSTRUCTIONS_TEXT.replaceAll("{{product}}", productName(brand));
+/** What Claude reads about fabrik, in fabrik's name. */
+export const INSTRUCTIONS = instructionsIn("fabrik");
 
 // ---- Which business ----
 
 /** Which business's fabrik this connector is: the name its business profile gives, or null where the person can read
  * none, and the reference of the Supabase project it is in. Claude can have two fabrik connectors at once, one for each
  * business, whose tools have the same names, so each says which it is. */
-export type Identity = { business: string | null; project: string };
+export type Identity = { business: string | null; project: string; brand?: Brand };
 
 /** The project's reference, from its address: abcdefghijklmnopqrst for https://abcdefghijklmnopqrst.supabase.co, and the
  * address's host for any other address. */
@@ -518,7 +525,7 @@ const MAX_PEOPLE = 200;
 /** Which business's fabrik this is, as the person may read it: the business profile's name, kept for IDENTITY_KEPT_MS. */
 export async function identityOf(ctx: Ctx, project = projectRef(Deno.env.get("SUPABASE_URL"))): Promise<Identity> {
   const kept = ctx.person ? identities.get(ctx.person) : undefined;
-  if (kept && Date.now() - kept.at < IDENTITY_KEPT_MS) return { business: kept.business, project };
+  if (kept && Date.now() - kept.at < IDENTITY_KEPT_MS) return { business: kept.business, project, brand: await brandNow(ctx) };
   let business: string | null = null;
   try {
     // Only the General scope's profile names the business: a profile saved in another scope is ignored.
@@ -537,20 +544,28 @@ export async function identityOf(ctx: Ctx, project = projectRef(Deno.env.get("SU
     if (!identities.has(ctx.person) && identities.size >= MAX_PEOPLE) identities.delete(identities.keys().next().value!);
     identities.set(ctx.person, { business, at: Date.now() });
   }
-  return { business, project };
+  return { business, project, brand: await brandNow(ctx) };
 }
 
 /** The business as a name, "Kinetik" in quotes, or where no profile names it, the project. */
 const nameOf = (id: Identity) => id.business ? `"${id.business}"` : `project ${id.project}`;
 /** What each tool's description starts with. */
-export const descriptionStart = (id: Identity) => `${nameOf(id)} fabrik: `;
-/** Which fabrik this is, as a sentence: the fabrik of "Kinetik", in project abcdefghijklmnopqrst. */
-const whose = (id: Identity) => id.business ? `the fabrik of "${id.business}", in project ${id.project}` : `the fabrik in project ${id.project}`;
+export const descriptionStart = (id: Identity) => `${nameOf(id)} ${productName(id.brand)}: `;
+/** Which fabrik this is, as a sentence: the fabrik of "Hartley Bakes", in project abcdefghijklmnopqrst, or the Beagle of a
+ * Beagle project. */
+const whose = (id: Identity) => {
+  const product = productName(id.brand);
+  return id.business ? `the ${product} of "${id.business}", in project ${id.project}` : `the ${product} in project ${id.project}`;
+};
 /** The instructions Claude reads, starting with which business's fabrik this is and ending with the skills' index. */
 export function instructionsFor(id: Identity) {
-  return `This connector is ${whose(id)}. Save here only ${id.business ? `the work of "${id.business}"` : "this fabrik's work"}, ` +
-    "and another business's through its own fabrik connector. " + INSTRUCTIONS + "\n\n" + SKILL_INDEX;
+  const product = productName(id.brand);
+  return `This connector is ${whose(id)}. Save here only ${id.business ? `the work of "${id.business}"` : `this ${product}'s work`}, ` +
+    `and another business's through its own ${product} connector. ` + instructionsIn(id.brand) + "\n\n" + SKILL_INDEX;
 }
+
+/** What the connector tells Claude about itself, in the brand's name and with its icons. */
+export const serverInfoFor = (brand?: Brand) => brand === "beagle" ? { ...SERVER_INFO, title: productName(brand), icons: BEAGLE_ICONS } : SERVER_INFO;
 
 /** A tool's result with the business and project added, as fabrik: {business, project}, to its data and to the JSON
  * text the model reads. A refusal gets a line naming them after its own words, unless a card draws the refusal, since
@@ -736,9 +751,9 @@ Deno.serve(
       // The serial of the pages served, which each card's address names. content() keeps it for a short while.
       const serial = (await content()).serial;
       const handler = createMcpHandler(() => {
-        const server = new McpServer(SERVER_INFO, { instructions: instructionsFor(id) });
+        const server = new McpServer(serverInfoFor(id.brand), { instructions: instructionsFor(id) });
         register(server, ctx, [...TOOLS, ...hidden], id, serial);
-        registerCards(server, serial);
+        registerCards(server, serial, productName(id.brand));
         // The skills read no records, so every person gets them, as guide gives every guide.
         SKILLS_EXTENSION.attach(server);
         return server;

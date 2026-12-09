@@ -25,7 +25,7 @@
 </style>
 <section class="hp" id="fk-body">
   <div class="hp-top">
-    <div class="fk-head"><h2>What you can do with fabrik</h2></div>
+    <div class="fk-head"><h2>What you can do with {{product}}</h2></div>
     <p class="hp-lead">Press a tile to ask Claude, or type your own request in any words.</p>
   </div>
   <div class="hp-tiles" id="hp-tiles"></div>
@@ -36,19 +36,19 @@
 // tile's text to Claude as the person's own message. Where Claude takes no message from a card, the card says what to type.
 // The Help button above the prompt asks for this card; this list is the only copy of its items.
 var ITEMS = [
-  { icon: "dot", label: "Get started", says: "Set up your business profile and your first routine.", text: "Get started with fabrik." },
+  { icon: "dot", label: "Get started", says: "Set up your business profile and your first routine.", text: "Get started with {{product}}." },
   { icon: "calendar", label: "My tasks", says: "See what is open, overdue and due this week.", text: "What is outstanding?" },
-  { icon: "note", label: "Save a note", says: "Keep a note, a decision or a fact, with every earlier version.", text: "I want to save a note in fabrik." },
-  { icon: "place", label: "Find something", says: "Search your records and files by their words and their meaning.", text: "I want to find something in fabrik." },
+  { icon: "note", label: "Save a note", says: "Keep a note, a decision or a fact, with every earlier version.", text: "I want to save a note in {{product}}." },
+  { icon: "place", label: "Find something", says: "Search your records and files by their words and their meaning.", text: "I want to find something in {{product}}." },
   { icon: "folder", label: "My projects", says: "Plan work with several steps, and see it as a board.", text: "Show my projects." },
   { icon: "message", label: "Write down a routine", says: "Tell Claude how you do a piece of work, so it can do it your way.", text: "I want to write down how I do a piece of work." },
   { icon: "people", label: "My contacts", says: "The people and organisations you deal with, and lists of them.", text: "Show my contacts." },
-  { icon: "note", label: "Upload a file", says: "Add a PDF, document or spreadsheet, so search can find it.", text: "I want to upload a file to fabrik." },
-  { icon: "item", label: "Import an archive", says: "Bring in your LinkedIn, Notion, Obsidian, Substack or X export.", text: "I want to import an archive into fabrik." },
-  { icon: "bank", label: "Connect a system", says: "Copy what one of your apps holds into fabrik.", text: "I want to connect one of my systems to fabrik." },
-  { icon: "note", label: "Print a PDF", says: "Turn a record, plan or report into a PDF.", text: "I want to print something from fabrik as a PDF." },
-  { icon: "message", label: "What can fabrik do?", says: "Read fabrik's guide, and ask how to do anything.", text: "What can fabrik do?" },
-  { icon: "dot", label: "Something went wrong", says: "Tell Claude what happened, and it will work out why.", text: "Something went wrong in fabrik." }
+  { icon: "note", label: "Upload a file", says: "Add a PDF, document or spreadsheet, so search can find it.", text: "I want to upload a file to {{product}}." },
+  { icon: "item", label: "Import an archive", says: "Bring in your LinkedIn, Notion, Obsidian, Substack or X export.", text: "I want to import an archive into {{product}}." },
+  { icon: "bank", label: "Connect a system", says: "Copy what one of your apps holds into {{product}}.", text: "I want to connect one of my systems to {{product}}." },
+  { icon: "note", label: "Print a PDF", says: "Turn a record, plan or report into a PDF.", text: "I want to print something from {{product}} as a PDF." },
+  { icon: "message", label: "What can {{product}} do?", says: "Read {{product}}'s guide, and ask how to do anything.", text: "What can {{product}} do?" },
+  { icon: "dot", label: "Something went wrong", says: "Tell Claude what happened, and it will work out why.", text: "Something went wrong in {{product}}." }
 ];
 
 $("hp-tiles").innerHTML = ITEMS.map(function (item, i) {

@@ -3,9 +3,10 @@
 Usage: python3 report_page.py <report.md> <report.html> --for=<audience> --by=<name> --read-at=<when>
        --owner=<name> [--brand=<brand.json>]
 
-The page carries the report's header lines, and its style inlined from report.css: in the business's
-brand where the fabrik command gives one, its style after report.css and its logo above the title,
-and otherwise in the plain style. A figure block, a line starting with <, passes through as it is
+The page carries the report's header lines, and its style inlined from report.css. The fabrik command
+gives the page's look in the brand file: its style, after report.css, the business's logo above the
+title where it keeps one, and the product's name, fabrik or Beagle, in the "Read from" line. Without
+it the page has the plain style. A figure block, a line starting with <, passes through as it is
 written.
 """
 import argparse
@@ -15,7 +16,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from a4 import brand_style, read_brand  # noqa: E402
+from a4 import brand_style, product_of, read_brand  # noqa: E402
 from md_page import convert, inline  # noqa: E402
 
 
@@ -37,6 +38,9 @@ def main():
     with open(os.path.join(HERE, "report.css"), encoding="utf-8") as f:
         css = f.read()
     brand = read_brand(args.brand)
+    product = product_of(brand)
+    # fabrik names itself an organisational knowledge base; Beagle keeps one person's own life.
+    read_from = "fabrik (organisational knowledge base)" if product == "fabrik" else product
     page = f'''<!doctype html>
 <html lang="en-GB">
 <head>
@@ -52,7 +56,7 @@ def main():
   {brand["logo"] if brand else ""}<h1>{inline(title)}</h1>
   <p class="meta"><strong>Prepared for:</strong> {html.escape(args.audience)}<br>
   <strong>Prepared by:</strong> {html.escape(args.author)}<br>
-  <strong>Read from fabrik (organisational knowledge base):</strong> {html.escape(args.read_at)}<br>
+  <strong>Read from {read_from}:</strong> {html.escape(args.read_at)}<br>
   <strong>Project owner:</strong> {html.escape(args.owner)}</p>
 {chr(10).join("  " + b for b in body)}
 </main>

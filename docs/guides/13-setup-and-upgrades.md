@@ -2,7 +2,7 @@
 
 # Updates, and running setup again
 
-<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup -->
+<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look -->
 
 
 fabrik updates on one approval. A new release reaches your computer when Claude starts. When you next open a Code session in your `fabrik` folder, Claude says what the update brings and asks whether to update. Approve it, and Claude brings your project up to the new release. It applies fabrik's database upgrades and deploys fabrik's hosted functions that changed, then tells you what's new.
@@ -44,3 +44,16 @@ node plugins/fabrik/cli/fabrik.mjs setup --owner
 ```
 
 Setup asks for a Supabase access token, which you make at supabase.com/dashboard/account/tokens. Choose the shortest expiry. If the page asks for resource access, choose **Organization**, pick the organization that holds your project, and keep the **Full access** preset. If setup stops, it says why. Put that right, and run the same command again: it carries on from the step where it stopped. Delete the token on the tokens page once setup is done.
+
+## fabrik or Beagle
+
+Each project is fabrik, for a business, or Beagle, for one person's own life. The brand sets the name, mark, colours and fonts on the cards, the sign-in page, the desktop app and printed pages. A project starts as fabrik. Getting started sets the brand from who fabrik is for: your own life alone gives Beagle, and a business, or both, gives fabrik.
+
+## Changing the brand
+
+An administrator can change the brand at any time. Ask Claude to change it to Beagle or to fabrik. Claude shows the change, and makes it once you approve. The next card you open shows the new look.
+
+The change saves the task "Publish the sign-in page again" for you, in Administration. Your sign-in page keeps the brand it was put up with until you run setup again, as "Running setup again" says. Then complete the task. In a Code session, the desktop app takes the new look the next time the folder signs in.
+
+Every project's connector address is `https://mcp.fabrik.tech/<project ref>`, a Beagle project's too.
+

@@ -1,6 +1,39 @@
-// fabrik.tech's colours, from fabrik.tech's styles.css: cream by day, navy by night, amber throughout.
-export const definition = {
+// The desktop app's look for each brand. fabrik's is fabrik.tech's near-monochrome: ink on a pale page, white cards and
+// black buttons, turned over by night. Beagle's is cream by day, navy by night, and gold throughout.
+const fabrik = {
   label: 'fabrik',
+  roles: { danger: '#B3392F', success: '#3F7D4E', warning: '#C2621B', pro: '#3E5A8C' },
+  light: {
+    roles: { accent: '#141414' },
+    gray: {
+      anchors: {
+        'surface-0': '#F7F8FA',
+        'surface-1': '#FBFCFD',
+        'surface-2': '#FFFFFF',
+        'text-primary': '#141414',
+        'text-secondary': '#2B3038',
+        'text-muted': '#5B6470',
+      },
+    },
+  },
+  dark: {
+    roles: { accent: '#F2F3F5' },
+    gray: {
+      anchors: {
+        'surface-0': '#0E0F11',
+        'surface-1': '#141619',
+        'surface-2': '#17191C',
+        'surface-3': '#1D2024',
+        'text-primary': '#F2F3F5',
+        'text-secondary': '#D5D8DD',
+        'text-muted': '#A3AAB4',
+      },
+    },
+  },
+}
+
+const beagle = {
+  label: 'Beagle',
   roles: { accent: '#E3A82B', danger: '#B3392F', success: '#3F7D4E', warning: '#C2621B', pro: '#3E5A8C' },
   light: {
     gray: {
@@ -28,6 +61,15 @@ export const definition = {
     },
   },
 }
+
+/** Each brand's look, by the name the actor file's `brand` holds. */
+export const DEFINITIONS = { fabrik, beagle }
+
+/** The look for a brand: Beagle's for `beagle`, and fabrik's for anything else, a missing brand included. */
+export const definitionFor = brand => (brand === 'beagle' ? beagle : fabrik)
+
+/** fabrik's look. */
+export const definition = fabrik
 
 /** What the Dashboard button sends as the person: the outstanding skill's request, which draws the home card. */
 export const HOME_TEXT = 'What is outstanding?'

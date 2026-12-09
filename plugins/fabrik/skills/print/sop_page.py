@@ -126,11 +126,11 @@ def listed(items):
     return ", ".join(items) if items else "None named"
 
 
-def fill(data):
+def fill(data, product="fabrik"):
     by_id = {s["id"]: s for s in data["steps"]}
     kind = KIND_NAMES.get(data["model_kind"], data["model_kind"] or "model")
     b = [f"<h1>{esc(data['title'])}</h1>",
-         f'<p class="meta">Standard operating procedure, printed from fabrik on {esc(a4.printed_on())}, from model version '
+         f'<p class="meta">Standard operating procedure, printed from {esc(product)} on {esc(a4.printed_on())}, from model version '
          f"{esc(data['version_number'])}, the {esc(kind)}.</p>",
          "<h2>Purpose</h2>", f"<p>{esc(data['purpose']) or '<span class=none>The model states no purpose.</span>'}</p>"]
     for r in data["routines"]:
@@ -199,7 +199,8 @@ def main():
     if not isinstance(glossary, dict) or glossary.get("part") != "glossary" or not isinstance(glossary.get("rows"), list):
         raise SystemExit("the glossary file is not fabrik_get_reference's result for the glossary; no page was written")
     data = build(version, glossary["rows"], args.picture)
-    page = a4.page(f"SOP: {data['title']}", fill(data), "sop-data", data, a4.read_brand(args.brand))
+    brand = a4.read_brand(args.brand)
+    page = a4.page(f"SOP: {data['title']}", fill(data, a4.product_of(brand)), "sop-data", data, brand)
     with open(args.page, "w", encoding="utf-8", newline="\n") as out:
         out.write(page)
     page_check.write(args.page, outline(data) + page_check.findings_lines(data["findings"]))

@@ -14,6 +14,7 @@ import { memorySkillFiles, type Skill, type SkillSource, SkillsExtension } from 
 import { answer, call, type Ctx, refused, scopeOf, tool } from "./tool.ts";
 import { SKILLS } from "./skills.ts";
 import { FUNCTIONS, functionsOf } from "./functions.ts";
+import { forgetBrand } from "./brand.ts";
 import { check } from "./humanizer-checks.mjs";
 
 /** Where every served skill's URI starts. */
@@ -97,6 +98,8 @@ const runFunction = tool({
     if (!Object.hasOwn(FUNCTIONS, name)) {
       return Promise.resolve(refused(`run_function does not run ${name}; call guide with what you want to do in fabrik.`));
     }
+    // A change of the brand shows on the next card at once, not after the 10 minutes the brand is kept.
+    if (name === "fabrik_set_brand") return call(ctx, name, a.args ?? {}).then((r) => { forgetBrand(); return r; });
     return call(ctx, name, a.args ?? {});
   },
 });

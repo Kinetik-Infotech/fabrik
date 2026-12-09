@@ -11,14 +11,14 @@
 </style>
 <div class="fk">
   <div class="fk-head"><h2>Sources</h2></div>
-  <p class="fk-sub">fabrik copies each system while someone's computer works through its jobs. With hosted pulls on, your project copies a system every 15 minutes by itself, with the system's own API key. Type the key here, not in the chat.</p>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading fabrik…</p></div>
+  <p class="fk-sub">{{product}} copies each system while someone's computer works through its jobs. With hosted pulls on, your project copies a system every 15 minutes by itself, with the system's own API key. Type the key here, not in the chat.</p>
+  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <div id="ss-more" hidden>
     <h3>Calendars</h3>
-    <p class="fk-sub">Paste a calendar's private address, its secret iCal address in Google Calendar or its published address in Outlook or iCloud. fabrik copies it every 15 minutes, 30 days back and a year ahead. Anyone who has the address can read the calendar, so paste it here, not in the chat.</p>
+    <p class="fk-sub">Paste a calendar's private address, its secret iCal address in Google Calendar or its published address in Outlook or iCloud. {{product}} copies it every 15 minutes, 30 days back and a year ahead. Anyone who has the address can read the calendar, so paste it here, not in the chat.</p>
     <div class="ss-list" id="ss-feeds"></div>
     <h3>Alerts</h3>
-    <p class="fk-sub">GitHub, Linear and Fireflies can tell fabrik when something changes. Type the signing secret you set in the system's webhook settings, then paste the address shown into them. Claude then fetches only what changed, on your next turn.</p>
+    <p class="fk-sub">GitHub, Linear and Fireflies can tell {{product}} when something changes. Type the signing secret you set in the system's webhook settings, then paste the address shown into them. Claude then fetches only what changed, on your next turn.</p>
     <div class="ss-list" id="ss-alerts"></div>
   </div>
   <p id="ss-said" aria-live="polite"></p>
@@ -53,7 +53,7 @@ function wordsOf(s) { return [s.source, s.system].concat((s.objects || []).map(f
 
 function say(text, refused) { var p = $("ss-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
 function draw() {
-  if (!ITEMS.length) { $("fk-body").innerHTML = '<p class="fk-sub">fabrik has no source yet. Ask Claude to find your systems.</p>'; return; }
+  if (!ITEMS.length) { $("fk-body").innerHTML = '<p class="fk-sub">{{product}} has no source yet. Ask Claude to find your systems.</p>'; return; }
   $("fk-body").innerHTML = '<div class="ss-list">' + ITEMS.map(function (s, i) {
     var objects = (s.objects || []).map(function (o) { return o.name; }).join(", ");
     return '<div class="ss-source">' + icon(sourceIcon(wordsOf(s))) + '<b>' + esc(s.system || s.source) + '</b><span class="fk-sub">' +
@@ -96,7 +96,7 @@ function drawAlerts() {
 /** Shows an action's line and tells the agent, done or refused. */
 function saidDone(action, line, ids) { say(line, false); reported(action, true, line, ids); }
 function saidNot(action, lead, why, ids) { say(lead + why, true); reported(action, false, why, ids); }
-function why(r, err) { return err ? String(err && err.message || err) : (textOf(r) || "fabrik gave nothing back."); }
+function why(r, err) { return err ? String(err && err.message || err) : (textOf(r) || "{{product}} gave nothing back."); }
 $("ss-more").addEventListener("submit", function (e) {
   e.preventDefault();
   if (e.target.id === "ss-feed-form") {
@@ -105,7 +105,7 @@ $("ss-more").addEventListener("submit", function (e) {
     card.call("sources_feed_save", { label: label, address: $("ss-feed-address").value, scope: scope, pass: PASS }).then(function (r) {
       if (r && !r.isError) {
         FEEDS = FEEDS.filter(function (f) { return f.label !== label; }).concat([{ label: label, source: "calendar_" + label, scope: scope, events: 0 }]);
-        drawFeeds(); saidDone("sources_feed_save", "fabrik copies the calendar " + label + " from now on. Its first copy comes within 15 minutes.", { label: label, scope: scope });
+        drawFeeds(); saidDone("sources_feed_save", "{{product}} copies the calendar " + label + " from now on. Its first copy comes within 15 minutes.", { label: label, scope: scope });
       } else saidNot("sources_feed_save", "Not kept: ", why(r), { label: label, scope: scope });
     }, function (err) { saidNot("sources_feed_save", "Not kept: ", why(null, err), { label: label, scope: scope }); });
   }
@@ -133,7 +133,7 @@ $("ss-more").addEventListener("click", function (e) {
   if (alert) {
     var a = ALERTS[Number(alert.getAttribute("data-alert-off"))];
     card.call("sources_alert_remove", { source: a.source, pass: PASS }).then(function (r) {
-      if (r && !r.isError) { ALERTS = ALERTS.filter(function (x) { return x !== a; }); drawAlerts(); saidDone("sources_alert_remove", "fabrik no longer takes alerts for " + a.source + ".", { source: a.source }); }
+      if (r && !r.isError) { ALERTS = ALERTS.filter(function (x) { return x !== a; }); drawAlerts(); saidDone("sources_alert_remove", "{{product}} no longer takes alerts for " + a.source + ".", { source: a.source }); }
       else saidNot("sources_alert_remove", "Not removed: ", why(r), { source: a.source });
     }, function (err) { saidNot("sources_alert_remove", "Not removed: ", why(null, err), { source: a.source }); });
   }

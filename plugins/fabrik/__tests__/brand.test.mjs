@@ -7,9 +7,9 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brandOf, FABRIK_MARK, headLogoHtml, LOGO_CSS, logoHtml, MAX_LOGO, MAX_MOVING, movingLogoHtml, movingOf, printStyle, readBrand } from "../cli/lib/brand.mjs";
+import { brandOf, BRANDS, defaultPrintStyle, FABRIK_MARK, fontImport, headLogoHtml, LOGO_CSS, logoHtml, MAX_LOGO, MAX_MOVING, movingLogoHtml, movingOf, printStyle, readBrand } from "../cli/lib/brand.mjs";
 import { buildChatPage, pageStyle } from "../cli/chat-page.mjs";
-import { createTools } from "../cli/lib/pages.mjs";
+import { createTools, pageLook } from "../cli/lib/pages.mjs";
 
 const RECORD = JSON.parse(readFileSync(new URL("./widgets/brand-record.json", import.meta.url), "utf-8"));
 const GENERAL = { scope_id: "0b6c1f5e-0000-4000-8000-0000000000aa", code: "general" };
@@ -409,4 +409,70 @@ test("brandOf takes a moving logo only beside a logo, and a chat page's header s
   const html = readFileSync(join(work, "help/index.html"), "utf-8");
   assert.ok(html.includes(`src="${MOVING}"`), "the header shows the moving logo");
   assert.ok(!/rel="icon"[^>]*image\/svg/.test(html) && html.includes(brand.logo.src), "the tab's icon and the answers' mark keep the still logo");
+});
+
+// ---- The project's brand on printed pages and chat pages ----
+
+/** The page tools in a new folder, with the Brand record and the project's brand given. */
+function printTools(t, { record = null, project = "fabrik" } = {}) {
+  const work = realpathSync(mkdtempSync(join(tmpdir(), "fabrik-print-")));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const readProjectBrand = typeof project === "function" ? project : async () => project;
+  return { work, tools: createTools({ agentFolder: work, readBrand: async () => record && brandOf(record), readProjectBrand }) };
+}
+const answerOf = async (tools, name, args) => JSON.parse((await tools.callTool(name, args)).content[0].text);
+
+test("with no Brand record, a report takes the project's own palette and fonts, and its product's name", async t => {
+  for (const [project, ink, paper, read] of [["fabrik", "#141414", "#f7f8fa", "Read from fabrik (organisational knowledge base):"], ["beagle", "#1b2433", "#f6f1e7", "Read from Beagle:"]]) {
+    const { work, tools } = printTools(t, { project });
+    writeFileSync(join(work, "report.md"), "# Harbour report\n\nThe harbour opened.\n");
+    const made = await answerOf(tools, "report_page", { markdown_file: join(work, "report.md"), page_file: join(work, "report.html"),
+      prepared_for: "The board", prepared_by: "Ana Pereira", read_at: "1 March 2026, 10:00 UK time", project_owner: "Ana Pereira" });
+    assert.equal(made.look, "plain", JSON.stringify(made));
+    const html = readFileSync(join(work, "report.html"), "utf-8");
+    assert.ok(html.includes(`--ink: ${ink};`) && html.includes(`--paper: ${paper};`), `${project}'s palette`);
+    assert.ok(html.includes(`<strong>${read}</strong>`), `${project}'s Read from line`);
+    assert.doesNotMatch(html, /<img class="brand-logo"/);
+    assert.ok(html.includes(`main::after { background-image: url("${BRANDS[project].mark}"); }`), `${project}'s mark ends the report`);
+  }
+});
+
+test("the glossary page is printed from the project's product, and a failed brand read is fabrik", async t => {
+  for (const [project, product] of [["beagle", "Beagle"], ["fabrik", "fabrik"], [async () => { throw new Error("refused"); }, "fabrik"]]) {
+    const { work, tools } = printTools(t, { project });
+    writeFileSync(join(work, "glossary.json"), JSON.stringify({ part: "glossary", rows: [] }));
+    const made = await answerOf(tools, "draw_reference", { reference_file: join(work, "glossary.json"), page_file: join(work, "glossary.html") });
+    assert.ok(made.ok, JSON.stringify(made));
+    assert.match(readFileSync(join(work, "glossary.html"), "utf-8"), new RegExp(`Printed from ${product} on `));
+  }
+});
+
+test("a Brand record's palette goes over the project's own, and the deck's foot shows the project's mark", async t => {
+  const deck = '<!doctype html><html><head><title>Deck</title></head><body><section class="slide"><footer class="band"><span>2026</span></footer></section></body></html>';
+  for (const [project, mark, ink] of [["beagle", BRANDS.beagle.mark, "#1b2433"], ["fabrik", FABRIK_MARK, "#141414"]]) {
+    const { work, tools } = printTools(t, { project });
+    writeFileSync(join(work, "deck.html"), deck);
+    const made = await answerOf(tools, "embed_pictures", { page_file: join(work, "deck.html"), new_file: join(work, "deck-print.html"), style: "deck" });
+    assert.equal(made.look, "plain");
+    const html = readFileSync(join(work, "deck-print.html"), "utf-8");
+    assert.ok(html.includes(`<img class="fabrik-mark" alt="${BRANDS[project].product}" src="${mark}"></footer>`), `${project}'s mark`);
+    assert.ok(html.includes(`--ink: ${ink};`));
+  }
+  const style = pageLook(brandOf(RECORD), "beagle");
+  assert.ok(style.indexOf(defaultPrintStyle("beagle")) < style.indexOf(printStyle(brandOf(RECORD)).replace(fontImport(brandOf(RECORD)), "")), "the record's tokens come after the project's");
+  assert.ok(!fontImport(brandOf(RECORD)) || style.startsWith(fontImport(brandOf(RECORD))), "the font @import stays first");
+});
+
+test("a chat page with no Brand record takes the project's own look and mark", t => {
+  const work = mkdtempSync(join(tmpdir(), "fabrik-chat-look-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const page = project => {
+    buildChatPage({ brand: null, project, address: "https://x.example/functions/v1/public-agent", folder: join(work, project), agents: [{ slug: "help", name: "Help", purpose: "" }] });
+    return readFileSync(join(work, project, "help", "index.html"), "utf-8");
+  };
+  const beagle = page("beagle"), fabrik = page("fabrik");
+  assert.ok(beagle.includes("--accent: light-dark(#e3a82b, #f0be4c)") && beagle.includes('"Fraunces"'));
+  assert.ok(beagle.includes(`data-mark="${BRANDS.beagle.mark}"`) && beagle.includes(`<link rel="icon" href="${BRANDS.beagle.mark}">`));
+  assert.ok(fabrik.includes("--accent: light-dark(#141414, #f2f3f5)") && !fabrik.includes("Fraunces"));
+  assert.ok(!/data-mark/.test(fabrik) && fabrik.includes(`<link rel="icon" href="${FABRIK_MARK}">`));
 });

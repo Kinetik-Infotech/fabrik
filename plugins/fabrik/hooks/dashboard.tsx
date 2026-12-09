@@ -1,8 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { ProjectWork, WorkStatus } from '../types'
+import type { Brand, ProjectWork, WorkStatus } from '../types'
 import {
+  actorPath,
+  brandOf,
   duration,
   fabrikCli,
   KIND_STEPS,
@@ -11,6 +13,7 @@ import {
   projectDetail,
   projectWaiting,
   projectWork,
+  productOf,
   settingsPath,
   splitPath,
   stepIndex,
@@ -20,14 +23,15 @@ import {
   workStatus,
   workStopPath,
 } from './folder.ts'
-import { busySvg, restSvg, stepsSvg } from './work-art.ts'
-import { FABRIK_ICON_PNG, FABRIK_ICON_SVG } from './icon.ts'
+import { accentFor, busySvg, restSvg, stepsSvg } from './work-art.ts'
+import { iconFor } from './icon.ts'
 import { makeColors } from './make-colors.js'
-import { definition, HELP_TEXT, HOME_TEXT } from './look.mjs'
-
-const { theme } = makeColors(definition)
+import { definitionFor, HELP_TEXT, HOME_TEXT } from './look.mjs'
 
 // fabrik's look and its row above the prompt, drawn only in a folder whose .claude/settings.json names fabrik:assistant.
+// The folder's actor file names its brand, fabrik or Beagle. The brand gives the look, the icon and the product's
+// name in the row and the pane. A file with no brand, or no file, is fabrik. The hook reads the brand at the session's
+// start and then each second. A sign-in or whoami that changes it shows without a new session.
 // The row starts with fabrik's icon, then the Dashboard button, which sends "What is outstanding?" as the person and
 // draws the home card, and the Help button, which sends "Help" as the person and draws the help card: what the person can
 // do with fabrik, each a tile that sends its request. While fabrik work runs device jobs on this computer, the row ends with
@@ -42,10 +46,12 @@ const LOOK_EVERY_MS = 1000
 const PROJECT_EVERY_MS = 60_000
 const PROJECT_TIMEOUT_MS = 30_000
 const PANE = 'fabrik-work'
-const PANE_TITLE = 'fabrik at work'
+/** The work pane's title, with the product's name. */
+const paneTitle = (product: string): string => `${product} at work`
 const work = atom({ plugin: 'fabrik', key: 'work' } as const, null as WorkStatus)
 const same = (a: WorkStatus, b: WorkStatus): boolean => JSON.stringify(a) === JSON.stringify(b)
 const project = atom({ plugin: 'fabrik', key: 'project' } as const, null as ProjectWork)
+const brandAtom = atom({ plugin: 'fabrik', key: 'brand' } as const, 'fabrik' as Brand)
 
 /** Reads fabrik_work_status as the folder's person, with the plugin's fabrik command, and keeps it. A read that fails
  * keeps the last good lines, marked failed. */
@@ -85,7 +91,36 @@ export const register: Register = on => {
       return next(e)
     }
     const lock = workLockPath(e.cwd)
+    const actor = actorPath(e.cwd)
+    /** Reads the actor file's brand, keeps it when it changed, and gives whether it did. */
+    const readBrand = async (): Promise<boolean> => {
+      let text: unknown = ''
+      try {
+        text = await $.fs.read(actor)
+      } catch {}
+      const brand = brandOf(text)
+      if (brand === (await read($, brandAtom))) {
+        return false
+      }
+      await update($, brandAtom, () => brand)
+
+      return true
+    }
+    /** Sets the brand's look. A host that draws no theme, such as `claude plugin test`, has no $.theme. */
+    const setLook = async (): Promise<void> => {
+      try {
+        const { theme } = makeColors(definitionFor(await read($, brandAtom)))
+        const set = await $.theme.set({ colors: theme })
+        if (!set.isDrawn && (await $.session.surfaces()).some(s => s === 'desktop' || s === 'mobile')) {
+          $.ui.status(set.reason)
+        }
+      } catch {}
+    }
+    await readBrand()
     $.clock.every(LOOK_EVERY_MS, async () => {
+      if (await readBrand()) {
+        await setLook()
+      }
       let text: unknown = ''
       try {
         text = await $.fs.read(lock)
@@ -101,13 +136,7 @@ export const register: Register = on => {
         await readProject($, cwd)
       }
     })
-    // A host that draws no theme, such as `claude plugin test`, has no $.theme.
-    try {
-      const set = await $.theme.set({ colors: theme })
-      if (!set.isDrawn && (await $.session.surfaces()).some(s => s === 'desktop' || s === 'mobile')) {
-        $.ui.status(set.reason)
-      }
-    } catch {}
+    await setLook()
 
     return next(e)
   })
@@ -118,10 +147,13 @@ export const register: Register = on => {
     }
     const { Box, Button } = $.ui.resolve(e)
     const status = await read($, work)
+    const brand = await read($, brandAtom)
+    const product = productOf(brand)
+    const icon = iconFor(brand)
     const mark =
       e.surface === 'terminal'
-        ? $.ui.resolve(e).Image({ key: 'icon', source: { png: FABRIK_ICON_PNG }, columns: 2, rows: 1, alt: ' ' })
-        : $.ui.resolve(e).Svg({ source: FABRIK_ICON_SVG, alt: 'fabrik', width: 18, height: 18 })
+        ? $.ui.resolve(e).Image({ key: 'icon', source: { png: icon.png }, columns: 2, rows: 1, alt: ' ' })
+        : $.ui.resolve(e).Svg({ source: icon.svg, alt: product, width: 18, height: 18 })
 
     return (
       <Box flexDirection="row" alignItems="center" gap="sm">
@@ -131,10 +163,10 @@ export const register: Register = on => {
         {status ? (
           <Button
             key="work"
-            label={workingLine(status.jobs)}
+            label={workingLine(status.jobs, product)}
             onPress={() => {
               void readProject($, cwd)
-              void $.ui.open({ id: PANE, title: PANE_TITLE })
+              void $.ui.open({ id: PANE, title: paneTitle(product) })
             }}
           />
         ) : null}
@@ -145,6 +177,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Text, Progress } = $.ui.resolve(e)
     const status = await read($, work)
+    const brand = await read($, brandAtom)
+    const product = productOf(brand)
+    const accent = accentFor(brand)
     const drawn = e.surface !== 'terminal'
     const Svg = drawn ? ($.ui.resolve(e) as { Svg?: typeof Box }).Svg : undefined
     const width = Math.max(30, Math.min(60, e.props.bodyColumns - 2))
@@ -161,7 +196,7 @@ export const register: Register = on => {
     const inProject = owned ? (
       <Box key="project" flexDirection="column" gap="xs" borderStyle="round" borderColor="subtle" paddingX="md" paddingY="sm">
         <Text dimColor size="footnote">
-          IN YOUR FABRIK PROJECT
+          {`IN YOUR ${product.toUpperCase()} PROJECT`}
         </Text>
         {owned.lines.length ? (
           owned.lines.map(l => (
@@ -174,7 +209,7 @@ export const register: Register = on => {
                 color={l.waiting === 0 ? 'success' : 'claude'}
               />
               <Text dimColor size="footnote">
-                {projectDetail(l)}
+                {projectDetail(l, product)}
               </Text>
             </Box>
           ))
@@ -196,12 +231,12 @@ export const register: Register = on => {
     if (!status) {
       return (
         <Box flexDirection="column" gap="sm" paddingY="sm">
-          <Text>fabrik is keeping your knowledge base up to date.</Text>
+          <Text>{`${product} is keeping your knowledge base up to date.`}</Text>
           <Box key="rest" flexDirection="column" gap="xs" borderStyle="round" borderColor="success" paddingX="md" paddingY="sm">
             <Text dimColor size="footnote">
               THIS COMPUTER  ·  ALL DONE
             </Text>
-            <Text bold>fabrik has nothing to do on this computer right now.</Text>
+            <Text bold>{`${product} has nothing to do on this computer right now.`}</Text>
             {Svg ? (
               <Svg source={restSvg()} alt="Up to date" />
             ) : (
@@ -241,9 +276,9 @@ export const register: Register = on => {
         ) : null}
         {/* With no width given, the drawing takes its own 420 pixels, or the pane's width where the pane is narrower. */}
         {Svg && steps.length ? (
-          <Svg source={stepsSvg(steps.map(([, l]) => l), at)} alt={`Step ${at + 1} of ${steps.length}: ${steps[at]?.[1] ?? ''}`} />
+          <Svg source={stepsSvg(steps.map(([, l]) => l), at, undefined, accent)} alt={`Step ${at + 1} of ${steps.length}: ${steps[at]?.[1] ?? ''}`} />
         ) : Svg ? (
-          <Svg source={busySvg()} alt="Working" width={40} height={16} />
+          <Svg source={busySvg(accent)} alt="Working" width={40} height={16} />
         ) : steps.length ? (
           <Text>
             {steps.map(([, l], i) => (
@@ -272,7 +307,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" gap="sm" paddingY="sm">
-        <Text>fabrik is using this computer to keep your knowledge base up to date.</Text>
+        <Text>{`${product} is using this computer to keep your knowledge base up to date.`}</Text>
         {now}
         <Box flexDirection="column" gap="xs">
           <Progress
@@ -313,7 +348,7 @@ export const register: Register = on => {
             label="Stop for now"
             onPress={async () => {
               await $.fs.write(workStopPath(cwd), '')
-              $.ui.toast('fabrik will stop after the step it is on, and start again after your next message.')
+              $.ui.toast(`${product} will stop after the step it is on, and start again after your next message.`)
             }}
           />
         </Box>

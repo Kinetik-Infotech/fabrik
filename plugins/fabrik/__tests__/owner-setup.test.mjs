@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ownerSetup, PROJECT_FILE, readProject, REGIONS } from "../cli/owner-setup.mjs";
-import { API, COMPUTE_ASK, COMPUTE_TASK_TITLE } from "../cli/management.mjs";
+import { ownerSetup, PROJECT_FILE, projectBrand, readProject, REGIONS } from "../cli/owner-setup.mjs";
+import { API, COMPUTE_ASK, COMPUTE_TASK_TITLE, managementClient } from "../cli/management.mjs";
 import { organization, startManagementApi } from "./stand-in-management-api.mjs";
 
 const TOKEN = "sbp_madeup0000owner1111setup2222";
@@ -224,4 +224,18 @@ test("Supabase refuses to move a paid Nano project: setup says how to move it, a
     && line.includes(`${COMPUTE_TASK_TITLE}: In Supabase`)), ran.said.join("\n"));
   assert.ok(!ran.said.includes("Moving your database to Micro compute: done."), ran.said.join("\n"));
   assert.ok(ran.api.calls.some(c => c.path.endsWith("/database/query")), "setup carried on to read where the project stands");
+});
+
+test("the project's brand is read from fabrik_private.project_brand: beagle when set, and fabrik without the table or its row", async t => {
+  const REF = "abcdefghijklmnopqrst";
+  const brandOf = async (table, row) => {
+    const api = await startManagementApi({ ref: REF, token: TOKEN,
+      rows: sql => /to_regclass/.test(sql) ? [{ present: table }] : /from fabrik_private\.project_brand/.test(sql) ? (row ? [row] : []) : [] });
+    t.after(() => api.stop());
+    return { brand: await projectBrand(managementClient(TOKEN, api.url), REF), queries: api.state.queries.length };
+  };
+  assert.deepEqual(await brandOf(true, { brand: "beagle" }), { brand: "beagle", queries: 2 });
+  assert.deepEqual(await brandOf(true, { brand: "fabrik" }), { brand: "fabrik", queries: 2 });
+  assert.deepEqual(await brandOf(true, null), { brand: "fabrik", queries: 2 });
+  assert.deepEqual(await brandOf(false, null), { brand: "fabrik", queries: 1 });
 });

@@ -44,13 +44,19 @@ def printed_on(now=None):
 
 
 def read_brand(path):
-    """The business's brand, as the fabrik command writes it for a page: its style and its logo, or None with no path."""
+    """The page's look, as the fabrik command writes it: its style, its logo and the product's name, or None with no path."""
     if not path:
         return None
     value = read(path)
     if not isinstance(value, dict) or not isinstance(value.get("style"), str) or not isinstance(value.get("logo"), str):
         raise SystemExit("the brand file holds no style and logo; no page was written")
     return value
+
+
+def product_of(brand):
+    """The product's name a person reads on the page, fabrik or Beagle, as the fabrik command gives it, or fabrik."""
+    product = brand.get("product") if brand else None
+    return product if product in ("fabrik", "Beagle") else "fabrik"
 
 
 def brand_style(brand):
