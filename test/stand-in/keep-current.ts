@@ -6,7 +6,8 @@
 // source-watch's mail mode, against fake-imap.ts on implicit TLS, copies only the messages new since its last check,
 // reads nothing more than STATUS while the inbox is unchanged, and copies the last 30 days again after a new
 // UIDVALIDITY; and that its calendar mode copies a feed once, then copies nothing on a 304 or on a body with the same
-// SHA-256, and removes the copy of a day whose events went; and that fabrik_queue_due_pulls queues a pull only for a
+// SHA-256, and removes the copy of a day whose events went, and imports the feed into its own calendar, removing an
+// event the feed no longer has; and that fabrik_queue_due_pulls queues a pull only for a
 // connector copy over 15 minutes old. Storage and the feed's server are answered here. run.sh runs
 // it with the certificates it made, trusted through DENO_CERT.
 import postgres from "npm:postgres@3.4.9";
@@ -399,6 +400,12 @@ try {
   check("the first fetch copies each event and each occurrence of a repeating one, one file a day, each replacing that day's copy",
     cal?.ok === true && cal.rows === 4 && JSON.stringify(days) === JSON.stringify(["2026-12-05", "2026-12-07", "2026-12-14", "2026-12-21"].map((d) => `systems/sources/calendar_work/events/${d}/1.parquet`))
       && uploads.slice(calendarUploads).every((u) => u.replace), { copied, days });
+  const feedEvents = async () => await sql`select e.uid, e.rrule, e.deleted_at is not null as gone, c.name, s.code as scope from fabrik.calendar_event e
+    join fabrik.calendar c on c.calendar_id = e.calendar_id join fabrik.scope s on s.scope_id = c.scope_id where c.imported_from = 'calendar_work' order by e.uid`;
+  const inCalendar = await feedEvents();
+  check("the first fetch imports the feed's events into its own calendar in fabrik, in the feed's scope, the repeating one whole with its rule",
+    cal?.calendar?.added === 2 && JSON.stringify(inCalendar.map((e) => `${e.uid}:${e.rrule ?? ""}:${e.gone}:${e.scope}`))
+      === JSON.stringify(["board@example.test::false:systems", "standup@example.test:FREQ=WEEKLY;COUNT=3:false:systems"]), { calendar: cal?.calendar, inCalendar });
   check("it fetched the address from the Vault, with no conditional header the first time", fetched[0]?.url === FEED && !fetched[0].headers["If-None-Match"], fetched[0]);
   calendarUploads = uploads.length;
   const notModified = await watch("calendar");
@@ -413,6 +420,10 @@ try {
   check("a changed feed is copied again, and the copy of a day whose events went is removed",
     fewer.calendars?.[0]?.rows === 3 && fewer.calendars[0].removed === 1 && removed.includes("systems/sources/calendar_work/events/2026-12-05/1.parquet")
       && !stored.has("systems/sources/calendar_work/events/2026-12-05/1.parquet"), { fewer, removed });
+  const afterFewer = await feedEvents();
+  check("an event the feed no longer has is removed from its calendar, and the others are kept",
+    fewer.calendars?.[0]?.calendar?.removed === 1 && JSON.stringify(afterFewer.map((e) => `${e.uid}:${e.gone}`)) === JSON.stringify(["board@example.test:true", "standup@example.test:false"]),
+    { calendar: fewer.calendars?.[0]?.calendar, afterFewer });
   const [feedRow] = await sql`select etag, sha256 is not null as hashed, events, last_error from fabrik_private.calendar_feed where label = 'work'`;
   check("the feed keeps its ETag, its SHA-256 and how many events it holds", feedRow?.etag === '"v2"' && feedRow.hashed && feedRow.events === 3 && feedRow.last_error === null, feedRow);
   check("no reply holds the feed's address", !JSON.stringify([copied, notModified, sameBody, fewer]).includes(FEED));

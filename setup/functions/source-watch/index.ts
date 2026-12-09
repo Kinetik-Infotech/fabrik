@@ -18,6 +18,8 @@
 // message below the UIDNEXT that copy began at, in later runs too, until all of them are taken. At most 200 messages a
 // folder are copied in one run, 25 at a time, and a run stops taking more once it has run 100 seconds. The next run
 // carries on from the first message not taken.
+// A new inbox message that answers an invitation the mailbox sent, with a text/calendar part whose METHOD is REPLY, from
+// the attendee's own address, saves their answer on the event in fabrik's calendar, as RFC 5546 says.
 //
 // calendar, every 15 minutes while a feed is kept. For each calendar feed typed on the sources card, it fetches the
 // address from the Vault with If-None-Match and If-Modified-Since. A 304, or a body whose SHA-256 is the last one's,
@@ -25,6 +27,8 @@
 // or occurrence from 30 days back to 365 days ahead, written to <scope>/sources/calendar_<label>/events/<yyyy-mm-dd>/1.parquet,
 // by the day each starts, replacing that day's copy. A feed's first copy is history. A day in that window that no
 // longer has an event loses its copy.
+// Each changed feed is imported into its own calendar in fabrik too, whole, each series with its rule: an event the feed
+// changed replaces the one there, and an event it no longer has is removed.
 //
 // The scope is that of the record "Source: mail_<mailbox>" or "Source: calendar_<label>", which the cards save. No
 // reply, error or log line holds a password or a feed's address.
@@ -43,6 +47,7 @@ import { ATTACHMENT_BYTES, intake } from "../_shared/intake.ts";
 import { domainOf, headersOf, type SuspectReason, suspectReasons } from "../_shared/suspect.ts";
 import { httpsGet } from "../_shared/https.ts";
 import { eventRows, feedUrlProblem, MAX_FEED_BYTES, normaliseFeedUrl } from "../_shared/ical/feed.ts";
+import { importFromIcal, repliesOf } from "../_shared/ical/calendar.ts";
 
 const PROJECT = Deno.env.get("SUPABASE_URL")!;
 const STORAGE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -305,7 +310,7 @@ async function checkFolder(sql: postgres.Sql, client: ImapFlow, folder: Folder, 
 
 /** What a mailbox's check knows while it copies: the mailbox's name, the domains the person has written to from it, as
  * its Sent folder's copies give them, and the mailbox's own domains, which count as written to once any other does. */
-type MailCtx = { mailbox: string; known: Set<string>; own: string[] };
+type MailCtx = { mailbox: string; known: Set<string>; own: string[]; address?: string | null };
 
 /** The addresses of mailparser's address field, which may be one object or a list of them. */
 const addressesOf = (field: unknown) => ([field].flat() as ({ value?: { address?: string }[] } | undefined)[])
@@ -366,6 +371,7 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       return decoded.length > ATTACHMENT_BYTES ? null : new Uint8Array(decoded.buffer as ArrayBuffer, decoded.byteOffset, decoded.length);
     },
   });
+  const replied = folder === "inbox" && !history ? await takeReplies(sql, client, rows, parts, suspect, mail) : 0;
   if (wroteTo.size) {
     const fresh = [...wroteTo].filter((d) => !mail.known.has(d) && d.length <= 253);
     if (fresh.length) {
@@ -373,7 +379,41 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       for (const d of fresh) mail.known.add(d);
     }
   }
-  return { rows: rows.length, paths: got.paths, noted: got.noted, attachments: got.attachments, suspect: suspect.size };
+  return { rows: rows.length, paths: got.paths, noted: got.noted, attachments: got.attachments, suspect: suspect.size, ...(replied ? { replied } : {}) };
+}
+
+/** The most bytes of an invitation's reply read. */
+const REPLY_BYTES = 256 * 1024;
+
+/** Each answer to an invitation the mailbox sent, read from a new inbox message's text/calendar part whose METHOD is
+ * REPLY, saved on the event as the attendee's partstat by fabrik_private.calendar_reply: only for an event whose
+ * organizer is the mailbox, only from the attendee's own address, and never from a message that looks like phishing.
+ * Gives how many events changed. */
+async function takeReplies(sql: postgres.Sql, client: ImapFlow, rows: Record<string, unknown>[], parts: Map<number, Map<string, string>>,
+  suspect: Map<string, SuspectReason[]>, mail: MailCtx): Promise<number> {
+  if (!mail.address) return 0;
+  let changed = 0;
+  for (const row of rows) {
+    if (suspect.has(String(row.key))) continue;
+    const from = [...String(row.from ?? "").toLowerCase().matchAll(/<([^<>\s]+)>|([^\s,<>]+@[^\s,<>]+)/g)].map((m) => m[1] ?? m[2]);
+    for (const att of (row.attachments as { part?: string; mime_type: string }[]) ?? []) {
+      if (att.mime_type !== "text/calendar" || !att.part) continue;
+      try {
+        const read = await readPart(client, Number(row.uid), att.part, REPLY_BYTES);
+        if (read.over) continue;
+        const text = new TextDecoder().decode(unwrap(read.bytes, parts.get(Number(row.uid))?.get(att.part) ?? "7bit"));
+        for (const r of repliesOf(text)) {
+          if (!from.includes(r.email)) continue;
+          const [{ n }] = await sql`select fabrik_private.calendar_reply(${r.uid}, ${r.recurrence_id}::timestamptz, ${r.email}, ${r.partstat},
+            ${mail.address}, ${r.sequence}, ${r.stamp}::timestamptz) as n`;
+          changed += Number(n ?? 0);
+        }
+      } catch (err) {
+        console.error(`source-watch reply in ${mail.mailbox} skipped: ${category(err)}`);
+      }
+    }
+  }
+  return changed;
 }
 
 async function watchMailbox(sql: postgres.Sql, b: Watched, deadline: number) {
@@ -413,7 +453,7 @@ async function watchMailbox(sql: postgres.Sql, b: Watched, deadline: number) {
     const now = seam.now();
     // The domains the person has written to from this mailbox, and its own address's.
     const known = new Set<string>((await sql`select domain from fabrik_private.mail_known_domain where mailbox = ${b.name}`).map((r) => String(r.domain)));
-    const mail: MailCtx = { mailbox: b.name, known, own: [b.address, b.username].map(domainOf).filter((d): d is string => Boolean(d)) };
+    const mail: MailCtx = { mailbox: b.name, known, own: [b.address, b.username].map(domainOf).filter((d): d is string => Boolean(d)), address: b.address };
     const checked = await using(box, async (client) => {
       const inbox = await checkFolder(sql, client, "inbox", { validity: b.uidvalidity, next: b.uidnext, until: b.history_until }, scope, source, now, deadline, mail);
       // The inbox's place is kept before the Sent folder is read, so a failure there copies no inbox message twice.
@@ -465,6 +505,22 @@ async function bodyOf(res: Response): Promise<Uint8Array> {
   let at = 0;
   for (const c of chunks) { out.set(c, at); at += c.length; }
   return out;
+}
+
+/** A feed's events, each series whole with its changed occurrences, imported into the feed's own calendar in fabrik, 2000
+ * at a time: an event the feed changed, with a higher sequence or a later LAST-MODIFIED, replaces the one there, and the
+ * last call removes each event the feed no longer has. */
+async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: string) {
+  const { events, name } = importFromIcal(text, f.source);
+  const keep = [...new Set(events.map((e) => e.uid))];
+  const counts = { added: 0, replaced: 0, kept: 0, refused: 0, removed: 0 };
+  for (let at = 0; at === 0 || at < events.length; at += 2000) {
+    const last = at + 2000 >= events.length;
+    const [{ got }] = await sql`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${name ?? f.label}, ${sql.json(events.slice(at, at + 2000) as never)},
+      ${last ? keep : null}::text[]) as got`;
+    counts.added += got.added; counts.replaced += got.replaced; counts.kept += got.kept; counts.refused += (got.refused ?? []).length; counts.removed += got.removed ?? 0;
+  }
+  return counts;
 }
 
 async function watchFeed(sql: postgres.Sql, f: Feed) {
@@ -525,8 +581,9 @@ async function watchFeed(sql: postgres.Sql, f: Feed) {
       return day && day >= first && day <= last && !written.has(day);
     });
     await seam.remove(scope, stale);
+    const calendar = await importFeed(sql, f, scope, text);
     await note({ etag, last_modified: modified, sha256, last_copy: now, events: rows.length, last_error: null });
-    return { label: f.label, ok: true, changed: true, rows: rows.length, paths, removed: stale.length, skipped: problems.length };
+    return { label: f.label, ok: true, changed: true, rows: rows.length, paths, removed: stale.length, skipped: problems.length, calendar };
   } catch (err) {
     const problem = err instanceof Refusal ? err.message : message(err).split(f.address).join("[address]");
     if (!(err instanceof Refusal)) console.error(`source-watch calendar ${f.label} failed: ${problem.slice(0, 300)}`);

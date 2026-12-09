@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
+STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack calendar"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -783,6 +783,15 @@ step_slack() {
   echo "== slack"
   STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
     --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/slack.ts" || exit 1
+}
+
+# fabrik's own calendars, as the people who use them: events saved after a preview, changed and cancelled, a repeating
+# event with a moved and a cancelled occurrence, an all-day event and one in another zone, a person who reads no scope
+# of a shared calendar, an import's sequence rule, the calendar-feed function's text read back, and an invitation's reply.
+step_calendar() {
+  echo "== calendar"
+  STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/calendar.ts" || exit 1
 }
 
 # A run of steps that need no build builds nothing.
