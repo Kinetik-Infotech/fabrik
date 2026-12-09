@@ -77,7 +77,7 @@ Each agent has a look. `business`, the default, is the Brand record's. `fabrik` 
 
 Cloudflare hosts them, on the Cloudflare account fabrik's sign-in page uses, at an address on the owner's own domain, such as chat.example.com. fabrik's Cloudflare sign-in is its own, in `~/.config/fabrik/wrangler/.wrangler`, and never the computer's other Wrangler sign-in in `~/.wrangler` or a Cloudflare token in the environment. fabrik saves the Cloudflare account it puts a project's pages on, the first time it puts them up from 0.38.1 on. For chat pages that already have a Worker, it saves the Worker's account instead. Every later run checks its sign-in holds that account before it puts anything up. They stay at the `fabrik-chat-<ref>.pages.dev` address too.
 
-Each answer in the chat shows the logo beside it, and the logo's dark-mode copy in dark mode where the Brand record has one. With no logo, it shows fabrik's mark, the ink tile with its white f.
+Each answer in the chat shows the logo beside it, and the logo's dark-mode copy in dark mode where the Brand record has one. With no logo, it shows the look's mark: fabrik's ink tile with its white f, or Beagle's paw.
 
 The list has a heading for each topic, in alphabetical order, with each topic's agents by name. Topics that differ only in capitals are one topic, and its heading takes the spelling most of its agents have. With no topics, it lists every agent by name.
 
