@@ -2821,7 +2821,7 @@ create index if not exists file_version_work_done on file_search.file_version(fi
 -- in.
 create table if not exists file_search.work_tally (
  object_id uuid not null,
- kind text not null check (kind in ('parts','sentences','connections')),
+ kind text not null check (kind in ('parts','sentences','connections','chunks','entity_mentions','relation_mentions')),
  waiting bigint not null default 0,
  primary key (object_id, kind)
 );
@@ -2836,7 +2836,7 @@ create index if not exists work_tally_waiting on file_search.work_tally(kind, ob
 create table if not exists file_search.work_change (
  at timestamptz not null default clock_timestamp(),
  object_id uuid not null,
- kind text not null check (kind in ('parts','sentences','connections')),
+ kind text not null check (kind in ('parts','sentences','connections','chunks','entity_mentions','relation_mentions')),
  waiting integer not null default 0,
  done integer not null default 0,
  claimed_by uuid,
@@ -3021,7 +3021,7 @@ create trigger sentence_work_delete after delete on file_search.chunk_sentence
  referencing old table as old_rows for each statement execute function file_search.sentence_work();
 
 -- Versions: a new version, a version read, retired or brought back changes which of a file's parts wait to be read
--- for connections, so its connections tally is counted again from its parts.
+-- for connections, and which version's parts and mentions its tally counts, so both are counted again from its parts.
 create or replace function file_search.version_work() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 declare objs uuid[];
@@ -3034,7 +3034,10 @@ begin
   objs:=array(select distinct n.object_id from old_rows o join new_rows n on n.version_id=o.version_id
    where n.object_id is not null and (o.state, o.queued_at) is distinct from (n.state, n.queued_at));
  end if;
- if cardinality(objs)>0 then perform file_search.work_recount_connections(objs, true); end if;
+ if cardinality(objs)>0 then
+  perform file_search.work_recount_connections(objs, true);
+  perform file_search.work_recount_graph(objs);
+ end if;
  return null;
 end $$;
 revoke all on function file_search.version_work() from public, anon, authenticated;
@@ -3116,9 +3119,10 @@ create trigger extraction_work_insert after insert on file_search.chunk_extracti
 -- work_change_at alone: with sequential scans on, the planner reads the whole table once most changes are old. What
 -- each change did and who claimed it stay for the last hour's counts as one settled row a file, kind and minute, and
 -- each claim's latest time a file, kind and computer for ten minutes. Each file whose connections a version's change
--- counted again is counted again now, once the statements beside that count have ended. Settled rows older than an
--- hour are deleted, at most 10,000 a run, through work_change_settled. The schedule runs it each minute. A computer
--- records each vector in a call of its own, so a run folds far more than the hundreds of changes a busy minute makes.
+-- counted again has its connections, parts and mentions counted again now, once the statements beside that count have
+-- ended. Settled rows older than an hour are deleted, at most 10,000 a run, through work_change_settled. The schedule
+-- runs it each minute. A computer records each vector in a call of its own, so a run folds far more than the hundreds
+-- of changes a busy minute makes. Upgrades 0020-work-tally and 0027-graph-tally.
 create or replace function file_search.settle_work() returns integer
 language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
 declare n integer; m integer; objs uuid[]; hour timestamptz:=clock_timestamp()-interval '1 hour';
@@ -3144,7 +3148,10 @@ begin
   returning 1),
  again as (select coalesce(array_agg(distinct g.object_id), '{}') as objs from gone g where g.recheck)
  select (select count(*) from gone), (select a.objs from again a) into n, objs;
- if cardinality(objs)>0 then perform file_search.work_recount_connections(objs); end if;
+ if cardinality(objs)>0 then
+  perform file_search.work_recount_connections(objs);
+  perform file_search.work_recount_graph(objs);
+ end if;
  with old as (
   delete from file_search.work_change w where w.ctid=any(array(
    select x.ctid from file_search.work_change x where x.settled and x.at<hour order by x.at limit 10000))
@@ -3299,6 +3306,149 @@ begin
 end $$;
 revoke all on function file_search.claim_for_device(uuid,text[],integer,uuid), file_search.waiting_for_device(text[])
  from public, anon, authenticated;
+
+-- A file's latest version: the newest by queued_at that is not retired or purged, found through file_version_latest.
+-- Its parts, and the mentions in them, are the ones work_tally counts. Upgrade 0027-graph-tally.
+create or replace function file_search.latest_version(p_object uuid) returns uuid
+language sql stable set search_path=pg_catalog as $$
+ select v.version_id from file_search.file_version v
+ where v.object_id=p_object and v.state not in ('retired','purged') order by v.queued_at desc limit 1
+$$;
+revoke all on function file_search.latest_version(uuid) from public, anon, authenticated;
+
+-- How many parts, entity mentions and relation mentions each file's latest version holds now, counted from its
+-- parts, one file at a time. Upgrade 0027-graph-tally.
+create or replace function file_search.graph_mentions(p_objects uuid[])
+returns table(object_id uuid, chunks bigint, entity_mentions bigint, relation_mentions bigint)
+language sql stable set search_path=pg_catalog set enable_seqscan=off as $$
+ select g.id, coalesce(n.chunks,0), coalesce(n.entities,0), coalesce(n.relations,0)
+ from unnest(p_objects) g(id)
+ cross join lateral (select file_search.latest_version(g.id) as version_id offset 0) l
+ left join lateral (select count(*) as chunks,
+   sum((select count(*) from file_search.entity_source e where e.chunk_id=c.chunk_id)) as entities,
+   sum((select count(*) from file_search.relation_source r where r.chunk_id=c.chunk_id)) as relations
+  from file_search.chunk c where c.version_id=l.version_id) n on true
+ where g.id is not null
+$$;
+revoke all on function file_search.graph_mentions(uuid[]) from public, anon, authenticated;
+
+-- Sets each file's parts and mentions tally to what its latest version holds now, with one change of each difference.
+-- Upgrade 0027-graph-tally.
+create or replace function file_search.work_recount_graph(p_objects uuid[]) returns void
+language sql volatile set search_path=pg_catalog as $$
+ insert into file_search.work_change(object_id, kind, waiting)
+ select m.object_id, k.kind, (k.n-coalesce(t.n,0))::integer
+ from file_search.graph_mentions(p_objects) m
+ cross join lateral (values ('chunks', m.chunks), ('entity_mentions', m.entity_mentions),
+  ('relation_mentions', m.relation_mentions)) k(kind, n)
+ left join lateral (select sum(x.n) as n from (
+   select w.waiting as n from file_search.work_tally w where w.object_id=m.object_id and w.kind=k.kind
+   union all
+   select c.waiting from file_search.work_change c where c.object_id=m.object_id and c.kind=k.kind and c.waiting<>0) x) t on true
+ where k.n<>coalesce(t.n,0)
+$$;
+revoke all on function file_search.work_recount_graph(uuid[]) from public, anon, authenticated;
+
+-- Parts added to a file's latest version add to its count. Parts taken away count the file again. A record's parts,
+-- which have no file, are left out. Upgrade 0027-graph-tally.
+create or replace function file_search.chunk_count_work() returns trigger
+language plpgsql security definer set search_path=pg_catalog as $$
+begin
+ if tg_op='INSERT' then
+  with v as materialized (select d.object_id, d.version_id from (select distinct r.object_id, r.version_id from new_rows r
+    where r.object_id is not null offset 0) d
+   where d.version_id=file_search.latest_version(d.object_id))
+  insert into file_search.work_change(object_id, kind, waiting)
+  select n.object_id, 'chunks', count(*)::integer from new_rows n
+  join v on v.object_id=n.object_id and v.version_id=n.version_id
+  group by n.object_id;
+ else
+  perform file_search.work_recount_graph(array(select distinct o.object_id from old_rows o where o.object_id is not null));
+ end if;
+ return null;
+end $$;
+revoke all on function file_search.chunk_count_work() from public, anon, authenticated;
+drop trigger if exists chunk_count_insert on file_search.chunk;
+drop trigger if exists chunk_count_delete on file_search.chunk;
+create trigger chunk_count_insert after insert on file_search.chunk
+ referencing new table as new_rows for each statement execute function file_search.chunk_count_work();
+create trigger chunk_count_delete after delete on file_search.chunk
+ referencing old table as old_rows for each statement execute function file_search.chunk_count_work();
+
+-- Mentions saved in a part of a file's latest version add to its count. Mentions taken away, as a replaced reading
+-- or a purged file takes them, count the file again. Upgrade 0027-graph-tally.
+create or replace function file_search.mention_work() returns trigger
+language plpgsql security definer set search_path=pg_catalog as $$
+declare k text:=case tg_table_name when 'entity_source' then 'entity_mentions' else 'relation_mentions' end;
+begin
+ if tg_op='INSERT' then
+  with p as materialized (select n.object_id, c.version_id from new_rows n join file_search.chunk c on c.chunk_id=n.chunk_id),
+  v as materialized (select d.object_id, d.version_id from (select distinct p.object_id, p.version_id from p offset 0) d
+   where d.version_id=file_search.latest_version(d.object_id))
+  insert into file_search.work_change(object_id, kind, waiting)
+  select p.object_id, k, count(*)::integer from p join v on v.object_id=p.object_id and v.version_id=p.version_id
+  group by p.object_id;
+ else
+  perform file_search.work_recount_graph(array(select distinct o.object_id from old_rows o));
+ end if;
+ return null;
+end $$;
+revoke all on function file_search.mention_work() from public, anon, authenticated;
+drop trigger if exists entity_mention_insert on file_search.entity_source;
+drop trigger if exists entity_mention_delete on file_search.entity_source;
+drop trigger if exists relation_mention_insert on file_search.relation_source;
+drop trigger if exists relation_mention_delete on file_search.relation_source;
+create trigger entity_mention_insert after insert on file_search.entity_source
+ referencing new table as new_rows for each statement execute function file_search.mention_work();
+create trigger entity_mention_delete after delete on file_search.entity_source
+ referencing old table as old_rows for each statement execute function file_search.mention_work();
+create trigger relation_mention_insert after insert on file_search.relation_source
+ referencing new table as new_rows for each statement execute function file_search.mention_work();
+create trigger relation_mention_delete after delete on file_search.relation_source
+ referencing old table as old_rows for each statement execute function file_search.mention_work();
+
+-- For each bucket named, its files' text read, their parts, and the graph's entity and relation mentions in those
+-- parts, for fabrik's fabrik_database_summary. A file is a stored object not archived, and its text is its latest
+-- version's state: read, no text, a kind file search does not read, failed, waiting, or never queued, as a copy of a
+-- connected system is not. Parts and mentions are counted from work_tally and the changes not yet folded in, file by
+-- file, never from the parts and mentions themselves. Each bucket's count stops at 100,000 files, with at_least true
+-- when it stopped there. A count is a number alone, never a file's name. Upgrade 0027-graph-tally.
+create or replace function file_search.scope_counts(p_buckets text[]) returns jsonb
+language plpgsql stable set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
+declare cap constant integer:=100000; b text; r record; out jsonb:='{}'::jsonb;
+begin
+ foreach b in array coalesce(p_buckets,'{}') loop
+  with o as materialized (select x.id from storage.objects x where x.bucket_id=b and x.archived_at is null limit cap+1),
+  v as (select o.id, l.state from o left join lateral (select f.state from file_search.file_version f
+   where f.object_id=o.id and f.state not in ('retired','purged') order by f.queued_at desc limit 1) l on true),
+  t as (select x.kind, sum(x.n) as n from (
+    select w.kind, w.waiting as n from o join file_search.work_tally w on w.object_id=o.id
+    where w.kind in ('chunks','entity_mentions','relation_mentions')
+    union all
+    select c.kind, c.waiting from o join file_search.work_change c on c.object_id=o.id
+    where c.kind in ('chunks','entity_mentions','relation_mentions') and c.waiting<>0) x
+   group by x.kind)
+  select (select count(*) from o) as files,
+   count(*) filter (where v.state='extracted') as read, count(*) filter (where v.state='no_text') as no_text,
+   count(*) filter (where v.state='unsupported') as unsupported, count(*) filter (where v.state='failed') as failed,
+   count(*) filter (where v.state='waiting') as waiting, count(*) filter (where v.state is null) as not_queued,
+   coalesce((select t.n from t where t.kind='chunks'),0) as parts,
+   coalesce((select t.n from t where t.kind='entity_mentions'),0) as entity_mentions,
+   coalesce((select t.n from t where t.kind='relation_mentions'),0) as relation_mentions
+  into r from v;
+  out:=out||jsonb_build_object(b,jsonb_build_object(
+   'text',jsonb_build_object('read',r.read,'no_text',r.no_text,'unsupported',r.unsupported,'failed',r.failed,
+    'waiting',r.waiting,'not_queued',r.not_queued),
+   'parts',greatest(r.parts,0),'entity_mentions',greatest(r.entity_mentions,0),'relation_mentions',greatest(r.relation_mentions,0),
+   'at_least',r.files>cap));
+ end loop;
+ return out;
+end $$;
+revoke all on function file_search.scope_counts(text[]) from public, anon, authenticated;
+
+-- Each file's parts and mentions, counted from its latest version, as upgrade 0027-graph-tally counts them.
+select file_search.work_recount_graph(array(select distinct v.object_id from file_search.file_version v
+ where v.object_id is not null and v.state not in ('retired','purged')));
 
 -- The upgrades this build already contains, so a new project has none pending.
 -- ===================================================================
@@ -3550,4 +3700,4 @@ $$;
 revoke all on function file_search.claim_graph_for_device(uuid,text[],uuid,integer), file_search.graph_waiting_for_device(uuid,text[]),
  file_search.release_graph_claims(uuid,uuid[]) from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally') on conflict (id) do nothing;
