@@ -1,5 +1,5 @@
--- 0060-brand
--- base: 6cd5a2d
+-- 0061-brand
+-- base: 16fcef5
 -- redeploy: fabrik-apps
 -- Each fabrik project has one brand: fabrik, for a business, or Beagle, for one person's own life. It decides what a
 -- person sees: the product's name, its mark, its colours and its type. fabrik_private.project_brand holds it, fabrik
@@ -102,4 +102,4 @@ revoke all on function fabrik.fabrik_set_brand(text) from public, anon;
 grant execute on function fabrik.fabrik_set_brand(text) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0060-brand') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0061-brand') on conflict (id) do nothing;

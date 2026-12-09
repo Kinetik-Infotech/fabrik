@@ -4,9 +4,13 @@
 
 <!-- Also called: Slack; Slack app; ask in Slack; chat in Slack; Slack integration -->
 
-You can ask your fabrik agent in Slack. Send the business's Slack app a direct message, or mention it in a channel. The answer comes to you alone, in a direct message. A mention in a channel gets only a note there, which only you see.
+You can ask your fabrik agent in Slack. Send the business's Slack app a direct message, and the answer comes to you alone, in that direct message. Mention the app in a channel, and the answer appears in a thread under your question, where everyone in the channel can read it.
 
-Each answer reads fabrik as you, so it holds only what you can open in fabrik. In Slack the agent only reads. It answers about your day or week from your calendar in fabrik, as guide 25 says. fabrik keeps no question and no answer. Slack keeps the messages, so an answer that quotes a record leaves a copy there.
+Each answer reads fabrik as you, so it holds only what you can open in fabrik.
+
+An answer in a channel holds less: only what you can open in the scopes open to channels. An administrator chooses those scopes on the Slack setup card, and General is the only one at first. A channel answer never reads your own calendar. When no scope is open to channels, the app answers in the thread that you should ask it in a direct message.
+
+In Slack the agent only reads. It answers about your day or week from your calendar in fabrik, as guide 25 says. fabrik keeps no question and no answer. Slack keeps the messages, so an answer that quotes a record leaves a copy there.
 
 ## 1. Setting up the Slack app
 
@@ -16,6 +20,8 @@ Only an administrator sets up your business's own Slack app.
 2. Open your app at api.slack.com/apps. The Bot User OAuth Token is under OAuth & Permissions, in OAuth Tokens. It starts xoxb-, and shows only once the app is installed. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials. Type the four keys on the Slack setup card. Type an Anthropic API key, then press Save. Type them on the card alone, never in the chat.
 3. Connect your own Slack account, as section 2 says. Installing the app doesn't connect anyone, you included.
 4. Ask each person to connect their own Slack account. No one can connect it for them.
+
+Under the keys, the card lists every scope that isn't private, under Scopes open to channels. Tick each scope a channel answer may read, then press Save the scopes. Everyone in a channel reads its answers, guests included, so tick only scopes that every member of your channels may see. A private scope is never listed.
 
 Anthropic charges that API key for every answer in Slack. Turn off on the card removes the keys, and the app stops answering.
 

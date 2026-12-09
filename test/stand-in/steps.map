@@ -35,6 +35,7 @@ setup/upgrades/0056-remove-slack-approvals.*         versions upgrades setup-flo
 setup/upgrades/0057-calendar.*                      versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0058-dismiss-failed-jobs.*           versions upgrades setup-flow fabrik-apps jobs keep-current
 setup/upgrades/0059-connections-on-the-device.*    versions upgrades setup-flow fabrik-apps jobs connections-device
+setup/upgrades/0060-slack-channel-scopes.*          versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches

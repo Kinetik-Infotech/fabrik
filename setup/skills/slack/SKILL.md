@@ -5,9 +5,13 @@ description: Use for Slack. That covers asking the agent in Slack and a person's
 
 # Ask in Slack
 
-A person asks their fabrik agent in Slack, in a direct message to the business's Slack app, or by mentioning the app in a channel. The answer comes to them alone, in a direct message. A mention in a channel gets only a note in that channel, which the asker alone sees.
+A person asks their fabrik agent in Slack, in a direct message to the business's Slack app, or by mentioning the app in a channel. A direct message is answered in that direct message, to them alone. A mention in a channel is answered in a thread under the question, where everyone in the channel reads it.
 
-Each answer reads fabrik as the person who asked, so it holds only what they can open in fabrik. In Slack the agent only reads: search, read a record, list records and read the calendar. A question about events, meetings, free time or a day goes to `calendar`, which reads fabrik's calendars as the person, as the calendar skill says. Asked to change anything, it answers "Ask for that in Claude, where you can approve it." fabrik keeps no question and no answer from Slack. Slack keeps the messages in the person's direct message, as it keeps any message.
+A channel answer reads only the channel scopes: the scopes an administrator ticks under Scopes open to channels on the Slack setup card. General is the only one at first, and a private scope can't be one.
+
+In a channel, `search` reads only those scopes' files, and `list_records` only their records. `get_record` refuses a record outside them. `calendar` reads only calendars kept in them, never the person's own. With no channel scopes, the app answers in the thread "No scopes are open to channels yet. Ask me in a direct message." A person who isn't connected gets the not-connected answer in a direct message, and nothing is posted in the channel.
+
+Each answer reads fabrik as the person who asked, so it holds only what they can open in fabrik. In Slack the agent only reads: search, read a record, list records and read the calendar. A question about events, meetings, free time or a day goes to `calendar`, which reads fabrik's calendars as the person, as the calendar skill says. Asked to change anything, it answers "Ask for that in Claude, where you can approve it." fabrik keeps no question and no answer from Slack. Slack keeps the messages, in the direct message or the channel's thread, as it keeps any message.
 
 Each business makes its own Slack app, so its questions reach its own fabrik project alone. Anthropic charges the Anthropic API key typed on the Slack setup card for every answer. It is kept apart from every other key, so turning Slack on turns nothing else on.
 
@@ -22,6 +26,8 @@ Only an administrator sets Slack up. When `fabrik_get_actor` gives another `auth
 3. Open each key's page in Chrome and point the administrator to its field. Never read, copy or type a key yourself. The token that starts xoxb- is under OAuth & Permissions, in OAuth Tokens. It shows only once the app is installed: when it is missing, install the app first. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials. The Client Secret and Signing Secret need Show. The Anthropic API key comes from the Claude Console at platform.claude.com: open API keys and choose Create key. It starts sk-ant-. When Claude in Chrome isn't connected, the card's Make it by hand instead gives the same steps.
 4. On the card the administrator types the app's four keys and an Anthropic API key, then presses Save. The app's keys are its Bot User OAuth Token, Signing Secret, Client ID and Client Secret. They type them on the card alone. Never ask for a key in the chat, and never pass one to a tool.
 5. Tell the administrator that installing the app connects no one. Take them through section 2 for their own account now, then ask them to tell each person to say "Connect my Slack" in Claude.
+
+Under the keys, the card lists every scope that isn't private, each ticked when it is open to channels. The administrator ticks the scopes a channel answer may read and presses Save the scopes, which calls `slack_channel_scopes_save`. Tell them that everyone in a channel reads its answers, guests included, so they tick only scopes every member of their channels may see.
 
 Turn off on the card removes every key, and Slack's answers stop. Each person's connection stays, and works again once the keys are saved again.
 

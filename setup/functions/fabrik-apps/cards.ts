@@ -27,7 +27,8 @@
 // connections_setup_save and connections_off, keep and remove the business's Anthropic API key in the same way, each only
 // with the pass show_connections_setup gives the card in its result's _meta. The public agent card's two tools,
 // public-agent.ts's public_agent_setup_save and public_agent_off, keep and remove the public agent's keys the same way.
-// The Slack setup card's two tools, slack.ts's slack_setup_save and slack_off, keep and remove Slack's keys the same way.
+// The Slack setup card's three tools, slack.ts's slack_setup_save, slack_channel_scopes_save and slack_off, keep Slack's
+// keys and the scopes open to channels, and remove the keys, the same way.
 // The Slack card's two, slack_disconnect and slack_connect_link, end the person's own Slack connection and give a new
 // Connect link.
 // The Login card's six tools, logins.ts's logins_list, login_open, login_save, login_remove and vault_call, list, open,
