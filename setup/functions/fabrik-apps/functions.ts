@@ -72,6 +72,7 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_delete_scope: "change",
   fabrik_finish_job: "change",
   fabrik_release_job: "change",
+  fabrik_dismiss_jobs: "change",
   fabrik_grant_permission: "change",
   fabrik_hand_on_scope: "change",
   fabrik_link: "change",

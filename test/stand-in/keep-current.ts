@@ -483,6 +483,15 @@ try {
   const later = await due(patAuth);
   check("15 minutes after it ended, the object's pull is queued again", later?.waiting === 2 && await pulls() === "pull:ledger:entries,pull:notes:pages",
     { later, pulls: await pulls() });
+  // A pull that failed for good, and that an administrator dismissed straight after, still counts as a pull that ended:
+  // it is not queued again within 15 minutes of its failure.
+  const [failing] = await sql`update fabrik_private.job set state = 'failed', attempts = 5, error = 'The connector was signed out', finished_at = clock_timestamp()
+    where dedupe_key = 'pull:notes:pages' and state = 'waiting' returning job_id`;
+  const dismissedPull = (await as(ownerAuth, (tx) => tx`select fabrik.fabrik_dismiss_jobs(${[failing?.job_id]}::uuid[]) as r`))[0].r;
+  const afterDismissed = await due(patAuth);
+  check("a pull whose failed job was dismissed in the last 15 minutes is not queued again",
+    dismissedPull?.dismissed === 1 && afterDismissed?.waiting === 1 && await pulls() === "pull:ledger:entries",
+    { dismissedPull, afterDismissed, pulls: await pulls() });
 } finally {
   await fake.close();
   await sql.end();
