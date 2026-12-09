@@ -76,7 +76,9 @@ test("a connections job reads its file's parts in one call of claude: a good ans
   assert.equal(rows[0].relations.length, 1);
   assert.match(rows[1].error, /101 entities/);
   assert.equal(rows[2].error, "No answer came back for this part");
-  assert.deepEqual(s.finished[0].p_result, { saved: 1, failed: 2, passed_over: 0, calls: 1, side_by_side: 3, seconds: 0 });
+  const { seconds, ...made } = s.finished[0].p_result;
+  assert.deepEqual(made, { saved: 1, failed: 2, passed_over: 0, calls: 1, side_by_side: 3 });
+  assert.ok(Number.isInteger(seconds) && seconds < 60, String(seconds));
 
   const [run] = claude.calls();
   for (const flag of ["--print", "--json-schema", "--system-prompt", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"]) assert.ok(run.args.includes(flag), flag);

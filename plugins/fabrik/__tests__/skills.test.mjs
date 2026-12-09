@@ -109,7 +109,8 @@ test("every skill the agent loads is a folder of the plugin's skills, and every 
 // The functions run_function runs, read from the connector's functions.ts, and the three fabrik_ names a served skill
 // may hold that it never runs: a schema, and the two functions that carry a shared login's password.
 const FUNCTION_LIST = [...read(CONNECTOR, "functions.ts").matchAll(/^\s+(fabrik_[a-z_]+): "(read|change)",$/gm)].map((m) => ({ name: m[1], kind: m[2] }));
-const LEFT_OUT = ["fabrik_private", "fabrik_save" + "_login", "fabrik_open" + "_login"];
+// fabrik_claim_extraction and fabrik_record_extractions are called only by fabrik work on the computer.
+const LEFT_OUT = ["fabrik_private", "fabrik_save" + "_login", "fabrik_open" + "_login", "fabrik_claim_extraction", "fabrik_record_extractions"];
 
 test("no skill is both served by the connector and kept in the plugin", () => {
   assert.ok(SERVED_NAMES.length === 25 && PLUGIN_NAMES.length === 12, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
@@ -128,7 +129,7 @@ test("no served skill names the fabrik command, a host's prefixed tool name or a
   assert.deepEqual(wrong, []);
 });
 
-test("every fabrik function a served skill names is one run_function runs, or one of the three it leaves out", () => {
+test("every fabrik function a served skill names is one run_function runs, or one it leaves out", () => {
   const names = new Set(FUNCTION_LIST.map((f) => f.name));
   assert.ok(names.size >= 40, `functions.ts lists ${names.size}`);
   const missing = new Set();
