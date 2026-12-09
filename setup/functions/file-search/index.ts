@@ -16,6 +16,14 @@ const PROJECT = Deno.env.get("SUPABASE_URL")!;
 // Each connection is named for the function, and closes after a second idle.
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false, idle_timeout: 1, connection: { application_name: "file-search" } });
 const model = new Supabase.ai.Session("gte-small");
+// The longest a search waits for the question's vector. The edge runtime's gte-small was timed on a firm at 1 to 60
+// seconds for one question, while the rest of a search takes under one, so past this the search runs by words alone.
+const MODEL_WAIT_MS = 1_000;
+// An instance starts its model as it starts, so the first question waits less for it. A model that fails here, at
+// once or later, leaves the instance serving: each question then tries it again and says why it fell back.
+try {
+  model.run("warm", { mean_pool: true, normalize: true })?.catch?.(() => {});
+} catch { /* the question's own run says why */ }
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -56,10 +64,16 @@ Deno.serve(async (req) => {
 
   let vector: string | null = null;
   let degraded: string | null = null;
+  let timer: number | undefined;
+  const late = new Promise<"late">((done) => { timer = setTimeout(() => done("late"), MODEL_WAIT_MS); });
   try {
-    vector = `{${Array.from(await model.run(query, { mean_pool: true, normalize: true }) as number[]).join(",")}}`;
+    const made = await Promise.race([model.run(query, { mean_pool: true, normalize: true }), late]);
+    if (made === "late") degraded = `The question's meaning was not searched: the model did not make its vector within ${MODEL_WAIT_MS / 1000} s, so the search ran by its words alone.`;
+    else vector = `{${Array.from(made as number[]).join(",")}}`;
   } catch (err) {
     degraded = `The semantic search did not run: ${message(err)}`;
+  } finally {
+    clearTimeout(timer);
   }
 
   try {

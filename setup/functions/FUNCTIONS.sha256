@@ -8,7 +8,7 @@ d06e7b2db932ec05bf0d95f68125de806e2cc072ea3c708dbe6deb5e187c1ff2  file-search-wo
 1a0fb062ee9781b13f6687371b202aaefc53b6ce55b530c027e01f9c087b77db  file-search-worker/_shared/vendor/sheetjs-0.20.3/xlsx.mjs
 191e4e6aceae3602aa3a1e9a6bc0e98821d6d5fb787e2bc16e250439482bddb6  file-search-worker/_shared/vendor/sheetjs-0.20.3/types/index.d.ts
 6620feffd0633f9b4ae5cbb72b4d9fec251f6fec84d42417d0e69e2081319007  file-search-worker/_shared/chunk.ts
-6edb1052aa51ba5f884978803648f527513dac1704dd200d362ef4aa89fa7f16  file-search/index.ts
+35e55bbb3c6dd859140193b4c62f7570ce6e92672f53a9c202f1d4dc2f3c38a4  file-search/index.ts
 287e43c45f01dbfb0b149a5a93fdcc4d4e1ec8dfc776d2fe525808d41c4332f6  file-search-purge/index.ts
 35f10d1125c480c59b604349f6e11a33c771c900f500dd5b5e44c5d4e40c3d77  fabrik-upgrade/index.ts
 c30230a231342b446cbc07091b421f3e1e98d244f004bfc8c1ec147f53ee9d01  fabrik-upgrade/upgrade-key.ts
