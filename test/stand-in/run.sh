@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
+STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -667,6 +667,17 @@ step_file_search() {
   echo "== reference hits"
   STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
     --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/reference-hits.ts" || exit 1
+}
+
+# File search's upgrade 0025-writes-in-batches and fabrik's 0055-record-embeddings: a file's text and its vectors are
+# kept a batch to a statement, never a statement for each sentence or vector, so an upload read and embedded on the
+# computer 4 files at a time does not hold the project past its statement limit.
+step_write_batches() {
+  echo "== write-batches"
+  # The check counts each function a record calls, which only a superuser may switch on.
+  psql -U supabase_admin -q -c "alter database $DB set track_functions = 'all'" || exit 1
+  STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/write-batches.ts" || exit 1
 }
 
 # A record that came from maxy-code is found by the id it had there, only by a caller who may read it, and not once deleted;

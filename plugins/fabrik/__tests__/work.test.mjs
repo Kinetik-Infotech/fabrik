@@ -39,6 +39,8 @@ function longFile(jobs) {
     if (fn === "fabrik_claim_embedding") return { claimed: [1, 2].map(i => ({ kind: "chunk", id: `part-${recorded.length + i}`, body: "The rota changes each Monday." })) };
     if (fn === "fabrik_record_embedding") { recorded.push(args.p_id); return { recorded: true }; }
     if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: 1, sentences: 0 } };
+    // As PostgREST answers for a function the project does not have, such as fabrik_record_embeddings before fabrik's 0052.
+    if (fn === "fabrik_record_embeddings") throw Object.assign(new Error(`Could not find the function fabrik.${fn}`), { code: "PGRST202", status: 404 });
     throw new Error(`unexpected ${fn}`);
   };
   return { call, finished, released, recorded };
@@ -228,6 +230,8 @@ test("each lock names a step no earlier than the last, so the pane's drawing nev
     }
     if (fn === "fabrik_record_embedding") return { recorded: true };
     if (fn === "fabrik_waiting_embedding") return { waiting: { chunks: 0, sentences: 0 } };
+    // As PostgREST answers for a function the project does not have, such as fabrik_record_embeddings before fabrik's 0052.
+    if (fn === "fabrik_record_embeddings") throw Object.assign(new Error(`Could not find the function fabrik.${fn}`), { code: "PGRST202", status: 404 });
     return q.call(fn, args);
   };
   const q = queue([job(1), job(2)]);

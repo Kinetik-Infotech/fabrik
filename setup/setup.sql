@@ -10479,6 +10479,34 @@ grant execute on function fabrik.fabrik_claim_embedding(integer,uuid), fabrik.fa
  fabrik.fabrik_waiting_embedding() to authenticated;
 notify pgrst, 'reload schema';
 
+-- Keeps up to 50 claimed parts' vectors, each 384 numbers as '[n,n,...]', or the reasons they were not made, in one
+-- call: p_rows is [{kind, id, embedding}] or [{kind, id, error}], kind chunk or sentence, as the claim gave them. Gives
+-- each row's outcome: kept; failed, for a vector not of unit length, kept as the reason it was refused; passed over,
+-- for a part that no longer waits; or refused, with its problem, for a part fabrik_record_embedding refuses: one
+-- another person claimed, whose claim is over 10 minutes old, or in a scope where the person may no longer open and
+-- change files. Each refused part is logged as a refusal, as fabrik_record_embedding logs one. Rows not as described
+-- are refused whole. Upgrade 0055-record-embeddings.
+create or replace function fabrik.fabrik_record_embeddings(p_rows jsonb) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; r record; out jsonb:='[]'::jsonb;
+begin
+ a:=fabrik_private.current_actor();
+ if to_regprocedure('file_search.record_batch_for_device(uuid,text[],jsonb)') is null then
+  raise exception 'This project''s file search records each vector on its own: ask the administrator to apply file search''s upgrade 0025-writes-in-batches' using errcode='55000';
+ end if;
+ for r in select * from file_search.record_batch_for_device(a.actor_id, fabrik_private.embedding_buckets(), p_rows) loop
+  if r.outcome='refused' then perform fabrik_private.log_refusal('fabrik_record_embeddings', r.problem, r.bucket, null, null); end if;
+  out:=out||jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('kind', r.kind, 'id', r.id, 'outcome', r.outcome, 'problem', r.problem)));
+ end loop;
+ return jsonb_build_object('recorded', out);
+exception when data_exception then
+ -- A vector that fits the shape check but does not read, such as 1.2.3, is refused as fabrik_record_embedding refuses it.
+ if sqlstate='22023' then raise; end if;
+ raise exception 'Each embedding is 384 numbers, as ''[n,n,...]'': %', sqlerrm using errcode='22023';
+end $$;
+revoke all on function fabrik.fabrik_record_embeddings(jsonb) from public, anon;
+grant execute on function fabrik.fabrik_record_embeddings(jsonb) to authenticated;
+
 -- ===================================================================
 -- 8zc. The job queue. Upgrade 0031-job-queue.
 -- ===================================================================
@@ -13742,7 +13770,7 @@ revoke all on function fabrik_private.slack_approval_ask(text,jsonb,text), fabri
  fabrik_private.slack_approval_decide(uuid,text,text,text), fabrik_private.slack_approval_status(uuid,uuid)
  from public, anon, authenticated, service_role;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope
