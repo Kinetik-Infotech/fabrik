@@ -24,6 +24,8 @@ import { PROMPT } from "./lib/graph-prompt.mjs";
 /** How many parts one call of claude reads, and how long one call may take. */
 export const PARTS_PER_CALL = 10;
 export const CALL_LIMIT_MS = 4 * 60 * 1000;
+/** The least time left in the run for which a call starts: with less, the run ends its reading there. */
+export const LEAST_CALL_MS = 30 * 1000;
 /** How many calls run side by side unless the connections setting names another number, and the most it may name. */
 export const DEFAULT_CALLS = 3;
 export const MOST_CALLS = 5;
@@ -85,7 +87,7 @@ const limited = (json, text) => json?.api_error_status === 429 || /usage limit|r
 
 /**
  * Runs claude once, with the user message on its standard input, in an empty folder of its own, and gives { ok: true,
- * answer } with its structured answer, or { ok: false, limit, reason }.
+ * answer } with its structured answer, or { ok: false, limit, timedOut, reason }.
  */
 export function runClaude({ system, user, bin = "claude", timeoutMs = CALL_LIMIT_MS, env = process.env }) {
   const folder = mkdtempSync(join(tmpdir(), "fabrik-connections-"));
@@ -95,7 +97,7 @@ export function runClaude({ system, user, bin = "claude", timeoutMs = CALL_LIMIT
     let child;
     try { child = spawn(bin, claudeArgs(system), { cwd: folder, env: signInEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true }); }
     catch (e) { finish({ ok: false, limit: false, reason: `claude did not start: ${message(e)}` }); return; }
-    const timer = setTimeout(() => { child.kill("SIGTERM"); finish({ ok: false, limit: false, reason: `claude gave no answer within ${Math.round(timeoutMs / 1000)} s` }); }, timeoutMs);
+    const timer = setTimeout(() => { child.kill("SIGTERM"); finish({ ok: false, limit: false, timedOut: true, reason: `claude gave no answer within ${Math.round(timeoutMs / 1000)} s` }); }, timeoutMs);
     child.stdout.on("data", d => { out += d; });
     child.stderr.on("data", d => { err += d; });
     child.on("error", e => finish({ ok: false, limit: false, reason: `claude did not start: ${message(e)}` }));
@@ -166,7 +168,8 @@ export async function readConnections({ call, file, claude = runClaude, timeLimi
   async function loop() {
     for (;;) {
       if (halt()) return;
-      if (clock() - started >= timeLimitMs) { stopped ??= "time limit"; return; }
+      // A call starts only with LEAST_CALL_MS of the run left, and may take no longer than what is left.
+      if (timeLimitMs - (clock() - started) < LEAST_CALL_MS) { stopped ??= "time limit"; return; }
       const why = stop();
       if (why) { stopped ??= why; return; }
       const claim = await call("fabrik_claim_extraction", { p_file: file, p_limit: PARTS_PER_CALL });
@@ -179,9 +182,13 @@ export async function readConnections({ call, file, claude = runClaude, timeLimi
       catch (err) { await handBack(parts); throw err; }
       made++;
       const user = parts.map(p => partBlock(p.text, p.part_id)).join("\n\n");
-      const answer = await claude({ system: rules, user, timeoutMs: Math.min(CALL_LIMIT_MS, Math.max(30000, timeLimitMs - (clock() - started))) });
+      const timeoutMs = Math.min(CALL_LIMIT_MS, Math.max(1000, timeLimitMs - (clock() - started)));
+      const answer = await claude({ system: rules, user, timeoutMs });
       if (!answer.ok) {
         await handBack(parts);
+        // A call cut short by the run's time limit hands its parts back and ends the reading as the time limit does:
+        // claude did not fail, so the next run reads them.
+        if (answer.timedOut && timeoutMs < CALL_LIMIT_MS) { stopped ??= "time limit"; return; }
         throw new ConnectionsStopped(answer.limit ? `Claude's usage limit stopped the reading of connections: ${answer.reason}` : answer.reason);
       }
       const recorded = await call("fabrik_record_extractions", { p_rows: answerRows(parts, answer.answer) });

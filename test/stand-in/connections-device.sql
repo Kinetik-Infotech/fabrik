@@ -131,10 +131,14 @@ begin
   or exists (select 1 from file_search.chunk_extraction where chunk_id=q1) then
   perform pg_temp.fail('the parts do not hold what Pat recorded', got); end if;
  raise notice 'ok - Pat''s read is saved in Pat''s name, fitted to the glossary with one finding dropped; a failed read counts an attempt; a part handed back is free; Quinn''s part is passed over: %', got;
+ -- A part whose read failed goes back at once, so the computer reads it again before it ends the file's job: with
+ -- connections off, nothing else would read it.
+ if (select graph_claimed_by from file_search.chunk where chunk_id=p2) is not null then
+  perform pg_temp.fail('a part whose read failed is still held, so the computer could end the file''s job with it unread', p2); end if;
  back:=pg_temp.as_person('quinn', format('select fabrik.fabrik_claim_extraction(%L)', (select v from conn_check.f where k='a')));
- if not p3=any(pg_temp.ids(back)) or p2=any(pg_temp.ids(back)) then
-  perform pg_temp.fail('Quinn should claim the part Pat handed back, and not the part whose read failed a moment ago', back); end if;
- raise notice 'ok - Quinn then claims the part Pat handed back, and not the one whose read failed in the last 10 minutes';
+ if not p3=any(pg_temp.ids(back)) or not p2=any(pg_temp.ids(back)) then
+  perform pg_temp.fail('Quinn should claim the part Pat handed back and the part whose read failed', back); end if;
+ raise notice 'ok - Quinn then claims the part Pat handed back and the one whose read failed, which went back at once';
 end $t$;
 
 -- The graph reader passes over a part a computer holds, and every part of a file whose text was taken less than

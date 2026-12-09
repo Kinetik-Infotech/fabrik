@@ -213,3 +213,29 @@ test("the connections setting: off turns it off, 1 to 5 gives that many calls at
   assert.deepEqual(["1", "2", "5"].map(calls), [1, 2, 5]);
   assert.deepEqual([undefined, "", "on", "3", "6", "0", "two"].map(calls), [3, 3, 3, 3, 3, 3, 3]);
 });
+
+test("a call the run's time limit cuts short hands its parts back and ends as the time limit does, with no failure and connections left on", async () => {
+  const { call, s } = parts(30);
+  const asked = [];
+  // claude gives no answer before the time it is given: the run's 100 s left, less than one call's own limit.
+  const claude = async ({ timeoutMs }) => { asked.push(timeoutMs); return { ok: false, limit: false, timedOut: true, reason: `claude gave no answer within ${timeoutMs / 1000} s` }; };
+  const handlers = { connections: connectionsHandler({ ready: () => ({ ok: true }), claude, calls: 1 }) };
+  const jobs = [{ job_id: "job-1", kind: "connections", payload: { file: "file-1" } }];
+  const ended = { finished: [], released: [] };
+  const fab = async (fn, args) => {
+    if (fn === "fabrik_claim_job") return { job: jobs.shift() ?? null };
+    if (fn === "fabrik_waiting_jobs") return { waiting: [] };
+    if (fn === "fabrik_get_reference") return { rows: [{ kind: "class", term: "supplier" }] };
+    if (fn === "fabrik_finish_job") { ended.finished.push(args); return {}; }
+    if (fn === "fabrik_release_job") { ended.released.push(args); return {}; }
+    return call(fn, args);
+  };
+  const result = await work({ call: fab, handlers, battery: () => false, timeLimitMs: 100_000 });
+
+  assert.ok(asked.length === 1 && asked[0] <= 100_000, "the call is given no more than the run has left");
+  assert.equal(s.released.length, 10, "the call's ten parts went back unread");
+  assert.equal(result.stopped, "time limit");
+  assert.deepEqual(result.problems, [], "a call cut short by the run's end is no failure");
+  assert.equal(ended.released.length, 1, "the job goes back for the next run");
+  assert.deepEqual(ended.finished, []);
+});

@@ -24,8 +24,8 @@ revoke all on function fabrik_private.connection_buckets() from public, anon, au
 -- Claims up to p_limit, 1 through 10, of the parts of the file p_file waiting to be read for connections, in place
 -- order, for 10 minutes, in a scope the graph reader reads where the person may open files and add or change them.
 -- Gives each part's id, the file's name, the part's place and text, and how many parts of those scopes still wait that
--- the person may claim, to 10,000. A part another computer holds, or whose read failed in the last 10 minutes, is passed
--- over. Upgrade 0058-connections-on-the-device.
+-- the person may claim, to 10,000. A part another call or computer holds is passed over. Upgrade
+-- 0058-connections-on-the-device.
 create or replace function fabrik.fabrik_claim_extraction(p_file uuid, p_limit integer default 10) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; b text[]; claimed jsonb;
@@ -49,8 +49,9 @@ grant execute on function fabrik.fabrik_claim_extraction(uuid,integer) to authen
 -- read, [{part_id, error}] for a read that failed, and [{part_id, release: true}] to hand a part back unread, with no
 -- attempt counted. A read is fitted to the glossary and trimmed as the graph reader's are, each finding that fits none
 -- dropped and counted, and saved in the person's name. A failed read, or a save file search refuses, counts one failed
--- attempt, with its reason, and the third marks the part failed. A failed part stays claimed, so it waits 10 minutes
--- before anyone reads it again. A part not claimed by the person in the last 10 minutes, or no longer in a scope where
+-- attempt, with its reason, and the third marks the part failed. A part whose read failed goes back at once, so the
+-- computer reads it again before it ends the file's job, which would otherwise leave it unread while connections are
+-- off. A part not claimed by the person in the last 10 minutes, or no longer in a scope where
 -- they may open files and add or change them, is passed over. Gives each part's outcome: saved; not saved, with file
 -- search's reason, such as a part saved before or withheld since; failed; released; or passed over. Upgrade
 -- 0058-connections-on-the-device.
@@ -87,6 +88,7 @@ begin
   elsif r ? 'error' then
    reason:=left(coalesce(nullif(btrim(r->>'error'),''),'No reason given'),2000);
    perform file_search.fail_extraction(ch,reason);
+   perform file_search.release_graph_claims(a.actor_id,array[ch]);
    outcome:='failed';
   else
    begin
@@ -99,6 +101,7 @@ begin
    exception when others then
     reason:=left(sqlerrm,2000);
     perform file_search.fail_extraction(ch,reason);
+    perform file_search.release_graph_claims(a.actor_id,array[ch]);
     outcome:='failed';
    end;
   end if;

@@ -47,8 +47,8 @@ $$;
 -- Claims up to p_limit, at most 10, of the parts waiting to be read for connections in the buckets p_buckets names, and
 -- with p_object of that file alone, in file and place order, for 10 minutes, and gives each with its file, place and
 -- text. A part is claimed while its version is its file's latest, extracted, and it is not superseded, withheld, read,
--- failed, held by the graph reader's open batch or claimed by anyone in the last 10 minutes, the claimant too, so a
--- part whose read failed waits 10 minutes before it is tried again. It looks at the first 1,000 such parts through
+-- failed, held by the graph reader's open batch or claimed by anyone in the last 10 minutes, the claimant too, so two
+-- calls of one computer never claim one part. It looks at the first 1,000 such parts through
 -- chunk_graph_claim, and reads a bounded number of pages however much waits. Upgrade 0026-connections-on-the-device.
 create or replace function file_search.claim_graph_for_device(p_claimant uuid, p_buckets text[], p_object uuid default null, p_limit integer default 10)
 returns table(chunk_id uuid, object_id uuid, name text, place text, ordinal integer, body text)
