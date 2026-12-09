@@ -2890,13 +2890,13 @@ try {
       && (calOutsider?.structuredContent?.events ?? []).length === 0 && !JSON.stringify(calOutsider).includes("Weekly review"),
     { again: weekAgain?.structuredContent, notOne, outsider: calOutsider?.structuredContent ?? calOutsider });
   const feedIn = await tool(ownerToken, "calendar_import", { source: "calendar_feed" });
-  const madePreview = await tool(ownerToken, "event_create", { summary: "Planning", start: "2026-12-09T09:00", end: "2026-12-09T09:45", tzid: "Europe/London", preview: true });
-  const made = await tool(ownerToken, "event_create", { summary: "Planning", start: "2026-12-09T09:00", end: "2026-12-09T09:45", tzid: "Europe/London" });
-  const withMade = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
+  const eventPreview = await tool(ownerToken, "event_create", { summary: "Planning", start: "2026-12-09T09:00", end: "2026-12-09T09:45", tzid: "Europe/London", preview: true });
+  const eventMade = await tool(ownerToken, "event_create", { summary: "Planning", start: "2026-12-09T09:00", end: "2026-12-09T09:45", tzid: "Europe/London" });
+  const withEvent = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
   check("calendar_import imports a feed's copy on request, and event_create previews and then saves into My calendar",
-    feedIn?.structuredContent?.added === 1 && madePreview?.structuredContent?.preview === true && ok(made)
-      && JSON.stringify((withMade?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Weekly review", "Feed meeting", "Planning", "Stand-up", "Dentist, moved", "Holiday"]),
-    { feedIn: feedIn?.structuredContent ?? feedIn, madePreview: madePreview?.structuredContent ?? madePreview, made, withMade: withMade?.structuredContent });
+    feedIn?.structuredContent?.added === 1 && eventPreview?.structuredContent?.preview === true && ok(eventMade)
+      && JSON.stringify((withEvent?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Weekly review", "Feed meeting", "Planning", "Stand-up", "Dentist, moved", "Holiday"]),
+    { feedIn: feedIn?.structuredContent ?? feedIn, eventPreview: eventPreview?.structuredContent ?? eventPreview, eventMade, withEvent: withEvent?.structuredContent });
   const ownCalendar = (week?.structuredContent?.calendars ?? [])[0]?.calendar_id;
   const feedNoPass = await tool(ownerToken, "card_call", { card: "calendar", name: "calendar_feed", arguments: { calendar: ownCalendar, on: true } });
   const feedStillOff = (await sql`select feed_token_hash is null as off from fabrik.calendar where calendar_id = ${ownCalendar}`)[0]?.off;
