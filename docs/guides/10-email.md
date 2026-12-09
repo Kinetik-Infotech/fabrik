@@ -17,7 +17,7 @@ When the card says the mailbox is connected, press **Done** under Claude's reply
 
 You can also type a signature. Claude adds it under every email it writes.
 
-A mailbox that is already set up opens on its name and address. The Keep this mailbox current switch turns copying on or off. It is amber while it is on. Edit settings opens the form with the saved settings. The password field is empty, and Save needs the app password again.
+A mailbox that is already set up opens on its name and address. The Keep this mailbox current switch turns copying on or off. It takes the brand's key colour while it is on. Edit settings opens the form with the saved settings. The password field is empty, and Save needs the app password again.
 
 ## An HTML signature
 

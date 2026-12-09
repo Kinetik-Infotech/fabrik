@@ -231,6 +231,13 @@ try {
     ico.status === 200 && ico.headers.get("Content-Type") === "image/x-icon" && icoBytes[2] === 1 && png96.status === 200 && png96.headers.get("Content-Type") === "image/png"
       && svg.status === 200 && (await svg.text()) === await Deno.readTextFile(new URL("../../brand/favicon.svg", import.meta.url)) && MARK_SHA256 === markSha
       && atob(ICON_PNG[96]).length < 10_000, { ico: ico.status, png: png96.status, svg: svg.status, drawnFrom: MARK_SHA256, mark: markSha });
+  const appsIndex = await Deno.readTextFile(new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url));
+  const appsBrand = await Deno.readTextFile(new URL("../../setup/functions/fabrik-apps/brand.ts", import.meta.url));
+  const markB64 = btoa(await Deno.readTextFile(new URL("../../brand/favicon.svg", import.meta.url)));
+  check("fabrik-apps names the icons the Worker serves: fabrik's 96-pixel PNG and SVG drawn from the mark as it is now, and Beagle's paw",
+    appsIndex.includes(`"data:image/png;base64,${ICON_PNG[96]}"`) && appsIndex.includes(`"data:image/svg+xml;base64,${markB64}"`)
+      && appsBrand.includes(`"data:image/png;base64,${BEAGLE_ICON_PNG[96]}"`),
+    { png: appsIndex.includes(ICON_PNG[96]), svg: appsIndex.includes(markB64), paw: appsBrand.includes(BEAGLE_ICON_PNG[96]) });
 
   // Beagle's address, the same Worker on mcp.beagle.bot.
   const viaBeagle = (path: string, init: RequestInit = {}) => front.fetch(new Request(`https://mcp.beagle.bot${path}`, init), env);

@@ -29,7 +29,7 @@ fabrik's own connector and plugins do much of this. They give you memory, file s
 - **Publishing.** Websites of any size, put live on your own Cloudflare account under your own web address.
 - **Chatbot.** Chat agents in your brand, each with its own page on your own domain and a chat button for your website. Each one answers visitors from pages you write, in the name, voice and rules you give it, and from nothing else in fabrik. You edit their files with Claude as Claude Docs, and keep every conversation in your own Supabase project.
 - **Work.** In any application with a connector or plugin, Claude can do the work for you, better than you can.
-- **Look.** The Claude desktop and mobile apps show fabrik's colours in every session: cream in light mode, navy in dark mode, and an amber accent.
+- **Look.** The Claude desktop and mobile apps show your project's brand in every session. fabrik is near-monochrome: ink on white by day, white on near-black by night. Beagle is cream, navy and gold.
 
 ## Cards
 
