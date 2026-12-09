@@ -1,4 +1,4 @@
--- 0023-claims-by-index
+-- 0021-claims-by-index
 -- base: 1cb5d58
 -- redeploy: none
 -- fabrik_claim_embedding counts what waits for the person each time it is called, with p_limit 0 too. The count read
@@ -23,7 +23,7 @@ create index if not exists sentence_device_waiting on file_search.chunk_sentence
 -- files once, by their versions. For each kind it walks chunk_device_waiting or sentence_device_waiting for those
 -- files. It looks at 1,000 rows at most, leaving out rows tried in the last 5 minutes or claimed in the last 10. It
 -- checks each row again in that order and takes the first it may, file by file. So a claim reads a bounded number of
--- pages however much waits. Upgrade 0023-claims-by-index.
+-- pages however much waits. Upgrade 0021-claims-by-index.
 create or replace function file_search.claim_for_device(p_claimant uuid, p_buckets text[], p_limit integer, p_object uuid default null)
 returns table(kind text, id uuid, body text)
 language plpgsql volatile set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
@@ -82,7 +82,7 @@ end $$;
 -- is superseded or withheld. A sentence counts unless it is held, so its part waits or has its vector. A retired
 -- version's waiting parts and sentences are retired with it, so the count reads no version. Each count walks
 -- chunk_device_waiting or sentence_device_waiting for the buckets' files. It stops at 10,000, and at_least is then
--- true. Upgrade 0023-claims-by-index.
+-- true. Upgrade 0021-claims-by-index.
 create or replace function file_search.waiting_for_device(p_buckets text[]) returns jsonb
 language plpgsql stable set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
 declare cap constant integer:=10000; files uuid[]; ch bigint; se bigint;
@@ -98,4 +98,4 @@ end $$;
 revoke all on function file_search.claim_for_device(uuid,text[],integer,uuid), file_search.waiting_for_device(text[])
  from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0023-claims-by-index') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0021-claims-by-index') on conflict (id) do nothing;

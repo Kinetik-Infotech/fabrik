@@ -269,7 +269,7 @@ sys.exit(0 if ok else 1)
 PY
 }
 
-# File search's upgrade 0023-claims-by-index and fabrik's 0053-claim-counts-by-file: fabrik_claim_embedding counts and
+# File search's upgrade 0021-claims-by-index and fabrik's 0052-claim-counts-by-file: fabrik_claim_embedding counts and
 # claims over 40,000 waiting parts and 180,000 waiting sentences, reading a bounded number of pages of each table. It ends
 # in a PASS notice, and a failure stops psql.
 step_claim_backlog() {

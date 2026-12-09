@@ -45,7 +45,9 @@
 .qc-subs { list-style: none; margin: 4px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); display: grid; gap: 4px; }
 .qc-sub { min-width: 0; overflow-wrap: anywhere; }
 .qc-subname { font-weight: 600; }
-.qc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.qc-acts { display: grid; gap: 6px; margin-top: 4px; }
+.qc-act-row { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.qc-ask { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .qc-act { font: 600 13px/1 var(--fk-body-font); padding: 7px 12px; border-radius: 999px; border: 1.5px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
 .qc-act:hover:not(:disabled) { background: var(--soft); }
 .qc-act:disabled { cursor: default; color: var(--muted); border-style: dashed; }
@@ -139,13 +141,16 @@ function attachmentHtml(a) {
 /** Each button's request, by the number its button carries. */
 var ASKS = [];
 
-/** A new item's buttons, or nothing when it has none. */
+/** A new item's buttons, each with the full request it puts in the message box written under it, so the person reads
+ *  the request before pressing, or nothing when it has none. */
 function actionsHtml(it) {
   var acts = it.actions || [];
   if (!acts.length) return "";
   return '<div class="qc-acts">' + acts.map(function (a) {
     ASKS.push(a.text);
-    return '<button type="button" class="qc-act" data-ask="' + (ASKS.length - 1) + '">' + esc(a.label) + "</button>";
+    var n = ASKS.length - 1;
+    return '<div class="qc-act-row"><button type="button" class="qc-act" data-ask="' + n + '" aria-describedby="qc-ask-' + n + '">' + esc(a.label) +
+      '</button><span class="qc-ask" id="qc-ask-' + n + '">' + esc(a.text) + "</span></div>";
   }).join("") + '</div><span class="qc-said" aria-live="polite"></span>';
 }
 
@@ -202,7 +207,7 @@ onResult(function (given, meta) {
 $("qc-body").addEventListener("click", function (e) {
   var el = e.target && e.target.closest ? e.target.closest("[data-ask]") : null;
   if (!el || el.disabled) return;
-  var text = ASKS[Number(el.dataset.ask)], said = el.parentNode.nextElementSibling;
+  var text = ASKS[Number(el.dataset.ask)], said = el.closest(".qc-acts").nextElementSibling;
   el.disabled = true;
   var done = function () { said.textContent = "It's in your message box. Press Enter to send it."; },
     typed = function () { said.textContent = "Type this to Claude: " + text; };
