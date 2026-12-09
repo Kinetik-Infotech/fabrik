@@ -102,3 +102,6 @@ language sql stable security definer set search_path=pg_catalog as $$
 $$;
 revoke all on function fabrik_private.job_events(timestamptz,timestamptz) from public, anon, authenticated;
 grant execute on function fabrik_private.job_events(timestamptz,timestamptz) to fabrik_reader;
+notify pgrst, 'reload schema';
+
+insert into fabrik_private.schema_upgrade(id) values ('0058-dismiss-failed-jobs') on conflict (id) do nothing;
