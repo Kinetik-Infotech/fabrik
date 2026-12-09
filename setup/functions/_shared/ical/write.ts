@@ -158,7 +158,9 @@ export function writeCalendar(events: StoredEvent[], o: WriteOptions): string {
   const ordered = [...events].sort((a, b) => a.uid.localeCompare(b.uid) || (a.recurrence_local ?? "").localeCompare(b.recurrence_local ?? ""));
   for (const e of ordered) lines.push(...eventLines(e, o.method ?? null, dtstamp));
   lines.push("END:VCALENDAR");
-  return lines.map(fold).join(CRLF) + CRLF;
+  // A control character in a value a person or an import gave, such as a CR or LF in a uid or rule, would end the line
+  // and start a property of its own, so every line drops them. Text is escaped before this, so no meaning is lost.
+  return lines.map((l) => fold(l.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, ""))).join(CRLF) + CRLF;
 }
 
 /** Why an event can't be sent as an invitation, or null: RFC 5546 asks for an organiser and at least one attendee. */

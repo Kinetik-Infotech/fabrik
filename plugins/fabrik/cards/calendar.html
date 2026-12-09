@@ -59,7 +59,9 @@
 // event does: the request names the event by its uid and occurrence only when they are plain, since an event's own
 // words are anyone's writing and would reach Claude as the person's. Each calendar the person changes has its feed's
 // On and Off: On gives a new address, shown here once to copy into Google, Apple or Outlook, and Off ends it.
-var state = null, view = "week", date = null, opened = null;
+// calendar_feed takes the pass show_calendar gave the card in its result's _meta, and gives the address in _meta too,
+// which Claude never sees.
+var state = null, view = "week", date = null, opened = null, PASS = "";
 var PLAIN = /^[A-Za-z0-9@._:+-]{1,200}$/, WHEN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$/;
 var COLOUR = /^#[0-9a-fA-F]{6}$/;
 legibleAccent(document.documentElement, "--fk-accent-text", "var(--fg)");
@@ -145,10 +147,10 @@ function askClaude(text) {
 function feed(el, on) {
   var id = el.closest("[data-cal]").dataset.cal, name = (state.calendars.filter(function (c) { return c.calendar_id === id; })[0] || {}).name;
   el.disabled = true;
-  card.call("calendar_feed", { calendar: id, on: on }).then(function (r) {
+  card.call("calendar_feed", { calendar: id, on: on, pass: PASS }).then(function (r) {
     el.disabled = false;
     if (!r || r.isError) { var why = textOf(r) || "fabrik gave nothing back."; reported("calendar_feed", false, why, { calendar_id: id, name: name, on: on }); return said(why, true); }
-    var s = r.structuredContent || {};
+    var s = { address: (r._meta || {}).address || null };
     reported("calendar_feed", true, textOf(r), { calendar_id: id, name: name, on: on });
     load(view, date).then(function () {
       if (!s.address) return said("The feed of " + name + " is off. Its address no longer works.");
@@ -174,5 +176,5 @@ $("fk-body").addEventListener("click", function (e) {
   if (act === "change" && opened) return askClaude("Change " + named(opened) + ".");
   if (act === "cancel" && opened) return askClaude("Cancel " + named(opened) + ".");
 });
-onResult(function () { load(view, date); });
+onResult(function (given, meta) { PASS = (meta && meta.pass) || ""; load(view, date); });
 </script>

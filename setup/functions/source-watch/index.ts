@@ -395,7 +395,12 @@ async function takeReplies(sql: postgres.Sql, client: ImapFlow, rows: Record<str
   let changed = 0;
   for (const row of rows) {
     if (suspect.has(String(row.key))) continue;
-    const from = [...String(row.from ?? "").toLowerCase().matchAll(/<([^<>\s]+)>|([^\s,<>]+@[^\s,<>]+)/g)].map((m) => m[1] ?? m[2]);
+    // The sender's one address: the address in angle brackets where there is one, so a display name that looks like
+    // an address counts for nothing, or else the bare address. A From with two addresses gives no reply.
+    const fromText = String(row.from ?? "").toLowerCase();
+    const bracketed = [...fromText.matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]);
+    const from = bracketed.length ? bracketed : [...fromText.matchAll(/[^\s,<>"]+@[^\s,<>"]+/g)].map((m) => m[0]);
+    if (from.length !== 1) continue;
     for (const att of (row.attachments as { part?: string; mime_type: string }[]) ?? []) {
       if (att.mime_type !== "text/calendar" || !att.part) continue;
       try {

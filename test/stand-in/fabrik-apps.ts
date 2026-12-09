@@ -2897,16 +2897,22 @@ try {
     feedIn?.structuredContent?.added === 1 && madePreview?.structuredContent?.preview === true && ok(made)
       && JSON.stringify((withMade?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Weekly review", "Feed meeting", "Planning", "Stand-up", "Dentist, moved", "Holiday"]),
     { feedIn: feedIn?.structuredContent ?? feedIn, madePreview: madePreview?.structuredContent ?? madePreview, made, withMade: withMade?.structuredContent });
+  const ownCalendar = (week?.structuredContent?.calendars ?? [])[0]?.calendar_id;
+  const feedNoPass = await tool(ownerToken, "card_call", { card: "calendar", name: "calendar_feed", arguments: { calendar: ownCalendar, on: true } });
+  const feedStillOff = (await sql`select feed_token_hash is null as off from fabrik.calendar where calendar_id = ${ownCalendar}`)[0]?.off;
+  check("calendar_feed with no card's pass is refused, and the feed stays off",
+    feedNoPass?.isError === true && feedStillOff === true && !JSON.stringify(feedNoPass).includes("calendar-feed/"), feedNoPass);
   const calCard = await openCard(ownerToken, "show_calendar", { view: "week", date: "2026-12-07" });
   await until(() => within(calCard, "#cc-days").includes("Weekly review"), "the calendar card's week", calCard);
   const cardWeek = within(calCard, "#cc-days");
   calCard.press(calCard.doc.querySelector('[data-cal] [data-feed="on"]'));
   await until(() => calCard.doc.querySelector(".cc-address") !== null, "the feed's address", calCard);
-  const feedAddress = calCard.doc.querySelector(".cc-address")?.value ?? "";
+  const calFeedAddress = calCard.doc.querySelector(".cc-address")?.value ?? "";
   check("the calendar card draws the week from My calendar, and Turn feed on shows the feed's address on the card, which no report to the agent holds",
-    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}$/.test(feedAddress)
-      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(feedAddress.split("/").pop()!),
-    { cardWeek, feedAddress, called: calCard.called, told: calCard.told });
+    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}$/.test(calFeedAddress)
+      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!)
+      && !JSON.stringify(calCard.result).includes("calendar-feed/"),
+    { cardWeek, calFeedAddress, called: calCard.called, told: calCard.told });
   await calCard.close();
   const calTools = (((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[]);
   const calDescribed = String(calTools.find((t) => t.name === "calendar")?.description ?? "");

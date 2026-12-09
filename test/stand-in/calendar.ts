@@ -9,7 +9,8 @@
 // - A person who reads no scope the shared calendar is in sees none of its events, and can change none of them.
 // - An import with a higher sequence replaces an event, and one with a lower sequence doesn't.
 // - The calendar-feed function, at a feed's address, answers text/calendar that parse.ts reads back to the same events;
-//   the address of a feed turned off, and a made-up one, answer 404.
+//   the address of a feed turned off, a made-up one, and a shared calendar's whose feed's maker lost their grant,
+//   answer 404.
 // - A METHOD:REPLY sets the attendee's partstat on an event whose organizer is the mailbox, and a reply to an older
 //   sequence, or from another mailbox's event, changes nothing.
 // run.sh runs it.
@@ -17,6 +18,7 @@ import postgres from "npm:postgres@3.4.9";
 import { occurrencesBetween, repliesOf, type StoredEvent } from "../../setup/functions/_shared/ical/calendar.ts";
 import { parseIcal } from "../../setup/functions/_shared/ical/parse.ts";
 import { answerFeed } from "../../setup/functions/calendar-feed/index.ts";
+import { writeCalendar } from "../../setup/functions/_shared/ical/write.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 let failed = 0;
@@ -151,11 +153,31 @@ try {
       && back.events.some((e) => e.summary === "Shop closed" && e.allDay && e.start.value === "20261225")
       && /TZID:Europe\/London/.test(text) && /TZID:America\/New_York/.test(text) && stored === 1 && text.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75),
     { status: res.status, problems: back.problems, events: back.events.map((e) => [e.uid, e.summary, e.start.value, e.recurrenceId?.value]) });
+  const [{ z }] = await sql`select authorisation_id as z from fabrik.authorisation where executor_actor_id = ${a}::uuid and revoked_at is null`;
+  await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: admin, role: "authenticated" })}, true)`;
+    await tx`select fabrik_private.revoke_authorisation(${z}::uuid, 'Calendar stand-in')`;
+  });
+  const revoked = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${feedOn.token}`), read);
+  await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${a}::uuid, (select scope_id from fabrik.scope where code='cal_team'),
+    array['activity','decision','evidence','model'], null::uuid, array['read','create','edit'], null::timestamptz, 'Calendar stand-in again')`;
+  const restored = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${feedOn.token}`), read);
+  check("a shared calendar's feed answers 404 once the person who turned it on may no longer change the calendar",
+    revoked.status === 404 && !(await revoked.text()).includes("Stock") && restored.status === 200, { revoked: revoked.status, restored: restored.status });
+  await restored.body?.cancel();
   await as(ann, "fabrik_calendar_feed", [rota, false]);
   const off = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${feedOn.token}`), read);
   const madeUp = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${"0".repeat(64)}`), read);
   check("a feed turned off, and an address no feed has, answer 404 and nothing of the calendar",
     off.status === 404 && madeUp.status === 404 && !(await off.text()).includes("Stock") && !(await madeUp.text()).includes("Stock"), { off: off.status, madeUp: madeUp.status });
+
+  // A uid and a rule holding a line break, as an import could carry, can't add a line of their own to the file.
+  const one = (await as(ann, "fabrik_calendar_events", ["2026-12-01", "2027-02-01", [rota], null])).events.find((e: StoredEvent) => e.uid === suid && !e.recurrence_id);
+  const forged = writeCalendar([{ ...one, uid: "x\r\nATTENDEE:mailto:intruder@elsewhere.example", rrule: "FREQ=WEEKLY\nORGANIZER:mailto:intruder@elsewhere.example" }], { name: "Shop rota" });
+  const forgedBack = parseIcal(forged);
+  check("a line break in a uid or a rule is dropped, so it adds no attendee or organizer to the file",
+    !/^(ATTENDEE|ORGANIZER)[:;].*intruder/m.test(forged) && forgedBack.events.length === 1 && forgedBack.events[0].attendees.length === 0 && !forgedBack.events[0].organizer,
+    forged.split("\r\n").filter((l) => l.includes("intruder")));
 
   // A reply to an invitation the mailbox sent.
   const invite = await as(ann, "fabrik_event_save", [{ summary: "Tasting", dtstart: "2026-12-18T15:00", dtend: "2026-12-18T16:00", tzid: "Europe/London",

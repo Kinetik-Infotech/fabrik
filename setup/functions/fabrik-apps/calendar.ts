@@ -10,6 +10,7 @@
 // calendar card: a day, week or month, with each calendar's feed on and off, whose address is given once, there alone.
 import { z } from "npm:zod@4.3.6";
 import { answer, call, type Ctx, refused, type Result, scopeOf, type Tool, tool } from "./tool.ts";
+import { issuePass, passHolds } from "./connections.ts";
 import { appTool, cardUri, doneBox, withCardData } from "./cards.ts";
 import { objectPath } from "./ported.ts";
 import { importFromIcal, importFromRow, type ImportEvent, occurrencesBetween, type StoredCalendar, type StoredEvent } from "../_shared/ical/calendar.ts";
@@ -267,8 +268,19 @@ async function icsFile(ctx: Ctx, scope: string, path: string): Promise<string> {
   if (typeof found === "string") throw new Error(found);
   const res = await ctx.project(`/storage/v1/object/authenticated/${found.code}/${encoded}`);
   if (!res.ok || !res.body) { await res.body?.cancel(); throw new Error(`${path} in ${found.name} could not be read: there is no such file, or you may not read it.`); }
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.length > ICS_BYTES) throw new Error(`${path} is over ${ICS_BYTES / 1024 / 1024} MB, the largest calendar file fabrik imports.`);
+  const tooLarge = `${path} is over ${ICS_BYTES / 1024 / 1024} MB, the largest calendar file fabrik imports.`;
+  if (Number(res.headers.get("content-length") ?? 0) > ICS_BYTES) { await res.body.cancel(); throw new Error(tooLarge); }
+  // Read a piece at a time, stopping once the file passes the limit, so a large file is never held whole.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > ICS_BYTES) throw new Error(tooLarge);
+    chunks.push(chunk);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { bytes.set(c, at); at += c.length; }
   return new TextDecoder().decode(bytes);
 }
 
@@ -320,6 +332,10 @@ export function windowOf(view: "day" | "week" | "month", date: string): { from: 
   return { from: first.toISOString(), to: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString() };
 }
 
+const CARD = "calendar";
+/** What calendar_feed answers a call without the card's pass, or with one out of time. */
+const CARD_ONLY = "Only the calendar card turns a feed on or off, and this one has expired. Show the calendar card again.";
+
 const viewArg = z.enum(["day", "week", "month"]).optional().describe("A day, a week from Monday, or a month. A week when left out.");
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("A day in the window, such as 2026-12-14. Today when left out.");
 
@@ -339,10 +355,16 @@ const showCalendar = tool({
     "The card reads fabrik itself, as the person. " + doneBox("show_calendar", "Is the calendar as you want it?"),
   input: z.object({ view: viewArg, date: dateArg }),
   meta: { ui: { resourceUri: cardUri("calendar") } },
-  run: (ctx, a) => withCardData({
-    content: [{ type: "text", text: `The calendar card is shown, a ${a.view ?? "week"} of events. ${doneBox("show_calendar", "Is the calendar as you want it?")}` }],
-    structuredContent: { card: "calendar", view: a.view ?? "week", date: a.date ?? null },
-  }, cardState(ctx, a)),
+  run: async (ctx, a) => {
+    // calendar_feed gives a feed's address, which reads the calendar without a sign-in, so it runs only for this card:
+    // the card's pass goes in _meta, which the host gives the card and not the model, as the Add person card's does.
+    const pass = await issuePass(ctx.person, Date.now(), CARD);
+    return withCardData({
+      content: [{ type: "text", text: `The calendar card is shown, a ${a.view ?? "week"} of events. ${doneBox("show_calendar", "Is the calendar as you want it?")}` }],
+      structuredContent: { card: CARD, view: a.view ?? "week", date: a.date ?? null },
+      ...(pass ? { _meta: { pass } } : {}),
+    }, cardState(ctx, a));
+  },
 });
 
 const calendarCardState = appTool(["calendar"], {
@@ -355,15 +377,16 @@ const calendarCardState = appTool(["calendar"], {
 const calendarFeed = appTool(["calendar"], {
   name: "calendar_feed",
   description: "Turn a calendar's feed on, with a new address, which this answer alone gives, or off, which ends the address.",
-  input: z.object({ calendar: z.string().uuid(), on: z.boolean() }),
+  input: z.object({ calendar: z.string().uuid(), on: z.boolean(), pass: z.string().max(1000).optional() }),
   run: async (ctx, a) => {
+    if (!await passHolds(a.pass, ctx.person, Date.now(), CARD)) return refused(CARD_ONLY);
     const got = await call(ctx, "fabrik_calendar_feed", { p_calendar: a.calendar, p_on: a.on });
     if (got.isError) return got;
     const s = got.structuredContent as { token?: string | null; name: string; feed_on: boolean; calendar_id: string };
     const address = s.token ? `${Deno.env.get("SUPABASE_URL") ?? ""}/functions/v1/calendar-feed/${s.token}` : null;
-    // The address goes to the card alone: the text the model reads holds none of it.
+    // The address goes to the card alone, in _meta: neither the text nor structuredContent holds it.
     return { content: [{ type: "text", text: `The feed of ${s.name} is ${s.feed_on ? "on, with a new address shown on the card once" : "off"}.` }],
-      structuredContent: { calendar_id: s.calendar_id, name: s.name, feed_on: s.feed_on, address } };
+      structuredContent: { calendar_id: s.calendar_id, name: s.name, feed_on: s.feed_on }, ...(address ? { _meta: { address } } : {}) };
   },
 });
 

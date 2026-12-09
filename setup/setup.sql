@@ -13643,7 +13643,8 @@ set role fabrik_owner;
 -- Each calendar. One with no scope is its owner's own: only they read and change it. One in a scope is read by whoever
 -- reads the scope as a whole, and changed by whoever holds create or edit on the whole scope, or administers it.
 -- imported_from names the source a feed's calendar copies, and copies_imported_at when its owner's calendar copies were
--- first imported into it. feed_token_hash is the SHA-256 of its feed's address, or null while the feed is off.
+-- first imported into it. feed_token_hash is the SHA-256 of its feed's address, or null while the feed is off, and
+-- feed_by who turned it on: the address works only while they may still change the calendar.
 create table if not exists fabrik.calendar (
  calendar_id uuid primary key default gen_random_uuid(),
  scope_id uuid references fabrik.scope(scope_id),
@@ -13652,6 +13653,7 @@ create table if not exists fabrik.calendar (
  colour text check (colour ~ '^#[0-9a-f]{6}$'),
  tzid text not null default 'UTC' check (length(tzid) between 1 and 64),
  feed_token_hash text unique check (feed_token_hash ~ '^[0-9a-f]{64}$'),
+ feed_by uuid references fabrik.actor(actor_id),
  imported_from text check (length(imported_from) between 1 and 200),
  copies_imported_at timestamptz,
  created_at timestamptz not null default clock_timestamp(),
@@ -13662,6 +13664,7 @@ create unique index if not exists calendar_own_idx on fabrik.calendar(owner_acto
 create unique index if not exists calendar_source_idx on fabrik.calendar(imported_from) where imported_from is not null;
 create index if not exists calendar_scope_idx on fabrik.calendar(scope_id);
 create index if not exists calendar_creator_idx on fabrik.calendar(created_by);
+create index if not exists calendar_feed_by_idx on fabrik.calendar(feed_by);
 
 -- Each event, as RFC 5545's VEVENT holds it. A repeating event is its rule, rrule, with rdate's extra occurrences and
 -- exdate's removed ones, each the occurrence's start. A change to one occurrence is a row with the series' uid and that
@@ -14440,9 +14443,9 @@ begin
  cal:=fabrik_private.calendar_named(p_calendar,true);
  if p_on then
   token:=replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-','');
-  update fabrik.calendar set feed_token_hash=encode(sha256(convert_to(token,'UTF8')),'hex') where calendar_id=cal.calendar_id;
+  update fabrik.calendar set feed_token_hash=encode(sha256(convert_to(token,'UTF8')),'hex'),feed_by=a.actor_id where calendar_id=cal.calendar_id;
  else
-  update fabrik.calendar set feed_token_hash=null where calendar_id=cal.calendar_id;
+  update fabrik.calendar set feed_token_hash=null,feed_by=null where calendar_id=cal.calendar_id;
  end if;
  insert into fabrik_private.calendar_change(calendar_id,change,actor_id) values(cal.calendar_id,case when p_on then 'feed_on' else 'feed_off' end,a.actor_id);
  return jsonb_build_object('calendar_id',cal.calendar_id,'name',cal.name,'feed_on',p_on,'token',token);
@@ -14464,7 +14467,8 @@ grant execute on function fabrik.fabrik_calendars(), fabrik.fabrik_calendar_even
 
 -- A calendar's feed, found by its address's SHA-256: the calendar's name and zone, and its events, each series and each
 -- event of the last 400 days or later, 5000 at most. Nothing for a feed that is off, a calendar whose scope is turned off,
--- or a person's own calendar whose person is turned off. calendar-feed calls it.
+-- or a person's own calendar whose person is turned off. A shared calendar's feed works only while the person who turned
+-- it on is enabled and may still change the calendar, as changeable_calendars decides. calendar-feed calls it.
 create or replace function fabrik_private.calendar_feed_read(p_hash text) returns jsonb
 language sql stable security definer set search_path=pg_catalog as $$
  select jsonb_build_object('calendar',jsonb_build_object('calendar_id',c.calendar_id,'name',c.name,'tzid',c.tzid),
@@ -14475,7 +14479,13 @@ language sql stable security definer set search_path=pg_catalog as $$
  from fabrik.calendar c
  where p_hash ~ '^[0-9a-f]{64}$' and c.feed_token_hash=p_hash
   and case when c.scope_id is null then exists(select 1 from fabrik.actor o where o.actor_id=c.owner_actor_id and o.enabled)
-   else exists(select 1 from fabrik.scope s where s.scope_id=c.scope_id and s.enabled) end
+   else exists(select 1 from fabrik.scope s join fabrik.actor b on b.actor_id=c.feed_by and b.enabled
+    where s.scope_id=c.scope_id and s.enabled
+     and ((b.authority_class='administrator' and not s.is_private)
+      or exists(select 1 from fabrik.authorisation z where z.executor_actor_id=b.actor_id and z.scope_id=s.scope_id
+       and z.mode='standing_permission' and z.revoked_at is null and z.record_id is null and not z.own_records
+       and 'read'=any(z.allowed_actions) and z.allowed_actions && array['create','edit']
+       and fabrik_private.authority_live(z.authorisation_id)))) end
 $$;
 
 -- Imports a calendar feed's events into its own calendar, in the scope its source was saved in, made the first time and

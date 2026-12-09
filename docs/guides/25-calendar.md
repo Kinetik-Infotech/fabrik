@@ -2,7 +2,7 @@
 
 # Calendar
 
-<!-- Also called: calendar; my calendar; events; meetings; diary; schedule; shared calendar; calendar feed; subscribe to a calendar; ics -->
+<!-- Also called: calendar; my calendar; events; meetings; diary; shared calendar; calendar feed; subscribe to a calendar; ics -->
 
 fabrik stores your calendar. Ask Claude what's on today, when you're free this week, or to add, move or cancel an event. The fabrik app in Slack answers from the same calendar.
 
