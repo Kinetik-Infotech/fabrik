@@ -1279,7 +1279,7 @@ begin
  -- entities through entity_meaning and their relations and sources by their keys. A part is searched when its file's
  -- or record's version is in ready, which is read once and held in a hash, so no step reads every part the user can
  -- open. The words, the nearest parts and entities, and the entities waiting are read as file search's owner, each
- -- keeping only the versions readable_versions gives. Upgrades 0024-search-by-index and 0025-search-as-owner.
+ -- keeping only the versions readable_versions gives. Upgrades 0022-search-by-index and 0023-search-as-owner.
  with recursive visible as materialized (
   -- Each file the user can open in the buckets searched, at its latest version not retired, and each record's latest
   -- version. apart marks a file or a record in a bucket ranked apart, in a search across every bucket. A file's bucket
@@ -3115,7 +3115,7 @@ revoke all on function file_search.work_counts(text[],text[],uuid) from public, 
 
 -- ===================================================================
 -- Claims and counts of what waits for a vector, through indexes of the person's own files, from upgrade
--- 0023-claims-by-index.
+-- 0021-claims-by-index.
 -- ===================================================================
 -- Each bucket's files, as their versions name them.
 create index if not exists file_version_bucket_file on file_search.file_version(bucket_id, object_id) where object_id is not null;
@@ -3130,7 +3130,7 @@ create index if not exists sentence_device_waiting on file_search.chunk_sentence
 -- files once, by their versions. For each kind it walks chunk_device_waiting or sentence_device_waiting for those
 -- files. It looks at 1,000 rows at most, leaving out rows tried in the last 5 minutes or claimed in the last 10. It
 -- checks each row again in that order and takes the first it may, file by file. So a claim reads a bounded number of
--- pages however much waits. Upgrade 0023-claims-by-index.
+-- pages however much waits. Upgrade 0021-claims-by-index.
 create or replace function file_search.claim_for_device(p_claimant uuid, p_buckets text[], p_limit integer, p_object uuid default null)
 returns table(kind text, id uuid, body text)
 language plpgsql volatile set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
@@ -3189,7 +3189,7 @@ end $$;
 -- is superseded or withheld. A sentence counts unless it is held, so its part waits or has its vector. A retired
 -- version's waiting parts and sentences are retired with it, so the count reads no version. Each count walks
 -- chunk_device_waiting or sentence_device_waiting for the buckets' files. It stops at 10,000, and at_least is then
--- true. Upgrade 0023-claims-by-index.
+-- true. Upgrade 0021-claims-by-index.
 create or replace function file_search.waiting_for_device(p_buckets text[]) returns jsonb
 language plpgsql stable set search_path=pg_catalog set enable_seqscan=off set enable_bitmapscan=off as $$
 declare cap constant integer:=10000; files uuid[]; ch bigint; se bigint;
@@ -3207,7 +3207,7 @@ revoke all on function file_search.claim_for_device(uuid,text[],integer,uuid), f
 
 -- The upgrades this build already contains, so a new project has none pending.
 -- ===================================================================
--- Search through indexes, from upgrade 0024-search-by-index.
+-- Search through indexes, from upgrade 0022-search-by-index.
 -- ===================================================================
 -- Each part's and each entity's vector, in half precision, in an hnsw index, from which a search takes the nearest.
 -- Half precision halves the index, so a project's index builds in memory.
@@ -3342,7 +3342,7 @@ rows 1 language sql stable security definer set search_path=pg_catalog as $$
  -- Each entity's parts are read through entity_source's key, one entity at a time in the order looked, up to the first
  -- the person may open. The function is planned without knowing p_cap, and an exists was planned as one read of every
  -- part of the versions named, which on a firm's bucket of 3,000 files ran past a minute. Upgrade
- -- 0026-waiting-entities-by-entity.
+ -- 0024-waiting-entities-by-entity.
  hit as (select 1 from looked e cross join lateral (select 1 from file_search.entity_source s join file_search.chunk c on c.chunk_id=s.chunk_id
    where s.entity_id=e.entity_id and (s.object_id in (select a.object_id from allowed a)) is true and not c.superseded and not c.withheld
     and (c.version_id in (select a.version_id from allowed a)) is true limit 1) x
@@ -3353,4 +3353,4 @@ revoke all on function file_search.waiting_entities(uuid[],integer) from public,
 grant execute on function file_search.waiting_entities(uuid[],integer) to authenticated;
 reset check_function_bodies;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0023-claims-by-index'), ('0024-search-by-index'), ('0025-search-as-owner'), ('0026-waiting-entities-by-entity') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity') on conflict (id) do nothing;

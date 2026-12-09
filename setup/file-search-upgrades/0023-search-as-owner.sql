@@ -1,4 +1,4 @@
--- 0025-search-as-owner
+-- 0023-search-as-owner
 -- base: new
 -- redeploy: none
 -- file_search.search ran as the person and read the parts table under its row rule, which is checked once for each
@@ -173,7 +173,7 @@ begin
  -- entities through entity_meaning and their relations and sources by their keys. A part is searched when its file's
  -- or record's version is in ready, which is read once and held in a hash, so no step reads every part the user can
  -- open. The words, the nearest parts and entities, and the entities waiting are read as file search's owner, each
- -- keeping only the versions readable_versions gives. Upgrades 0024-search-by-index and 0025-search-as-owner.
+ -- keeping only the versions readable_versions gives. Upgrades 0022-search-by-index and 0023-search-as-owner.
  with recursive visible as materialized (
   -- Each file the user can open in the buckets searched, at its latest version not retired, and each record's latest
   -- version. apart marks a file or a record in a bucket ranked apart, in a search across every bucket. A file's bucket
@@ -446,4 +446,4 @@ end $$;
 revoke all on function file_search.search(text,real[],text,integer,boolean) from public, anon;
 grant execute on function file_search.search(text,real[],text,integer,boolean) to authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0025-search-as-owner') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0023-search-as-owner') on conflict (id) do nothing;

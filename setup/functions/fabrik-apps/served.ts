@@ -192,7 +192,7 @@ export const SKILL_OF: Readonly<Record<string, string>> = Object.freeze({
   public_instructions_get: "public-agent", public_instructions_save: "public-agent", public_knowledge_get: "public-agent",
   public_knowledge_save: "public-agent", public_conversations_list: "public-agent", public_conversation_get: "public-agent",
   public_conversations_delete: "public-agent", show_public_agent_setup: "public-agent",
-  show_slack_setup: "slack", show_slack_connect: "slack",
+  show_slack_setup: "slack", show_slack_connect: "slack", request_approval: "slack", slack_approval_status: "slack",
 });
 
 /**

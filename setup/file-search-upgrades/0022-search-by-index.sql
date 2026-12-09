@@ -1,5 +1,5 @@
--- 0024-search-by-index
--- base: b504584
+-- 0022-search-by-index
+-- base: ea07ae5
 -- redeploy: none
 -- file_search.search reaches every part through an index. It held every part the user can open in one table of its
 -- own and read that table whole at each step, and the graph's steps read it again for each entity and relation they
@@ -123,7 +123,7 @@ begin
  -- Every part is reached through an index: its words through chunk_words, its vector through chunk_meaning, the graph's
  -- entities through entity_meaning and their relations and sources by their keys. A part is searched when its file's
  -- or record's version is in ready, which is read once and held in a hash, so no step reads every part the user can
- -- open. Upgrade 0024-search-by-index.
+ -- open. Upgrade 0022-search-by-index.
  with recursive visible as materialized (
   -- Each file the user can open in the buckets searched, at its latest version not retired, and each record's latest
   -- version. apart marks a file or a record in a bucket ranked apart, in a search across every bucket. A file's bucket
@@ -412,4 +412,4 @@ end $$;
 revoke all on function file_search.search(text,real[],text,integer,boolean) from public, anon;
 grant execute on function file_search.search(text,real[],text,integer,boolean) to authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0024-search-by-index') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0022-search-by-index') on conflict (id) do nothing;
