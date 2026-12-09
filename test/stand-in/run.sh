@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once claim-backlog jobs sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
+STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -304,6 +304,17 @@ step_jobs() {
   wait "$side" || { cat "$WORK/side"; exit 1; }
   race check
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+}
+
+# One file search over a backlog of 45,000 parts, 9,000 entities and their relations reads each table through its
+# indexes: a bounded number of pages of each, no temporary file, and counts of what waits that stop at 100. It ends in a
+# PASS notice, and a failure stops psql.
+step_search_backlog() {
+  echo "== search-backlog.sql"
+  psql -U supabase_admin -q -f "$HERE/search-backlog.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: search backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
 # Sources and their matches: only a person who reads a source's scope reads its matches, a match without a reason is
