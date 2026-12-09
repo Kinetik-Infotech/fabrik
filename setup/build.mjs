@@ -97,7 +97,7 @@ export const FUNCTIONS = [
   { name: "file-search", verify_jwt: true, files: ["index.ts"] },
   { name: "file-search-purge", verify_jwt: true, files: ["index.ts"] },
   { name: "fabrik-upgrade", verify_jwt: true, files: ["index.ts", "upgrade-key.ts"] },
-  { name: "graph-reader", verify_jwt: false, files: ["index.ts", "prompt.ts"] },
+  { name: "graph-reader", verify_jwt: false, files: ["index.ts", "prompt.ts", "read.js"] },
   { name: "public-agent", verify_jwt: false, files: ["index.ts"] },
   { name: "slack-events", verify_jwt: false, files: ["index.ts"], shared: ICAL },
   { name: "source-pull", verify_jwt: false, files: ["index.ts"], shared: INTAKE },

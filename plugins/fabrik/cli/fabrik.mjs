@@ -51,7 +51,8 @@ import { connectorSettings, CONNECTOR_SETTINGS_USAGE } from "./connector-setting
 import { importMaxy, reportLines, LABEL_MAP, REPORT_FILE } from "./lib/import-maxy.mjs";
 import { chatPage } from "./chat-page.mjs";
 import { checkEmbedding, EMBED_USAGE, runEmbed } from "./embed.mjs";
-import { driftHandler, embedHandler, extractHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
+import { connectionsHandler, driftHandler, embedHandler, extractHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
+import { connectionCalls } from "./connections.mjs";
 import { keepCurrent, watchFolders } from "./watch.mjs";
 import { QUERY_USAGE, runQuery, toParquet, TO_PARQUET_USAGE } from "./query.mjs";
 import { embeddingReady, loadModel } from "./lib/embedding.mjs";
@@ -449,13 +450,15 @@ export async function embedCommand(argv, cwd = process.cwd(), home = homedir(), 
   return runEmbed({ call, loadModel, jobs, download: (bucket, path) => storage.download(bucket, path), ...io });
 }
 
-/** fabrik work: device jobs run on this computer, as the signed-in person, with the lock in the folder. Returns the
- * exit code. */
+/** fabrik work: device jobs run on this computer, as the signed-in person, with the lock in the folder. The connections
+ * handler runs as many calls side by side as the fabrik plugin's connections setting says, and is left out while it is
+ * off. Returns the exit code. */
 export async function workCommand(argv, cwd = process.cwd(), home = homedir(), io = {}) {
   const { call, storage, who } = signedInTools(argv, WORK_USAGE, cwd, home);
   const current = () => keepCurrent(cwd, { call, send: watchSender(who), email: who.email, say: io.say });
   return runWork({ folder: cwd, call, keepCurrent: current, ...io, handlers: { extract: extractHandler({ storage }), embed: embedHandler(loadModel),
-    profile: profileHandler({ storage }), match: matchHandler({ storage }), drift: driftHandler({ storage }) } });
+    profile: profileHandler({ storage }), match: matchHandler({ storage }), drift: driftHandler({ storage }),
+    ...(connectionCalls() ? { connections: connectionsHandler({ calls: connectionCalls() }) } : {}) } });
 }
 
 /** The --project and --email of argv, and the words and other options left: { sign, words, options }. */

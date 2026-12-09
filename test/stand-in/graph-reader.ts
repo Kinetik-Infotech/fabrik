@@ -144,6 +144,9 @@ try {
   const [{ r: privateScope }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_scope('graph_private', 'Graph private', 'A private stand-in scope', 'Stand-in', true, ${p}::text) as r`);
   check("the person's private scope is made", privateScope.is_private === true, privateScope);
 
+  // The graph reader takes a file's parts once its text has waited worker_wait for a computer to read them; here at once.
+  await sql`update file_search.worker_settings set worker_wait=interval '0'`;
+
   // A file's text, as file-search-worker records it, with one chunk a part.
   async function upload(bucket: string, name: string, parts: string[]): Promise<string[]> {
     await sql`insert into storage.objects(bucket_id, name, owner_id, metadata) values (${bucket}, ${name}, ${h}, ${JSON.stringify({ eTag: crypto.randomUUID() })}::jsonb)`;

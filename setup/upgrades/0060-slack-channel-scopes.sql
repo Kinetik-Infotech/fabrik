@@ -1,5 +1,5 @@
--- 0059-slack-channel-scopes
--- base: 44c5e74
+-- 0060-slack-channel-scopes
+-- base: 6cd5a2d
 -- redeploy: fabrik-apps, slack-events
 -- Answers in a Slack channel. A mention of the business's Slack app in a channel is answered in a thread under the
 -- question, where everyone in the channel reads it, so it reads only the scopes an administrator opens to channels, and
@@ -243,4 +243,4 @@ reset role;
 revoke create on schema fabrik from fabrik_reader;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0059-slack-channel-scopes') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0060-slack-channel-scopes') on conflict (id) do nothing;

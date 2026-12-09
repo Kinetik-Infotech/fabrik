@@ -1,4 +1,4 @@
--- fabrik_tests 1.21.0
+-- fabrik_tests 1.22.0
 -- fabrik: setup tests, installed as stored functions in their own schema, fabrik_tests.
 -- Install this file once, as the postgres login, then run the checks part by part, in order:
 --   select fabrik_tests.parts();
@@ -4569,7 +4569,8 @@ begin
   delete from vault.secrets where name='anthropic_api_key';
   if not exists(select 1 from vault.secrets where name='file_search_project_url') then perform vault.create_secret('http://127.0.0.1:1','file_search_project_url','Rolled-back fixture'); end if;
   if not exists(select 1 from vault.secrets where name='graph_reader_secret') then perform vault.create_secret('rolled-back','graph_reader_secret','Rolled-back fixture'); end if;
-  -- A part waiting in an ordinary scope.
+  -- A part waiting in an ordinary scope, for the graph reader at once rather than after a computer's hour.
+  update file_search.worker_settings set worker_wait=interval '0';
   insert into storage.objects(bucket_id,name,owner_id,metadata) values('auth_test_graph','part.md',h::text,'{"eTag":"g1"}');
   select version_id into v from file_search.file_version where bucket_id='auth_test_graph' and name='part.md' and state='waiting';
   perform file_search.record_file_text(v,'extracted','[{"ordinal":0,"place":"part 1","body":"Northfield supplies AC-01.","section":0}]'::jsonb,null,
@@ -5649,4 +5650,4 @@ end $run$;
 
 revoke execute on all functions in schema fabrik_tests from public, anon, authenticated, service_role;
 
-comment on function fabrik_tests.run() is 'fabrik_tests 1.21.0';
+comment on function fabrik_tests.run() is 'fabrik_tests 1.22.0';
