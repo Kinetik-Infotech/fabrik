@@ -7,7 +7,7 @@ description: Use for Slack. That covers asking the agent in Slack and a person's
 
 A person asks their fabrik agent in Slack, in a direct message to the business's Slack app, or by mentioning the app in a channel. The answer comes to them alone, in a direct message. A mention in a channel gets only a note in that channel, which the asker alone sees.
 
-Each answer reads fabrik as the person who asked, so it holds only what they can open in fabrik. In Slack the agent only reads: search, read a record and list records. Asked to change anything, it answers "Ask for that in Claude, where you can approve it." fabrik keeps no question and no answer from Slack. Slack keeps the messages in the person's direct message, as it keeps any message.
+Each answer reads fabrik as the person who asked, so it holds only what they can open in fabrik. In Slack the agent only reads: search, read a record, list records and read the calendar. A question about events, meetings, free time or a day goes to `calendar`, which reads fabrik's calendars as the person, as the calendar skill says. Asked to change anything, it answers "Ask for that in Claude, where you can approve it." fabrik keeps no question and no answer from Slack. Slack keeps the messages in the person's direct message, as it keeps any message.
 
 Each business makes its own Slack app, so its questions reach its own fabrik project alone. Anthropic charges the Anthropic API key typed on the Slack setup card for every answer. It is kept apart from every other key, so turning Slack on turns nothing else on.
 

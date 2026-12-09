@@ -6,7 +6,7 @@
 
 You can ask your fabrik agent in Slack. Send the business's Slack app a direct message, or mention it in a channel. The answer comes to you alone, in a direct message. A mention in a channel gets only a note there, which only you see.
 
-Each answer reads fabrik as you, so it holds only what you can open in fabrik. In Slack the agent only reads. fabrik keeps no question and no answer. Slack keeps the messages, so an answer that quotes a record leaves a copy there.
+Each answer reads fabrik as you, so it holds only what you can open in fabrik. In Slack the agent only reads. It answers about your day or week from your calendar in fabrik, as guide 25 says. fabrik keeps no question and no answer. Slack keeps the messages, so an answer that quotes a record leaves a copy there.
 
 ## 1. Setting up the Slack app
 

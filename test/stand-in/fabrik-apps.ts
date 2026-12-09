@@ -517,7 +517,7 @@ try {
     guideWrongName.body?.result?.isError === true && /topic/.test(wrongName) && /about/.test(wrongName), guideWrongName.body);
   // fabrik's skills, served under the MCP Skills extension, in the instructions' index and through read_skill, to a
   // person with no grant, since they read no records.
-  const SKILL_NAMES = ["board", "brand", "business", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
+  const SKILL_NAMES = ["board", "brand", "business", "calendar", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
     "notion-import", "obsidian-import", "outstanding", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
   const URIS = SKILL_NAMES.map((n) => `skill://fabrik/${n}/SKILL.md`);
   const { SKILLS: SKILL_FILES } = await import("../../setup/functions/fabrik-apps/skills.ts");

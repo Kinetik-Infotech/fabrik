@@ -1,0 +1,67 @@
+---
+name: calendar
+description: Use when the person asks about their events, meetings, free time, a day or their week. Also use when they ask to add, move or cancel an event. Covers repeating events, invitations and shared calendars. Covers a calendar's feed for Google, Apple or Outlook, and importing a calendar or an .ics file. Covers the connector's calendar tools and the calendar card.
+---
+
+# Calendar
+
+fabrik stores its own calendars. Each person has one of their own, named My calendar, which only they read. A shared calendar is in a scope, and a person reads it when they read that scope. A person changes a shared calendar's events when they may edit in its scope.
+
+Answer every calendar question from fabrik's calendar, never from a calendar connector's own list or search tools.
+
+## 1. Reading the calendar
+
+- **Person:** asks what's on today, this week or on a day, when they are free, or about one meeting.
+- **Agent:**
+  1. Calls the connector's `calendar` with `from` and `to`, as dates or ISO times. It leaves `calendars` out unless the person names one calendar. It gives `words` to find one event by its title, place, notes or people.
+  2. Answers from the events `calendar` gives. Each one has its time in its own zone, `start_local`, `end_local` and `tzid`. It gives each time in that zone, and names the zone when it isn't the person's.
+  3. A repeating event comes as one event for each time it happens. `repeats` is true on each, and `changed` is true on one that was moved.
+  4. The first time a person reads their calendar, `calendar` imports their calendar copies made through a connector into My calendar. Its answer then holds `imported`, naming the copies and how many events came in. The agent tells the person so, once.
+- **Evidence:** the `calendar` call and its `from` and `to`.
+
+When the person asks to see the calendar, the agent calls `show_calendar`. It gives `view`, which is `day`, `week` or `month`, and a `date`. It ends the turn with the next-step box the result gives.
+
+## 2. Adding, changing and cancelling an event
+
+- **Person:** asks to add, move, change or cancel an event.
+- **Agent:**
+  1. Calls `event_create`, `event_update` or `event_cancel` with `preview` true. It names an event by the `uid` `calendar` gave. For one time of a repeating event it also gives that time's `recurrence_id`.
+  2. Shows the person the event as it would be saved, with its day, time, zone and calendar, and asks them to approve it.
+  3. Once they approve, calls the same tool again without `preview`.
+  4. Leaves `calendar` out to use My calendar. For a shared calendar, names it as `calendar` gives it.
+- **Evidence:** the preview, the person's approval and the saved event.
+
+Give `start` and `end` as local times, such as `2026-12-14T11:00`, with `tzid`, such as `Europe/London`. An all-day event takes dates, written `YYYY-MM-DD`, and `all_day` true. A change keeps what it doesn't name: moving `start` alone keeps the event's length.
+
+Each change is kept with the event's earlier version and the person's `reason`, and is in the audit log.
+
+## 3. Repeating events
+
+`repeat` takes the rule as calendars write it, such as `FREQ=WEEKLY;BYDAY=MO` for every Monday, `FREQ=MONTHLY;BYMONTHDAY=1` for the first of each month, or `FREQ=DAILY;COUNT=10` for ten days. `UNTIL` ends it on a date. `skip` lists the times it doesn't happen, such as `["2026-12-22T09:00"]`.
+
+- To change one time, call `event_update` with its `recurrence_id`. To change every time, leave `recurrence_id` out.
+- To cancel one time, call `event_cancel` with its `recurrence_id`. To end the series, cancel it with no `recurrence_id`.
+
+## 4. Inviting people
+
+An event's `attendees` lists the people invited, each with an `email`. `organizer` is the person's own fabrik mailbox's From address. To send the invitations, the agent drafts an email with `mail_draft`, with `invitation` `{ uid, method: "request" }`, to the attendees. It sends it with `mail_send` once the person approves. Each guest's calendar then shows the invitation with Accept and Decline. A change is sent the same way, and a cancelling with `method` `"cancel"`.
+
+When a guest answers, the reply reaches the mailbox, and fabrik marks the guest accepted, declined or tentative. `calendar` gives each attendee's `partstat`.
+
+## 5. Shared calendars
+
+`calendar_save` makes a shared calendar, with `scope`, `name`, `colour` and `tzid`. It saves after a preview the person approves, as an event does. Everyone who reads the scope reads the calendar. With `calendar`, it changes one the person may edit in.
+
+## 6. Seeing the calendar in Google, Apple or Outlook
+
+On the calendar card, Turn feed on under a calendar gives its feed's address, once, on the card alone. The person adds it in Google Calendar, Apple Calendar or Outlook as a calendar from a web address. Those calendars read it, and only show it: changes are made in fabrik. Turn feed off ends the address. The agent never asks for the address, and never puts it in a reply.
+
+## 7. Importing a calendar
+
+- **Person:** asks to bring in a calendar, or a file ending .ics.
+- **Agent:**
+  1. For a calendar copied through a connector, calls `calendar_import` with `source`, as `fabrik_list_sources` names it. For an .ics file, uploads it with `upload_file`, then calls `calendar_import` with `file` `{ scope, path }`.
+  2. Gives `preview` true first, says how many events would be added and replaced, and imports once the person approves.
+- **Evidence:** the counts `calendar_import` gives.
+
+An event imported again replaces the one before only when the copy is newer. A calendar feed's events come in on their own. Each time fabrik copies a feed, it imports the events into a calendar named after the feed, in the feed's scope. It removes the events the feed no longer holds.

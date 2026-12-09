@@ -184,13 +184,9 @@ A row taken again with the same key replaces the one before: `query_copies` give
 
 ### Calendar questions
 
-- **Person:** asks about their events, meetings, free time or week.
-- **Agent:**
-  1. Calls the connector's `calendar` with `from` and `to`. It leaves `sources` out, so every calendar fabrik keeps is read, unless the person names one calendar.
-  2. A calendar copied through a connector may have a `last_copy` older than a day, when the person's `watch` setting is off. Then it offers to copy it again first, as section 3 says, and calls `calendar` again.
-  3. Answers from the events `calendar` gives, naming each calendar and its last copy. An event two calendars hold is one event naming both.
-  4. Never answers from a calendar connector's own list or search tools.
-- **Evidence:** the `calendar` call, and its `calendars` with each one's `last_copy`.
+A question about events, meetings, free time or a week is answered from fabrik's own calendar, as the calendar skill says. Never answer from a calendar connector's own list or search tools.
+
+A calendar copied through a connector is imported into the person's own calendar the first time they read it. After each later copy of it, the agent calls `calendar_import` with the copy's `source`, so new and changed events reach the calendar. An event imported again replaces the one before only when the copy is newer. A calendar feed's events are imported each time fabrik copies the feed, into a calendar of the feed's own.
 
 ## 10. The entity card
 
