@@ -193,9 +193,12 @@ Deno.env.set("SUPABASE_DB_URL", DB);
 // modelMs holds the model back, as the edge runtime's gte-small was seen to take from 1 to 60 seconds on a firm.
 // modelBroken makes it throw at once, before it gives a promise, as a model that cannot load may.
 let modelMs = 0;
+// modelFailsMs makes each run fail that long after it is called, as a model that gives up loading may.
 let modelBroken = false;
+let modelFailsMs = 0;
 (globalThis as Record<string, unknown>).Supabase = { ai: { Session: class { run(text: string) {
   if (modelBroken) throw new Error("the model did not load");
+  if (modelFailsMs) return new Promise((_, fail) => { Deno.unrefTimer(setTimeout(() => fail(new Error("the model gave up")), modelFailsMs)); });
   return new Promise((done) => {
     const timer = setTimeout(() => done(vectorFor(text)), modelMs);
     if (modelMs) Deno.unrefTimer(timer);
@@ -385,6 +388,28 @@ try {
   modelBroken = false;
   check("an instance whose model throws as it starts still loads, and searches by words, saying why",
     typeof brokenAnswer === "object" && (brokenAnswer.hits as { place?: string }[] | undefined)?.[0]?.place === "page 1" && /did not run: the model did not load/.test(String(brokenAnswer.degraded)), brokenAnswer);
+  // A model that fails three seconds after each call, past the wait, holds the question back no longer than the wait.
+  // Its warm-up's failure and the question's late one are both caught: the instance still serves once both have
+  // failed, and the step's own process, where an uncaught failure would end it, runs on.
+  modelFailsMs = 3_000;
+  const failingStart = performance.now();
+  let failingAnswers: { firstMs?: number; first?: Record<string, unknown>; after?: Record<string, unknown>; error?: string } = {};
+  try {
+    const failing = await load("file-search");
+    const askFailing = (query: string) => failing(new Request("http://function/", { method: "POST", headers: { Authorization: `Bearer ${reader}`, "Content-Type": "application/json" }, body: JSON.stringify({ query }) }));
+    const first = await (await askFailing("bedding")).json();
+    const firstMs = Math.round(performance.now() - failingStart);
+    modelFailsMs = 0;
+    await new Promise((r) => setTimeout(r, 3_500 - (performance.now() - failingStart)));
+    failingAnswers = { firstMs, first, after: await (await askFailing("bedding")).json() };
+  } catch (err) {
+    failingAnswers = { error: (err as Error).message };
+  }
+  modelFailsMs = 0;
+  check("a model that fails three seconds after each call gives a search by words within 2 seconds, and the instance still serves after both failures",
+    (failingAnswers.firstMs ?? Infinity) < 2_000 && /meaning was not searched/.test(String(failingAnswers.first?.degraded))
+      && (failingAnswers.after?.hits as { place?: string }[] | undefined)?.[0]?.place === "page 1" && failingAnswers.after?.degraded === null,
+    failingAnswers);
   const explained = await (await askWith(reader, { query: "zanzibar", explain: true })).json();
   const allHits: Hit[] = [...explained.reference_hits, ...explained.hits];
   const sentenceText = (h: Hit, x: Sentence) => Array.from(explained.sections[h.section].text as string).slice(x.start, x.end).join("");
