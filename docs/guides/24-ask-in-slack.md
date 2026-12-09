@@ -12,10 +12,9 @@ Each answer reads fabrik as you, so it holds only what you can open in fabrik. I
 
 Only an administrator sets up your business's own Slack app.
 
-1. In Claude, ask for the Slack setup card. Copy the app manifest it shows.
-2. At api.slack.com, choose Create New App, then From a manifest, and paste it. Install the app to the workspace.
-3. On the Slack setup card, type the app's Bot User OAuth Token, signing secret, client ID and client secret. Type an Anthropic API key, then press Save. Type them on the card alone, never in the chat.
-4. Ask each person to open the Slack card in Claude and press Connect.
+1. Ask Claude to set up Slack. Claude shows the Slack setup card, then makes the Slack app in Claude in Chrome from the card's manifest. You approve installing it in your workspace.
+2. On the Slack setup card, type the app's Bot User OAuth Token, signing secret, client ID and client secret. Type an Anthropic API key, then press Save. Type them on the card alone, never in the chat.
+3. Ask each person to open the Slack card in Claude and press Connect.
 
 Anthropic charges that API key for every answer in Slack. Turn off on the card removes the keys, and the app stops answering.
 

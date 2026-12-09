@@ -18,9 +18,10 @@ When the connector has no `show_slack_connect` tool, Claude connected to fabrik 
 Only an administrator sets Slack up. When `fabrik_get_actor` gives another `authority_class`, tell the person an administrator sets up Slack, and stop.
 
 1. Call `show_slack_setup`. The card shows the Slack app's manifest, with this project's addresses filled in, and says which keys are saved.
-2. The administrator copies the manifest. At api.slack.com/apps they choose Create New App, then From a manifest, pick the workspace and paste it. Then they install the app to the workspace.
-3. On the card they type the app's four keys and an Anthropic API key, then press Save. The app's keys are its Bot User OAuth Token, Signing Secret, Client ID and Client Secret. They type them on the card alone. Never ask for a key in the chat, and never pass one to a tool.
-4. Ask the administrator to tell each person to open the Slack card in Claude and press Connect.
+2. With the fabrik plugin, make the Slack app in Claude in Chrome, as the plugin's `fabrik:browse` skill says. Ask which Slack workspace it goes in. Open api.slack.com/apps and choose Create New App, then From a manifest. Pick that workspace, clear the sample, and type the result's `manifest` as one line of JSON. Before pressing Create, ask the administrator to approve making the app. Then open Install App and press Install to Workspace. The administrator presses Allow on Slack's page themselves.
+3. Open the app's Basic Information page, then OAuth & Permissions, for the administrator to copy each key. Never read, copy or type a key yourself. When Claude in Chrome isn't connected, the card's Make it by hand instead gives the same steps.
+4. On the card the administrator types the app's four keys and an Anthropic API key, then press Save. The app's keys are its Bot User OAuth Token, Signing Secret, Client ID and Client Secret. They type them on the card alone. Never ask for a key in the chat, and never pass one to a tool.
+5. Ask the administrator to tell each person to open the Slack card in Claude and press Connect.
 
 Turn off on the card removes every key, and Slack's answers stop. Each person's connection stays, and works again once the keys are saved again.
 
