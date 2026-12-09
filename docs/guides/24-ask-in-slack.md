@@ -2,7 +2,7 @@
 
 # Ask in Slack
 
-<!-- Also called: Slack; Slack app; ask in Slack; chat in Slack; Slack integration; approve in Slack -->
+<!-- Also called: Slack; Slack app; ask in Slack; chat in Slack; Slack integration -->
 
 You can ask your fabrik agent in Slack. Send the business's Slack app a direct message, or mention it in a channel. The answer comes to you alone, in a direct message. A mention in a channel gets only a note there, which only you see.
 
@@ -13,19 +13,13 @@ Each answer reads fabrik as you, so it holds only what you can open in fabrik. I
 Only an administrator sets up your business's own Slack app.
 
 1. Ask Claude to set up Slack. Claude shows the Slack setup card, then makes the Slack app in Claude in Chrome from the card's manifest. You approve installing it in your workspace.
-2. On the Slack setup card, type the app's Bot User OAuth Token, signing secret, client ID and client secret. Type an Anthropic API key, then press Save. Type them on the card alone, never in the chat.
+2. Open your app at api.slack.com/apps. The Bot User OAuth Token is under OAuth & Permissions, in OAuth Tokens. It starts xoxb-, and shows only once the app is installed. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials. Type the four keys on the Slack setup card. Type an Anthropic API key, then press Save. Type them on the card alone, never in the chat.
 3. Ask each person to open the Slack card in Claude and press Connect.
 
 Anthropic charges that API key for every answer in Slack. Turn off on the card removes the keys, and the app stops answering.
-
-An app made before approvals came needs Interactivity on, with the Request URL the setup card shows.
 
 ## 2. Connecting your Slack account
 
 Ask Claude for the Slack card and press Connect. Sign in to Slack with the email you sign in to fabrik with. fabrik connects it only when Slack confirms that email. The Connect link works once, for 10 minutes.
 
 Until you connect, the app answers "You aren't connected yet. Ask your administrator to connect you." Press Disconnect on the Slack card to stop its answers.
-
-## 3. Approving changes in Slack
-
-A change that needs someone else's approval can go to their Slack, with Approve and Reject. Once they approve, your agent makes that exact change, once, within 72 hours.

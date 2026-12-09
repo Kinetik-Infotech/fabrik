@@ -29,26 +29,11 @@
 // direct message. A mention in a channel also gets an ephemeral note there, IN_DM, which only the asker sees. Nothing is
 // posted where others can read it. No question, answer or history is kept: each message is answered on its own.
 //
-// Approvals sent to Slack. A change that needs another person's approval, such as a save its requester holds no grant
-// for or a deletion, can be sent to that person's direct message, with Approve and Reject. The requester calls the
-// request_approval action with their own sign-in, the change's exact request, the approver's sign-in email and why.
-// fabrik_private.slack_approval_ask keeps it, as the requester, only for the person who approves changes in the request's
-// scope, whose Slack account is connected; the direct message shows the change whole, in plain text, or isn't sent. Slack
-// posts each click to POST /interact, signed as its events are, and one more than FIVE_MINUTES old is refused. Slack gets
-// 200 at once; then fabrik_private.slack_approval_decide records the decision, only from the Slack user and workspace
-// the message went to, while that user is still tied to the approver, once, in time. Approve gives the approver's own
-// approval of the exact request with fabrik_approve_change, as them, so fabrik's own checks decide it. The message is
-// then changed to say who decided it and when, with no buttons. A refused click is answered to the clicking person
-// alone, through the click's response_url on hooks.slack.com, and an expired one also loses its buttons. A decision
-// changes nothing: the requester's agent saves the request, unchanged, with the approval's authorisation_id, which
-// approval_status gives, and fabrik takes it once, before it expires, for that exact request alone.
-//
 // An administrator calls it with their own sign-in and an action, as the fabrik-apps connector does. check says which of
 // the five keys are saved, and gives the app's manifest and this function's addresses. set_keys keeps any of bot_token,
 // signing_secret, client_id, client_secret and anthropic_key, each once it has its form, the bot token once Slack's
 // auth.test takes it and the Anthropic key once the Models API does. remove_keys deletes all five, which stops Slack
-// answering. Any signed-in person whose actor is enabled calls status, connect_link and disconnect for their own tie, and
-// request_approval and approval_status for their own approvals.
+// answering. Any signed-in person whose actor is enabled calls status, connect_link and disconnect for their own tie.
 import { AsyncLocalStorage } from "node:async_hooks";
 import postgres from "npm:postgres@3.4.9";
 import Anthropic from "npm:@anthropic-ai/sdk@0.137.0";
@@ -95,13 +80,6 @@ const MAX_QUESTION = 4000;
 /** The most characters of one tool's result Claude reads. */
 const MAX_RESULT = 20_000;
 const MODEL = "claude-haiku-5-5";
-/** The action ids of an approval's two buttons, and the decision each records. */
-export const BUTTONS = { fabrik_approve: "approved", fabrik_reject: "rejected" } as const;
-/** The most characters one preformatted part of an approval's message holds, and the most parts a message holds. */
-export const PART_CHARS = 2800;
-export const MAX_PARTS = 40;
-/** What a requester reads when the change won't fit in one Slack message. */
-export const TOO_LONG = "This change is too long to show whole in one Slack message, so it wasn't sent. Ask the approver to approve it in Claude.";
 const MAX_TOKENS = 2000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const utf8 = new TextEncoder();
@@ -166,10 +144,6 @@ export const seam = {
       const model = new (globalThis as any).Supabase.ai.Session("gte-small");
       return `{${Array.from(await model.run(query, { mean_pool: true, normalize: true }) as number[]).join(",")}}`;
     } catch { return null; }
-  },
-  /** Answers one click, to its response_url on hooks.slack.com. */
-  respond: async (url: string, body: Record<string, unknown>) => {
-    await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
   },
   // deno-lint-ignore no-explicit-any
   later: (work: Promise<unknown>) => { (globalThis as any).EdgeRuntime?.waitUntil?.(work); },
@@ -253,12 +227,11 @@ export async function stateOf(secret: string, state: string | null, now = Date.n
 
 const ADDRESS = () => `${PROJECT}/functions/v1/slack-events`;
 const CALLBACK = () => `${ADDRESS()}/callback`;
-const INTERACT = () => `${ADDRESS()}/interact`;
 
 /** The Slack app's manifest, with this project's addresses, for Create New App, From a manifest. */
 export function manifest(name = "fabrik") {
   return {
-    display_information: { name, description: "Ask your fabrik agent, and approve changes sent to you. Answers come to you alone, within your own access." },
+    display_information: { name, description: "Ask your fabrik agent. Answers come to you alone, within your own access." },
     features: {
       app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       bot_user: { display_name: name, always_online: false },
@@ -269,7 +242,6 @@ export function manifest(name = "fabrik") {
     },
     settings: {
       event_subscriptions: { request_url: ADDRESS(), bot_events: ["app_mention", "message.im"] },
-      interactivity: { is_enabled: true, request_url: INTERACT() },
       org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false,
     },
   };
@@ -486,182 +458,6 @@ async function callback(url: URL): Promise<Response> {
 
 // ---- Actions ----
 
-// ---- Approvals sent to Slack ----
-
-/** Plain text, which Slack shows as it is: no value in a request adds formatting. */
-const plain = (text: string) => ({ type: "plain_text", text, emoji: false });
-const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-/** A time as the message gives it: 8 Dec 2026, 20:49 UTC. */
-export function when(at: unknown): string {
-  const d = new Date(String(at));
-  if (Number.isNaN(d.getTime())) return String(at);
-  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()];
-  return `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
-}
-
-/** The change's text, whole, one field a line: what the save would write, or what the deletion removes. */
-// deno-lint-ignore no-explicit-any
-function changeText(a: any): string {
-  if (a.change === "deletion") {
-    return `Deletes the record's content from every version, and from every link to or from it. This can't be undone.\n` +
-      `Records that link to it: ${Number(a.dependents ?? 0)}\nreason: ${String(a.change_reason ?? "")}`;
-  }
-  const lines = [`title: ${String(a.title ?? "")}`, `reason: ${String(a.change_reason ?? "")}`];
-  for (const [k, v] of Object.entries((a.payload ?? {}) as Record<string, unknown>)) lines.push(`${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-  // Every link the version will have, whole: what it says, and the title of the version it points at.
-  const links = Array.isArray(a.links) ? a.links : [];
-  lines.push(`links: ${links.length}`);
-  for (const l of links) {
-    lines.push(`- ${String(l.relation ?? "")} ${String(l.to ?? "")}` + (l.locator ? `, at ${String(l.locator)}` : "") + (l.note ? `: ${String(l.note)}` : ""));
-  }
-  return lines.join("\n");
-}
-
-/** The change in preformatted parts, whole, which Slack shows with no formatting. Null when it won't fit one message. */
-export function changeParts(text: string): unknown[] | null {
-  const parts: string[] = [];
-  for (let at = 0; at < text.length; at += PART_CHARS) parts.push(text.slice(at, at + PART_CHARS));
-  if (parts.length > MAX_PARTS) return null;
-  return parts.map((t) => ({ type: "rich_text", elements: [{ type: "rich_text_preformatted", elements: [{ type: "text", text: t }] }] }));
-}
-
-/** The direct message an approval is sent as, with Approve and Reject, or null when the change won't fit in it. */
-// deno-lint-ignore no-explicit-any
-export function approvalMessage(a: any): { text: string; blocks: unknown[] } | null {
-  const parts = changeParts(changeText(a));
-  if (!parts) return null;
-  const what = a.change === "deletion" ? `the deletion of the ${a.kind} record ${a.record_title}`
-    : a.change === "new record" ? `a new ${a.kind} record, ${a.record_title}` : `a change to the ${a.kind} record ${a.record_title}`;
-  const text = `${a.requester_name} asks you to approve a change in ${a.scope}: ${what}.`;
-  return {
-    text: short(text, 3000),
-    blocks: [
-      { type: "section", text: plain(short(text, 2900)) },
-      { type: "section", fields: [plain(short(`Scope: ${a.scope}`, 1900)), plain(short(`Record: ${a.record_title}`, 1900)),
-        plain(`Kind: ${a.kind}`), plain(`Change: ${a.change}`)] },
-      { type: "section", text: plain("What changes:") },
-      ...parts,
-      { type: "section", text: plain(short(`Why: ${a.reason}`, 2900)) },
-      { type: "context", elements: [plain(`Asked ${when(a.requested_at)}. Good until ${when(a.expires_at)}. ` +
-        `Nothing changes until ${a.requester_name}'s agent makes it, once, as approved.`)] },
-      { type: "actions", block_id: "fabrik_approval", elements: [
-        { type: "button", action_id: "fabrik_approve", style: "primary", text: plain("Approve"), value: String(a.approval_id) },
-        { type: "button", action_id: "fabrik_reject", style: "danger", text: plain("Reject"), value: String(a.approval_id) },
-      ] },
-    ],
-  };
-}
-
-/** The message once decided or expired: the same blocks, with the line that says so in place of the buttons. */
-// deno-lint-ignore no-explicit-any
-export function closedBlocks(blocks: any[], line: string): unknown[] {
-  return [...blocks.filter((b) => b?.type !== "actions"), { type: "section", text: plain(line) }];
-}
-
-/** A refusal from fabrik's own checks, in its own words, or null for any other failure. */
-function refusalOf(err: unknown): string | null {
-  const code = String((err as { code?: string })?.code ?? "");
-  return /^(22|23|42501|P0001)/.test(code) ? message(err).replace(/\.?$/, ".") : null;
-}
-
-/** request_approval: keeps the approval as the requester and posts it to the approver's direct message, in one
- * transaction, so an approval Slack didn't take isn't kept. */
-async function requestApproval(uid: string, aal: string, args: Record<string, unknown>) {
-  const email = typeof args.approver_email === "string" ? args.approver_email.slice(0, 320) : "";
-  const reason = typeof args.reason === "string" ? args.reason : "";
-  const request = args.request && typeof args.request === "object" && !Array.isArray(args.request) ? args.request : null;
-  if (!email || !reason || !request) throw refuse(400, "Give request, the change as its preview gave it, approver_email and reason. Nothing was sent.");
-  const token = await vault(KEYS.bot_token);
-  if (!token) throw refuse(409, "Slack isn't set up for fabrik yet. Ask your administrator.", { set_up: false });
-  try {
-    return await runs.getStore()!.sql.begin(async (tx) => {
-      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: uid, role: "authenticated", aal })}, true)`;
-      const [{ a }] = await tx`select fabrik_private.slack_approval_ask(${email}, ${tx.json(request as never)}, ${reason}) as a`;
-      const msg = approvalMessage(a);
-      if (!msg) throw refuse(422, TOO_LONG);
-      const opened = await seam.slack("conversations.open", { users: a.slack_user }, token);
-      // deno-lint-ignore no-explicit-any
-      const channel = String((opened as any)?.channel?.id ?? "");
-      if (!opened.ok || !/^D[A-Z0-9]{2,30}$/.test(channel)) throw refuse(502, `Slack wouldn't open a direct message to ${a.approver_name} (${String(opened.error ?? "no channel").slice(0, 60)}). Nothing was sent.`);
-      const posted = await seam.slack("chat.postMessage", { channel, text: msg.text, blocks: JSON.stringify(msg.blocks), unfurl_links: false, unfurl_media: false }, token);
-      const ts = String(posted.ts ?? "");
-      if (!posted.ok || !ts) throw refuse(502, `Slack refused the message (${String(posted.error ?? "no answer").slice(0, 60)}). Nothing was sent.`);
-      await tx`select fabrik_private.slack_approval_sent(${a.approval_id}::uuid, ${channel}, ${ts})`;
-      return { ok: true, approval_id: a.approval_id, approver_name: a.approver_name, state: "pending", expires_at: a.expires_at };
-    });
-  } catch (err) {
-    if (err instanceof Refusal) throw err;
-    const why = refusalOf(err);
-    if (why) throw refuse(422, `${why} Nothing was sent.`);
-    throw err;
-  }
-}
-
-/** Where Slack takes the answer to one click, for the clicking person alone: a response_url on Slack's own host. */
-// deno-lint-ignore no-explicit-any
-export function responseUrl(payload: any): string | null {
-  const url = String(payload?.response_url ?? "");
-  return /^https:\/\/hooks\.slack\.com\/actions\/[A-Za-z0-9/_-]{10,300}$/.test(url) ? url : null;
-}
-
-/** POST /interact: one click, as Slack posts it. Signed by Slack, a click on Approve or Reject gets 200 at once and is
- * recorded after; any other click gets 200 and nothing is done. */
-async function interact(req: Request): Promise<Response> {
-  const raw = await req.text();
-  const db = seam.connect();
-  const store = { sql: db, secrets: [] as string[] };
-  let handed = false;
-  try {
-    return await runs.run(store, async () => {
-      if (raw.length > 100_000 || !await slackSigned(await vault(KEYS.signing_secret), req.headers.get("x-slack-request-timestamp"), req.headers.get("x-slack-signature"), raw)) {
-        return json(401, { ok: false, problem: "Slack's signature didn't match, or the click is more than five minutes old." });
-      }
-      // deno-lint-ignore no-explicit-any
-      let payload: any;
-      try { payload = JSON.parse(new URLSearchParams(raw).get("payload") ?? ""); } catch { return json(400, { ok: false, problem: "The click isn't Slack's." }); }
-      const action = payload?.type === "block_actions" && Array.isArray(payload.actions) ? payload.actions[0] : null;
-      const decision = action && Object.hasOwn(BUTTONS, action.action_id) ? BUTTONS[action.action_id as keyof typeof BUTTONS] : null;
-      const approval = String(action?.value ?? "");
-      if (!decision || !UUID.test(approval)) return new Response(null, { status: 200 });
-      const work = runs.run(store, () => decide(payload, decision, approval)).catch((err) => console.error("slack-events' click failed:", message(err)))
-        .finally(() => db.end());
-      handed = true;
-      seam.later(work);
-      return new Response(null, { status: 200 });
-    });
-  } catch (err) {
-    console.error("slack-events' click failed:", message(err));
-    return json(500, { ok: false, problem: "fabrik couldn't take the click." });
-  } finally { if (!handed) await db.end(); }
-}
-
-/** Records one click's decision, then changes the message, or tells the clicking person why nothing was recorded. */
-// deno-lint-ignore no-explicit-any
-async function decide(payload: any, decision: "approved" | "rejected", approval: string) {
-  const user = String(payload.user?.id ?? ""), team = String(payload.user?.team_id ?? payload.team?.id ?? "");
-  const reply = responseUrl(payload);
-  const shown = Array.isArray(payload.message?.blocks) ? payload.message.blocks : null;
-  const tell = async (text: string, replace?: unknown[]) => {
-    if (reply) await seam.respond(reply, replace ? { replace_original: true, text, blocks: replace } : { response_type: "ephemeral", replace_original: false, text });
-  };
-  // deno-lint-ignore no-explicit-any
-  let a: any;
-  try { [{ a }] = await sql`select fabrik_private.slack_approval_decide(${approval}::uuid, ${team}, ${user}, ${decision}) as a`; }
-  catch (err) {
-    const why = refusalOf(err);
-    if (!why) { console.error("slack-events couldn't record a click:", message(err)); await tell("fabrik couldn't record this just now. Try again in a minute."); return; }
-    if (/expired/.test(why) && shown) await tell(`${why} Nothing was changed.`, closedBlocks(shown, `${why} Nothing was changed.`));
-    else await tell(`Nothing was recorded: ${why}`);
-    return;
-  }
-  const line = `${a.state === "approved" ? "Approved" : "Rejected"} by ${a.approver_name}, ${when(a.decided_at)}.` +
-    (a.state === "approved" ? ` ${a.requester_name}'s agent can now make the change, once.` : " Nothing was changed.");
-  const token = await vault(KEYS.bot_token);
-  if (!token || !shown || !a.channel || !a.ts) { await tell(line); return; }
-  const done = await seam.slack("chat.update", { channel: String(a.channel), ts: String(a.ts), text: line, blocks: JSON.stringify(closedBlocks(shown, line)) }, token);
-  if (!done.ok) { console.error("slack-events couldn't change the approval's message:", done.error); await tell(line); }
-}
-
 /** Which keys are saved, without any key. */
 async function keysState(): Promise<Record<KeyName, "set" | "missing">> {
   const rows = await sql`select name from vault.secrets where name = any(string_to_array(${Object.values(KEYS).join(",")}, ','))`;
@@ -694,7 +490,7 @@ async function removeKeys() {
 }
 
 /** The signed-in person's enabled actor, or a refusal. */
-async function personOf(req: Request): Promise<{ actor: string; admin: boolean; missing: boolean; uid: string; aal: string }> {
+async function personOf(req: Request): Promise<{ actor: string; admin: boolean; missing: boolean }> {
   const given = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const user = given ? await seam.user(given, req.headers.get("apikey") ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "") : null;
   if (!user) throw refuse(401, "Call this action with your own sign-in.");
@@ -706,7 +502,7 @@ async function personOf(req: Request): Promise<{ actor: string; admin: boolean; 
       fabrik_private.second_factor_missing(${user}::uuid, ${aal}) as missing
     from fabrik.actor a where a.auth_user_id = ${user}::uuid and fabrik_private.slack_actor_ok(a.actor_id) is not null`;
   if (!a) throw refuse(403, "Your fabrik account isn't enabled. Ask your administrator.");
-  return { actor: String(a.actor_id), admin: a.admin === true, missing: a.missing === true, uid: user, aal };
+  return { actor: String(a.actor_id), admin: a.admin === true, missing: a.missing === true };
 }
 
 async function actions(req: Request): Promise<Response> {
@@ -729,21 +525,13 @@ async function actions(req: Request): Promise<Response> {
           const gone = await sql`delete from fabrik_private.slack_person where actor_id = ${who.actor}::uuid returning team_id`;
           return json(200, { ok: true, removed: gone.length });
         }
-        if (args.action === "request_approval") return json(200, await requestApproval(who.uid, who.aal, args));
-        if (args.action === "approval_status") {
-          const id = String(args.approval_id ?? "");
-          if (!UUID.test(id)) throw refuse(400, "Give approval_id, as request_approval gave it.");
-          const [row] = await sql`select fabrik_private.slack_approval_status(${who.actor}::uuid, ${id}::uuid) as a`;
-          if (!row?.a) throw refuse(404, "You have no approval sent to Slack with that id.");
-          return json(200, { ok: true, ...row.a });
-        }
         if (!["check", "set_keys", "remove_keys"].includes(String(args.action)))
-          throw refuse(400, "action is check, set_keys, remove_keys, status, connect_link, disconnect, request_approval or approval_status.");
+          throw refuse(400, "action is check, set_keys, remove_keys, status, connect_link or disconnect.");
         if (!who.admin) throw refuse(403, "Only an administrator sets up Slack.");
         if (who.missing) throw refuse(403, "Sign in with a code from your authenticator app, then try again.", { second_factor: true });
         if (args.action === "check") {
           const people = await sql`select count(*)::int as n from fabrik_private.slack_person`;
-          return json(200, { ok: true, keys: await keysState(), connected_people: people[0].n, manifest: manifest(), address: ADDRESS(), callback: CALLBACK(), interact: INTERACT() });
+          return json(200, { ok: true, keys: await keysState(), connected_people: people[0].n, manifest: manifest(), address: ADDRESS(), callback: CALLBACK() });
         }
         if (args.action === "set_keys") return json(200, await setKeys(args));
         return json(200, await removeKeys());
@@ -761,7 +549,6 @@ Deno.serve(async (req) => {
   if (req.method === "GET" && url.pathname.endsWith("/connect")) return connectPage(url);
   if (req.method === "GET" && url.pathname.endsWith("/callback")) return callback(url);
   if (req.method !== "POST") return json(405, { ok: false, problem: "Call this function with POST." });
-  if (url.pathname.endsWith("/interact")) return interact(req);
   if (req.headers.has("x-slack-signature") || req.headers.has("x-slack-request-timestamp")) return events(req);
   return actions(req);
 });

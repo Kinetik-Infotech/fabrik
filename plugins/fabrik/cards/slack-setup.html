@@ -26,7 +26,7 @@
         <div class="sl-buttons"><button class="fk-btn" id="sl-copy" type="button">Copy the manifest</button></div>
       </details>
       <h3>2. Type in the app's keys</h3>
-      <p>Copy each key from the app's pages in Slack, and type it here. The Bot User OAuth Token is under OAuth &amp; Permissions. The others are under Basic Information.</p>
+      <p>Open your app at api.slack.com/apps. The Bot User OAuth Token is under OAuth &amp; Permissions, in OAuth Tokens. It starts xoxb-, and shows only once the app is installed. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials.</p>
       <label>Bot User OAuth Token<input id="sl-bot" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <label>Signing Secret<input id="sl-signing" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <label>Client ID<input id="sl-client" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -43,14 +43,13 @@
       <button class="fk-btn" id="sl-edit" type="button">Edit keys</button>
       <button class="fk-btn" id="sl-off" type="button">Turn off</button>
     </div>
-    <p id="sl-interact" hidden>If you made your Slack app before approvals were added, its Approve and Reject buttons need Interactivity. Open the app at api.slack.com/apps, then Interactivity &amp; Shortcuts. Turn Interactivity on, paste this Request URL and choose Save Changes: <code id="sl-interact-url"></code></p>
     <p id="sl-said" aria-live="polite"></p>
   </div>
 </div>
 <script>
 // The Slack setup card: it shows the Slack app's manifest with this project's addresses, and which of the app's keys and
-// the Anthropic API key are saved, from show_slack_setup's result, with the address Slack posts approvals' clicks to. Save calls slack_setup_save with whichever keys are
-// typed. Turn off calls slack_off, which removes every key. Both send the pass from the result's _meta, which the model
+// the Anthropic API key are saved, from show_slack_setup's result. Save calls slack_setup_save with whichever keys are typed.
+// Turn off calls slack_off, which removes every key. Both send the pass from the result's _meta, which the model
 // never sees. Once every key is saved, the form closes behind Edit keys.
 var PASS = "", KEYS = {};
 var FIELDS = { bot_token: "sl-bot", signing_secret: "sl-signing", client_id: "sl-client", client_secret: "sl-secret", anthropic_key: "sl-key" };
@@ -101,8 +100,6 @@ $("sl-off").addEventListener("click", function () {
 onResult(function (given, meta) {
   PASS = meta.pass || ""; KEYS = given.keys || {};
   $("sl-manifest").value = JSON.stringify(given.manifest || {}, null, 2);
-  $("sl-interact-url").textContent = given.interact || "";
-  $("sl-interact").hidden = !given.interact;
   showState();
 });
 </script>

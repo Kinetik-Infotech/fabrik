@@ -69,9 +69,7 @@ fabrik's connector makes your records available to everything else Claude does. 
 
 You can ask your fabrik agent in your business's own Slack app, by direct message or by mentioning it in a channel. Each person connects their own Slack account once, on the Slack card. The answer comes to you alone, in a direct message.
 
-Each answer is read as you, so it holds only what you can open in fabrik. In Slack the agent only reads: ask for changes in Claude, where you approve them. fabrik keeps no question and no answer. Each answer uses your business's own Anthropic API key.
-
-A change that needs someone else's approval can be sent to their Slack, with Approve and Reject buttons. Pressing Approve changes nothing on its own: your agent then makes the exact change approved, once. See [Ask in Slack](docs/guides/24-ask-in-slack.md).
+Each answer is read as you, so it holds only what you can open in fabrik. In Slack the agent only reads: ask for changes in Claude, where you approve them. fabrik keeps no question and no answer. Each answer uses your business's own Anthropic API key. See [Ask in Slack](docs/guides/24-ask-in-slack.md).
 
 ## How it works
 
