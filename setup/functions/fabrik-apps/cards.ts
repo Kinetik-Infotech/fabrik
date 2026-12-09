@@ -50,7 +50,7 @@ export const CARD_TYPE = "text/html;profile=mcp-app";
 /** The shell's version. card_page refuses a shell of another version. */
 export const SHELL_VERSION = 2;
 /** The cards, by the name each shell gives card_page. */
-export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "slack-setup", "slack-connect", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question"] as const;
+export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "slack-setup", "slack-connect", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question", "calendar"] as const;
 export type Card = typeof CARD_NAMES[number];
 /** A card's address. Given the serial of the pages served, the address names it, so Claude fetches a card's page again
  * after each update instead of drawing the copy it kept. */

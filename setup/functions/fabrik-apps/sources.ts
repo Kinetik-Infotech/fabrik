@@ -21,7 +21,6 @@ import postgres from "npm:postgres@3.4.9";
 import { z } from "npm:zod@4.3.6";
 import { answer, call, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
 import { intake } from "../_shared/intake.ts";
-import { calendarSources, eventsBetween } from "./calendar.ts";
 import { appTool, cardUri, doneBox } from "./cards.ts";
 import { issuePass, passHolds } from "./connections.ts";
 
@@ -76,63 +75,6 @@ const queryCopies = tool({
     if (got.body?.ok === true) return answer(got.body);
     if (got.body?.too_large) return answer(got.body);
     return refused(String(got.body?.problem ?? `source-query answered ${got.status}.`));
-  },
-});
-
-// ---- The person's calendars ----
-
-/** The most events the calendar tool gives. */
-const MOST_EVENTS = 500;
-const DAY_MS = 86_400_000;
-/** The most days before a calendar question's window that a feed's event may begin and still be on in it. */
-const EARLIEST = 35;
-
-const calendar = tool({
-  name: "calendar",
-  description: "Answer a question about the person's events, meetings, free time or week from the calendars fabrik keeps. " +
-    "Reads every calendar source the person may read, from a private feed or a connector's copy, and gives one list, earliest first, " +
-    "each event naming the calendars that hold it, with each calendar's last copy. Name sources only when the person names a calendar. " +
-    "Call it for every calendar question, in place of a calendar connector's own list or search tools: answer from what it gives, and name each calendar and its last copy.",
-  input: z.object({
-    from: z.string().min(10).max(40).optional().describe("The first moment, as a date or an ISO time. Now when left out."),
-    to: z.string().min(10).max(40).optional().describe("The moment after the last, as a date or an ISO time. 7 days after from when left out."),
-    sources: z.array(z.string().min(1)).max(20).optional().describe("Only these calendar sources, as fabrik_list_sources names them. Every calendar when left out."),
-    words: z.string().max(200).optional().describe("Only events whose summary, place or people hold every word."),
-  }),
-  run: async (ctx, a) => {
-    const start = a.from ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(a.from) ? `${a.from}T00:00:00Z` : a.from) : Date.now();
-    const end = a.to ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(a.to) ? `${a.to}T00:00:00Z` : a.to) : start + 7 * DAY_MS;
-    if (Number.isNaN(start) || Number.isNaN(end)) return refused("Give from and to as a date, such as 2026-12-07, or an ISO time.");
-    if (end <= start) return refused("to is after from.");
-    if (end - start > 400 * DAY_MS) return refused("Ask for 400 days at most.");
-    let listed: any[];
-    try { listed = (await rpc(ctx, "fabrik_list_sources"))?.items ?? []; } catch (err) { return refused(String((err as Error).message)); }
-    const all = calendarSources(listed);
-    if (!all.length) return answer({ from: new Date(start).toISOString(), to: new Date(end).toISOString(), events: [], calendars: [],
-      note: "fabrik keeps no calendar you may read. A calendar is added on the sources card, or copied through its connector." });
-    const named = (a.sources ?? []).map((s) => s.trim().toLowerCase());
-    const unknown = named.filter((n) => !all.some((c) => c.source === n));
-    if (unknown.length) return refused(`${unknown.join(", ")} is not a calendar fabrik keeps for you. The calendars: ${all.map((c) => c.source).join(", ")}.`);
-    const chosen = named.length ? all.filter((c) => named.includes(c.source)) : all;
-    const read = await Promise.all(chosen.map(async (c) => {
-      // A feed's start is ISO text, so its days outside the window are left unread. An event that began up to
-      // EARLIEST days before the window may still be on in it. A connector's start is the system's own object, so its
-      // rows are read whole.
-      const window = c.via === "feed" ? { filters: [
-        { column: "start", op: ">=", value: new Date(start - EARLIEST * DAY_MS).toISOString() },
-        { column: "start", op: "<", value: new Date(end).toISOString() },
-      ] } : {};
-      const got = await hosted(ctx, "source-query", { source: c.source, object: "events", limit: 1000, ...window });
-      return { ...c, ok: got.body?.ok === true, rows: (got.body?.rows ?? []) as Record<string, unknown>[], truncated: Boolean(got.body?.truncated),
-        problem: got.body?.ok === true ? null : String(got.body?.problem ?? `source-query answered ${got.status}.`), last_copy: got.body?.last_copy ?? c.last_copy };
-    }));
-    const events = eventsBetween(read.filter((r) => r.ok), new Date(start).toISOString(), new Date(end).toISOString(), a.words);
-    return answer({
-      from: new Date(start).toISOString(), to: new Date(end).toISOString(),
-      events: events.slice(0, MOST_EVENTS), event_count: events.length, ...(events.length > MOST_EVENTS ? { truncated: `first ${MOST_EVENTS} events` } : {}),
-      calendars: read.map((r) => ({ source: r.source, system: r.system, last_copy: r.last_copy, ...(r.truncated ? { truncated: "read its first 1,000 events only" } : {}), ...(r.problem ? { problem: r.problem } : {}) })),
-      note: `From ${read.filter((r) => r.ok).map((r) => `${r.system} (${r.source}), ${r.last_copy ? `last copied on ${String(r.last_copy).slice(0, 10)}` : "with no date of its last copy"}`).join("; ") || "no calendar"}.`,
-    });
   },
 });
 
@@ -568,5 +510,5 @@ const sourcesAlertRemove = appTool(["sources-setup"], {
 });
 
 /** The sources tools, in the order Claude lists them. */
-export const SOURCES_TOOLS: Tool[] = [queryCopies, calendar, takeRows, showEntity, showLearned, showSourcesSetup, cardEntity, cardEntityActivity, cardConfirmMatch, sourcesSetupSave, sourcesOff,
+export const SOURCES_TOOLS: Tool[] = [queryCopies, takeRows, showEntity, showLearned, showSourcesSetup, cardEntity, cardEntityActivity, cardConfirmMatch, sourcesSetupSave, sourcesOff,
   sourcesFeedSave, sourcesFeedRemove, sourcesAlertSave, sourcesAlertRemove];

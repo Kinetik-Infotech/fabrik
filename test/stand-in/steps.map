@@ -32,6 +32,7 @@ setup/upgrades/0051-slack.*                          versions upgrades setup-flo
 setup/upgrades/0053-archived-chats-not-triaged.*    versions upgrades setup-flow fabrik-apps intake
 setup/upgrades/0054-slack-approvals.*                versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/0056-remove-slack-approvals.*         versions upgrades setup-flow fabrik-apps slack
+setup/upgrades/0057-calendar.*                      versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches
 test/stand-in/upgrades.sh                           upgrades
@@ -43,6 +44,7 @@ scripts/sign-upgrade.mjs                            versions setup-flow fabrik-a
 
 # The hosted functions, and the steps that run each one.
 # fabrik-apps imports _shared, so each step that runs fabrik-apps runs it too.
+setup/functions/_shared/ical/*                      versions calendar keep-current fabrik-apps slack setup-flow
 setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
 setup/functions/fabrik-apps/*                       versions fabrik-apps relay routines mail public-agent setup-flow
 setup/functions/fabrik-setup/*                      versions setup-flow
@@ -55,6 +57,7 @@ setup/functions/source-alert/*                      versions keep-current setup-
 setup/functions/source-watch/*                      versions keep-current setup-flow
 setup/functions/source-pull/*                       versions sources setup-flow
 setup/functions/source-query/*                      versions fabrik-apps setup-flow
+setup/functions/calendar-feed/*                     versions calendar setup-flow
 setup/functions/*                                   versions fabrik-apps setup-flow
 
 # The rest of setup: its build list, its SQL files, the served skills and the sign-in page.

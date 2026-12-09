@@ -2,7 +2,7 @@
 
 # Adding other connectors in Claude
 
-<!-- Also called: add a connector; custom connector; integration; plug in; hook up a service; work in any app -->
+<!-- Also called: add a connector; add my calendar; custom connector; integration; plug in; hook up a service; work in any app -->
 
 
 A connector links Claude to another service, such as Gmail, Google Calendar, Google Drive, Slack or Notion. Once you add one, Claude can use it in the same chat or session as fabrik. It reads from one and saves to the other, such as tomorrow's meetings saved as a note in fabrik.

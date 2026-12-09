@@ -31,6 +31,15 @@ export interface IcalAttendee {
   status: string | null;
   /** `REQ-PARTICIPANT`, `OPT-PARTICIPANT`, `CHAIR`, uppercased. */
   role: string | null;
+  /** The RSVP parameter: true when the organiser asks for a reply. Null when it isn't given. */
+  rsvp: boolean | null;
+}
+
+/** A reminder inside an event: what it does and when, as RFC 5545 writes the trigger, such as -PT15M. */
+export interface IcalAlarm {
+  action: string;
+  trigger: string;
+  description: string | null;
 }
 
 export interface IcalEvent {
@@ -68,10 +77,25 @@ export interface IcalEvent {
   /** Not an RFC 5545 property. Google, Outlook and RFC 7986 each name it differently, and all
    *  three are read. */
   conferenceUrl: string | null;
+  /** The URL property, the event's own page. */
+  url: string | null;
+  /** CATEGORIES, every word of every line. */
+  categories: string[];
+  /** Each VALARM inside the event. */
+  alarms: IcalAlarm[];
+  /** CREATED, LAST-MODIFIED and DTSTAMP, as written, or null. */
+  created: string | null;
+  lastModified: string | null;
+  stamp: string | null;
 }
 
 export interface IcalParseResult {
   events: IcalEvent[];
+  /** The calendar's METHOD, such as REQUEST or REPLY, uppercased, or null for a plain calendar. */
+  method: string | null;
+  /** X-WR-CALNAME and X-WR-TIMEZONE, which Google, Apple and Outlook write for a calendar's name and zone. */
+  name: string | null;
+  zone: string | null;
   /** Never thrown: one malformed event must not cost the others, and a feed that half-parses must
    *  not look like a free week. */
   problems: string[];
@@ -162,6 +186,7 @@ export function toAttendee(prop: IcalProperty): IcalAttendee {
     email,
     status: prop.params.PARTSTAT?.trim().toUpperCase() ?? null,
     role: prop.params.ROLE?.trim().toUpperCase() ?? null,
+    rsvp: prop.params.RSVP === undefined ? null : prop.params.RSVP.trim().toUpperCase() === "TRUE",
   };
 }
 
@@ -183,7 +208,7 @@ export function parseIcal(text: string): IcalParseResult {
 
   if (text.trim().length === 0) {
     problems.push("the feed returned an empty body");
-    return { events, problems };
+    return { events, problems, method: null, name: null, zone: null };
   }
 
   const lines = unfold(text).split(/\r\n|\n|\r/);
@@ -197,12 +222,18 @@ export function parseIcal(text: string): IcalParseResult {
         ? "the feed returned a web page, not a calendar: the address may have been revoked"
         : "the feed is not iCalendar: no BEGIN:VCALENDAR",
     );
-    return { events, problems };
+    return { events, problems, method: null, name: null, zone: null };
   }
 
   let inEvent = false;
   let nested = 0;
   let props: IcalProperty[] = [];
+  // The VALARM being read, or null, and each one read in the event so far.
+  let alarm: IcalProperty[] | null = null;
+  let alarms: IcalProperty[][] = [];
+  // Inside a VTIMEZONE or another component outside any event, whose properties are not the calendar's.
+  let outside = 0;
+  let method: string | null = null, name: string | null = null, zone: string | null = null;
   let index = 0;
   let closed = false;
 
@@ -215,6 +246,8 @@ export function parseIcal(text: string): IcalParseResult {
       inEvent = true;
       nested = 0;
       props = [];
+      alarm = null;
+      alarms = [];
       index++;
       continue;
     }
@@ -223,20 +256,29 @@ export function parseIcal(text: string): IcalParseResult {
       // VALARM and an inline VTIMEZONE nest inside an event. Their properties are not the event's.
       if (upper.startsWith("BEGIN:")) {
         nested++;
+        if (nested === 1 && upper === "BEGIN:VALARM") alarm = [];
         continue;
       }
       if (upper.startsWith("END:") && upper !== "END:VEVENT") {
+        if (nested === 1 && alarm) {
+          alarms.push(alarm);
+          alarm = null;
+        }
         if (nested > 0) nested--;
         continue;
       }
       if (upper === "END:VEVENT") {
         inEvent = false;
-        const built = buildEvent(props, index, problems);
+        const built = buildEvent(props, index, problems, alarms);
         if (built) events.push(built);
         props = [];
         continue;
       }
-      if (nested > 0) continue;
+      if (nested > 0) {
+        const inner = nested === 1 && alarm ? parseLine(line) : null;
+        if (inner) alarm!.push(inner);
+        continue;
+      }
 
       const prop = parseLine(line);
       if (prop) props.push(prop);
@@ -245,18 +287,27 @@ export function parseIcal(text: string): IcalParseResult {
     }
 
     if (upper === "END:VCALENDAR") closed = true;
+    else if (upper.startsWith("BEGIN:") && upper !== "BEGIN:VCALENDAR") outside++;
+    else if (upper.startsWith("END:")) outside = Math.max(0, outside - 1);
+    else if (outside === 0) {
+      const prop = parseLine(line);
+      if (prop?.name === "METHOD") method = prop.value.trim().toUpperCase() || null;
+      else if (prop?.name === "X-WR-CALNAME") name = unescapeText(prop.value).trim() || null;
+      else if (prop?.name === "X-WR-TIMEZONE") zone = prop.value.trim() || null;
+    }
   }
 
   if (inEvent) problems.push(`event ${index}: the file ended inside it, so the feed is cut short`);
   if (!closed) problems.push("the feed has no END:VCALENDAR, so it may be cut short");
 
-  return { events, problems };
+  return { events, problems, method, name, zone };
 }
 
 function buildEvent(
   props: IcalProperty[],
   index: number,
   problems: string[],
+  alarms: IcalProperty[][] = [],
 ): IcalEvent | null {
   const first = (name: string): IcalProperty | undefined => props.find((p) => p.name === name);
   const all = (name: string): IcalProperty[] => props.filter((p) => p.name === name);
@@ -313,7 +364,39 @@ function buildEvent(
     attendees: all("ATTENDEE").map(toAttendee),
     organiser: uniqueOrganiser(all("ORGANIZER")),
     conferenceUrl: conferenceOf(props),
+    url: /^https?:\/\//i.test(first("URL")?.value.trim() ?? "") ? first("URL")!.value.trim() : null,
+    categories: all("CATEGORIES").flatMap((p) => splitText(p.value)).map((c) => c.trim()).filter((c) => c.length > 0),
+    alarms: alarms.flatMap((a) => {
+      const trigger = a.find((p) => p.name === "TRIGGER")?.value.trim();
+      if (!trigger) return [];
+      const description = a.find((p) => p.name === "DESCRIPTION");
+      return [{
+        action: (a.find((p) => p.name === "ACTION")?.value.trim() || "DISPLAY").toUpperCase(),
+        trigger: trigger.toUpperCase(),
+        description: description ? unescapeText(description.value).trim() || null : null,
+      }];
+    }),
+    created: first("CREATED")?.value.trim() || null,
+    lastModified: first("LAST-MODIFIED")?.value.trim() || null,
+    stamp: first("DTSTAMP")?.value.trim() || null,
   };
+}
+
+/** A TEXT list, split on the commas RFC 5545 doesn't escape, each value unescaped. */
+function splitText(raw: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\" && i + 1 < raw.length) {
+      current += raw[i] + raw[i + 1];
+      i++;
+    } else if (raw[i] === ",") {
+      out.push(unescapeText(current));
+      current = "";
+    } else current += raw[i];
+  }
+  out.push(unescapeText(current));
+  return out;
 }
 
 /** The organiser, or null. A second one is ignored rather than guessed between. */

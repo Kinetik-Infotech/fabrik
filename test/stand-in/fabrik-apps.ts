@@ -517,7 +517,7 @@ try {
     guideWrongName.body?.result?.isError === true && /topic/.test(wrongName) && /about/.test(wrongName), guideWrongName.body);
   // fabrik's skills, served under the MCP Skills extension, in the instructions' index and through read_skill, to a
   // person with no grant, since they read no records.
-  const SKILL_NAMES = ["board", "brand", "business", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
+  const SKILL_NAMES = ["board", "brand", "business", "calendar", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
     "notion-import", "obsidian-import", "outstanding", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
   const URIS = SKILL_NAMES.map((n) => `skill://fabrik/${n}/SKILL.md`);
   const { SKILLS: SKILL_FILES } = await import("../../setup/functions/fabrik-apps/skills.ts");
@@ -585,7 +585,7 @@ try {
     listed.length > 0 && listed.every((t) => t.inputSchema?.additionalProperties === false), listed.filter((t) => t.inputSchema?.additionalProperties !== false).map((t) => t.name));
   const DESTRUCTIVE = ["unlink_records", "vault_call", "run_function", "delete_record", "workflow_delete", "contact_delete", "group_manage", "mail_setup_save", "connections_setup_save", "connections_off", "sources_setup_save", "sources_off",
     "sources_feed_save", "sources_feed_remove", "sources_alert_save", "sources_alert_remove", "mail_watch_set",
-    "public_agent_setup_save", "public_agent_off", "public_knowledge_save", "public_instructions_save", "public_agent_change", "public_agent_remove", "public_conversations_delete", "public_agent_settings_change", "mail_draft_edit", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "mail_signature_set", "login_save", "login_remove", "slack_setup_save", "slack_off", "slack_disconnect"].sort();
+    "public_agent_setup_save", "public_agent_off", "public_knowledge_save", "public_instructions_save", "public_agent_change", "public_agent_remove", "public_conversations_delete", "public_agent_settings_change", "mail_draft_edit", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "mail_signature_set", "login_save", "login_remove", "slack_setup_save", "slack_off", "slack_disconnect", "calendar_feed"].sort();
   const OUTSIDE = ["mail_read", "mail_search", "mail_fetch_body", "mail_fetch_attachment", "mail_save_attachment", "mail_check", "mail_setup_save", "card_call", "show_connections_setup", "connections_setup_save",
     "show_public_agent_setup", "public_agent_setup_save", "public_agent_settings_change", "mail_draft", "mail_draft_edit", "mail_draft_list", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "slack_setup_save"].sort();
   check("tools/list gives every tool a title and a hint: read-only tools, the show cards among them, readOnlyHint true; deleting, removing, replacing and sending tools destructiveHint true",
@@ -2844,16 +2844,18 @@ try {
     ok(learnedPage) && !JSON.stringify(v(learnedPage)).includes("fonts.googleapis.com") && v(learnedPage)?.style.includes("src: url(data:font/woff2;base64,"),
     v(learnedPage)?.style?.slice(0, 200));
 
-  // ---- calendar: every calendar the person may read, one list. One copied through a connector holds Google's rows,
-  // one holds a feed's; an event both hold is one, naming both; a cancelled event and one outside the window are left
-  // out; a row taken again gives its newer summary, though its date puts it in an older day folder. Naming one calendar
-  // reads that one alone. ----
-  const calendarSource = (name: string, key: string) => tool(ownerToken, "save_record", { scope: "Systems", kind: "model", title: `Source: ${name}`, reason: "calendar check",
+  // ---- calendar: the person's own calendar in fabrik. The first time they read it, their calendar copies made through a
+  // connector, one holding Google's rows and one a feed's rows, are imported into it, once; a calendar feed's source is
+  // not. An event both copies hold is one; a cancelled event and one outside the window are left out; a row taken again
+  // gives its newer summary. calendar_import imports a source on request, event_create saves after a preview, and the
+  // calendar card draws the week and turns a feed on, its address on the card alone. ----
+  const calendarSource = (name: string, key: string, via = "connector", date = "updated") => tool(ownerToken, "save_record", { scope: "Systems", kind: "model", title: `Source: ${name}`, reason: "calendar check",
     fields: { model_kind: "observed_current", source_version: "sources", source_status: "discovered", description: "A calendar.",
       graph: { format_version: 1, nodes: [{ id: "source", type: "source", label: name, attributes: { name } }], edges: [] },
-      properties: { name, system: "Google Calendar", via: "connector", ringfenced: false, objects: [{ name: "events", key, date: "updated" }] } } });
+      properties: { name, system: via === "feed" ? "Calendar" : "Google Calendar", via, ringfenced: false, objects: [{ name: "events", key, date }] } } });
   const homeSaved = await calendarSource("calendar_home", "id"), officeSaved = await calendarSource("calendar_office", "key");
-  if (!ok(homeSaved) || !ok(officeSaved)) throw new Error(`The calendar sources were not saved: ${JSON.stringify([homeSaved, officeSaved])}`);
+  const feedSaved = await calendarSource("calendar_feed", "key", "feed", "start");
+  if (!ok(homeSaved) || !ok(officeSaved) || !ok(feedSaved)) throw new Error(`The calendar sources were not saved: ${JSON.stringify([homeSaved, officeSaved, feedSaved])}`);
   const g = (id: string, summary: string, start: string, end: string, extra = {}) => ({ id, summary, start: { dateTime: start, timeZone: "Europe/London" }, end: { dateTime: end }, status: "confirmed", updated: "2026-12-01T09:00:00Z", ...extra });
   const homeTaken = await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", history: true, rows: [
     g("h-1", "Weekly review", "2026-12-07T13:00:00Z", "2026-12-07T14:00:00Z", { attendees: [{ email: "ann@example.test", responseStatus: "accepted" }] }),
@@ -2867,38 +2869,63 @@ try {
     { key: "u-1", uid: "u-1", start: "2026-12-07T13:00:00Z", end: "2026-12-07T14:00:00Z", all_day: false, summary: "Weekly review", location: "Room 2", status: "CONFIRMED", attendees: JSON.stringify([{ email: "bo@example.test" }]), updated: "2026-12-01T09:00:00Z" },
     { key: "u-2|20261209", uid: "u-2", start: "2026-12-09T15:00:00Z", end: "2026-12-09T16:00:00Z", all_day: false, summary: "Stand-up", status: "CONFIRMED", attendees: "[]", updated: "2026-12-01T09:00:00Z" },
   ] });
+  const feedTaken = await tool(ownerToken, "take_rows", { source: "calendar_feed", object: "events", history: true, rows: [
+    { key: "f-1", uid: "f-1", start: "2026-12-08T11:00:00.000Z", end: "2026-12-08T12:00:00.000Z", all_day: false, summary: "Feed meeting", status: "CONFIRMED", attendees: "[]" }] });
   const week = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
-  const weekEvents = (week?.structuredContent?.events ?? []) as { summary: string; sources: string[]; start: string; all_day: boolean; location: string | null; attendees: string[] }[];
-  check("calendar reads every calendar fabrik keeps into one list, earliest first: an event both hold is one naming both, a cancelled event and one outside the week are left out, and a row taken again gives its newer summary",
-    ok(homeTaken) && ok(homeAgain) && ok(officeTaken)
+  const weekEvents = (week?.structuredContent?.events ?? []) as { summary: string; calendars: string[]; start_local: string; all_day: boolean; location: string | null }[];
+  const imported = week?.structuredContent?.imported;
+  check("the first calendar read imports the person's connector copies into My calendar, not a feed's, and gives one list earliest first: an event both copies hold is one, a cancelled event and one outside the week are left out, and a row taken again gives its newer summary",
+    ok(homeTaken) && ok(homeAgain) && ok(officeTaken) && ok(feedTaken) && imported?.into === "My calendar"
+      && JSON.stringify([...(imported?.sources ?? [])].sort()) === JSON.stringify(["calendar_home", "calendar_office"]) && imported?.added >= 6
       && JSON.stringify(weekEvents.map((e) => e.summary)) === JSON.stringify(["Weekly review", "Stand-up", "Dentist, moved", "Holiday"])
-      && JSON.stringify(weekEvents[0]?.sources) === JSON.stringify(["calendar_home", "calendar_office"]) && weekEvents[0]?.location === "Room 2"
-      && JSON.stringify(weekEvents[0]?.attendees) === JSON.stringify(["ann@example.test", "bo@example.test"]) && weekEvents[3]?.all_day === true
-      && JSON.stringify((week?.structuredContent?.calendars ?? []).map((c: { source: string }) => c.source).sort()) === JSON.stringify(["calendar_home", "calendar_office"]),
+      && JSON.stringify(weekEvents[0]?.calendars) === JSON.stringify(["My calendar"]) && weekEvents[3]?.all_day === true && weekEvents[3]?.start_local === "2026-12-11"
+      && JSON.stringify((week?.structuredContent?.calendars ?? []).map((c: { name: string; own: boolean }) => `${c.name}:${c.own}`)) === JSON.stringify(["My calendar:true"]),
     week?.structuredContent ?? week);
-  const officeOnly = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12", sources: ["calendar_office"] });
-  const notOne = await tool(ownerToken, "calendar", { sources: ["calendar_nowhere"] });
+  const weekAgain = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
+  const notOne = await tool(ownerToken, "calendar", { calendars: ["calendar_nowhere"] });
   const calOutsider = await tool(outsiderToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
-  check("calendar reads one calendar alone when it is named, refuses one fabrik doesn't keep by naming those it does, and gives a person who reads none no event",
-    JSON.stringify((officeOnly?.structuredContent?.events ?? []).map((e: { summary: string; sources: string[] }) => `${e.summary}:${e.sources.join("+")}`)) === JSON.stringify(["Weekly review:calendar_office", "Stand-up:calendar_office"])
-      && notOne?.isError === true && (notOne?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ").includes("calendar_home, calendar_office")
+  check("calendar imports the copies once, refuses a calendar the person doesn't read by naming those they do, and gives a person with no copies none of another's events",
+    weekAgain?.structuredContent?.imported === undefined && (weekAgain?.structuredContent?.events ?? []).length === 4
+      && notOne?.isError === true && (notOne?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ").includes("Your calendars: My calendar")
       && (calOutsider?.structuredContent?.events ?? []).length === 0 && !JSON.stringify(calOutsider).includes("Weekly review"),
-    { officeOnly: officeOnly?.structuredContent, notOne, outsider: calOutsider?.structuredContent ?? calOutsider });
-  // A feed calendar busier than one read gives: its events copied after the week's still leave the week's in the answer.
-  const feedSaved = await tool(ownerToken, "save_record", { scope: "Systems", kind: "model", title: "Source: calendar_feed", reason: "calendar check",
-    fields: { model_kind: "observed_current", source_version: "sources", source_status: "discovered", description: "A calendar.",
-      graph: { format_version: 1, nodes: [{ id: "source", type: "source", label: "calendar_feed", attributes: { name: "calendar_feed" } }], edges: [] },
-      properties: { name: "calendar_feed", system: "Calendar", via: "feed", ringfenced: false, objects: [{ name: "events", key: "key", date: "start" }] } } });
-  if (!ok(feedSaved)) throw new Error(`The feed calendar source was not saved: ${JSON.stringify(feedSaved)}`);
-  const feedRow = (n: number, summary: string, at: string) => ({ key: `f-${n}`, uid: `f-${n}`, start: at, end: new Date(Date.parse(at) + 3_600_000).toISOString(), all_day: false, summary, status: "CONFIRMED", attendees: "[]" });
-  const later = Array.from({ length: 1001 }, (_, i) => feedRow(i + 2, `Later ${i}`, new Date(Date.parse("2027-02-01T09:00:00Z") + (i % 20) * 86_400_000).toISOString()));
-  const feedTakes = [await tool(ownerToken, "take_rows", { source: "calendar_feed", object: "events", history: true, rows: [feedRow(1, "Feed meeting", "2026-12-08T11:00:00.000Z")] })];
-  for (let at = 0; at < later.length; at += 500) feedTakes.push(await tool(ownerToken, "take_rows", { source: "calendar_feed", object: "events", rows: later.slice(at, at + 500) }));
-  const feedWeek = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12", sources: ["calendar_feed"] });
-  check("calendar reads a feed's week from its days alone, so a feed with more than 1,000 events copied after the week's still gives the week's",
-    feedTakes.every(ok) && JSON.stringify((feedWeek?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Feed meeting"])
-      && !(feedWeek?.structuredContent?.calendars ?? []).some((c: { truncated?: string }) => c.truncated),
-    feedWeek?.structuredContent ?? feedWeek);
+    { again: weekAgain?.structuredContent, notOne, outsider: calOutsider?.structuredContent ?? calOutsider });
+  const feedIn = await tool(ownerToken, "calendar_import", { source: "calendar_feed" });
+  const eventPreview = await tool(ownerToken, "event_create", { summary: "Planning", start: "2026-12-09T09:00", end: "2026-12-09T09:45", tzid: "Europe/London", preview: true });
+  const eventMade = await tool(ownerToken, "event_create", { summary: "Planning", start: "2026-12-09T09:00", end: "2026-12-09T09:45", tzid: "Europe/London" });
+  const withEvent = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
+  check("calendar_import imports a feed's copy on request, and event_create previews and then saves into My calendar",
+    feedIn?.structuredContent?.added === 1 && eventPreview?.structuredContent?.preview === true && ok(eventMade)
+      && JSON.stringify((withEvent?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Weekly review", "Feed meeting", "Planning", "Stand-up", "Dentist, moved", "Holiday"]),
+    { feedIn: feedIn?.structuredContent ?? feedIn, eventPreview: eventPreview?.structuredContent ?? eventPreview, eventMade, withEvent: withEvent?.structuredContent });
+  const ownCalendar = (week?.structuredContent?.calendars ?? [])[0]?.calendar_id;
+  const feedNoPass = await tool(ownerToken, "card_call", { card: "calendar", name: "calendar_feed", arguments: { calendar: ownCalendar, on: true } });
+  const feedStillOff = (await sql`select feed_token_hash is null as off from fabrik.calendar where calendar_id = ${ownCalendar}`)[0]?.off;
+  check("calendar_feed with no card's pass is refused, and the feed stays off",
+    feedNoPass?.isError === true && feedStillOff === true && !JSON.stringify(feedNoPass).includes("calendar-feed/"), feedNoPass);
+  const calCard = await openCard(ownerToken, "show_calendar", { view: "week", date: "2026-12-07" });
+  await until(() => within(calCard, "#cc-days").includes("Weekly review"), "the calendar card's week", calCard);
+  const cardWeek = within(calCard, "#cc-days");
+  calCard.press(calCard.doc.querySelector('[data-cal] [data-feed="on"]'));
+  await until(() => calCard.doc.querySelector(".cc-address") !== null, "the feed's address", calCard);
+  const calFeedAddress = calCard.doc.querySelector(".cc-address")?.value ?? "";
+  check("the calendar card draws the week from My calendar, and Turn feed on shows the feed's address on the card, which no report to the agent holds",
+    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}$/.test(calFeedAddress)
+      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!)
+      && !JSON.stringify(calCard.result).includes("calendar-feed/"),
+    { cardWeek, calFeedAddress, called: calCard.called, told: calCard.told });
+  await calCard.close();
+  // A day is the person's own: with their calendar in Pacific/Auckland, 15 December runs from 11:00 UTC on the 14th.
+  // calendar and the card's day list the 14:00 event of the 15th there, and not the 15:00 one of the 14th, which falls on
+  // the 14th in UTC too.
+  const nzZone = await tool(secondToken, "calendar_save", { calendar: "My calendar", tzid: "Pacific/Auckland" });
+  const nzMade = await Promise.all([["Harbour tasting", "2026-12-15T14:00"], ["Flour order", "2026-12-14T15:00"]].map(([summary, start]) =>
+    tool(secondToken, "event_create", { summary, start, duration: "PT1H", tzid: "Pacific/Auckland" })));
+  const nzDay = await tool(secondToken, "calendar", { from: "2026-12-15", to: "2026-12-16" });
+  const nzCard = await tool(secondToken, "card_call", { card: "calendar", name: "calendar_card_state", arguments: { view: "day", date: "2026-12-15" } });
+  const nzNames = (r: any) => (r?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary);
+  check("calendar and the card's day read a date in the zone of the person's own calendar, not UTC",
+    ok(nzZone) && nzMade.every(ok) && JSON.stringify(nzNames(nzDay)) === JSON.stringify(["Harbour tasting"]) && JSON.stringify(nzNames(nzCard)) === JSON.stringify(["Harbour tasting"]),
+    { nzZone, nzDay: nzDay?.structuredContent ?? nzDay, nzCard: nzCard?.structuredContent ?? nzCard });
   const calTools = (((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[]);
   const calDescribed = String(calTools.find((t) => t.name === "calendar")?.description ?? "");
   check("a calendar question goes to calendar, never a calendar connector: its description and the instructions say so",

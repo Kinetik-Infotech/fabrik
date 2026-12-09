@@ -23,7 +23,7 @@ When a record is copied again, the newer copy replaces the older one in every an
 
 ## Your week
 
-Ask about your week, a meeting or when you're free, and Claude answers from every calendar fabrik keeps, in one list. It names each calendar and when it was last copied. A meeting in two calendars shows once. Name a calendar to hear about that one alone. A calendar copied through a connector is only as recent as its last copy.
+fabrik imports your calendar copies into its own calendar, and Claude answers questions about your week from there, as guide 25 says. A calendar feed comes into a shared calendar of its own each time fabrik copies it.
 
 While Keep my systems current is on, Claude fetches it again during your turns, as the next section says. Otherwise, when the copy is more than a day old, Claude offers to copy it again first.
 

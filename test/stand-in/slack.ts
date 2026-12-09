@@ -14,6 +14,8 @@
 // - Channel. A mention in a channel is answered in the asker's direct message, with only an ephemeral note in the
 //   channel, to the asker.
 //
+// - Calendar. Asking about today lists that day's events from the person's own calendar, and no one else's.
+//
 // A retried event is answered once, and Disconnect ends the tie. run.sh runs it.
 import postgres from "npm:postgres@3.4.9";
 import Anthropic from "npm:@anthropic-ai/sdk@0.137.0";
@@ -248,6 +250,38 @@ try {
     ran.length === 5 && ran.every((r) => r.role === "authenticated" && r.uid === aUser), ran);
   check("the answer goes to the asker's direct message alone, with Slack's link and media previews off",
     posts.length === 1 && posts[0].args.channel === "DU0ANN" && posts[0].args.unfurl_links === false && posts[0].args.unfurl_media === false, posts);
+  posts.length = 0;
+
+  // Calendar: asking about today lists that day's events from the person's own calendar, read as them.
+  seam.now = () => new Date("2026-12-14T08:00:00Z");
+  const ev = (summary: string, at: string) => ({ summary, dtstart: at, dtend: at.replace("T09", "T10"), tzid: "Europe/London" });
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(ev("Bread delivery", "2026-12-14T09:00"))}, false)`);
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(ev("Ovens serviced", "2026-12-15T09:00"))}, false)`);
+  await asUser(bUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(ev("Bea's own meeting", "2026-12-14T09:00"))}, false)`);
+  script = [{ name: "calendar", input: {} }];
+  const ranBefore = ran.length;
+  res = await event(im("U0ANN", "GRANTS: what's on today?"));
+  const today = posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "";
+  check("asking about today gives that day's events from the person's own calendar, at their own clock, and not the next day's or another person's",
+    today.includes("Bread delivery") && today.includes("2026-12-14T09:00:00") && !today.includes("Ovens serviced") && !today.includes("Bea's own meeting")
+      && ran.slice(ranBefore).every((r) => r.tool === "calendar" && r.role === "authenticated" && r.uid === aUser) && sent.at(-1)?.system?.includes("call calendar"),
+    { today, ran: ran.slice(ranBefore) });
+  posts.length = 0;
+
+  // Today is the person's own day: with their calendar in Pacific/Auckland, at 09:00 there on Tuesday 15 December
+  // (20:00 UTC on the 14th), today is the 15th there. An event at 14:00 that day is listed, and one at 15:00 the day
+  // before, which falls on the 14th in UTC, is not. A date Claude names is read in the same zone.
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_calendar_save(${tx.json({ calendar: "", tzid: "Pacific/Auckland" })}, false)`);
+  const nz = (summary: string, at: string) => ({ summary, dtstart: at, duration: "PT1H", tzid: "Pacific/Auckland" });
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(nz("Harbour tasting", "2026-12-15T14:00"))}, false)`);
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(nz("Flour order", "2026-12-14T15:00"))}, false)`);
+  seam.now = () => new Date("2026-12-14T20:00:00Z");
+  script = [{ name: "calendar", input: {} }, { name: "calendar", input: { from: "2026-12-15" } }];
+  res = await event(im("U0ANN", "GRANTS: what's on today?"));
+  const nzToday = posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "";
+  const [byToday, byDate] = nzToday.replace(/^Found: /, "").split(" | ");
+  check("today, and a date Claude names, are the person's own day in their calendar's zone, not UTC's",
+    [byToday, byDate].every((t) => t?.includes("Harbour tasting") && !t.includes("Flour order")), { nzToday });
   posts.length = 0;
 
   // A retried event is answered once.

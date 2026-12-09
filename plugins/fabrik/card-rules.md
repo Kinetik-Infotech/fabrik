@@ -69,7 +69,7 @@ Each row holds its `name`, its `code`, such as the first eight characters of a r
 
 ## After a card the person acts on
 
-A card can't start the agent's turn. These cards wait for the person: `show_mail_setup`, `show_connections_setup`, `show_sources_setup`, `show_public_agent_setup`, `show_add_person`, `show_entity` and `show_logins`. After one, the agent ends the turn with the next-step box, `mcp__ccd_turn__wrap_up`. The box holds one question that names the card's task, such as "Tell me when the mailbox is set up.", and one button, Done. The card's tool gives the question.
+A card can't start the agent's turn. These cards wait for the person: `show_mail_setup`, `show_connections_setup`, `show_sources_setup`, `show_public_agent_setup`, `show_add_person`, `show_entity`, `show_logins` and `show_calendar`. After one, the agent ends the turn with the next-step box, `mcp__ccd_turn__wrap_up`. The box holds one question that names the card's task, such as "Tell me when the mailbox is set up.", and one button, Done. The card's tool gives the question.
 
 When the person presses Done, the agent first calls `mcp__ccd_session__read_widget_context` with the card's tool name. The card reports each action's result there, a refusal too. The agent gives the outcome in one line, reads each saved record back, and goes on. When the card reported nothing, the agent says the card gave no result and asks what happened. It never assumes a save.
 

@@ -66,6 +66,7 @@ import { attachmentBytes, MAIL_TOOLS } from "./mail.ts";
 import { MAIL_SEND_TOOLS } from "./mail-send.ts";
 import { CONNECTIONS_TOOLS } from "./connections.ts";
 import { SOURCES_TOOLS } from "./sources.ts";
+import { CALENDAR_TOOLS } from "./calendar.ts";
 import { PUBLIC_AGENT_TOOLS } from "./public-agent.ts";
 import { SLACK_TOOLS } from "./slack.ts";
 import { LOGIN_TOOLS } from "./logins.ts";
@@ -474,7 +475,7 @@ export const INSTRUCTIONS = "fabrik is the person's knowledge base in their Supa
   "Answer a question about their records only from what fabrik's tools return. " +
   "For a customer, supplier or person they name, as in \"show me everything about\" or \"who is\", go to fabrik first. " +
   "Do so even for a name you know: call show_entity, then search if it finds no one. Answer from your own knowledge only when fabrik finds nothing, and say so. " +
-  "For their events or week, call calendar, never a calendar connector. " +
+  "For events, call calendar, never a calendar connector. " +
   "For how to do anything in fabrik, call guide with the person's question, and answer from the guide it gives.";
 
 // ---- Which business ----
@@ -586,6 +587,7 @@ export const TOOLS: Tool[] = [
   ...MAIL_SEND_TOOLS,
   ...CONNECTIONS_TOOLS,
   ...SOURCES_TOOLS,
+  ...CALENDAR_TOOLS,
   ...PUBLIC_AGENT_TOOLS,
   ...SLACK_TOOLS,
   ...LOGIN_TOOLS,

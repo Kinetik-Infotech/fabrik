@@ -14,6 +14,8 @@
 // HTML signature sends plain text. A stored draft keeps its Bcc header, since its bytes are its only record of who
 // it goes to; the copy sent over SMTP has it taken out, and the SMTP envelope carries those recipients. An attachment
 // is a file in a fabrik scope, read from Storage as the signed-in person, so a file they may not read is refused.
+// An invitation is an event in fabrik's calendar, read as the person, sent as RFC 5546 has it: a text/calendar part with
+// METHOD REQUEST or CANCEL beside the text, from the mailbox the event names as its organizer.
 //
 // Every tool here changes the mailbox or sends from it, so its description asks Claude to show the person what it
 // will do, and to call it only after the person's approval in the chat.
@@ -24,6 +26,8 @@ import type { ImapFlow } from "npm:imapflow@2.12.1";
 import { z } from "npm:zod@4.3.6";
 import { call, type Ctx, refused, type Result, scopeOf, type Tool, tool } from "./tool.ts";
 import { objectPath } from "./ported.ts";
+import { isoLocal, type StoredEvent } from "../_shared/ical/calendar.ts";
+import { invitationProblem, writeCalendar } from "../_shared/ical/write.ts";
 import {
   ADDRESS, category, decodeHtml, examine, type Folder, folderPath, htmlText, line, list, type Mailbox, mailboxArg, mailboxRow, MAX_MESSAGES,
   MESSAGE, onMailbox, Refusal, same, type Settings, smtpTransport, uidArg, uidValidityArg, using,
@@ -58,17 +62,48 @@ const parentArg = z.object({
   folder: z.enum(["inbox", "sent"]).describe("The folder the message replied to is in."),
   uid: uidArg, uid_validity: uidValidityArg,
 });
+const invitationArg = z.object({
+  uid: z.string().min(1).max(500).describe("The event's uid, as calendar gives it."),
+  calendar: z.string().min(1).optional().describe("The calendar that holds it, when the same uid is in more than one."),
+  recurrence_id: z.string().min(8).max(40).optional().describe("Only this occurrence of a repeating event, as calendar gives it."),
+  method: z.enum(["request", "cancel"]).optional().describe("request invites, or sends the event again after a change; cancel calls it off. request when left out."),
+}).optional().describe("An event in one of fabrik's calendars to send as an invitation that calendars read, with Accept and Decline. " +
+  "Its organizer must be this mailbox's From address. Each attendee's answer that reaches the mailbox is saved on the event.");
 const messageFields = {
   to: recipients("The recipients"), cc: recipients("Copied to"), bcc: recipients("Blind copied to: the other recipients do not see these"),
-  subject: subjectArg, body: bodyArg, attachments: attachmentsArg,
+  subject: subjectArg, body: bodyArg, attachments: attachmentsArg, invitation: invitationArg,
 };
 const APPROVAL = "Before calling it, show the person the From address, every recipient, the subject, the whole text and each attachment, " +
   "and call it only after their approval in the chat of exactly that. Administrators only.";
 
 type Message = {
   to?: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string;
-  attachments?: { scope: string; path: string }[]; parent?: z.infer<typeof parentArg>;
+  attachments?: { scope: string; path: string }[]; parent?: z.infer<typeof parentArg>; invitation?: z.infer<typeof invitationArg>;
 };
+
+/** An invitation, as RFC 5546 writes one: the event with each of its changed occurrences, or the one occurrence named,
+ * from fabrik's calendar as the person reads it, with METHOD REQUEST or CANCEL. The event's organizer is the mailbox. */
+async function invitationOf(ctx: Ctx, box: Mailbox, inv: NonNullable<Message["invitation"]>) {
+  const { data, error } = await ctx.fabrik.rpc("fabrik_calendar_event", { p_uid: inv.uid, p_calendar: inv.calendar ?? null });
+  if (error) throw new Refusal(error.message);
+  let events = (data?.events ?? []) as StoredEvent[];
+  if (inv.recurrence_id) {
+    // recurrence_id as calendar gives it: the occurrence's start in the event's own clock, such as 2026-12-14T10:00:00.
+    const one = events.filter((e) => e.recurrence_local !== null && isoLocal(e.recurrence_local) === inv.recurrence_id!.slice(0, 19));
+    if (!one.length) throw new Refusal("That occurrence has no change of its own to send: change or cancel it with event_update or event_cancel first.");
+    events = one;
+  }
+  const method = inv.method === "cancel" ? "CANCEL" : "REQUEST";
+  if (method === "CANCEL" && !inv.recurrence_id) events = events.filter((e) => e.recurrence_id === null);
+  const problem = invitationProblem(events);
+  if (problem) throw new Refusal(problem);
+  const organizer = (events.find((e) => e.recurrence_id === null) ?? events[0]).organizer!.email, own = bare(box.address ?? "");
+  if (organizer.toLowerCase() !== own) {
+    throw new Refusal(`The event's organizer is ${organizer}, not this mailbox's ${own}: set organizer to the mailbox's address with event_update first.`);
+  }
+  return { method, content: writeCalendar(events, { name: data?.calendar?.name ?? "Calendar", method }), summary: events[0].summary,
+    attendees: [...new Set(events.flatMap((e) => (e.attendees ?? []).map((a) => a.email)))] };
+}
 type Attachment = { filename: string; content: Buffer; contentType: string };
 type Parent = { messageId: string; references: string[]; subject: string; replyTo: string[]; others: string[] };
 
@@ -376,17 +411,20 @@ async function build(ctx: Ctx, box: Mailbox, m: Message, parent: Parent | null) 
   if (!to.length && !cc.length && !bcc.length) throw new Refusal("Give at least one recipient, in to, cc or bcc.");
   if (to.length + cc.length + bcc.length > MAX_RECIPIENTS) throw new Refusal(`A message goes to ${MAX_RECIPIENTS} recipients at most.`);
   const files = await filesOf(ctx, m.attachments ?? []);
+  const invite = m.invitation ? await invitationOf(ctx, box, m.invitation) : null;
   const messageId = `<${crypto.randomUUID()}@${domainOf(box.address)}>`;
   const { text, html } = signed(m.body, box);
   const raw = await compose({
     from: box.address, to, cc: cc.length ? cc : undefined, bcc: bcc.length ? bcc : undefined, subject: m.subject, text, html, messageId,
     inReplyTo: parent?.messageId, references: parent ? [...parent.references, parent.messageId].join(" ") : undefined,
     attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
+    ...(invite ? { icalEvent: { method: invite.method, filename: "invite.ics", content: invite.content } } : {}),
   });
   return {
     raw, messageId, envelope: { from: box.address, to: [...to, ...cc, ...bcc].map(bare) },
     shown: { from: box.address, to, cc, bcc, envelope_to: [...to, ...cc, ...bcc].map(bare), subject: m.subject, message_id: messageId,
-      attachments: files.map((f) => ({ filename: f.filename, size: f.content.length })) },
+      attachments: files.map((f) => ({ filename: f.filename, size: f.content.length })),
+      ...(invite ? { invitation: { method: invite.method.toLowerCase(), event: invite.summary, attendees: invite.attendees } } : {}) },
   };
 }
 

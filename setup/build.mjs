@@ -70,7 +70,8 @@ export const OWNER_CODE_FILE = ".fabrik-owner-code";
  * functions follow, each with every file it imports; then fabrik-upgrade, which applies signed upgrades for an
  * administrator, graph-reader, which stays off until an administrator adds their own Anthropic API key, and
  * public-agent, which answers the chat box on the owner's website once an administrator adds its key, and
- * slack-events, which answers people in the business's own Slack app once an administrator adds its keys. Last,
+ * slack-events, which answers people in the business's own Slack app once an administrator adds its keys, and
+ * calendar-feed, which gives each calendar whose feed is on to Google, Apple or Outlook. Last,
  * fabrik-apps, the connector every Claude client reaches fabrik through, which checks each person's token itself.
  *
  * shared names the files of functions/_shared a function imports, as ../_shared/<file>. Such a function is deployed as
@@ -85,8 +86,9 @@ const IMAP = ["imap.ts"];
 const PARQUET = ["parquet.ts"];
 /** The intake, every copier's one path into fabrik, and the chunker, Parquet writer, file kinds and suspect mail checks it uses. */
 const INTAKE = ["intake.ts", "chunk.ts", "kinds.ts", "suspect.ts", ...PARQUET];
-/** A calendar feed's checks, its parser and its repeats. */
-const ICAL = ["ical/feed.ts", "ical/parse.ts", "ical/recurrence.ts", "ical/instant.ts"];
+/** A calendar feed's checks, its parser and its repeats, fabrik's own calendars' events and occurrences, and the
+ * iCalendar they are written as. */
+const ICAL = ["ical/feed.ts", "ical/parse.ts", "ical/recurrence.ts", "ical/instant.ts", "ical/calendar.ts", "ical/write.ts"];
 // A file marked content is part of the content bundle too: a change to it alone needs no deploy, so it is left out of
 // the hash that says a function changed.
 export const FUNCTIONS = [
@@ -97,12 +99,13 @@ export const FUNCTIONS = [
   { name: "fabrik-upgrade", verify_jwt: true, files: ["index.ts", "upgrade-key.ts"] },
   { name: "graph-reader", verify_jwt: false, files: ["index.ts", "prompt.ts"] },
   { name: "public-agent", verify_jwt: false, files: ["index.ts"] },
-  { name: "slack-events", verify_jwt: false, files: ["index.ts"] },
+  { name: "slack-events", verify_jwt: false, files: ["index.ts"], shared: ICAL },
   { name: "source-pull", verify_jwt: false, files: ["index.ts"], shared: INTAKE },
   { name: "source-watch", verify_jwt: false, files: ["index.ts"], shared: [...IMAP, ...INTAKE, ...ICAL, "https.ts"] },
   { name: "source-alert", verify_jwt: false, files: ["index.ts"] },
   { name: "source-query", verify_jwt: true, files: ["index.ts", "query.ts"] },
-  { name: "fabrik-apps", verify_jwt: false, files: ["index.ts", "tool.ts", "cards.ts", "card.ts", "brand.ts", "brand-core.mjs", "ported.ts", "memory.ts", "work.ts", "workflows.ts", "contacts.ts", "voice.ts", "mail.ts", "mail-send.ts", "guides.ts", "guide-match.ts", "served.ts", "skills.ts", "functions.ts", "humanizer-checks.mjs", "annotations.ts", "connections.ts", "sources.ts", "calendar.ts", "public-agent.ts", "slack.ts", "logins.ts", "home.ts", "help.ts", "show-card.ts", "people.ts", "content.ts", "content-serial.ts", "upgrade-key.ts"], content: ["card.ts", "guides.ts", "content-serial.ts"], shared: [...new Set([...EXTRACT, ...IMAP, ...INTAKE])] },
+  { name: "calendar-feed", verify_jwt: false, files: ["index.ts"], shared: ICAL },
+  { name: "fabrik-apps", verify_jwt: false, files: ["index.ts", "tool.ts", "cards.ts", "card.ts", "brand.ts", "brand-core.mjs", "ported.ts", "memory.ts", "work.ts", "workflows.ts", "contacts.ts", "voice.ts", "mail.ts", "mail-send.ts", "guides.ts", "guide-match.ts", "served.ts", "skills.ts", "functions.ts", "humanizer-checks.mjs", "annotations.ts", "connections.ts", "sources.ts", "calendar.ts", "public-agent.ts", "slack.ts", "logins.ts", "home.ts", "help.ts", "show-card.ts", "people.ts", "content.ts", "content-serial.ts", "upgrade-key.ts"], content: ["card.ts", "guides.ts", "content-serial.ts"], shared: [...new Set([...EXTRACT, ...IMAP, ...INTAKE, ...ICAL])] },
 ];
 
 export const USAGE = `Usage: node build.mjs approve --ref <project reference> --folder <setup folder> [--reset]
