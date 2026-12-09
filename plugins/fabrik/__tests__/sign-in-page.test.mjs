@@ -229,7 +229,5 @@ test("owner setup's page hash changes with the brand, so a brand change puts the
   assert.equal(pageHash(SETUP), pageHash(SETUP, "fabrik"));
   assert.notEqual(pageHash(SETUP, "fabrik"), pageHash(SETUP, "beagle"));
   assert.equal(connectorAddress(REF), `https://mcp.fabrik.tech/${REF}`);
-  // Until mcp.beagle.bot answers, a Beagle project gets fabrik.tech's address, which works for every project.
-  assert.equal(connectorAddress(REF, "beagle"), `https://mcp.fabrik.tech/${REF}`);
-  assert.equal(connectorAddress(REF, "beagle", true), `https://mcp.beagle.bot/${REF}`);
+  assert.equal(connectorAddress(REF, "beagle"), `https://mcp.beagle.bot/${REF}`);
 });
