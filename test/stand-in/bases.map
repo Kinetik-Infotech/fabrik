@@ -67,3 +67,4 @@ file-search 0021-claims-by-index 1cb5d58 e60228a1fe9f49c1bc228bef3a7ee94aaf5a3f4
 fabrik 0052-claim-counts-by-file 1cb5d58 650aefe3e7e4ddfcde314a2d57a6d95700a3b2fc2c0a1084df9f238ad28f2236
 fabrik 0053-archived-chats-not-triaged 668f3a9 6e1f24c0c8bbd26dd8bb27c11d7c20c2bcfa93d097642a693b8c23627a25863e
 fabrik 0054-slack-approvals 90fc23b 429e7f97fba2f473c682207cee078a42efe64d5076b9f0b59ff6f428c05f4b97
+file-search 0022-search-by-index ea07ae5 0fcb2944364ee3c57212ce2d16cd479a68089a499340df09b96eb056b51dff24
