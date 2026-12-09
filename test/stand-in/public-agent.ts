@@ -489,6 +489,17 @@ try {
       && longGreeting.status === 400 && JSON.stringify(greetingsListed) === '[["chat",""],["bookings",""],["cakes","Hello!\\nAsk me about cakes."]]'
       && greetingCleared.body.greeting === "",
     { cakesGreeting: cakesGreeting.body, greetingKept: greetingKept.body, longGreeting, greetingsListed, greetingCleared: greetingCleared.body });
+
+  // An agent's look is business until changed, kept when another field changes, listed, and refused outside the three.
+  const beagleLook = await post({ action: "agent_change", agent: "cakes", look: "beagle" }, admin);
+  const lookKept = await post({ action: "agent_change", agent: "cakes", topic: "Celebrations" }, admin);
+  const fabrikLook = await post({ action: "agent_change", agent: "cakes", look: "fabrik", topic: "" }, admin);
+  const otherLook = await post({ action: "agent_change", agent: "cakes", look: "dark" }, admin);
+  const looksListed = (await post({ action: "agents_list" }, admin)).body.agents.map((a: any) => [a.slug, a.look]);
+  check("an agent's look starts as business, is changed with agent_change, kept when another field changes, listed, and refused outside business, fabrik and beagle",
+    madeCakes.body.look === "business" && beagleLook.body.look === "beagle" && lookKept.body.look === "beagle" && fabrikLook.body.look === "fabrik"
+      && otherLook.status === 400 && JSON.stringify(looksListed) === '[["chat","business"],["bookings","business"],["cakes","fabrik"]]',
+    { madeCakes: madeCakes.body.look, beagleLook: beagleLook.body, lookKept: lookKept.body, otherLook, looksListed });
   await post({ action: "settings", page: "https://fabrik-chat-abc.pages.dev/" }, admin);
   const AGENTS_MD = "- Chat, https://fabrik-chat-abc.pages.dev/chat/\n- Bookings, https://fabrik-chat-abc.pages.dev/bookings/: Books a table.\n" +
     "- Cakes, https://fabrik-chat-abc.pages.dev/cakes/: Answers questions about celebration cakes.\n";
