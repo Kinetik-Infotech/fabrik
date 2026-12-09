@@ -14,14 +14,7 @@
 // - Channel. A mention in a channel is answered in the asker's direct message, with only an ephemeral note in the
 //   channel, to the asker.
 //
-// A retried event is answered once, and Disconnect ends the tie.
-//
-// Approvals sent to Slack. Ann, with a read grant alone, asks the owner to approve a new record. It goes to the owner's
-// direct message, whole, with Approve and Reject, and only once the owner's Slack account is connected; Bea, who isn't
-// an administrator, and Ann herself can't be asked. A click with a wrong signature, too old, or by another Slack user or
-// workspace records nothing. The owner's Approve gives their own approval of the exact request, the message loses its
-// buttons, a second click gives nothing more, and Ann's save of that request alone makes the change, once. Reject and a
-// click after the approval's time record no approval. run.sh runs it.
+// A retried event is answered once, and Disconnect ends the tie. run.sh runs it.
 import postgres from "npm:postgres@3.4.9";
 import Anthropic from "npm:@anthropic-ai/sdk@0.137.0";
 
@@ -100,7 +93,7 @@ Deno.env.set("SUPABASE_DB_URL", DB);
 let handler: ((req: Request) => Promise<Response>) | undefined;
 const serve = Deno.serve;
 (Deno as unknown as { serve: unknown }).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown() {} }; };
-const { seam, NOT_CONNECTED, IN_DM, slackSigned, TOO_LONG } = await import(FUNCTION.href);
+const { seam, NOT_CONNECTED, IN_DM, slackSigned } = await import(FUNCTION.href);
 (Deno as unknown as { serve: unknown }).serve = serve;
 seam.client = (apiKey: string) => new Anthropic({ apiKey, baseURL: `http://127.0.0.1:${anthropic.addr.port}`, maxRetries: 0 });
 seam.slack = slack;
@@ -110,8 +103,6 @@ const users = new Set<string>();
 seam.user = (token: string) => Promise.resolve(users.has(token) ? token : null);
 const pending: Promise<unknown>[] = [];
 seam.later = (work: Promise<unknown>) => { pending.push(work); };
-const responded: { url: string; body: Record<string, any> }[] = [];
-seam.respond = (url: string, body: Record<string, any>) => { responded.push({ url, body }); return Promise.resolve(); };
 const ran: { tool: string; role: string; uid: string | null }[] = [];
 seam.saw = (run: { tool: string; role: string; uid: string | null }) => { ran.push(run); };
 const settle = async () => { while (pending.length) await pending.shift(); };
@@ -140,20 +131,6 @@ const event = async (ev: Record<string, unknown>, { secret = SIGNING, ageSeconds
     method: "POST", body: raw, headers: { "Content-Type": "application/json", "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": signature ?? await sign(secret, ts, raw) },
   }));
   const out = { status: res.status, body: await res.json() };
-  await settle();
-  return out;
-};
-/** Sends Slack's post of one click on an approval's button, signed as Slack signs it, then waits for the work after. */
-const click = async (user: string, action: string, approval: string, blocks: unknown[], { team = TEAM, secret = SIGNING, ageSeconds = 0 } = {}) => {
-  const payload = { type: "block_actions", user: { id: user, team_id: team }, team: { id: team }, response_url: `https://hooks.slack.com/actions/T0FABRIK/1/${hex32()}`,
-    message: { blocks }, actions: [{ action_id: action, value: approval, type: "button" }] };
-  const raw = new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
-  const ts = String(Math.floor(Date.now() / 1000) - ageSeconds);
-  const res = await handler!(new Request("https://standin.supabase.co/functions/v1/slack-events/interact", {
-    method: "POST", body: raw, headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": await sign(secret, ts, raw) },
-  }));
-  // deno-lint-ignore no-explicit-any
-  const out = { status: res.status, text: await res.text(), body: null as any };
   await settle();
   return out;
 };
@@ -196,6 +173,15 @@ try {
     res.status === 200 && res.body.manifest.settings.event_subscriptions.request_url === "https://standin.supabase.co/functions/v1/slack-events"
       && res.body.manifest.oauth_config.redirect_urls[0] === "https://standin.supabase.co/functions/v1/slack-events/callback"
       && ![KEY, BOT, SIGNING, CLIENT_SECRET].some((k) => text.includes(k)), res);
+
+  // Approvals sent to Slack are gone: upgrade 0055 drops their table and functions, and slack-events has no such action.
+  const [gone] = await sql`select to_regclass('fabrik_private.slack_approval') is null as table_gone,
+    (select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='fabrik_private' and p.proname like 'slack_approval%') as functions`;
+  check("the build holds no slack_approval table and no slack_approval function", gone.table_gone === true && gone.functions === 0, gone);
+  check("the manifest asks for no interactivity, and check gives no interact address",
+    res.body.manifest.settings.interactivity === undefined && res.body.interact === undefined, res.body.manifest.settings);
+  const asked = await act(aUser, { action: "request_approval", approver_email: "owner@joinery.example", reason: "Stand-in", request: {} });
+  check("request_approval is refused as an unknown action", asked.status === 400, asked);
 
   // Signature: a wrong one, or an event six minutes old, gets 401 and no post.
   res = await event(im("U0ANN", "Hello"), { secret: hex32() });
@@ -282,151 +268,11 @@ try {
   res = await event({ type: "message", channel_type: "im", channel: "DU0ANN", user: "U0ANN", bot_id: "B1", text: "from a bot", ts: "4.0" });
   check("a channel message that doesn't mention the bot, and a bot's own message, get nothing", posts.length === 0, posts);
 
-  // Approvals sent to Slack. Ann holds only a read grant in slack_a, so a new record there needs an approval. The
-  // owner, an administrator, approves it from Slack; Ann's own save of the exact request then makes it, once.
-  check("the manifest turns on interactivity, with Slack's clicks posted to this function's /interact",
-    JSON.stringify((await act(admin, { action: "check" })).body.manifest.settings.interactivity) ===
-      JSON.stringify({ is_enabled: true, request_url: "https://standin.supabase.co/functions/v1/slack-events/interact" }), null);
-  const [{ id: scopeA }] = await sql`select scope_id::text as id from fabrik.scope where code='slack_a'`;
-  const newRecord = (title: string) => ({ request_id: crypto.randomUUID(), record_id: crypto.randomUUID(), scope_id: scopeA, kind: "evidence",
-    expected_previous_version_id: null, title, reason: "Stand-in approval", payload: note(`${title}: the pricing changes on Monday.`), links: [] });
-  const save = (req: unknown, auth: string | null) => asUser(aUser, (tx) => tx`select fabrik.fabrik_save_version(${tx.json(req as never)}, ${auth}::uuid) as r`)
-    .then(([row]) => row.r, (err) => ({ threw: String(err.message) }));
-  const [{ v: annVersion }] = await sql`select version_id::text as v from fabrik.record_version where record_id=${ownRecord.record_id}::uuid`;
-  const wanted = { ...newRecord("Ann's approved note"), links: [{ target_version_id: annVersion, relation: "supports", note: "Same price list." }] as unknown[] };
-  const unapproved = await save(wanted, null);
-  check("without an approval, Ann's save of a record in slack_a is refused, so the change needs one",
-    JSON.stringify(unapproved).includes("refused") || JSON.stringify(unapproved).includes("threw"), unapproved);
-
-  res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "owner@joinery.example", reason: "Ann has no create grant in slack_a." });
-  check("an approver whose Slack account isn't connected is refused, with nothing sent or kept",
-    res.status === 422 && /can't approve this change in Slack/.test(res.body.problem) && !res.body.problem.includes("Slack owner") && posts.length === 0
-      && (await sql`select count(*)::int as n from fabrik_private.slack_approval`)[0].n === 0, res);
-  slackPeople.set("code-owner", { team: TEAM, user: "U0OWN", email: "owner@joinery.example", verified: true });
-  slackPeople.set("code-bea", { team: TEAM, user: "U0BEA", email: "bea@joinery.example", verified: true });
-  for (const [bearer, code] of [[admin, "code-owner"], [bUser, "code-bea"]]) await get(`/callback?code=${code}&state=${encodeURIComponent(stateIn(await link(bearer)))}`);
-  res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "bea@joinery.example", reason: "Bea, approve this." });
-  check("a person who isn't an administrator, nor the private scope's owner, can't be asked to approve",
-    res.status === 422 && /can't approve this change in Slack/.test(res.body.problem) && !res.body.problem.includes("Bea") && posts.length === 0, res);
-  res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "nobody@joinery.example", reason: "Nobody." });
-  check("an email no one signs in with gets the same refusal as any approver who can't approve",
-    res.status === 422 && /can't approve this change in Slack/.test(res.body.problem), res);
-  const [{ v: beaVersion }] = await sql`select version_id::text as v from fabrik.record_version where record_id=${hidden.record_id}::uuid`;
-  const linking = await act(aUser, { action: "request_approval", request: { ...wanted, links: [{ target_version_id: beaVersion, relation: "supports" }] },
-    approver_email: "owner@joinery.example", reason: "Links B's record." });
-  const leaked = JSON.stringify(posts).includes("Bea salary note") || JSON.stringify(linking.body).includes("Bea salary note");
-  res = await act(aUser, { action: "request_approval", request: { ...wanted, record_id: hidden.record_id, scope_id: scopeA }, approver_email: "owner@joinery.example", reason: "B's record." });
-  check("a request naming a record, or linking to one, that Ann can't read is refused, and no title of it is sent",
-    linking.status === 422 && /unavailable/.test(linking.body.problem) && res.status === 422 && /unavailable/.test(res.body.problem)
-      && !leaked && !JSON.stringify(res.body).includes("Bea salary note") && posts.length === 0, { linking, res, posts });
-  // A new record in a scope Ann can't read: the scope's name isn't answered to Ann, nor sent to anyone.
-  const [{ id: scopeB, name: scopeBName }] = await sql`select scope_id::text as id, display_name as name from fabrik.scope where code='slack_b'`;
-  res = await act(aUser, { action: "request_approval", request: { ...newRecord("Ann's note in B"), scope_id: scopeB }, approver_email: "owner@joinery.example", reason: "A note in B." });
-  console.log(`   observed a new record in slack_b: ${res.status} ${JSON.stringify(res.body).slice(0, 300)}; posts ${posts.length}`);
-  check("a new record in a scope Ann can't read is refused, with the scope's name neither answered nor sent, and nothing kept",
-    res.status === 422 && /unavailable/.test(res.body.problem) && !JSON.stringify(res.body).includes(scopeBName) && posts.length === 0
-      && (await sql`select count(*)::int as n from fabrik_private.slack_approval`)[0].n === 0, { res, posts });
-  res = await act(admin, { action: "request_approval", request: wanted, approver_email: "owner@joinery.example", reason: "Mine." });
-  check("a person can't send their own change to themselves", res.status === 422 && /Approve your own change in Claude/.test(res.body.problem), res);
-  const huge = { ...newRecord("A very long note"), payload: { ...note("A long note."), properties: { a: "word ".repeat(10_000), b: "word ".repeat(10_000), c: "word ".repeat(10_000) } } };
-  res = await act(aUser, { action: "request_approval", request: huge, approver_email: "owner@joinery.example", reason: "Too long." });
-  check("a change too long for one Slack message isn't sent, and its approval isn't kept",
-    res.status === 422 && res.body.problem === TOO_LONG && posts.length === 0 && (await sql`select count(*)::int as n from fabrik_private.slack_approval`)[0].n === 0, res);
-
-  res = await act(aUser, { action: "request_approval", request: wanted, approver_email: "Owner@Joinery.example", reason: "Ann has no create grant in slack_a." });
-  const sentMessage = posts.find((p) => p.method === "chat.postMessage");
-  const blocks = JSON.parse(sentMessage?.args.blocks ?? "[]");
-  const buttons = blocks.find((b: any) => b.type === "actions")?.elements ?? [];
-  const shownText = JSON.stringify(blocks);
-  const approvalId = res.body.approval_id as string;
-  const [waiting] = await sql`select state, channel, ts, slack_user from fabrik_private.slack_approval where approval_id=${approvalId}::uuid`;
-  console.log(`   observed request_approval: ${res.status} ${JSON.stringify(res.body)}; posted ${JSON.stringify(sentMessage?.args.text)}`);
-  check("request_approval posts the change to the approver's direct message, whole, in plain text, with Approve and Reject, and keeps it pending where it went",
-    res.status === 200 && sentMessage?.args.channel === "DU0OWN" && sentMessage.args.unfurl_links === false
-      && buttons.map((b: any) => `${b.action_id}:${b.text.text}:${b.value}`).join(",") === `fabrik_approve:Approve:${approvalId},fabrik_reject:Reject:${approvalId}`
-      && shownText.includes("the pricing changes on Monday") && shownText.includes("Ann Slack") && shownText.includes("- supports Ann pricing note: Same price list.") && !shownText.includes('"mrkdwn"')
-      && waiting?.state === "pending" && waiting.channel === "DU0OWN" && waiting.ts === "1.0" && waiting.slack_user === "U0OWN", { res, sentMessage, waiting });
-  posts.length = 0;
-
-  const auths = async () => (await sql`select count(*)::int as n from fabrik.authorisation where mode='explicit_approval' and request_id=${wanted.request_id}::uuid`)[0].n;
-  res = await click("U0OWN", "fabrik_approve", approvalId, blocks, { secret: hex32() });
-  const unsigned = res.status;
-  res = await click("U0OWN", "fabrik_approve", approvalId, blocks, { ageSeconds: 6 * 60 });
-  check("a click with a wrong signature, or six minutes old, gets 401 and records nothing",
-    unsigned === 401 && res.status === 401 && (await auths()) === 0 && responded.length === 0, { unsigned, res });
-  res = await click("U0BEA", "fabrik_approve", approvalId, blocks);
-  check("a click by a Slack user the approval wasn't sent to records nothing, and only the clicker is told why",
-    res.status === 200 && (await auths()) === 0 && responded.length === 1 && responded[0].body.response_type === "ephemeral"
-      && /sent to someone else/.test(responded[0].body.text) && posts.length === 0, responded);
-  responded.length = 0;
-  res = await click("U0OWN", "fabrik_approve", approvalId, blocks, { team: "T0ELSEWHERE" });
-  check("a click from the approver's Slack user id in another workspace records nothing", (await auths()) === 0 && /sent to someone else/.test(responded[0]?.body.text), responded);
-  responded.length = 0;
-
-  res = await click("U0OWN", "fabrik_approve", approvalId, blocks);
-  const [z] = await sql`select z.authorisation_id::text as id, z.executor_actor_id::text as executor, i.display_name as issuer, z.expires_at,
-    (select expires_at from fabrik_private.slack_approval where approval_id=${approvalId}::uuid) as asked_until
-    from fabrik.authorisation z join fabrik.actor i on i.actor_id=z.issued_by_actor_id where z.request_id=${wanted.request_id}::uuid and z.mode='explicit_approval'`;
-  const update = posts.find((p) => p.method === "chat.update");
-  console.log(`   observed approve click: ${res.status}; authorisation ${JSON.stringify(z)}; message now ${JSON.stringify(update?.args.text)}`);
-  check("Approve, from the Slack user it was sent to, answers Slack 200 and gives the owner's own approval of the exact request for Ann, good until the approval's own time",
-    res.status === 200 && res.text === "" && z?.executor === a && z.issuer === "Slack owner" && new Date(z.expires_at).getTime() === new Date(z.asked_until).getTime(), z);
-  check("the message is changed to say who approved it and when, with no buttons",
-    update?.args.channel === "DU0OWN" && update.args.ts === "1.0" && /^Approved by Slack owner, \d+ \w+ \d{4}, \d\d:\d\d UTC\./.test(update.args.text)
-      && !JSON.parse(update.args.blocks).some((b: any) => b.type === "actions"), update);
-  posts.length = 0;
-  res = await click("U0OWN", "fabrik_approve", approvalId, blocks);
-  check("a second click gives no second approval", (await auths()) === 1, null);
-  posts.length = 0; responded.length = 0;
-
-  const status = (await act(aUser, { action: "approval_status", approval_id: approvalId })).body;
-  check("approval_status gives Ann approved, with the authorisation_id her save passes", status.state === "approved" && status.authorisation_id === z.id, status);
-  check("someone neither asking nor approving can't read the approval", (await act(bUser, { action: "approval_status", approval_id: approvalId })).status === 404, null);
-  const changed = await save({ ...wanted, title: "Ann's changed note" }, z.id);
-  check("a save with the approval but a different request is refused", JSON.stringify(changed).includes("refused") || JSON.stringify(changed).includes("threw"), changed);
-  const made = await save(wanted, z.id);
-  const exists = (await sql`select count(*)::int as n from fabrik.record where record_id=${wanted.record_id}::uuid`)[0].n;
-  console.log(`   observed Ann's approved save: ${JSON.stringify(made).slice(0, 200)}`);
-  check("Ann's save of the exact request with the approval makes the change", exists === 1 && !JSON.stringify(made).includes("refused"), made);
-  const again = await save({ ...wanted, expected_previous_version_id: (await sql`select version_id::text as v from fabrik.record_version where record_id=${wanted.record_id}::uuid`)[0].v }, z.id);
-  check("the approval works once", JSON.stringify(again).includes("refused") || JSON.stringify(again).includes("threw"), again);
-
-  // Reject records the decision alone.
-  const second = newRecord("Ann's rejected note");
-  res = await act(aUser, { action: "request_approval", request: second, approver_email: "owner@joinery.example", reason: "Another note." });
-  const secondBlocks = JSON.parse(posts.find((p) => p.method === "chat.postMessage")!.args.blocks);
-  posts.length = 0;
-  await click("U0OWN", "fabrik_reject", res.body.approval_id, secondBlocks);
-  const rejected = (await act(aUser, { action: "approval_status", approval_id: res.body.approval_id })).body;
-  const rejectUpdate = posts.find((p) => p.method === "chat.update");
-  check("Reject records the decision, gives no approval, and the message says who rejected it, with no buttons",
-    rejected.state === "rejected" && rejected.authorisation_id === null
-      && (await sql`select count(*)::int as n from fabrik.authorisation where request_id=${second.request_id}::uuid`)[0].n === 0
-      && /^Rejected by Slack owner/.test(rejectUpdate?.args.text ?? "") && !JSON.parse(rejectUpdate!.args.blocks).some((b: any) => b.type === "actions"), { rejected, rejectUpdate });
-  posts.length = 0;
-
-  // An approval past its time: the click records nothing, and the message loses its buttons.
-  const third = newRecord("Ann's late note");
-  res = await act(aUser, { action: "request_approval", request: third, approver_email: "owner@joinery.example", reason: "Late." });
-  const thirdBlocks = JSON.parse(posts.find((p) => p.method === "chat.postMessage")!.args.blocks);
-  posts.length = 0;
-  await sql`update fabrik_private.slack_approval set expires_at=now() - interval '1 minute' where approval_id=${res.body.approval_id}::uuid`;
-  await click("U0OWN", "fabrik_approve", res.body.approval_id, thirdBlocks);
-  check("a click after the approval's time records nothing, and replaces the message, to the clicker, with one that has no buttons",
-    (await sql`select count(*)::int as n from fabrik.authorisation where request_id=${third.request_id}::uuid`)[0].n === 0
-      && responded.length === 1 && responded[0].body.replace_original === true && /expired/.test(responded[0].body.text)
-      && !responded[0].body.blocks.some((b: any) => b.type === "actions") && posts.length === 0, responded);
-  responded.length = 0;
-
-  // Asking in Slack stays read-only.
-  check("the agent in Slack still only reads, and answers a request to change anything with READ_ONLY",
-    (await import(FUNCTION.href)).TOOLS.map((t: any) => t.name).join(",") === "search,get_record,list_records", null);
-
   // Disconnect ends the tie, and the next question gets NOT_CONNECTED.
   res = await act(aUser, { action: "disconnect" });
   res = await event(im("U0ANN", "Still there?"));
   check("Disconnect deletes the person's tie, and their next question gets NOT_CONNECTED",
-    !(await ties()).some((t) => t.actor === a) && posts.length === 1 && posts[0].args.text === NOT_CONNECTED, posts);
+    (await ties()).length === 0 && posts.length === 1 && posts[0].args.text === NOT_CONNECTED, posts);
 
   res = await act(admin, { action: "remove_keys" });
   check("remove_keys deletes the five keys", res.status === 200 && (await sql`select count(*)::int as n from vault.secrets where name like 'slack_%'`)[0].n === 0, res);

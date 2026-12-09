@@ -10,30 +10,31 @@
 <div class="fk">
   <div class="fk-head"><h2>Slack</h2></div>
   <div id="fk-body">
-    <p class="fk-sub">People ask their fabrik agent in Slack, and each answer comes to the asker alone, in a direct message, read with their own access. A change that needs someone's approval can go to their Slack, with Approve and Reject. Your business makes its own Slack app. Type the keys here, not in the chat.</p>
+    <p class="fk-sub">Ask your fabrik agent questions in Slack. Each answer goes only to the person who asked, as a direct message, and holds only what they can open in fabrik. To set this up, make a Slack app for your business, then type its keys below. Never paste them into the chat.</p>
     <p id="sl-state"></p>
     <form class="sl-form" id="sl-form" autocomplete="off">
       <h3>1. Make the Slack app</h3>
-      <ol>
-        <li>Copy the app manifest below.</li>
-        <li>Open api.slack.com/apps, choose Create New App, then From a manifest. Pick your workspace and paste the manifest.</li>
-        <li>Choose Install to Workspace, and allow it.</li>
-      </ol>
-      <textarea class="sl-manifest" id="sl-manifest" readonly></textarea>
-      <div class="sl-buttons"><button class="fk-btn" id="sl-copy" type="button">Copy the manifest</button></div>
-      <h3>2. Copy the app's keys</h3>
-      <ol>
-        <li>Under OAuth &amp; Permissions, copy the Bot User OAuth Token. It starts xoxb-.</li>
-        <li>Under Basic Information, copy the Client ID, the Client Secret and the Signing Secret.</li>
-      </ol>
+      <p>Ask Claude to make it in Claude in Chrome. Claude creates the app from this card's manifest and opens each page for you.</p>
+      <details>
+        <summary>Make it by hand instead</summary>
+        <ol>
+          <li>Copy the app manifest below.</li>
+          <li>Open api.slack.com/apps, choose Create New App, then From a manifest. Pick your workspace and paste the manifest.</li>
+          <li>Choose Install to Workspace, and allow it.</li>
+        </ol>
+        <textarea class="sl-manifest" id="sl-manifest" readonly></textarea>
+        <div class="sl-buttons"><button class="fk-btn" id="sl-copy" type="button">Copy the manifest</button></div>
+      </details>
+      <h3>2. Type in the app's keys</h3>
+      <p>Open your app at api.slack.com/apps. The Bot User OAuth Token is under OAuth &amp; Permissions, in OAuth Tokens. It starts xoxb-, and shows only once the app is installed. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials.</p>
       <label>Bot User OAuth Token<input id="sl-bot" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <label>Signing Secret<input id="sl-signing" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <label>Client ID<input id="sl-client" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label>Client Secret<input id="sl-secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
-      <h3>3. The Anthropic API key</h3>
+      <h3>3. Add an Anthropic API key</h3>
       <ol>
         <li>Open the Claude Console at platform.claude.com and start a new API key named fabrik Slack. It starts sk-ant-.</li>
-        <li>Anthropic charges your business's API key for every answer in Slack.</li>
+        <li>Anthropic bills this key for every answer given in Slack.</li>
       </ol>
       <label>Anthropic API key<input id="sl-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <div class="sl-buttons"><button class="fk-btn" id="sl-save" type="submit">Save</button></div>
@@ -42,14 +43,13 @@
       <button class="fk-btn" id="sl-edit" type="button">Edit keys</button>
       <button class="fk-btn" id="sl-off" type="button">Turn off</button>
     </div>
-    <p id="sl-interact" hidden>For approvals in Slack, an app made before they came needs Interactivity. At api.slack.com/apps, open the app, then Interactivity &amp; Shortcuts. Turn Interactivity on and paste this Request URL, then Save Changes: <code id="sl-interact-url"></code></p>
     <p id="sl-said" aria-live="polite"></p>
   </div>
 </div>
 <script>
 // The Slack setup card: it shows the Slack app's manifest with this project's addresses, and which of the app's keys and
-// the Anthropic API key are saved, from show_slack_setup's result, with the address Slack posts approvals' clicks to. Save calls slack_setup_save with whichever keys are
-// typed. Turn off calls slack_off, which removes every key. Both send the pass from the result's _meta, which the model
+// the Anthropic API key are saved, from show_slack_setup's result. Save calls slack_setup_save with whichever keys are typed.
+// Turn off calls slack_off, which removes every key. Both send the pass from the result's _meta, which the model
 // never sees. Once every key is saved, the form closes behind Edit keys.
 var PASS = "", KEYS = {};
 var FIELDS = { bot_token: "sl-bot", signing_secret: "sl-signing", client_id: "sl-client", client_secret: "sl-secret", anthropic_key: "sl-key" };
@@ -100,8 +100,6 @@ $("sl-off").addEventListener("click", function () {
 onResult(function (given, meta) {
   PASS = meta.pass || ""; KEYS = given.keys || {};
   $("sl-manifest").value = JSON.stringify(given.manifest || {}, null, 2);
-  $("sl-interact-url").textContent = given.interact || "";
-  $("sl-interact").hidden = !given.interact;
   showState();
 });
 </script>

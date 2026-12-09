@@ -11,11 +11,6 @@
 // show_slack_connect shows the Slack card, for anyone: whether their Slack account is connected, with Connect, a link to
 // their own Sign in with Slack, good for ten minutes and once, and Disconnect. Only that sign-in ties a Slack user to an
 // actor, once Slack confirms the email the person signs in to fabrik with.
-//
-// request_approval sends a change that needs another person's approval to that person's direct message, with Approve and
-// Reject. slack-events keeps it as the requester and posts it; the approver's click records their decision as them.
-// slack_approval_status says where it stands, and once approved gives the id the requester's save passes. The change
-// runs only through that save, once, for the exact request approved, before the approval expires.
 import { z } from "npm:zod@4.3.6";
 import { answer, type Ctx, refused, type Tool, tool } from "./tool.ts";
 import { appTool, cardUri, doneBox } from "./cards.ts";
@@ -49,7 +44,6 @@ function reason(got: Reply, said = false): string {
   if (got.status === 401) return SIGN_IN_AGAIN;
   if (got.status === 403) return got.body?.second_factor === true ? SECOND_FACTOR : String(got.body?.problem ?? "").startsWith("Only") ? ADMINISTRATORS_ONLY : NOT_ENABLED;
   if (got.status === 409) return NOT_SET_UP;
-  if (said && got.status === 404 && typeof got.body?.problem === "string") return got.body.problem;
   if (got.status === 503) return BUSY;
   if (said && (got.status === 400 || got.status === 422 || got.status === 502) && typeof got.body?.problem === "string") return got.body.problem;
   console.error(`slack tools: slack-events answered ${got.status}`);
@@ -76,7 +70,7 @@ const showSetup = tool({
     return {
       content: [{ type: "text", text: `The Slack setup card is shown. ${missing.length ? `Not saved yet: ${missing.join(", ")}.` : "Every key is saved."} ` +
         `${Number(got.body.connected_people ?? 0)} people have connected their Slack account. The person types the keys on the card. ` + SETUP_DONE }],
-      structuredContent: { card: SETUP, keys, connected_people: got.body.connected_people, manifest: got.body.manifest, address: got.body.address, callback: got.body.callback, interact: got.body.interact },
+      structuredContent: { card: SETUP, keys, connected_people: got.body.connected_people, manifest: got.body.manifest, address: got.body.address, callback: got.body.callback },
       ...(pass ? { _meta: { pass } } : {}),
     };
   },
@@ -159,43 +153,5 @@ const connectLink = appTool([CONNECT], {
   },
 });
 
-const requestApproval = tool({
-  name: "request_approval",
-  description: "Send a change to another person's Slack for their approval, when the person who must approve it isn't the one in this " +
-    "session: a save the person holds no grant for, a save by an actor whose every save needs approval, or a deletion. Give request " +
-    "exactly as the change's preview gave it (save_record with preview true, or fabrik_preview_deletion), the approver's sign-in email " +
-    "and why, in a sentence the approver reads. The approver must be an administrator, or the scope's owner in a private scope, who has " +
-    "connected their Slack account on the Slack card. They get a direct message from the business's Slack app with the change and " +
-    "Approve and Reject. Nothing changes when they approve: once slack_approval_status says approved, save the same request, unchanged, " +
-    "with fabrik_save_version, or fabrik_delete_record for a deletion, passing its authorisation_id. That works once, within 72 hours.",
-  input: z.object({
-    request: z.record(z.string(), z.unknown()).describe("The change's exact request, as its preview gave it"),
-    approver_email: z.string().max(320).describe("The approver's sign-in email"),
-    reason: z.string().max(2000).describe("Why the change is asked for, in a sentence the approver reads"),
-  }),
-  run: async (ctx, args) => {
-    const got = await slack(ctx, { action: "request_approval", ...args });
-    if (got.status !== 200 || got.body?.ok !== true) return refused(reason(got, true));
-    return {
-      content: [{ type: "text", text: `Sent to ${got.body.approver_name} in Slack, for their approval, until ${got.body.expires_at}. ` +
-        `Once slack_approval_status with approval_id ${got.body.approval_id} says approved, save the same request with its authorisation_id.` }],
-      structuredContent: { approval_id: got.body.approval_id, approver_name: got.body.approver_name, state: "pending", expires_at: got.body.expires_at },
-    };
-  },
-});
-
-const approvalStatus = tool({
-  name: "slack_approval_status",
-  description: "Where an approval sent to Slack with request_approval stands: pending, approved, rejected or expired, for its requester " +
-    "or its approver. Once approved it gives authorisation_id, which the requester's save of the same request passes as p_authorisation_id.",
-  input: z.object({ approval_id: z.string().uuid().describe("The approval's id, as request_approval gave it") }),
-  run: async (ctx, { approval_id }) => {
-    const got = await slack(ctx, { action: "approval_status", approval_id });
-    if (got.status !== 200 || got.body?.ok !== true) return refused(reason(got, true));
-    const { ok: _ok, ...status } = got.body;
-    return answer(status);
-  },
-});
-
-/** Ask in Slack's and Approvals sent to Slack's tools, in the order Claude lists them. */
-export const SLACK_TOOLS: Tool[] = [showSetup, setupSave, turnOff, showConnect, disconnect, connectLink, requestApproval, approvalStatus];
+/** Ask in Slack's tools, in the order Claude lists them. */
+export const SLACK_TOOLS: Tool[] = [showSetup, setupSave, turnOff, showConnect, disconnect, connectLink];
