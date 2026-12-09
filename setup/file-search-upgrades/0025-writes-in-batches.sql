@@ -77,7 +77,7 @@ begin
  if exists(select 1 from jsonb_array_elements(p_rows) x
    where jsonb_typeof(x)<>'object' or coalesce(x->>'kind', '') not in ('chunk','sentence')
     or coalesce(x->>'id', '') !~ uuid_shape
-    or (jsonb_typeof(x->'embedding')='string')=(jsonb_typeof(x->'error')='string')
+    or (coalesce(jsonb_typeof(x->'embedding'), '')='string')=(coalesce(jsonb_typeof(x->'error'), '')='string')
     or (jsonb_typeof(x->'embedding')='string' and (replace(x->>'embedding', ' ', '') !~ shape
      or length(x->>'embedding')-length(replace(x->>'embedding', ',', ''))<>383)))
   or (select count(*) from jsonb_array_elements(p_rows))<>(select count(distinct (x->>'kind', x->>'id')) from jsonb_array_elements(p_rows) x) then

@@ -42,7 +42,8 @@ function callAs(user: string) {
 const [{ h }] = await sql`select gen_random_uuid() as h`;
 await sql`insert into auth.users(id) values (${h})`;
 const [{ a }] = await sql`select fabrik_private.provision_first_administrator(${h}, 'Batch check administrator') as a`;
-await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('batch_a', 'Batch A', 'Batch check', ${a})`;
+await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('batch_a', 'Batch A', 'Batch check', ${a}),
+  ('batch_b', 'Batch B', 'Batch check', ${a})`;
 const call = callAs(h);
 
 /** A unit vector pointing a way of its own for each text. */
@@ -54,9 +55,9 @@ function vectorFor(text: string): number[] {
 
 const PARTS = 40;
 /** A stored file of PARTS parts, each of 5 sentences, read on the computer and recorded, giving its storage object. */
-async function recordFile(name: string) {
+async function recordFile(name: string, bucket = "batch_a") {
   const [{ id }] = await sql`insert into storage.objects(bucket_id, name, owner_id, metadata)
-    values ('batch_a', ${`files/${name}.pdf`}, ${h}, ${sql.json({ eTag: `"etag-${name}"`, size: 40000, mimetype: "application/pdf" })}) returning id`;
+    values (${bucket}, ${`files/${name}.pdf`}, ${h}, ${sql.json({ eTag: `"etag-${name}"`, size: 40000, mimetype: "application/pdf" })}) returning id`;
   const claim = await call("fabrik_claim_text", { p_limit: 1, p_file: id });
   const version = claim?.claimed?.[0]?.version_id;
   const chunks = Array.from({ length: PARTS }, (_, k) => ({ ordinal: k, place: `Page ${k}`, section: 0,
@@ -175,6 +176,8 @@ const shapes = {
   kind: await refusal([{ kind: "entity", id: ids[1], error: "x" }]),
   both: await refusal([{ ...picked[1], error: "x", embedding: unit }]),
   good_and_bad: await refusal([{ ...picked[2], error: "x" }, { ...picked[1], embedding: "[1,0]" }]),
+  neither: await refusal([{ ...picked[1] }]),
+  number: await refusal([{ ...picked[1], embedding: 5 }]),
   unread: await refusal([{ ...picked[1], embedding: `[1.2.3${",0".repeat(383)}]` }]),
   none: await refusal([]),
   many: await refusal(Array.from({ length: 51 }, () => ({ kind: "chunk", id: crypto.randomUUID(), error: "x" }))),
@@ -183,7 +186,39 @@ check("rows not as described are refused whole, with 22023", Object.values(shape
 const [{ untouched }] = await sql.unsafe(`select (state = 'waiting' and embedding is null and error is null) as untouched from ${where(picked[2]).table} where ${where(picked[2]).key} = $1`, [ids[2]]);
 check("a refused batch changes nothing", untouched === true, { untouched });
 
-// 5. Only the person's own sign-in records a batch: file search's own function is no one's to call.
+// 5. A claimed row in a scope where the person may no longer add or change files is refused, logged with that scope,
+// and left as it was, as fabrik_record_embedding refuses it.
+const three = await recordFile("third", "batch_b");
+const claimedB = await call("fabrik_claim_embedding", { p_limit: 2, p_file: three.id });
+const pickedB: { kind: string; id: string }[] = (claimedB?.claimed ?? []).map((r: { kind: string; id: string }) => ({ kind: r.kind, id: r.id }));
+await sql`update fabrik.scope set enabled = false where code = 'batch_b'`;
+const [{ scopeBefore }] = await sql`select count(*)::int as "scopeBefore" from fabrik.refusal_event where actor_id = ${a}`;
+const gotB = await call("fabrik_record_embeddings", { p_rows: pickedB.map((r) => ({ ...r, embedding: unit })) });
+await sql`update fabrik.scope set enabled = true where code = 'batch_b'`;
+const keptB = await sql`select count(*)::int as n from file_search.chunk where object_id = ${three.id} and embedding is not null`;
+const scopeLog = await sql`select problem from fabrik.refusal_event where actor_id = ${a} order by at desc limit 2`;
+const [{ scopeAfter }] = await sql`select count(*)::int as "scopeAfter" from fabrik.refusal_event where actor_id = ${a}`;
+check("a batch refuses rows in a scope where the person may no longer add or change files, logs each, and keeps no vector",
+  pickedB.length === 2 && (gotB?.recorded ?? []).length === 2
+    && (gotB?.recorded ?? []).every((r: { outcome: string; problem?: string }) => r.outcome === "refused" && /no longer make vectors for the scope/.test(r.problem ?? ""))
+    && keptB[0].n === 0 && scopeAfter - scopeBefore === 2 && scopeLog.every((r) => /no longer make vectors for the scope/.test(r.problem)),
+  { pickedB, gotB, keptB, scopeBefore, scopeAfter, scopeLog });
+
+// 6. A project without fabrik_record_embeddings, as one before fabrik's upgrade 0055-record-embeddings, still gets every
+// vector from the fabrik command's embed run, one call each, and is asked for the batch function once.
+const four = await recordFile("fourth");
+await sql`alter function fabrik.fabrik_record_embeddings(jsonb) rename to fabrik_record_embeddings_away`;
+const oldCalls: Record<string, number> = {};
+const oldRun = await embedWaiting({ call: async (fn: string, args: Record<string, unknown>) => { oldCalls[fn] = (oldCalls[fn] ?? 0) + 1; return await call(fn, args); },
+  model: { embed: async (text: string) => vectorFor(text) }, file: four.id }).catch((e) => ({ error: String(e) }));
+await sql`alter function fabrik.fabrik_record_embeddings_away(jsonb) rename to fabrik_record_embeddings`;
+const [{ oldLeft, oldRows }] = await sql`select (select count(*)::int from file_search.chunk where object_id = ${four.id} and state <> 'embedded')
+   + (select count(*)::int from file_search.chunk_sentence where object_id = ${four.id} and state <> 'embedded' and not held) as "oldLeft",
+  (select count(*)::int from file_search.chunk where object_id = ${four.id}) + (select count(*)::int from file_search.chunk_sentence where object_id = ${four.id}) as "oldRows"`;
+check("without fabrik_record_embeddings the embed run keeps every vector one call at a time, after asking for the batch once",
+  oldLeft === 0 && oldCalls.fabrik_record_embeddings === 1 && oldCalls.fabrik_record_embedding === oldRows, { oldLeft, oldRows, oldCalls, oldRun });
+
+// 7. Only the person's own sign-in records a batch: file search's own function is no one's to call.
 const direct = await sql.begin(async (tx) => {
   await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: h, role: "authenticated" })}, true)`;
   await tx`set local role authenticated`;
