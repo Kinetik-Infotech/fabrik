@@ -68,11 +68,48 @@ export function spanOf(e: StoredEvent): number {
   return e.all_day ? DAY_MS : 0;
 }
 
+/** One wall-clock formatter for each zone, kept: making one is slow, and a feed or an answer reads thousands of times. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clockOf(zone: string): Intl.DateTimeFormat {
+  let f = clocks.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    clocks.set(zone, f);
+  }
+  return f;
+}
+const partsAt = (ms: number, zone: string) => Object.fromEntries(clockOf(zone).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+
+/** The zone's offset from UTC at an instant, in minutes. */
+export function offsetAt(ms: number, zone: string): number {
+  const p = partsAt(ms, zone);
+  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60_000);
+}
+
+/** A date written YYYY-MM-DD, n days on. */
+export function addDays(date: string, n: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** The instant a day begins in a zone: midnight there of a date written YYYY-MM-DD, in milliseconds. */
+export function midnightIn(date: string, zone: string): number {
+  const [y, m, d] = date.split("-").map(Number);
+  const wall = Date.UTC(y, m - 1, d);
+  return wall - offsetAt(wall - offsetAt(wall, zone) * 60_000, zone) * 60_000;
+}
+
+/** The date in a zone at an instant, written YYYY-MM-DD. */
+export function dateIn(ms: number, zone: string): string {
+  const p = partsAt(ms, zone);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
 /** The wall clock in zone of an instant, as an ISO date-time with no offset, or its date for an all-day event. */
 export function wallClock(iso: string, zone: string, day: boolean): string {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  const p = partsAt(Date.parse(iso), zone);
   return day ? `${p.year}-${p.month}-${p.day}` : `${p.year}-${p.month}-${p.day}T${String(+p.hour % 24).padStart(2, "0")}:${p.minute}:${p.second}`;
 }
 

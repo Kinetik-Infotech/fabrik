@@ -2,7 +2,7 @@
 // carries, with RFC 5546's METHOD. Lines end in CRLF and fold at 75 octets; text is escaped; each zone an event names
 // gets a VTIMEZONE with its changes of the clocks, read from Intl, so a reader without the zone database places it.
 
-import type { StoredEvent } from "./calendar.ts";
+import { offsetAt, type StoredEvent } from "./calendar.ts";
 
 const CRLF = "\r\n";
 
@@ -53,7 +53,10 @@ function eventLines(e: StoredEvent, method: string | null, dtstamp: string): str
   if (e.recurrence_local) l.push(timeLine("RECURRENCE-ID", e.recurrence_local, e.tzid, e.all_day));
   l.push(timeLine("DTSTART", e.dtstart_local, e.tzid, e.all_day));
   if (e.dtend_local) l.push(timeLine("DTEND", e.dtend_local, e.tzid, e.all_day));
-  else if (e.duration_seconds !== null && e.duration_seconds !== undefined) l.push(`DURATION:PT${e.duration_seconds}S`);
+  else if (e.duration_seconds !== null && e.duration_seconds !== undefined) {
+    // Beside a date, RFC 5545 §3.8.2.5 asks for a duration in days or weeks.
+    l.push(e.all_day && e.duration_seconds % 86_400 === 0 ? `DURATION:P${e.duration_seconds / 86_400}D` : `DURATION:PT${e.duration_seconds}S`);
+  }
   if (e.rrule) l.push(`RRULE:${e.rrule}`);
   for (const d of e.rdate_local ?? []) l.push(timeLine("RDATE", d, e.tzid, e.all_day));
   for (const d of e.exdate_local ?? []) l.push(timeLine("EXDATE", d, e.tzid, e.all_day));
@@ -84,14 +87,6 @@ function eventLines(e: StoredEvent, method: string | null, dtstamp: string): str
 }
 
 // ---- Time zones ----
-
-/** The zone's offset from UTC at an instant, in minutes. */
-function offsetAt(ms: number, zone: string): number {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
-  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60_000);
-}
 
 const offsetText = (m: number) => `${m < 0 ? "-" : "+"}${String(Math.floor(Math.abs(m) / 60)).padStart(2, "0")}${String(Math.abs(m) % 60).padStart(2, "0")}`;
 

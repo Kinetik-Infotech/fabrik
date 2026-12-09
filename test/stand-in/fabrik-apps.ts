@@ -2914,6 +2914,18 @@ try {
       && !JSON.stringify(calCard.result).includes("calendar-feed/"),
     { cardWeek, calFeedAddress, called: calCard.called, told: calCard.told });
   await calCard.close();
+  // A day is the person's own: with their calendar in Pacific/Auckland, 15 December runs from 11:00 UTC on the 14th.
+  // calendar and the card's day list the 14:00 event of the 15th there, and not the 15:00 one of the 14th, which falls on
+  // the 14th in UTC too.
+  const nzZone = await tool(secondToken, "calendar_save", { calendar: "My calendar", tzid: "Pacific/Auckland" });
+  const nzMade = await Promise.all([["Harbour tasting", "2026-12-15T14:00"], ["Flour order", "2026-12-14T15:00"]].map(([summary, start]) =>
+    tool(secondToken, "event_create", { summary, start, duration: "PT1H", tzid: "Pacific/Auckland" })));
+  const nzDay = await tool(secondToken, "calendar", { from: "2026-12-15", to: "2026-12-16" });
+  const nzCard = await tool(secondToken, "card_call", { card: "calendar", name: "calendar_card_state", arguments: { view: "day", date: "2026-12-15" } });
+  const nzNames = (r: any) => (r?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary);
+  check("calendar and the card's day read a date in the zone of the person's own calendar, not UTC",
+    ok(nzZone) && nzMade.every(ok) && JSON.stringify(nzNames(nzDay)) === JSON.stringify(["Harbour tasting"]) && JSON.stringify(nzNames(nzCard)) === JSON.stringify(["Harbour tasting"]),
+    { nzZone, nzDay: nzDay?.structuredContent ?? nzDay, nzCard: nzCard?.structuredContent ?? nzCard });
   const calTools = (((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[]);
   const calDescribed = String(calTools.find((t) => t.name === "calendar")?.description ?? "");
   check("a calendar question goes to calendar, never a calendar connector: its description and the instructions say so",

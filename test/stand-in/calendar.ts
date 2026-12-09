@@ -153,6 +153,37 @@ try {
       && back.events.some((e) => e.summary === "Shop closed" && e.allDay && e.start.value === "20261225")
       && /TZID:Europe\/London/.test(text) && /TZID:America\/New_York/.test(text) && stored === 1 && text.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75),
     { status: res.status, problems: back.problems, events: back.events.map((e) => [e.uid, e.summary, e.start.value, e.recurrenceId?.value]) });
+  // An event already there, imported again with a value that isn't of its kind, is refused alone: the others in the
+  // same call are still imported.
+  let mixed: any;
+  try {
+    mixed = await as(ann, "fabrik_events_import", [rota, [{ ...imported("Delivery, stamped", 3), last_modified: "not a time" },
+      { uid: "rolls@bakery.example", summary: "Rolls", dtstart: "2026-12-17T08:00:00Z", dtend: "2026-12-17T08:30:00Z" }], false, false]);
+  } catch (err) { mixed = { error: (err as Error).message }; }
+  check("an import that brings one event with a value that isn't a time refuses that event alone and adds the others",
+    mixed.added === 1 && mixed.refused?.length === 1 && mixed.refused[0].uid === "order-42@bakery.example", mixed);
+
+  // The feed's text: an all-day event that lasts days says so in days, as RFC 5545 asks beside a date. A calendar with
+  // weekly series since 1998 in three zones has a VTIMEZONE for each, made from one formatter for each zone, not one for
+  // each day of 30 years, so the feed is written within the edge runtime's time.
+  await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Stock holiday", dtstart: "2026-12-28", duration: "P2D", all_day: true }, false]);
+  for (const [summary, tzid] of [["Old rota, London", "Europe/London"], ["Old rota, New York", "America/New_York"], ["Old rota, Sydney", "Australia/Sydney"]]) {
+    await as(ann, "fabrik_event_save", [{ calendar: rota, summary, dtstart: "1998-01-05T09:00", duration: "PT1H", tzid, rrule: "FREQ=WEEKLY;BYDAY=MO" }, false]);
+  }
+  const RealFormat = Intl.DateTimeFormat;
+  let formats = 0;
+  (Intl as any).DateTimeFormat = new Proxy(RealFormat, {
+    construct(t, args) { formats++; return Reflect.construct(t, args); }, apply(t, self, args) { formats++; return Reflect.apply(t, self, args); },
+  });
+  let oldText = "";
+  try { oldText = await (await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${feedOn.token}`), read)).text(); }
+  finally { (Intl as any).DateTimeFormat = RealFormat; }
+  const flat = oldText.replace(/\r\n /g, "");
+  check("the feed writes an all-day event's duration in days, and the zones of series since 1998 from one formatter each",
+    /\r\nDURATION:P2D\r\n/.test(flat) && !/DURATION:PT172800S/.test(flat) && formats <= 10 && /TZID:Australia\/Sydney/.test(flat)
+      && /\r\nDTSTART:19980101T000000\r\n/.test(flat) && parseIcal(oldText).problems.length === 0,
+    { formats, durations: flat.match(/DURATION:[^\r]*/g), problems: parseIcal(oldText).problems });
+
   const [{ z }] = await sql`select authorisation_id as z from fabrik.authorisation where executor_actor_id = ${a}::uuid and revoked_at is null`;
   await sql.begin(async (tx) => {
     await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: admin, role: "authenticated" })}, true)`;

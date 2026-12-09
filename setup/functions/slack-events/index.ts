@@ -37,7 +37,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import postgres from "npm:postgres@3.4.9";
 import Anthropic from "npm:@anthropic-ai/sdk@0.137.0";
-import { occurrencesBetween } from "../_shared/ical/calendar.ts";
+import { addDays, dateIn, midnightIn, occurrencesBetween } from "../_shared/ical/calendar.ts";
 
 const PROJECT = Deno.env.get("SUPABASE_URL")!;
 /** The Vault's names for the Slack app's keys and the Anthropic API key Slack's answers use. */
@@ -117,7 +117,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "calendar",
     description: "The events from a day or time until another, earliest first, from the person's own calendar and each shared calendar they read in fabrik, " +
       "each repeating event's occurrences given. Today when from and to are left out.",
-    input_schema: { type: "object", properties: { from: { type: "string", description: "A date, such as 2026-12-14, or an ISO time." },
+    input_schema: { type: "object", properties: { from: { type: "string", description: "A date, such as 2026-12-14, in the person's own zone, or an ISO time." },
       to: { type: "string", description: "The moment after the last, as from is given. A day after from when left out." },
       words: { type: "string", description: "Only events whose summary, place or people hold every word." } } },
   },
@@ -364,10 +364,14 @@ async function runTool(uid: string, name: string, input: Record<string, unknown>
         return r?.result;
       }
       if (name === "calendar") {
-        const at = (v: unknown) => typeof v === "string" && v.trim() ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T00:00:00Z` : v.trim()) : NaN;
-        const today = Date.parse(`${seam.now().toISOString().slice(0, 10)}T00:00:00Z`);
-        const from = Number.isNaN(at(input.from)) ? today : at(input.from);
-        const to = Number.isNaN(at(input.to)) ? from + DAY : at(input.to);
+        // A date, and today, are the person's own: read in the zone of their own calendar, UTC when they have none.
+        const [c] = await tx`select fabrik.fabrik_calendars() as cals`;
+        const zone = String((c?.cals?.calendars ?? []).find((x: { own?: boolean }) => x.own)?.tzid ?? "UTC");
+        const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+        const at = (v: unknown) => isDate(v) ? midnightIn(v.trim(), zone) : typeof v === "string" && v.trim() ? Date.parse(v.trim()) : NaN;
+        const fromDay = isDate(input.from) ? input.from.trim() : Number.isNaN(at(input.from)) ? dateIn(seam.now().getTime(), zone) : null;
+        const from = fromDay ? midnightIn(fromDay, zone) : at(input.from);
+        const to = Number.isNaN(at(input.to)) ? (fromDay ? midnightIn(addDays(fromDay, 1), zone) : from + DAY) : at(input.to);
         if (to <= from || to - from > 400 * DAY) return { problem: "Give from before to, at most 400 days apart." };
         const [r] = await tx`select fabrik.fabrik_calendar_events(${new Date(from).toISOString()}::timestamptz, ${new Date(to).toISOString()}::timestamptz,
           null, ${typeof input.words === "string" ? input.words.slice(0, 200) : null}) as result`;

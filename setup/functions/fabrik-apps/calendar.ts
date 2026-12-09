@@ -13,7 +13,7 @@ import { answer, call, type Ctx, refused, type Result, scopeOf, type Tool, tool 
 import { issuePass, passHolds } from "./connections.ts";
 import { appTool, cardUri, doneBox, withCardData } from "./cards.ts";
 import { objectPath } from "./ported.ts";
-import { importFromIcal, importFromRow, type ImportEvent, occurrencesBetween, type StoredCalendar, type StoredEvent } from "../_shared/ical/calendar.ts";
+import { addDays, dateIn, importFromIcal, importFromRow, type ImportEvent, midnightIn, occurrencesBetween, type StoredCalendar, type StoredEvent } from "../_shared/ical/calendar.ts";
 
 /** The most occurrences one answer gives. */
 const MOST_EVENTS = 500;
@@ -38,8 +38,11 @@ async function hosted(ctx: Ctx, fn: string, args: unknown): Promise<{ status: nu
   return { status: res.status, body: body && typeof body === "object" ? body : null };
 }
 
-/** A date, read as its first moment in UTC, or an ISO time, in milliseconds. */
-const momentOf = (v: string) => Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00Z` : v);
+/** A date, read as its first moment in zone, the zone of the person's own calendar, or an ISO time, in milliseconds. */
+const momentOf = (v: string, zone: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) ? midnightIn(v, zone) : Date.parse(v);
+
+/** The zone of the person's own calendar, in which a date they name is read, or UTC when they have none. */
+const ownZone = (cals: StoredCalendar[]) => cals.find((c) => c.own)?.tzid ?? "UTC";
 
 // ---- Reading ----
 
@@ -129,16 +132,17 @@ function chosen(cals: StoredCalendar[], names?: string[]): string[] | string {
 }
 
 /** The occurrences from..to in the calendars named, as calendar and the card give them. */
-export async function eventsIn(ctx: Ctx, a: { from?: string; to?: string; calendars?: string[]; words?: string }): Promise<Result> {
-  const start = a.from ? momentOf(a.from) : Date.now();
-  const end = a.to ? momentOf(a.to) : start + 7 * DAY_MS;
+export async function eventsIn(ctx: Ctx, a: { from?: string; to?: string; calendars?: string[]; words?: string }, known?: StoredCalendar[]): Promise<Result> {
+  let cals: StoredCalendar[];
+  try { cals = known ?? await calendars(ctx); } catch (err) { return refused((err as Error).message); }
+  const zone = ownZone(cals);
+  const start = a.from ? momentOf(a.from, zone) : Date.now();
+  const end = a.to ? momentOf(a.to, zone) : start + 7 * DAY_MS;
   if (Number.isNaN(start) || Number.isNaN(end)) return refused("Give from and to as a date, such as 2026-12-07, or an ISO time.");
   if (end <= start) return refused("to is after from.");
   if (end - start > 400 * DAY_MS) return refused("Ask for 400 days at most.");
-  let cals: StoredCalendar[];
   let imported: Record<string, unknown> | null = null;
   try {
-    cals = await calendars(ctx);
     imported = await firstImport(ctx, cals).catch((e) => ({ problem: `Your calendar copies were not imported: ${(e as Error).message}` }));
   } catch (err) { return refused((err as Error).message); }
   const ids = chosen(cals, a.calendars);
@@ -165,7 +169,7 @@ const calendarTool = tool({
     "The first time it runs it imports the person's calendar copies, made through a connector, into their own calendar, and says so. " +
     "Call it for every calendar question, in place of a calendar connector's own list or search tools: answer from what it gives.",
   input: z.object({
-    from: z.string().min(10).max(40).optional().describe("The first moment, as a date or an ISO time. Now when left out."),
+    from: z.string().min(10).max(40).optional().describe("The first moment, as a date, read in the zone of the person's own calendar, or an ISO time. Now when left out."),
     to: z.string().min(10).max(40).optional().describe("The moment after the last, as a date or an ISO time. 7 days after from when left out."),
     calendars: z.array(z.string().min(1)).max(20).optional().describe("Only these calendars, by name or calendar_id. Every calendar the person reads when left out."),
     words: z.string().max(200).optional().describe("Only events whose summary, place, description or people hold every word."),
@@ -339,16 +343,16 @@ const calendarImport = tool({
 
 // ---- The card ----
 
-/** The window a card shows: the day, the week from Monday, or the month, around a date. */
+/** The window a card shows, as the dates it starts and ends on: the day, the week from Monday, or the month, around a
+ * date. calendar reads each in the zone of the person's own calendar. */
 export function windowOf(view: "day" | "week" | "month", date: string): { from: string; to: string } {
-  const d = new Date(`${date}T00:00:00Z`);
-  if (view === "day") return { from: d.toISOString(), to: new Date(d.getTime() + DAY_MS).toISOString() };
+  if (view === "day") return { from: date, to: addDays(date, 1) };
   if (view === "week") {
-    const monday = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * DAY_MS);
-    return { from: monday.toISOString(), to: new Date(monday.getTime() + 7 * DAY_MS).toISOString() };
+    const monday = addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+    return { from: monday, to: addDays(monday, 7) };
   }
-  const first = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
-  return { from: first.toISOString(), to: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString() };
+  const first = `${date.slice(0, 7)}-01`;
+  return { from: first, to: addDays(first, 32).slice(0, 7) + "-01" };
 }
 
 const CARD = "calendar";
@@ -359,9 +363,11 @@ const viewArg = z.enum(["day", "week", "month"]).optional().describe("A day, a w
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("A day in the window, such as 2026-12-14. Today when left out.");
 
 async function cardState(ctx: Ctx, a: { view?: "day" | "week" | "month"; date?: string }): Promise<Result> {
-  const view = a.view ?? "week", date = a.date ?? new Date().toISOString().slice(0, 10);
+  let cals: StoredCalendar[];
+  try { cals = await calendars(ctx); } catch (err) { return refused((err as Error).message); }
+  const view = a.view ?? "week", date = a.date ?? dateIn(Date.now(), ownZone(cals));
   const w = windowOf(view, date);
-  const got = await eventsIn(ctx, { from: w.from, to: w.to });
+  const got = await eventsIn(ctx, { from: w.from, to: w.to }, cals);
   if (got.isError) return got;
   return answer({ ...got.structuredContent, view, date });
 }

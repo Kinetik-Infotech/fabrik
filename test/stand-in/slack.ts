@@ -268,6 +268,22 @@ try {
     { today, ran: ran.slice(ranBefore) });
   posts.length = 0;
 
+  // Today is the person's own day: with their calendar in Pacific/Auckland, at 09:00 there on Tuesday 15 December
+  // (20:00 UTC on the 14th), today is the 15th there. An event at 14:00 that day is listed, and one at 15:00 the day
+  // before, which falls on the 14th in UTC, is not. A date Claude names is read in the same zone.
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_calendar_save(${tx.json({ calendar: "", tzid: "Pacific/Auckland" })}, false)`);
+  const nz = (summary: string, at: string) => ({ summary, dtstart: at, duration: "PT1H", tzid: "Pacific/Auckland" });
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(nz("Harbour tasting", "2026-12-15T14:00"))}, false)`);
+  await asUser(aUser, (tx) => tx`select fabrik.fabrik_event_save(${tx.json(nz("Flour order", "2026-12-14T15:00"))}, false)`);
+  seam.now = () => new Date("2026-12-14T20:00:00Z");
+  script = [{ name: "calendar", input: {} }, { name: "calendar", input: { from: "2026-12-15" } }];
+  res = await event(im("U0ANN", "GRANTS: what's on today?"));
+  const nzToday = posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "";
+  const [byToday, byDate] = nzToday.replace(/^Found: /, "").split(" | ");
+  check("today, and a date Claude names, are the person's own day in their calendar's zone, not UTC's",
+    [byToday, byDate].every((t) => t?.includes("Harbour tasting") && !t.includes("Flour order")), { nzToday });
+  posts.length = 0;
+
   // A retried event is answered once.
   const before = sent.length;
   res = await event(im("U0ANN", "Hello again"), { id: "EvRetried" });

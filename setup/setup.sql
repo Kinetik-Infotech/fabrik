@@ -14128,7 +14128,8 @@ begin
     if o.event_id is null then added:=added+1; else replaced:=replaced+1; end if;
     if not p_preview then perform fabrik_private.store_event(n,'imported',o,p_actor,p_by,null); end if;
    end if;
-  exception when invalid_parameter_value or check_violation or unique_violation or invalid_text_representation then
+  -- Any value not of its kind, or any rule an event breaks, refuses that event alone.
+  exception when data_exception or integrity_constraint_violation then
    refused:=refused||jsonb_build_array(jsonb_build_object('uid',left(x->>'uid',500),'summary',left(x->>'summary',200),'problem',sqlerrm));
   end;
   o:=null;
