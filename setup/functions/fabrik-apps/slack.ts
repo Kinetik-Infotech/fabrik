@@ -1,11 +1,13 @@
 // Ask in Slack's tools. The business's own Slack app sends each question to the slack-events hosted function, which
-// answers it as the asker's own actor, within their grants, in a direct message to them alone. Each tool calls
-// slack-events with the person's own sign-in, so the function's own checks decide it.
+// answers it as the asker's own actor, within their grants: a direct message in that direct message, and a mention in a
+// channel in the question's thread, from the scopes open to channels alone. Each tool calls slack-events with the
+// person's own sign-in, so the function's own checks decide it.
 //
 // show_slack_setup shows the Slack setup card, for an administrator: the app's manifest, with this project's addresses,
 // to paste into Slack, and the boxes for the app's bot token, signing secret, client id and client secret and the
 // Anthropic API key Slack's answers use. Each goes from the card through card_call to slack-events and into the Vault,
-// never through the model. The card's pass, in its result's _meta, is signed as connections.ts signs the connections
+// never through the model. Under the keys it lists every scope that isn't private, each ticked when it is open to
+// channels, and slack_channel_scopes_save keeps the ticked ones. The card's pass, in its result's _meta, is signed as connections.ts signs the connections
 // card's, and Save and Turn off refuse a call without one in time.
 //
 // show_slack_connect shows the Slack card, for anyone: whether their Slack account is connected, with Connect, a link to
@@ -69,8 +71,10 @@ const showSetup = tool({
     const missing = Object.entries(keys).filter(([, v]) => v !== "set").map(([k]) => k.replace("_", " "));
     return {
       content: [{ type: "text", text: `The Slack setup card is shown. ${missing.length ? `Not saved yet: ${missing.join(", ")}.` : "Every key is saved."} ` +
+        `${((got.body.channel_scopes ?? []) as unknown[]).length} scopes are open to Slack channels. ` +
         `${Number(got.body.connected_people ?? 0)} people have connected their Slack account. The person types the keys on the card. ` + SETUP_DONE }],
-      structuredContent: { card: SETUP, keys, connected_people: got.body.connected_people, manifest: got.body.manifest, address: got.body.address, callback: got.body.callback },
+      structuredContent: { card: SETUP, keys, connected_people: got.body.connected_people, manifest: got.body.manifest, address: got.body.address, callback: got.body.callback,
+        scopes: got.body.scopes ?? [], channel_scopes: got.body.channel_scopes ?? [] },
       ...(pass ? { _meta: { pass } } : {}),
     };
   },
@@ -105,12 +109,27 @@ const turnOff = appTool([SETUP], {
   },
 });
 
+const channelScopesSave = appTool([SETUP], {
+  name: "slack_channel_scopes_save",
+  description: "Keep the scopes open to Slack channels, as ticked on the Slack setup card. A mention of the Slack app in a channel " +
+    "is answered in its thread from these scopes alone, where everyone in the channel reads it. A private scope can't be one. " +
+    "Administrators only.",
+  input: z.object({ scopes: z.array(z.string()).max(200), pass: z.string().optional() }),
+  run: async (ctx, { scopes, pass }) => {
+    if (!await passHolds(pass, ctx.person, Date.now(), SETUP)) return refused(CARD_ONLY);
+    const got = await slack(ctx, { action: "set_channel_scopes", scopes });
+    if (got.status !== 200 || got.body?.ok !== true) return refused(reason(got, true));
+    return answer({ scopes: got.body.scopes, added: got.body.added, removed: got.body.removed });
+  },
+});
+
 const CONNECT_DONE = doneBox("show_slack_connect", "Tell me when you've connected Slack.");
 const showConnect = tool({
   name: "show_slack_connect",
   description: "Show the Slack card: whether the person's own Slack account is connected to fabrik, so they can ask their agent in " +
     "Slack, with Connect and Disconnect. Connect opens Sign in with Slack, and connects only when Slack confirms the email the person " +
-    "signs in to fabrik with. Answers in Slack come to the person alone, in a direct message, within their own access, and only read. " + CONNECT_DONE,
+    "signs in to fabrik with. Answers in Slack only read, within the person's own access: a direct message's to them alone, and a " +
+    "mention in a channel's in its thread, from the scopes open to channels alone. " + CONNECT_DONE,
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri(CONNECT) } },
   run: async (ctx) => {
@@ -154,4 +173,4 @@ const connectLink = appTool([CONNECT], {
 });
 
 /** Ask in Slack's tools, in the order Claude lists them. */
-export const SLACK_TOOLS: Tool[] = [showSetup, setupSave, turnOff, showConnect, disconnect, connectLink];
+export const SLACK_TOOLS: Tool[] = [showSetup, setupSave, channelScopesSave, turnOff, showConnect, disconnect, connectLink];

@@ -122,6 +122,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   connections_setup_save: { title: "Turn connections on", effect: "replace", outside: true },
   public_agent_setup_save: { title: "Save the public agent's keys", effect: "replace", outside: true },
   slack_setup_save: { title: "Save Slack's keys", effect: "replace", outside: true },
+  slack_channel_scopes_save: { title: "Choose the scopes open to Slack channels", effect: "replace" },
   public_knowledge_save: { title: "Replace a public agent's knowledge", effect: "replace" },
   public_instructions_save: { title: "Replace a public agent's instructions", effect: "replace" },
   public_agent_create: { title: "Add a public agent", effect: "save" },
