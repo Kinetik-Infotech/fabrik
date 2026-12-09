@@ -30,6 +30,10 @@ begin
  ) as x(code, display_name, description)
  where not exists(select 1 from fabrik.scope s where s.code = x.code);
 
+ -- General is open to Slack channels at first: a mention of the Slack app in a channel reads it.
+ insert into fabrik_private.slack_channel_scope(scope_id)
+ select scope_id from fabrik.scope where code = 'general' and not is_private on conflict (scope_id) do nothing;
+
  -- Step 3e for the owner.
  insert into fabrik.scope(code, display_name, description, created_by)
  values ('sessions_' || replace(o.auth_user_id::text, '-', ''), o.name || '''s sessions',

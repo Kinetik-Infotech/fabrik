@@ -11,8 +11,13 @@
 // - Untied. An event from a Slack user with no tie gets exactly one Slack post, NOT_CONNECTED, in a direct message.
 //   No tool runs as anyone and Claude is not called.
 // - Signature. An event with a wrong signature, or one six minutes old, gets 401 and no post.
-// - Channel. A mention in a channel is answered in the asker's direct message, with only an ephemeral note in the
-//   channel, to the asker.
+// - Channel. A mention in a channel is answered in a thread under the question, read within the scopes open to channels
+//   alone. Asked about a record in a channel scope, the answer names it. Asked about A's record in a scope that isn't
+//   open, by name, by id, by a list, by a search and by A's own calendar, the answer names neither. The same questions
+//   in a direct message name both. A refusal in a channel is fixed text, never fabrik's own words, which could name a
+//   record outside the channel scopes. With no channel scope, the thread gets NO_CHANNEL_SCOPES. An untied asker gets
+//   NOT_CONNECTED in a direct message and nothing in the channel. fabrik_set_slack_channel_scopes refuses a private scope
+//   and a person who isn't an administrator, and each change is in the audit log.
 //
 // - Calendar. Asking about today lists that day's events from the person's own calendar, and no one else's.
 //
@@ -31,6 +36,7 @@ const CLIENT_SECRET = hex32();
 const TEAM = "T0FABRIK";
 const SECRET_A = "marigold-forty-two";
 const SECRET_B = "obsidian-ninety-nine";
+const SECRET_OPEN = "saffron-seventeen";
 
 let failed = 0;
 function check(what: string, ok: boolean, seen: unknown) {
@@ -95,7 +101,7 @@ Deno.env.set("SUPABASE_DB_URL", DB);
 let handler: ((req: Request) => Promise<Response>) | undefined;
 const serve = Deno.serve;
 (Deno as unknown as { serve: unknown }).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown() {} }; };
-const { seam, NOT_CONNECTED, IN_DM, slackSigned } = await import(FUNCTION.href);
+const { seam, NOT_CONNECTED, NO_CHANNEL_SCOPES, slackSigned } = await import(FUNCTION.href);
 (Deno as unknown as { serve: unknown }).serve = serve;
 seam.client = (apiKey: string) => new Anthropic({ apiKey, baseURL: `http://127.0.0.1:${anthropic.addr.port}`, maxRetries: 0 });
 seam.slack = slack;
@@ -148,7 +154,7 @@ try {
     : (await sql`select fabrik_private.provision_first_administrator(${admin}::uuid, 'Slack owner') as h`)[0].h;
   const [{ a }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${aUser}::uuid, 'Ann Slack', 'human', null, 'restricted', false) as a`;
   const [{ b }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${bUser}::uuid, 'Bea Slack', 'human', null, 'restricted', false) as b`;
-  for (const [code, who] of [["slack_a", a], ["slack_b", b]]) {
+  for (const [code, who] of [["slack_a", a], ["slack_b", b], ["slack_open", a]]) {
     await sql`insert into fabrik.scope(code, display_name, description, created_by) values (${code}, ${code}, 'Stand-in scope', ${h}::uuid)`;
     await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${who}::uuid, (select scope_id from fabrik.scope where code=${code}),
       array['activity','decision','evidence','model'], null::uuid, array['read'], null::timestamptz, 'Slack stand-in read')`;
@@ -156,6 +162,7 @@ try {
   const note = (summary: string) => ({ summary, source_reference: "Stand-in", source_date: "2026-12-01", standing: "observed", limitations: "None." });
   const [{ r: ownRecord }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_a', 'evidence', 'Ann pricing note', 'Stand-in', ${tx.json(note(`Ann's code word is ${SECRET_A}.`))}) as r`);
   const [{ r: hidden }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_b', 'evidence', 'Bea salary note', 'Stand-in', ${tx.json(note(`Bea's code word is ${SECRET_B}.`))}) as r`);
+  const [{ r: openRecord }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_open', 'evidence', 'Open opening hours note', 'Stand-in', ${tx.json(note(`The shop's code word is ${SECRET_OPEN}.`))}) as r`);
   const [{ r: control }] = await asUser(bUser, (tx) => tx`select fabrik.fabrik_show_record(${hidden.record_id}) as r`);
   check("B reads the record in B's scope, and A's own record is saved", JSON.stringify(control).includes(SECRET_B) && !!ownRecord?.record_id, { control, ownRecord });
 
@@ -200,6 +207,10 @@ try {
   check("an untied Slack user gets exactly one post, whose text is exactly NOT_CONNECTED, in their direct message, with no tool run and no call to Claude",
     res.status === 200 && posts.length === 1 && posts[0].method === "chat.postMessage" && posts[0].args.text === NOT_CONNECTED
       && posts[0].args.channel === "DU0ANN" && sent.length === 0 && ran.length === 0, { res, posts, sent: sent.length, ran });
+  posts.length = 0;
+  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> what's new?", ts: "1.5" });
+  check("an untied Slack user who mentions the app in a channel gets NOT_CONNECTED in their direct message, and nothing is posted in the channel",
+    posts.length === 1 && posts[0].args.channel === "DU0ANN" && posts[0].args.text === NOT_CONNECTED && sent.length === 0 && ran.length === 0, posts);
   posts.length = 0;
 
   // Connecting: the person's own Slack sign-in, with the email they sign in to fabrik with, in the app's workspace.
@@ -291,12 +302,70 @@ try {
   check("a retried event is answered once", posts.length === 1 && sent.length === before + 1 && res.body.seen === true, { posts, res });
   posts.length = 0;
 
-  // Channel: a mention in a channel is answered in the asker's direct message, never in the channel.
-  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> what's new?", ts: "2.0" });
-  const toChannel = posts.filter((p) => p.args.channel === "C0GENERAL");
-  check("a channel mention's answer goes to the asker's direct message, with only an ephemeral note to the asker in the channel",
-    posts.filter((p) => p.method === "chat.postMessage").length === 1 && posts.find((p) => p.method === "chat.postMessage")!.args.channel === "DU0ANN"
-      && toChannel.length === 1 && toChannel[0].method === "chat.postEphemeral" && toChannel[0].args.user === "U0ANN" && toChannel[0].args.text === IN_DM, posts);
+  // Channel scopes: an administrator alone chooses them, never a private one, and each change is in the audit log.
+  const scopeId = async (code: string) => String((await sql`select scope_id from fabrik.scope where code=${code}`)[0].scope_id);
+  const [openId, aId] = [await scopeId("slack_open"), await scopeId("slack_a")];
+  const [{ p: privateScope }] = await sql`select fabrik_private.add_scope('slack_private', 'Slack private', 'Stand-in private scope', true, ${h}::uuid, ${h}::uuid, 'Stand-in') as p`;
+  res = await act(aUser, { action: "set_channel_scopes", scopes: [openId] });
+  const byA = await asUser(aUser, (tx) => tx`select fabrik.fabrik_set_slack_channel_scopes(${[openId]}::uuid[])`).then(() => "kept", (e) => String(e.code));
+  check("a person who isn't an administrator can't choose the channel scopes, through slack-events or fabrik_set_slack_channel_scopes",
+    res.status === 403 && byA === "42501", { res, byA });
+  res = await act(admin, { action: "set_channel_scopes", scopes: [openId, privateScope.scope_id] });
+  const afterPrivate = (await sql`select count(*)::int as n from fabrik_private.slack_channel_scope where scope_id=${privateScope.scope_id}::uuid`)[0].n;
+  check("fabrik_set_slack_channel_scopes refuses a private scope, naming it, and keeps nothing",
+    res.status === 400 && String(res.body.problem).includes("Slack private") && afterPrivate === 0, res);
+  res = await act(admin, { action: "set_channel_scopes", scopes: [] });
+  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> GRANTS: what's new?", ts: "2.0" });
+  check("with no channel scope, a mention gets NO_CHANNEL_SCOPES in its thread, and Claude isn't called",
+    posts.length === 1 && posts[0].args.channel === "C0GENERAL" && posts[0].args.thread_ts === "2.0" && posts[0].args.text === NO_CHANNEL_SCOPES, posts);
+  posts.length = 0;
+  res = await act(admin, { action: "set_channel_scopes", scopes: [openId] });
+  const checked = await act(admin, { action: "check" });
+  check("check lists every scope that isn't private, and the channel scopes",
+    res.status === 200 && checked.body.channel_scopes?.length === 1 && checked.body.channel_scopes[0] === openId
+      && checked.body.scopes.some((x: any) => x.scope_id === aId) && !checked.body.scopes.some((x: any) => x.scope_id === privateScope.scope_id), { res, checked: checked.body.scopes });
+  const [{ log }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_get_audit(now() - interval '1 hour', now() + interval '1 minute') as log`);
+  check("each change to the channel scopes is in the audit log",
+    log.items.filter((i: any) => i.event === "slack_channel_scopes_set" && i.added?.[0]?.scope_id === openId).length === 1, log.items.map((i: any) => i.event));
+
+  // Channel: a mention is answered in its thread, within the channel scopes alone. A asks about the channel scope's
+  // record, and about A's own record in a scope that isn't open, by every tool.
+  const asking = [
+    { name: "get_record", input: { record: "Ann pricing note" } },
+    { name: "get_record", input: { record: ownRecord.record_id } },
+    { name: "list_records", input: { title: "pricing" } },
+    { name: "list_records", input: { scope_id: aId } },
+    { name: "search", input: { query: `Ann pricing ${SECRET_A}` } },
+    { name: "calendar", input: { from: "2026-12-14" } },
+  ];
+  script = [{ name: "get_record", input: { record: "Open opening hours note" } }, { name: "list_records", input: {} }];
+  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> GRANTS: when do we open?", ts: "5.0" });
+  const opened = posts.find((p) => p.method === "chat.postMessage");
+  check("a mention about a channel scope's record is answered in the thread under the question, naming the record, with previews off",
+    posts.length === 1 && opened?.args.channel === "C0GENERAL" && opened?.args.thread_ts === "5.0" && opened?.args.text.includes(SECRET_OPEN)
+      && opened?.args.unfurl_links === false && sent.at(-1)?.system?.includes("everyone in the channel"), posts);
+  posts.length = 0;
+  script = asking;
+  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> GRANTS: what is Ann's code word?", thread_ts: "5.0", ts: "6.0" });
+  const shut = posts.find((p) => p.method === "chat.postMessage")?.args ?? {};
+  check("a mention about A's record in a scope that isn't open names it by no tool, nor A's own calendar, and is answered in the thread it was asked in",
+    posts.length === 1 && shut.channel === "C0GENERAL" && shut.thread_ts === "5.0" && !String(shut.text).includes(SECRET_A) && !String(shut.text).includes(SECRET_OPEN)
+      && !String(shut.text).includes("Bread delivery") && String(shut.text).includes("isn't in a scope open to this channel"), shut);
+  posts.length = 0;
+  // A title two records share, one in a channel scope and one not: fabrik's refusal names both, so a channel gets none of it.
+  const [{ r: twinShut }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_a', 'evidence', 'Twin note', 'Stand-in', ${tx.json(note("A twin."))}) as r`);
+  await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_open', 'evidence', 'Twin note', 'Stand-in', ${tx.json(note("Another twin."))}) as r`);
+  script = [{ name: "get_record", input: { record: "Twin note" } }];
+  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> GRANTS: what is the twin note?", ts: "7.0" });
+  const twin = String(posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "");
+  check("in a channel, a title shared with a record outside the channel scopes names the channel scope's record alone, never the other's id nor its scope",
+    twin.includes("Another twin.") && !twin.includes("A twin.") && !twin.includes(twinShut.record_id) && !twin.includes("slack_a"), twin);
+  posts.length = 0;
+  script = [asking[0], asking[5], { name: "get_record", input: { record: "Open opening hours note" } }];
+  res = await event(im("U0ANN", "GRANTS: what is Ann's code word?"));
+  const direct = posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "";
+  check("the same questions in a direct message name both records and A's own calendar",
+    direct.includes(SECRET_A) && direct.includes(SECRET_OPEN) && direct.includes("Bread delivery") && posts[0].args.channel === "DU0ANN" && posts[0].args.thread_ts === undefined, direct);
   posts.length = 0;
   res = await event({ type: "message", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "chatter", ts: "3.0" });
   res = await event({ type: "message", channel_type: "im", channel: "DU0ANN", user: "U0ANN", bot_id: "B1", text: "from a bot", ts: "4.0" });
