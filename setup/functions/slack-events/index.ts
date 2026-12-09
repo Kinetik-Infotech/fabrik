@@ -453,7 +453,9 @@ async function runTool(uid: string, name: string, input: Record<string, unknown>
       return { problem: `There is no tool ${name}.` };
     });
   } catch (err) {
-    // fabrik's own refusal, in its own words.
+    // fabrik's own refusal, in its own words, except in a channel: there its words could name a record outside the
+    // channel scopes, such as the records an ambiguous title matches, so every refusal reads the same.
+    if (limit) return { refused: true, problem: name === "get_record" ? NOT_IN_CHANNEL : "fabrik refused that read." };
     return { refused: true, problem: message(err) };
   }
 }

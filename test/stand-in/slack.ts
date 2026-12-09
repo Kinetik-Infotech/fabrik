@@ -14,7 +14,8 @@
 // - Channel. A mention in a channel is answered in a thread under the question, read within the scopes open to channels
 //   alone. Asked about a record in a channel scope, the answer names it. Asked about A's record in a scope that isn't
 //   open, by name, by id, by a list, by a search and by A's own calendar, the answer names neither. The same questions
-//   in a direct message name both. With no channel scope, the thread gets NO_CHANNEL_SCOPES. An untied asker gets
+//   in a direct message name both. A refusal in a channel is fixed text, never fabrik's own words, which could name a
+//   record outside the channel scopes. With no channel scope, the thread gets NO_CHANNEL_SCOPES. An untied asker gets
 //   NOT_CONNECTED in a direct message and nothing in the channel. fabrik_set_slack_channel_scopes refuses a private scope
 //   and a person who isn't an administrator, and each change is in the audit log.
 //
@@ -350,6 +351,15 @@ try {
   check("a mention about A's record in a scope that isn't open names it by no tool, nor A's own calendar, and is answered in the thread it was asked in",
     posts.length === 1 && shut.channel === "C0GENERAL" && shut.thread_ts === "5.0" && !String(shut.text).includes(SECRET_A) && !String(shut.text).includes(SECRET_OPEN)
       && !String(shut.text).includes("Bread delivery") && String(shut.text).includes("isn't in a scope open to this channel"), shut);
+  posts.length = 0;
+  // A title two records share, one in a channel scope and one not: fabrik's refusal names both, so a channel gets none of it.
+  const [{ r: twinShut }] = await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_a', 'evidence', 'Twin note', 'Stand-in', ${tx.json(note("A twin."))}) as r`);
+  await asUser(admin, (tx) => tx`select fabrik.fabrik_add_record('slack_open', 'evidence', 'Twin note', 'Stand-in', ${tx.json(note("Another twin."))}) as r`);
+  script = [{ name: "get_record", input: { record: "Twin note" } }];
+  res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> GRANTS: what is the twin note?", ts: "7.0" });
+  const twin = String(posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "");
+  check("in a channel, a title shared with a record outside the channel scopes gives a fixed refusal, naming neither that record's id nor its scope",
+    twin.includes("isn't in a scope open to this channel") && !twin.includes(twinShut.record_id) && !twin.includes("slack_a"), twin);
   posts.length = 0;
   script = [asking[0], asking[5], { name: "get_record", input: { record: "Open opening hours note" } }];
   res = await event(im("U0ANN", "GRANTS: what is Ann's code word?"));
