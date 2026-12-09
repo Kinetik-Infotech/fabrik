@@ -17,7 +17,10 @@
 // and one that already holds a fabrik is never written there, unless it is set up and the folder is signed in to it.
 //
 // The sign-in page's folder is made in ~/.config/fabrik/sign-in/<project reference>, beside fabrik's Cloudflare
-// sign-in, never in the owner's folder.
+// sign-in, never in the owner's folder. The page takes the project's brand, fabrik or beagle, read from
+// fabrik_private.project_brand on each run. A run after the brand changed puts the page up again in the new brand, which
+// is how the open task "Publish the sign-in page again" is done. The connector's address the summary gives follows the
+// brand too: https://mcp.fabrik.tech/<ref>, or https://mcp.beagle.bot/<ref> for Beagle.
 //
 // Exit codes: 0 everything done, 1 a step failed or was refused, 2 bad options, 3 run again later, for the signing
 // key's second run.
@@ -41,6 +44,7 @@ import { pageFolder, putUpSignInPage, WRANGLER } from "./sign-in-page.mjs";
 import { createTools } from "./lib/tools.mjs";
 import { LOCAL, readActor, writeActorFile } from "./lib/actor-file.mjs";
 import { addLocalFolder, isLocalFolder } from "./lib/local-folders.mjs";
+import { productName } from "./lib/brand.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** fabrik's setup files, at the top of the fabrik marketplace. */
@@ -112,8 +116,21 @@ export function functionHash(f) {
   return hash.digest("hex");
 }
 
-/** The sign-in page's source files, setup/sign-in, as one hash: their paths and contents, in order. */
-export function pageHash(setup) {
+/** The connector's address Claude adds for a project: on beagle.bot for a Beagle project, and on fabrik.tech otherwise. */
+export const connectorAddress = (ref, brand = "fabrik") => `https://${brand === "beagle" ? "mcp.beagle.bot" : "mcp.fabrik.tech"}/${ref}`;
+
+/** The project's brand, beagle or fabrik, read through the Management API. A project without
+ * fabrik_private.project_brand, or without its row, is fabrik. */
+export async function projectBrand(c, ref) {
+  const [table] = await query(c, ref, "select to_regclass('fabrik_private.project_brand') is not null as present;");
+  if (!table?.present) return "fabrik";
+  const [row] = await query(c, ref, "select brand from fabrik_private.project_brand limit 1;");
+  return row?.brand === "beagle" ? "beagle" : "fabrik";
+}
+
+/** The sign-in page's source files, setup/sign-in, and the project's brand, as one hash: the files' paths and contents,
+ * in order, then the brand. */
+export function pageHash(setup, brand = "fabrik") {
   const hash = createHash("sha256");
   const walk = folder => {
     for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -123,6 +140,7 @@ export function pageHash(setup) {
     }
   };
   walk(join(setup, "sign-in"));
+  hash.update(`brand\0${brand}\0`);
   return hash.digest("hex");
 }
 
@@ -419,14 +437,17 @@ export async function ownerSetup(argv, {
     await endFolder(folder);
 
     // The sign-in page, on the owner's Cloudflare Pages: its folder made here, and put up with Wrangler, as sign-in-page.mjs
-    // says. It is put up again when its source files differ from those last put up, and left alone when they are the same.
+    // says. It is put up again when its source files or the project's brand differ from those last put up, and left
+    // alone when they are the same.
     doing = "Your sign-in page";
-    const page = pageHash(setup);
+    const brand = await projectBrand(c, ref);
+    const product = productName(brand);
+    const page = pageHash(setup, brand);
     if (!project.site || project.page !== page) {
       // The page's folder is fabrik's own, outside the owner's folder, made again from the current files each time.
       const pageDir = pageFolder(ref, home);
       rmSync(pageDir, { recursive: true, force: true });
-      build.signIn({ ref, key, folder: pageDir }, { here: setup });
+      build.signIn({ ref, key, folder: pageDir, brand }, { here: setup });
       // A stand-in Wrangler is used only with the Management API's stand-in, so a real run never runs another program.
       const wrangler = stand && env.FABRIK_TEST_WRANGLER ? [process.execPath, env.FABRIK_TEST_WRANGLER] : WRANGLER;
       let site;
@@ -450,7 +471,7 @@ export async function ownerSetup(argv, {
     const localOn = `fabrik's local connector is on in ${folder}. Open a Code session in the Claude desktop app in that folder, and fabrik's tools are there, with no connector in Claude's Settings.`;
     if (wasSetUp) {
       if (local) say(localOn);
-      else say(`If fabrik's connector is already in Claude, nothing more is needed. If not, in Claude, open Settings, Connectors, and add a custom connector named fabrik at this address:\nhttps://mcp.fabrik.tech/${ref}\nSign in there with the fabrik email and password you chose when you set fabrik up.\nIf your Claude team doesn't let you add a custom connector, run node fabrik.mjs sign-in --folder "${folder}" --local instead.`);
+      else say(`If ${product}'s connector is already in Claude, nothing more is needed. If not, in Claude, open Settings, Connectors, and add a custom connector named ${product} at this address:\n${connectorAddress(ref, brand)}\nSign in there with the ${product} email and password you chose when you set ${product} up.\nIf your Claude team doesn't let you add a custom connector, run node fabrik.mjs sign-in --folder "${folder}" --local instead.`);
     } else {
       // Some Claude teams allow no custom connectors. Their members reach fabrik through the plugin's local connector.
       let answer = "";
@@ -461,7 +482,7 @@ export async function ownerSetup(argv, {
         addLocalFolder(signedIn.folder, home);
         say(localOn);
         say("fabrik reaches only that folder's Code sessions this way, not claude.ai, the phone app or Cowork.");
-      } else say(`One step is left. In Claude, open Settings, Connectors, and add a custom connector named fabrik at this address:\nhttps://mcp.fabrik.tech/${ref}\nSign in there with the fabrik email and password you chose in this setup, not your Claude or Supabase login.`);
+      } else say(`One step is left. In Claude, open Settings, Connectors, and add a custom connector named ${product} at this address:\n${connectorAddress(ref, brand)}\nSign in there with the ${product} email and password you chose in this setup, not your Claude or Supabase login.`);
     }
     say(`Delete the access token at ${TOKEN_PAGE}.`);
     return 0;

@@ -47,8 +47,9 @@
 // function's files before deploying them. Sign it with
 // node scripts/sign-upgrade.mjs --beside setup/functions/FUNCTIONS.sha256.
 //
-// sign-in --ref --key --folder copies setup/sign-in/ to a new folder outside the repository, writes prod/fabrik.js
-// with the project's address and publishable key and fills the address into _headers, and prints the wrangler
+// sign-in --ref --key --folder [--brand] copies setup/sign-in/ to a new folder outside the repository. It writes
+// prod/fabrik.js with the project's address, publishable key, brand (fabrik or beagle) and the product's name. It
+// fills the address into _headers, and prints the wrangler
 // command that deploys it to the Cloudflare Pages project fabrik-sign-in. It deploys nothing itself.
 
 import process from "node:process";
@@ -115,7 +116,7 @@ export const USAGE = `Usage: node build.mjs approve --ref <project reference> --
        node build.mjs skills
        node build.mjs content
        node build.mjs functions-list
-       node build.mjs sign-in --ref <project reference> --key <publishable key> --folder <new folder>`;
+       node build.mjs sign-in --ref <project reference> --key <publishable key> --folder <new folder> [--brand fabrik|beagle]`;
 /** The Cloudflare Pages project each person's sign-in page is deployed to, and the address its pages open at. */
 export const SIGN_IN_PROJECT = "fabrik-sign-in";
 /**
@@ -127,12 +128,16 @@ export const PUBLISHABLE_KEY = /^sb_publishable_[A-Za-z0-9_-]+$/;
 
 export const SIGN_IN_COMMAND = `wrangler pages deploy . --project-name ${SIGN_IN_PROJECT} --branch main`;
 
+/** The brands a project takes, and the product's name a person reads for each. */
+export const SIGN_IN_BRANDS = Object.freeze({ fabrik: "fabrik", beagle: "Beagle" });
+
 /**
  * Makes the sign-in page's folder for one project: setup/sign-in/ copied to a new folder, with prod/fabrik.js holding
- * the project's address and publishable key, and _headers limiting the pages' connections to that address. It deploys
+ * the project's address, publishable key, brand and the brand's product name, and _headers limiting the pages' connections to that address. It deploys
  * nothing; the owner runs SIGN_IN_COMMAND in the folder it returns. The folder must be new or empty, and outside the repository.
  */
-export function signIn({ ref, key, folder }, { here = HERE } = {}) {
+export function signIn({ ref, key, folder, brand = "fabrik" }, { here = HERE } = {}) {
+  if (!Object.hasOwn(SIGN_IN_BRANDS, brand)) throw new Error(`${brand} is not a brand: it is fabrik or beagle.`);
   if (!PROJECT_REF.test(ref ?? "")) throw new Error(`${ref ?? "--ref"} is not a project reference.`);
   if (!PUBLISHABLE_KEY.test(key ?? "")) throw new Error(`${key ? "That" : "--key"} is not a publishable key: it starts sb_publishable_.`);
   if (!folder) throw new Error("--folder is needed.");
@@ -143,7 +148,7 @@ export function signIn({ ref, key, folder }, { here = HERE } = {}) {
   const url = `https://${ref}.supabase.co`;
   mkdirSync(out, { recursive: true });
   cpSync(join(here, "sign-in"), out, { recursive: true });
-  writeFileSync(join(out, "prod", "fabrik.js"), `window.FABRIK = ${JSON.stringify({ url, key, name: "fabrik" })};\n`);
+  writeFileSync(join(out, "prod", "fabrik.js"), `window.FABRIK = ${JSON.stringify({ url, key, name: SIGN_IN_BRANDS[brand], brand })};\n`);
   const headers = readFileSync(join(out, "_headers"), "utf8");
   if (!headers.includes("<project url>")) throw new Error("setup/sign-in/_headers has no <project url> to fill in.");
   writeFileSync(join(out, "_headers"), headers.replaceAll("<project url>", url));
@@ -339,7 +344,7 @@ function options(argv) {
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i];
     if (word === "--reset") out.reset = true;
-    else if (["--ref", "--folder", "--url", "--key"].includes(word)) {
+    else if (["--ref", "--folder", "--url", "--key", "--brand"].includes(word)) {
       if (argv[i + 1] === undefined) throw new Error(`${word} needs a value.`);
       out[word.slice(2)] = argv[++i];
     } else if (word.startsWith("--")) throw new Error(`${word} is not an option.`);

@@ -3226,12 +3226,55 @@ try {
     JSON.stringify(v(plainPage)) === JSON.stringify(marked("records")) && v(plainPage)?.body.includes('<div class="fk-head"><img class="fk-logo" alt="fabrik"'), v(plainPage)?.body.slice(0, 200));
   check("with a Brand record in General, card_page gives the same page: fabrik's look, its fonts inline, and fabrik's mark",
     ok(brandSaved) && JSON.stringify(v(brandPage)) === JSON.stringify(v(plainPage)) && !v(brandPage)?.style.includes("@import") && !v(brandPage)?.style.includes("#3fa66b")
-      && v(brandPage)?.style.includes("--fk-key: light-dark(#E3A82B, #F0BE4C);"),
+      && v(brandPage)?.style.includes('--fk-key: light-dark(#141414, #F2F3F5);') && v(brandPage)?.style.includes(':root[data-brand="beagle"]')
+      && v(brandPage)?.script.startsWith('"use strict";\ndocument.documentElement.setAttribute("data-brand", "fabrik");'),
     { saved: brandSaved, style: v(brandPage)?.style.slice(0, 300) });
   check("the records card draws fabrik's mark first in its header, and its style holds no brand colour",
     brandedCard.alt === "fabrik" && brandedCard.first === "IMG" && !brandedCard.style.includes("#3fa66b"), { ...brandedCard, style: brandedCard.style.slice(0, 200) });
   check("a card's address lets it load nothing from the web", JSON.stringify(brandedCard.csp?.resourceDomains) === "[]", brandedCard.csp);
   check("a person who cannot read General gets the same card, with fabrik's mark", JSON.stringify(v(readerPage)) === JSON.stringify(marked("records")), v(readerPage)?.body.slice(0, 200));
+
+  // ---- The project's brand. A person who isn't an administrator can't change it. An administrator's change to Beagle
+  // gives every card Beagle's look, the paw and Beagle's name, and the open task "Publish the sign-in page again". ----
+  const { BEAGLE_MARK } = await import(new URL("../../setup/functions/fabrik-apps/brand-core.mjs", import.meta.url).href);
+  const { CARD_NAMES } = await import(new URL("../../setup/functions/fabrik-apps/cards.ts", import.meta.url).href);
+  const setBrand = (token: string, brand: string) => tool(token, "run_function", { function: "fabrik_set_brand", args: { p_brand: brand } });
+  const brandRead = await tool(readerToken, "run_function", { function: "fabrik_brand", args: {} });
+  const readerSet = await setBrand(readerToken, "beagle");
+  const unknownSet = await setBrand(ownerToken, "puffin");
+  const toBeagle = await setBrand(ownerToken, "beagle");
+  const beagleAgain = await setBrand(ownerToken, "beagle");
+  const beagleRead = await tool(readerToken, "run_function", { function: "fabrik_brand", args: {} });
+  const beaglePages = await Promise.all((CARD_NAMES as string[]).map(async (card) => ({ card, page: v(await tool(ownerToken, "card_page", { card, shell: 2 })) })));
+  const beagleInit = await mcp(ownerToken, "initialize", INIT);
+  const brandTasks = await sql`select v.payload->>'assignee_actor_id' as assignee, s.code from fabrik.record r join fabrik.scope s on s.scope_id = r.scope_id
+    join lateral (select * from fabrik.record_version x where x.record_id = r.record_id order by x.change_no desc limit 1) v on true
+    where v.title = 'Publish the sign-in page again'`;
+  // What a person reads on a card: the markup's text and the script's strings, without comments, tool names, storage keys
+  // or the password vault's key labels, which stay the same in every brand so a vault opens after a change.
+  const readText = (page: { body: string; script: string }) => page.body.replace(/<[^>]*>/g, " ") + " " +
+    (page.script.replace(/"fabrik vault [a-z ]+"/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g) ?? []).join(" ");
+  const fabrikSaid = beaglePages.filter(({ page }) => /(?<![\w-])fabrik(?![\w-])/.test(readText(page))).map(({ card, page }) => [card, readText(page).match(/.{0,60}(?<![\w-])fabrik(?![\w-]).{0,60}/)?.[0]]);
+  const toFabrik = await setBrand(ownerToken, "fabrik");
+  const backPage = await tool(ownerToken, "card_page", { card: "records", shell: 2 });
+  check("any signed-in person reads the brand, fabrik until it's set, and a person who isn't an administrator can't change it",
+    v(brandRead)?.brand === "fabrik" && said(readerSet) === "Only a person who is an administrator sets the brand" && v(beagleRead)?.brand === "beagle",
+    { brandRead, readerSet, beagleRead });
+  check("the brand is fabrik or beagle", said(unknownSet) === "The brand is fabrik or beagle, as p_brand" || /fabrik or beagle/.test(String(unknownSet?.content?.[0]?.text)), unknownSet);
+  check("an administrator's change saves one open task, Publish the sign-in page again, assigned to them in Administration, and setting the same brand again changes nothing",
+    ok(toBeagle) && v(toBeagle)?.changed === true && v(toBeagle)?.was === "fabrik" && typeof v(toBeagle)?.task_id === "string"
+      && v(beagleAgain)?.changed === false && brandTasks.length === 1 && brandTasks.every((t) => t.assignee === actor && t.code === "administration"),
+    { toBeagle, beagleAgain, brandTasks });
+  check("with the brand Beagle, every card takes Beagle's look and the paw, and says Beagle, never fabrik, where a person reads it",
+    beaglePages.every(({ card, page }) => page?.script.startsWith('"use strict";\ndocument.documentElement.setAttribute("data-brand", "beagle");')
+      && (card === "home" || card === "help" || !pageOf(card).body.includes('<div class="fk-head">') || page?.body.includes(`<img class="fk-logo" alt="Beagle" src="${BEAGLE_MARK}">`)))
+      && fabrikSaid.length === 0 && readText(beaglePages.find((p) => p.card === "help")!.page).includes("What you can do with Beagle"),
+    { fabrikSaid, heads: beaglePages.map(({ card, page }) => [card, page?.body.slice(0, 120)]) });
+  check("with the brand Beagle, the connector names itself Beagle to Claude, with the paw, and its instructions say Beagle",
+    beagleInit.body?.result?.serverInfo?.title === "Beagle" && beagleInit.body?.result?.serverInfo?.icons?.[1]?.src === "https://mcp.beagle.bot/icon-512.png"
+      && String(beagleInit.body?.result?.instructions).includes("Beagle is the person's knowledge base"),
+    { info: beagleInit.body?.result?.serverInfo?.title, start: String(beagleInit.body?.result?.instructions).slice(0, 200) });
+  check("changing the brand back to fabrik gives the cards fabrik's look and mark again", ok(toFabrik) && JSON.stringify(v(backPage)) === JSON.stringify(marked("records")), v(backPage)?.body.slice(0, 200));
 
   const crossed = await tool(ownerToken, "card_call", { card: "records", name: "card_view", arguments: {} });
   const oldShell = await tool(ownerToken, "card_page", { card: "board", shell: 0 });

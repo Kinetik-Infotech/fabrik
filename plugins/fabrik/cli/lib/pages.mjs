@@ -6,8 +6,9 @@
 // workbook scripts, on files directly inside one folder.
 // `check_text` runs the humanizer plugin's checks, copied beside this file, on a text there. `copy_samples` copies
 // the check skill's samples into the folder.
-// The fabrik command makes them with createTools. Where the person is signed in, the print tools
-// read the business's Brand record, and dress the page in it.
+// The fabrik command makes them with createTools. Where the person is signed in, the print tools read the project's
+// brand, fabrik or beagle, and the business's Brand record. A printed page takes the project's own look, with the Brand
+// record's over it where the business keeps one, and the project's product name and mark.
 import { execFile } from "node:child_process";
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -15,7 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { check as humanizerCheck } from "./humanizer-checks.mjs";
-import { logoHtml, markHtml, printStyle } from "./brand.mjs";
+import { brandLook, defaultPrintStyle, fontImport, logoHtml, markHtml, printStyle, productName } from "./brand.mjs";
 
 const SKILLS = fileURLToPath(new URL("../../skills/", import.meta.url));
 // The page tools' own files for the board and graph skills, which the connector serves without them.
@@ -171,7 +172,7 @@ export const TOOLS = [
   },
   {
     name: "report_page",
-    description: "Make an executive report's page from its Markdown, for print_pdf to print. Headings, paragraphs, lists, tables, bold, italic, code and links become the page's own, with no Markdown mark left. A figure block, a line starting with <, passes through up to the next blank line. The report's first '# ' heading is its title, and the four header lines are given here. Where the person is signed in and fabrik holds the business's Brand record, the page takes its palette, fonts and logo; otherwise it has the plain style. Each picture the report names beside it is put inside the page, so the page is one file. Both paths are full paths directly inside the agent folder, and the page is a new file there; nothing is replaced. A picture given with a folder, missing, or not a PNG, JPEG, GIF or WebP picture is refused, and nothing is written. Returns the page's path and size, the pictures it holds, and look, brand or plain.",
+    description: "Make an executive report's page from its Markdown, for print_pdf to print. Headings, paragraphs, lists, tables, bold, italic, code and links become the page's own, with no Markdown mark left. A figure block, a line starting with <, passes through up to the next blank line. The report's first '# ' heading is its title, and the four header lines are given here. Where the person is signed in and fabrik holds the business's Brand record, the page takes its palette, fonts and logo; otherwise it takes the project's own look, fabrik's or Beagle's. Each picture the report names beside it is put inside the page, so the page is one file. Both paths are full paths directly inside the agent folder, and the page is a new file there; nothing is replaced. A picture given with a folder, missing, or not a PNG, JPEG, GIF or WebP picture is refused, and nothing is written. Returns the page's path and size, the pictures it holds, and look, brand or plain.",
     inputSchema: {
       type: "object",
       properties: {
@@ -327,15 +328,29 @@ async function python(script, args) {
 }
 
 const asContent = payload => ({ content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] });
+/** A printed page's style: the project's own look, fabrik's or Beagle's, with the Brand record's style over it where
+ * the business keeps one. The record's font @import stays first, where CSS takes it. */
+export function pageLook(dressed, project) {
+  if (!dressed) return defaultPrintStyle(project);
+  const own = printStyle(dressed), imported = fontImport(dressed);
+  return imported + defaultPrintStyle(project) + own.slice(imported.length);
+}
+
 /** A page writer's answer, with its look, brand or plain, where it wrote the page. */
 const dressedAs = (made, brand) => made.ok ? { ...made, look: brand ? "brand" : "plain" } : made;
 
 /** The tools on files directly inside `agentFolder`. Returns the tools' list and `callTool`, which answers as MCP content. */
-export function createTools({ agentFolder = null, readBrand = null }) {
+export function createTools({ agentFolder = null, readBrand = null, readProjectBrand = null }) {
   /** The business's brand, read once as the signed-in person, or null: with no sign-in, no Brand record or a refusal,
    * cards and pages keep their plain look. */
   let brandRead = null;
   const brand = () => (brandRead ??= readBrand ? Promise.resolve().then(readBrand).catch(() => null) : Promise.resolve(null));
+  /** The project's brand, fabrik or beagle, read once. With no sign-in or a failure it is fabrik. */
+  let projectRead = null;
+  const project = () => (projectRead ??= (readProjectBrand ? Promise.resolve().then(readProjectBrand).catch(() => "fabrik") : Promise.resolve("fabrik"))
+    .then(name => name === "beagle" ? "beagle" : "fabrik"));
+  /** What a page writer takes for its look: the Brand record, or null, and the project's brand. */
+  const lookOf = async () => ({ dressed: await brand(), project: await project() });
 
   /** A full path naming a file directly inside the agent folder, and not a hidden one. */
   function place(file) {
@@ -411,7 +426,7 @@ export function createTools({ agentFolder = null, readBrand = null }) {
    * the page names is beside it in the agent folder. `finish`, given the output's bytes, returns
    * `{ ok, body }` to write in their place, or a refusal, and nothing is written.
    */
-  async function convert(script, inputFiles, outputFile, extra = [], data, beside = [], finish, brand = null) {
+  async function convert(script, inputFiles, outputFile, extra = [], data, beside = [], finish, look = null) {
     const inputs = [].concat(inputFiles);
     if (inputs.length === 0) return { ok: false, problem: "Name at least one input file." };
     const output = freeInside(outputFile);
@@ -437,10 +452,14 @@ export function createTools({ agentFolder = null, readBrand = null }) {
       });
       const target = join(scratch, "output" + outputExt);
       for (const { name, body } of beside) writeFileSync(join(scratch, name), body, { mode: 0o600 });
-      if (brand) {
-        // The brand's style and logo, as the page writers put them in: after the page's own style, and at its head.
+      if (look) {
+        // The page's look, as the page writers put it in: its style after the page's own, the Brand record's logo at its
+        // head, and the product's name in its "Printed from" line.
         const brandFile = join(scratch, "brand.json");
-        writeFileSync(brandFile, JSON.stringify({ style: printStyle(brand), logo: logoHtml(brand, "brand-logo") }), { mode: 0o600 });
+        // A report ends on the project's mark, which report.css draws as main::after.
+        const endMark = look.endMark ? `main::after { background-image: url("${brandLook(look.project).mark}"); }\n` : "";
+        writeFileSync(brandFile, JSON.stringify({ style: pageLook(look.dressed, look.project) + endMark, logo: logoHtml(look.dressed, "brand-logo"),
+          product: productName(look.project) }), { mode: 0o600 });
         extra = [...extra, `--brand=${brandFile}`];
       }
       if (data !== undefined) {
@@ -524,8 +543,8 @@ export function createTools({ agentFolder = null, readBrand = null }) {
       // The deck's style goes first in the head, so the page's own style can change it.
       const head = html.match(/<head\b[^>]*>/i);
       if (!head) return { ok: false, problem: "Nothing was written: the page has no <head> to put deck.css in." };
-      const css = readFileSync(join(SKILLS, "print", "deck.css"), "utf-8"), dressed = await brand();
-      const own = dressed ? `\n<style>\n${printStyle(dressed)}</style>` : "";
+      const css = readFileSync(join(SKILLS, "print", "deck.css"), "utf-8"), { dressed, project: name } = await lookOf();
+      const own = `\n<style>\n${pageLook(dressed, name)}</style>`;
       html = html.slice(0, head.index + head[0].length) + `\n<style>\n${css}</style>${own}` + html.slice(head.index + head[0].length);
       // The brand's logo on the title slide and in each slide's foot.
       if (dressed?.logo) {
@@ -539,8 +558,8 @@ export function createTools({ agentFolder = null, readBrand = null }) {
         html = html.replace(/<section\b[^>]*>/g, (tag) => title(tag) ? `${tag}\n${logo}` : tag)
           .replace(/<footer\b[^>]*>/g, (tag) => band(tag) ? `${tag}${logo}` : tag);
       }
-      // fabrik's mark at the right of each slide's foot, beside the brand's logo.
-      html = html.replace(/<footer\b[^>]*class="[^"]*\bband\b[^"]*"[^>]*>[\s\S]*?<\/footer>/g, (foot) => foot.replace(/<\/footer>$/, `${markHtml("fabrik-mark")}</footer>`));
+      // The project's mark, fabrik's f or Beagle's paw, at the right of each slide's foot, beside the brand's logo.
+      html = html.replace(/<footer\b[^>]*class="[^"]*\bband\b[^"]*"[^>]*>[\s\S]*?<\/footer>/g, (foot) => foot.replace(/<\/footer>$/, `${markHtml("fabrik-mark", name)}</footer>`));
       look = dressed ? "brand" : "plain";
     }
     const embedded = embedPictures(html, pageFile);
@@ -677,8 +696,8 @@ export function createTools({ agentFolder = null, readBrand = null }) {
         return asContent(await convert("page_to_model.py", args.page_file, args.payload_file, extra));
       }
       if (name === "draw_reference") {
-        const dressed = await brand();
-        return asContent(dressedAs(await convert("reference_page.py", args.reference_file, args.page_file, [], undefined, [], undefined, dressed), dressed));
+        const look = await lookOf();
+        return asContent(dressedAs(await convert("reference_page.py", args.reference_file, args.page_file, [], undefined, [], undefined, look), look.dressed));
       }
       if (name === "draw_sop") {
         const picture = place(args.picture_file);
@@ -687,8 +706,8 @@ export function createTools({ agentFolder = null, readBrand = null }) {
         const read = readInside(args.picture_file);
         if (!read.ok) return asContent(read);
         const extra = [`--picture=${basename(picture.path)}`, ...(args.version_id === undefined ? [] : [`--version-id=${String(args.version_id)}`])];
-        const dressed = await brand();
-        return asContent(dressedAs(await convert("sop_page.py", [args.record_file, args.glossary_file], args.page_file, extra, undefined, [{ name: basename(picture.path), body: read.body }], undefined, dressed), dressed));
+        const look = await lookOf();
+        return asContent(dressedAs(await convert("sop_page.py", [args.record_file, args.glossary_file], args.page_file, extra, undefined, [{ name: basename(picture.path), body: read.body }], undefined, look), look.dressed));
       }
       if (name === "report_page") {
         if (!/\.md$/i.test(String(args.markdown_file ?? ""))) return asContent({ ok: false, problem: "markdown_file must end in .md." });
@@ -696,13 +715,13 @@ export function createTools({ agentFolder = null, readBrand = null }) {
         for (const key of ["prepared_for", "prepared_by", "read_at", "project_owner"])
           if (!String(args[key] ?? "").trim()) return asContent({ ok: false, problem: `${key} is needed for the report's header.` });
         let pictures = [];
-        const dressed = await brand();
+        const look = { ...await lookOf(), endMark: true };
         const made = await convert("report_page.py", args.markdown_file, args.page_file, [`--for=${args.prepared_for}`, `--by=${args.prepared_by}`,
           `--read-at=${args.read_at}`, `--owner=${args.project_owner}`], undefined, [],
-          body => { const embedded = embedPictures(body.toString("utf-8"), args.page_file); pictures = embedded.pictures ?? []; return embedded; }, dressed);
+          body => { const embedded = embedPictures(body.toString("utf-8"), args.page_file); pictures = embedded.pictures ?? []; return embedded; }, look);
         if (!made.ok) return asContent({ ...made, problem: made.problem.replace(/^report_page\.py failed: /, "Nothing was written: ") });
         const { output, ...rest } = made;
-        return asContent({ ...rest, pictures, look: dressed ? "brand" : "plain" });
+        return asContent({ ...rest, pictures, look: look.dressed ? "brand" : "plain" });
       }
       if (name === "print_pdf") return asContent(await printPdf(args.page_file, args.pdf_file, args.size ?? "A4"));
       if (name === "embed_pictures") return asContent(await embedInPage(args.page_file, args.new_file, args.style));

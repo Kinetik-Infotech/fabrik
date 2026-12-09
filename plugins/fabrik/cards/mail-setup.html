@@ -14,7 +14,7 @@
     <div class="ms-status" id="ms-status" hidden>
       <p><b id="ms-status-name"></b> <span class="fk-sub" id="ms-status-address"></span></p>
       <button class="fk-switch" id="ms-watch" type="button" role="switch" aria-checked="false"><span class="fk-switch-track" aria-hidden="true"></span><span>Keep this mailbox current</span></button>
-      <p class="fk-sub">fabrik copies new mail every 5 minutes, without your computer. It copies each message's sender, recipients, subject, date and first 64 KB of text, never an attachment, to a scope of its own.</p>
+      <p class="fk-sub">{{product}} copies new mail every 5 minutes, without your computer. It copies each message's sender, recipients, subject, date and first 64 KB of text, never an attachment, to a scope of its own.</p>
       <p id="ms-watch-said" aria-live="polite"></p>
       <div class="ms-buttons"><button class="fk-btn" id="ms-edit" type="button">Edit settings</button></div>
     </div>
@@ -100,7 +100,7 @@ $("ms-form").addEventListener("submit", function (e) {
       $("ms-password").value = ""; SAVED = args.name; ADDRESS = args.address || args.username; showStatus(); say("Connected. The mailbox is set up.", false);
       reported("mail_setup_save", true, "Connected the mailbox " + args.name + " (" + ADDRESS + "). It is set up.", ids);
     }
-    else notSaved(textOf(r) || "fabrik gave nothing back.");
+    else notSaved(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notSaved(String(e && e.message || e)); }).then(function () { $("ms-save").disabled = false; });
 });
 var SAVED = "", PASS = "", ADDRESS = "", WATCH = false;
@@ -117,10 +117,10 @@ $("ms-watch").addEventListener("click", function () {
   p.className = ""; p.textContent = on ? "Turning it on…" : "Turning it off…";
   card.call("mail_watch_set", { name: SAVED, on: on, pass: PASS }).then(function (r) {
     if (r && !r.isError) {
-      WATCH = on; showStatus(); p.textContent = on ? "fabrik keeps this mailbox current. Its first copy comes within 5 minutes." : "fabrik no longer copies this mailbox. Its copies stay.";
+      WATCH = on; showStatus(); p.textContent = on ? "{{product}} keeps this mailbox current. Its first copy comes within 5 minutes." : "{{product}} no longer copies this mailbox. Its copies stay.";
       reported("mail_watch_set", true, p.textContent, { name: SAVED, on: on });
     }
-    else notChanged(textOf(r) || "fabrik gave nothing back.");
+    else notChanged(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notChanged(String(e && e.message || e)); }).then(function () { btn.disabled = false; });
   function notChanged(why) { p.className = "fk-refused"; p.textContent = "Not changed: " + why; reported("mail_watch_set", false, why, { name: SAVED, on: on }); }
 });

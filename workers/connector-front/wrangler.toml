@@ -1,6 +1,8 @@
-# fabrik's connector at https://mcp.fabrik.tech/<project ref>, in front of each project's fabrik-apps function. Claude
-# shows a custom connector's icon from Google's favicon service for the parent domain of its address, so an address on
-# fabrik.tech shows fabrik's mark where the function's own address, on supabase.co, shows Supabase's. The Worker keeps
+# fabrik's connector at https://mcp.fabrik.tech/<project ref>, and Beagle's at https://mcp.beagle.bot/<project ref>, in
+# front of each project's fabrik-apps function. Claude shows a custom connector's icon from Google's favicon service for
+# the parent domain of its address, so an address on fabrik.tech shows fabrik's mark, and one on beagle.bot Beagle's paw,
+# where the function's own address, on supabase.co, shows Supabase's. A custom domain needs its zone on this account, so
+# mcp.beagle.bot deploys once beagle.bot's DNS is on Cloudflare in this account. The Worker keeps
 # no list of clients: the project ref is the path. It logs nothing. Deploy it on the account that holds fabrik.tech, from
 # the repository's root:
 #   sh scripts/deploy-worker.sh workers/connector-front
@@ -10,7 +12,7 @@ main = "src/index.ts"
 compatibility_date = "2026-10-01"
 workers_dev = false
 preview_urls = false
-routes = [{ pattern = "mcp.fabrik.tech", custom_domain = true }]
+routes = [{ pattern = "mcp.fabrik.tech", custom_domain = true }, { pattern = "mcp.beagle.bot", custom_domain = true }]
 
 [observability]
 enabled = false

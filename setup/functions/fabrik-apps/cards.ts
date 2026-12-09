@@ -12,8 +12,10 @@
 // It holds each notification Claude sends before the page is drawn, such as the tool's result, and passes each to the page once it is drawn, in order. Every button on a page calls card_call,
 // which runs one of the app-only tools named for that card, as the signed-in person. So a change to a page, or to what
 // an app-only tool does, reaches each person at their next card, with no reconnect. card_page refuses a shell of
-// another version, asking the person to reconnect. Every card keeps fabrik's own look, from the kit: Fraunces, inline,
-// the hand-drawn rule, amber and navy. The business's Brand record changes no card; it dresses printed pages and decks.
+// another version, asking the person to reconnect. Every card keeps its project's own look, from the kit, by the brand
+// fabrik_brand() gives, which brand.ts keeps for 10 minutes: fabrik's near-monochrome look and f mark, or Beagle's cream,
+// navy and gold with the paw. Each "{{product}}" in a card's text reads fabrik or Beagle. The business's Brand record
+// changes no card; it dresses printed pages and decks.
 //
 // A card's page can call any tool the person can, through the host, save_record and upload_file among them, as the
 // person. So every value from fabrik is escaped on every page, and the rule in card_call that keeps a card to its own
@@ -40,7 +42,7 @@
 // records.
 import { type McpServer, ResourceTemplate } from "npm:@modelcontextprotocol/server@2.4.0";
 import { z } from "npm:zod@4.3.6";
-import { markHtml } from "./brand.ts";
+import { type Brand, brandNow, markHtml, productName } from "./brand.ts";
 import { CARDS } from "./card.ts";
 import { content } from "./content.ts";
 import { allScopes, answer, call, type Ctx, refused, type Result, scopeIn, scopeOf, type Tool, tool, VERSION } from "./tool.ts";
@@ -157,20 +159,21 @@ function draw(page) {
 // The shell carries no page: it asks card_page for the current one each time the card opens.
 ready.then(function () { return ask("tools/call", { name: "card_page", arguments: { card: CARD, shell: SHELL } }); }).then(function (r) {
   var page = r && !r.isError && r.structuredContent;
-  if (!page) { shellLine(((r && r.content) || []).map(function (c) { return c.text || ""; }).join(" ") || "fabrik gave no card."); return; }
+  if (!page) { shellLine(((r && r.content) || []).map(function (c) { return c.text || ""; }).join(" ") || PRODUCT + " gave no card."); return; }
   draw(page);
-}).catch(function (e) { shellLine("fabrik could not open the card: " + e.message); });
+}).catch(function (e) { shellLine(PRODUCT + " could not open the card: " + e.message); });
 `;
 
 
-/** The page a card's address serves: the bridge and the card's name. It asks card_page for the card's page. */
-export function shell(card: Card): string {
+/** The page a card's address serves: the bridge, the card's name and the product's name its lines use. It asks
+ * card_page for the card's page. */
+export function shell(card: Card, product = "fabrik"): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style id="card-style">
 body { margin: 0; padding: 0 4px; font-family: var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, CanvasText); background: transparent; }
 </style></head><body><p id="card-shell">Opening the card…</p>
 <script>
 "use strict";
-var CARD = ${JSON.stringify(card)}, SHELL = ${SHELL_VERSION}, VERSION = ${JSON.stringify(VERSION)};
+var CARD = ${JSON.stringify(card)}, SHELL = ${SHELL_VERSION}, VERSION = ${JSON.stringify(VERSION)}, PRODUCT = ${JSON.stringify(product)};
 ${BRIDGE}</script></body></html>`;
 }
 
@@ -187,25 +190,31 @@ function partsOf(html: string) {
   return { style, body, script };
 }
 
-/** A card's page: the kit's style and then the card's, the card's markup, and one script, the kit's code and then the
- * card's, in a function of its own so its names stay apart from the shell's. */
-export function pageOf(card: Card, cards: Record<string, string> = CARDS): Page {
+/** A card's page in the brand's look: the kit's style and then the card's, the card's markup, and one script, which first
+ * sets the brand on the root, as the kit's style reads it, then runs the kit's code and the card's, in a function of
+ * its own so its names stay apart from the shell's. Each {{product}} in the markup and the code is the product's name. */
+export function pageOf(card: Card, cards: Record<string, string> = CARDS, brand: Brand = "fabrik"): Page {
   const kit = partsOf(cards.kit), own = partsOf(cards[card]);
-  return { style: kit.style + own.style, body: own.body, script: `"use strict";\n(function () {\n${kit.script}\n${own.script}\n})();\n` };
+  const product = productName(brand), named = (text: string) => text.replaceAll("{{product}}", product);
+  return {
+    style: kit.style + own.style,
+    body: named(own.body),
+    script: `"use strict";\ndocument.documentElement.setAttribute("data-brand", ${JSON.stringify(brand)});\n(function () {\n${named(kit.script)}\n${named(own.script)}\n})();\n`,
+  };
 }
-/** The pages made from each set of card pages content() gives, so a new bundle's pages are made once. */
-const PAGES = new WeakMap<Record<string, string>, Record<Card, Page>>();
-async function pagesNow(): Promise<Record<Card, Page>> {
+/** The pages made from each set of card pages content() gives, in each brand, so a new bundle's pages are made once. */
+const PAGES = new WeakMap<Record<string, string>, Partial<Record<Brand, Record<Card, Page>>>>();
+async function pagesNow(brand: Brand): Promise<Record<Card, Page>> {
   const { cards } = await content();
-  let pages = PAGES.get(cards);
-  if (!pages) PAGES.set(cards, pages = Object.fromEntries(CARD_NAMES.map((c) => [c, pageOf(c, cards)])) as Record<Card, Page>);
-  return pages;
+  let made = PAGES.get(cards);
+  if (!made) PAGES.set(cards, made = {});
+  return made[brand] ??= Object.fromEntries(CARD_NAMES.map((c) => [c, pageOf(c, cards, brand)])) as Record<Card, Page>;
 }
 
-/** A card's page with fabrik's mark at the start of its first header. The home and help cards show no mark. */
-export function brandedPage(page: Page, card?: Card): Page {
+/** A card's page with the brand's mark at the start of its first header. The home and help cards show no mark. */
+export function brandedPage(page: Page, card?: Card, brand: Brand = "fabrik"): Page {
   if (card === "home" || card === "help") return page;
-  return { ...page, body: page.body.replace('<div class="fk-head">', () => `<div class="fk-head">${markHtml()}`) };
+  return { ...page, body: page.body.replace('<div class="fk-head">', () => `<div class="fk-head">${markHtml(brand)}`) };
 }
 
 const cardPage = tool({
@@ -213,13 +222,14 @@ const cardPage = tool({
   description: "Give a fabrik card's current page, its style, its markup and its script, for the card's shell. Each card calls it when it opens.",
   input: z.object({ card: z.string(), shell: z.number() }),
   meta: forCard,
-  run: async (_ctx, { card, shell: version }) => {
+  run: async (ctx, { card, shell: version }) => {
     if (version !== SHELL_VERSION) {
       return refused("This card is from another version of the fabrik connector. Reconnect fabrik in Claude's Connectors, and show the card again.");
     }
     if (!(CARD_NAMES as readonly string[]).includes(card)) return refused(`fabrik has no card named ${card}.`);
-    const pages = await pagesNow();
-    return { content: [{ type: "text", text: `The ${card} card's page.` }], structuredContent: brandedPage(pages[card as Card], card as Card) };
+    const brand = await brandNow(ctx);
+    const pages = await pagesNow(brand);
+    return { content: [{ type: "text", text: `The ${card} card's page.` }], structuredContent: brandedPage(pages[card as Card], card as Card, brand) };
   },
 });
 
@@ -444,12 +454,13 @@ export const CARD_TOOLS: Tool[] = [showRecords, showBoard, showGraph, cardPage, 
 /** A card's _meta: it loads nothing from the web. Its font is inline, in the kit. */
 const CARD_META = { ui: { csp: { resourceDomains: [] as string[] } } };
 
-/** Adds each card's address, which serves its shell. The shell asks card_page for the card's current page. */
-export function registerCards(server: McpServer, serial?: number) {
+/** Adds each card's address, which serves its shell. The shell asks card_page for the card's current page. product is
+ * the name the shell's own lines use. */
+export function registerCards(server: McpServer, serial?: number, product = "fabrik") {
   for (const card of CARD_NAMES) {
     // The shell carries no page: it asks card_page for the current one each time the card opens, since Claude keeps
     // the shell it read at an address.
-    const read = async (uri: string) => ({ contents: [{ uri, mimeType: CARD_TYPE, text: shell(card), _meta: CARD_META }] });
+    const read = async (uri: string) => ({ contents: [{ uri, mimeType: CARD_TYPE, text: shell(card, product), _meta: CARD_META }] });
     // The plain address stays for a connection made before addresses named a serial.
     server.registerResource(`${card}-card`, cardUri(card), { mimeType: CARD_TYPE, _meta: CARD_META }, () => read(cardUri(card)));
     if (serial === undefined) continue;

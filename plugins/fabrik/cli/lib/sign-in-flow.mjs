@@ -2,13 +2,23 @@
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LOCAL, readActorFile, writeActorFile } from "./actor-file.mjs";
+import { readProjectBrand } from "./brand.mjs";
 import { addLocalFolder, isLocalFolder } from "./local-folders.mjs";
-import { accountEmail, currentUser, enrolFactor, passwordSignIn, projectUrl, readSession, refFromUrl, removeFactor, setPassword, signInLevel, verifiedFactors, verifyFactor, writeSession, PROJECT_REF } from "./session.mjs";
+import { accountEmail, callRpc, currentUser, enrolFactor, passwordSignIn, projectUrl, readSession, refFromUrl, removeFactor, setPassword, signInLevel, verifiedFactors, verifyFactor, writeSession, PROJECT_REF } from "./session.mjs";
 
 export const USAGE = "Usage: node sign-in.mjs [--project <ref> --email <email>] [--url <project URL> --key <publishable key>] [--new-password] [--second-factor] [--folder <session folder> [--local]]";
 export const OWNER_USAGE = "Usage: node sign-in.mjs --owner --url <project URL> --key <publishable key> --folder <setup folder>";
 /** The file in the owner's setup folder that holds the sign-in code setup's build.mjs wrote. */
 export const OWNER_CODE_FILE = ".fabrik-owner-code";
+
+/** The project's brand, fabrik or beagle, read as the person a session's access token signs in. Any failure is fabrik. */
+function brandFor(url, key, token) {
+  return readProjectBrand(async (fn, args) => {
+    const out = await callRpc(url, key, token, fn, "fabrik", args);
+    if (!out.ok) throw new Error(out.problem);
+    return out.body;
+  });
+}
 
 export function options(args) {
   const out = { project: undefined, email: undefined, url: undefined, key: undefined, newPassword: false, secondFactor: false, folder: undefined, owner: false, local: false };
@@ -156,7 +166,7 @@ export async function signIn({ project, email: given, url: knownUrl, key: knownK
   const path = writeSession(ref, email, { projectRef: ref, url, publishableKey: key, email, refreshToken: session.body.refresh_token });
   say(`Signed in as ${email}. Session saved to ${path}.`);
   if (folder !== undefined) {
-    const actor = writeActorFile(folder, { projectRef: ref, email, local });
+    const actor = writeActorFile(folder, { projectRef: ref, email, local, brand: await brandFor(url, key, session.body.access_token) });
     if (local) addLocalFolder(folder);
     say(`Actor file saved to ${actor}. A session opened on ${folder} works as ${email}.`);
     if (readActorFile(folder)?.value?.connector === LOCAL && isLocalFolder(folder))
@@ -205,7 +215,7 @@ export async function ownerSignIn({ url: knownUrl, key, folder, inSetup = false,
   if (!session.ok) throw new Error(`your sign-in was made, but signing in with it failed: ${session.problem}`);
   if (accountEmail(session.body.user?.email) !== email) throw new Error(`Supabase signed in ${session.body.user?.email}, not ${email}. Nothing was saved.`);
   writeSession(ref, email, { projectRef: ref, url, publishableKey: key, email, refreshToken: session.body.refresh_token });
-  writeActorFile(folder, { projectRef: ref, email });
+  writeActorFile(folder, { projectRef: ref, email, brand: await brandFor(url, key, session.body.access_token) });
   rmSync(codeFile, { force: true });
   say(inSetup ? `Signed in as ${email}.` : `Signed in as ${email}. Run node fabrik.mjs setup --owner --folder "${folder}" to finish setup.`);
   return email;

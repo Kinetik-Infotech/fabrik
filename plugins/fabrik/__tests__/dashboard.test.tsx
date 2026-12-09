@@ -1,6 +1,7 @@
 // fabrik's Dashboard button and look, run with `claude plugin test plugins/fabrik`.
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import { BEAGLE_ICON_PNG } from '../hooks/icon.ts'
 
 const BAND = {
   plugin: 'fabrik',
@@ -150,14 +151,18 @@ test("the work line's button is the app's own, with its words as the label and n
   }
 })
 
-// A folder with fabrik's agent whose lock file reads as lock() at each look, and whose writes are kept in written.
-function workFolder(on: On, lock: () => string, written: Record<string, string> = {}): Record<string, string> {
+// A folder with fabrik's agent whose lock file reads as lock() at each look, and whose writes are kept in written. Its
+// actor file reads as actor() at each look, and is missing while actor gives null.
+function workFolder(on: On, lock: () => string, written: Record<string, string> = {}, actor: () => string | null = () => null): Record<string, string> {
   on('fs.read', (_, e) => {
     if (e.path === '/.claude/settings.json') {
       return { value: JSON.stringify({ agent: 'fabrik:assistant' }) }
     }
     if (e.path === '/.fabrik-work.json') {
       return { value: lock() }
+    }
+    if (e.path === '/.fabrik-actor.json' && actor() !== null) {
+      return { value: actor() }
     }
     throw new Error(`ENOENT: ${e.path}`)
   })
@@ -413,4 +418,69 @@ test('the work pane at rest draws a card for this computer, then the work in the
     }
     await pane.unmount()
   }
+})
+
+// The actor file's brand gives the row's icon and the product's name in the row, the pane's title and the pane. A file
+// with no brand is fabrik, and a brand the file gains during the session shows within a second.
+test("a Beagle folder's row and pane take Beagle's icon and name, and a fabrik folder keeps fabrik's", async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const opened: { id: string; title: string }[] = []
+  on('ui.open', (_, e) => {
+    opened.push({ id: e.id, title: String((e as { title?: unknown }).title) })
+
+    return { value: { isPlaced: true } }
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text))
+
+    return { value: undefined }
+  })
+  let actor: string | null = JSON.stringify({ project_ref: 'abcdefghijklmnopqrst', auth_email: 'sam@example.com' })
+  workFolder(on, () => JSON.stringify({ pid: 4242, started: clock.now(), jobs: 3 }), {}, () => actor)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3000)
+
+  const look = async (surface: 'desktop' | 'terminal') => {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const [row] = await ui.findAll({ type: 'Box' })
+    const icon = row!.children![0] as { props?: { source?: unknown; alt?: string } }
+    const label = ((await ui.find({ key: 'work' }))?.props as { label?: string }).label
+    await ui.press({ key: 'work' })
+    await ui.unmount()
+
+    return { icon: icon.props?.source, alt: icon.props?.alt, label }
+  }
+
+  const fabrik = await look('desktop')
+  expect(fabrik.label).toBe('fabrik doing 3 jobs')
+  expect(fabrik.alt).toBe('fabrik')
+  expect(String(fabrik.icon)).toContain('<path')
+  expect(opened.at(-1)).toEqual({ id: 'fabrik-work', title: 'fabrik at work' })
+
+  actor = JSON.stringify({ project_ref: 'abcdefghijklmnopqrst', auth_email: 'sam@example.com', brand: 'beagle' })
+  await clock.advance(1000)
+  const beagle = await look('desktop')
+  expect(beagle.label).toBe('Beagle doing 3 jobs')
+  expect(beagle.alt).toBe('Beagle')
+  expect(String(beagle.icon)).toContain('<image')
+  expect(opened.at(-1)).toEqual({ id: 'fabrik-work', title: 'Beagle at work' })
+  const terminal = await look('terminal')
+  expect(terminal.label).toBe('Beagle doing 3 jobs')
+  expect((terminal.icon as { png?: string }).png).toBe(BEAGLE_ICON_PNG)
+
+  const pane = await $.ui.mount({
+    plugin: 'fabrik',
+    component: 'Pane',
+    requestId: 'fabrik-work',
+    surface: 'desktop',
+    props: { title: 'Beagle at work', isFocused: false, bodyColumns: 70, placement: 'dock' },
+  } as never)
+  const text = (await pane.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+  expect(text).toContain('Beagle is using this computer to keep your knowledge base up to date.')
+  expect(text).not.toContain('fabrik')
+  await pane.press({ key: 'stop' })
+  await pane.unmount()
+  expect(toasts[0]).toContain('Beagle will stop')
 })

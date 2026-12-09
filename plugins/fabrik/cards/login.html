@@ -48,7 +48,7 @@
 <section class="lg">
   <div class="lg-top">
     <div class="fk-head"><h2>Logins</h2></div>
-    <p class="lg-lead">Type a password here, never in the chat. Passwords are locked in this window before fabrik keeps them.</p>
+    <p class="lg-lead">Type a password here, never in the chat. Passwords are locked in this window before {{product}} keeps them.</p>
   </div>
   <div id="fk-body"><p class="fk-sub fk-wait">Loading…</p></div>
 </section>
@@ -152,7 +152,7 @@ function vaultReported(action, args, done, said) {
 /** One vault call, its answer or its refusal as an Error. */
 function vcall(action, args) {
   return ask("vault_call", { action: action, args: args || {} }).then(function (r) {
-    if (!r || r.isError) { var why = textOf(r) || "fabrik gave nothing back."; vaultReported(action, args, false, why); throw new Error(why); }
+    if (!r || r.isError) { var why = textOf(r) || "{{product}} gave nothing back."; vaultReported(action, args, false, why); throw new Error(why); }
     vaultReported(action, args, true);
     return r.structuredContent || {};
   }, function (e) { vaultReported(action, args, false, String(e && e.message || e)); throw e; });
@@ -205,7 +205,7 @@ function vaultScreen() {
     return keyPanel("The card made your Secret Key. Keep it before you go on.", false);
   }
   if (stage === "make") {
-    return "<p><b>Set up your vault</b></p><p>Choose a vault passphrase: a few words only you know, not your fabrik password. " +
+    return "<p><b>Set up your vault</b></p><p>Choose a vault passphrase: a few words only you know, not your {{product}} password. " +
       "The card then makes your Secret Key. You need both to open your logins.</p>" +
       '<div class="lg-fields">' + passphraseFields("make", true) + '</div><div class="lg-nav"><button type="button" class="fk-btn" data-make="1"' +
       (busy ? " disabled" : "") + ">" + (busy ? "Setting up…" : "Set up") + "</button></div>";
@@ -246,7 +246,7 @@ function onlyHolder() { return !!(vault && vault.administrator && vault.recovery
 function keyAbout() {
   return '<div class="lg-about"><p><b>When you need it.</b> With your passphrase, to open your vault on a new computer or browser. ' +
     "You also need it here if this browser no longer keeps it, such as after a reinstall. Day to day you type only your passphrase.</p>" +
-    "<p><b>Where to keep it.</b> On paper in a safe place, or in your computer's own password store. Not in fabrik, and not in a chat.</p>" +
+    "<p><b>Where to keep it.</b> On paper in a safe place, or in your computer's own password store. Not in {{product}}, and not in a chat.</p>" +
     // While a restore request waits, the locked card offers Cancel the request instead of I forgot my passphrase.
     (vault && vault.restore ? "<p><b>If you lose it.</b> Press Cancel the request, then I forgot my passphrase to ask again. "
       : "<p><b>If you lose it.</b> Press I forgot my passphrase. ") + "An administrator then restores your logins with the business's recovery key.</p>" +
@@ -367,7 +367,7 @@ function loginRow(l) {
 function ownRestoreRow() {
   if (!vault || !vault.restore) return "";
   return '<div class="lg-login"><b>You asked to have your vault restored</b><p class="fk-sub">Your vault opened with your passphrase, ' +
-    "so cancel the request. If you didn't ask, someone who has your fabrik sign-in did: change your fabrik password.</p>" +
+    "so cancel the request. If you didn't ask, someone who has your {{product}} sign-in did: change your {{product}} password.</p>" +
     '<div class="lg-nav"><button type="button" class="fk-btn" data-cancel-restore="1"' + (busy ? " disabled" : "") + ">Cancel the request</button></div></div>";
 }
 // For an administrator: the restore requests, the administrators waiting for the recovery key, the warning while they
@@ -398,7 +398,7 @@ function recoveryRows() {
   if (!recoveryKey) return html;
   if (asks.length) {
     html += '<div class="lg-login"><b>Asking to have their vault restored</b><p class="fk-sub">Call the person, or meet them, and ask them to read you ' +
-      "the restore code on their card. Press Restore only if it matches. Anyone holding their fabrik sign-in could ask.</p>" + asks.map(function (x) {
+      "the restore code on their card. Press Restore only if it matches. Anyone holding their {{product}} sign-in could ask.</p>" + asks.map(function (x) {
         return '<div class="lg-nav"><span>' + esc(x.name) + " · " + esc(day(x.asked_at)) + (x.fingerprint ? ' · code <code>' + esc(x.fingerprint) + '</code></span><button type="button" class="fk-btn" data-restore="' +
           esc(x.actor_id) + '"' + (busy ? " disabled" : "") + ">Restore</button>" : " · its key isn't one the card can read. Ask them to ask again.</span>") + "</div>";
       }).join("") + "</div>";
@@ -603,7 +603,7 @@ async function sharesFor(scopeId, loginId, itemKey) {
 }
 async function moveOne(l) {
   var r = await ask("login_open", { login_id: l.login_id });
-  if (!r || r.isError) throw new Error(textOf(r) || "fabrik gave nothing back.");
+  if (!r || r.isError) throw new Error(textOf(r) || "{{product}} gave nothing back.");
   var o = r.structuredContent, item = await V.makeItemKey();
   var fields = { password: o.password, previous_password: o.previous_password || null, notes: o.notes || null };
   await vcall("save_login", { login_id: l.login_id, locked_fields: await V.lockItem(item, fields, l.login_id),
@@ -611,9 +611,9 @@ async function moveOne(l) {
 }
 function loadList() {
   return ask("logins_list", {}).then(function (r) {
-    if (!r || r.isError) { problem = textOf(r) || "fabrik gave nothing back."; draw(); return; }
+    if (!r || r.isError) { problem = textOf(r) || "{{product}} gave nothing back."; draw(); return; }
     list = r.structuredContent; draw();
-  }, function (e) { problem = "fabrik could not list the logins: " + e.message; draw(); });
+  }, function (e) { problem = "{{product}} could not list the logins: " + e.message; draw(); });
 }
 
 // ---- Opening and saving logins.
@@ -666,12 +666,12 @@ function remove(id) {
   var ids = { login: serviceOf(id) };
   ask("login_remove", { login_id: id }).then(function (r) {
     busy = false;
-    if (!r || r.isError) { problem = textOf(r) || "fabrik gave nothing back."; reported("login_remove", false, problem, ids); draw(); return; }
+    if (!r || r.isError) { problem = textOf(r) || "{{product}} gave nothing back."; reported("login_remove", false, problem, ids); draw(); return; }
     note = "The login for " + r.structuredContent.service + " is removed.";
     reported("login_remove", true, note, { login: r.structuredContent.service });
     form = null; opened = {}; visible = {};
     loadList();
-  }, function (e) { busy = false; problem = "The card lost fabrik's reply: " + e.message + "."; reported("login_remove", false, problem, ids); form = null; draw(); });
+  }, function (e) { busy = false; problem = "The card lost {{product}}'s reply: " + e.message + "."; reported("login_remove", false, problem, ids); form = null; draw(); });
 }
 async function restore(actorId) {
   var x = (vault.restore_requests || []).filter(function (q) { return q.actor_id === actorId; })[0];

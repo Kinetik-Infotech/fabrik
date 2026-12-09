@@ -281,6 +281,29 @@ test("a printed report, glossary and deck take the brand's palette, fonts and lo
   } finally { await project.close(); }
 });
 
+test("in a Beagle project with no Brand record, a report, glossary and deck take Beagle's look, name and paw", async () => {
+  if (!pythonFound()) return;
+  const project = await supabase({ ...brandAnswers(null), fabrik_brand: { brand: "beagle" } });
+  try {
+    const me = person(project);
+    writeFileSync(join(me.work, "report.md"), "# Harbour works\n\nThe cranes are done.\n");
+    writeFileSync(join(me.work, "glossary.json"), JSON.stringify({ part: "glossary", rows: [] }));
+    writeFileSync(join(me.work, "deck.html"), '<!doctype html><html><head><title>Deck</title></head><body><section class="slide"><footer class="band"><span>2026</span></footer></section></body></html>');
+    const report = JSON.parse((await fabrik(me, ["report_page", "markdown_file=report.md", "page_file=report.html", "prepared_for=Sam", "prepared_by=Ana", "read_at=18 November 2026", "project_owner=Sam"])).out);
+    const glossary = JSON.parse((await fabrik(me, ["draw_reference", "reference_file=glossary.json", "page_file=glossary.html"])).out);
+    const deck = JSON.parse((await fabrik(me, ["embed_pictures", "page_file=deck.html", "new_file=deck-print.html", "style=deck"])).out);
+    for (const r of [report, glossary, deck]) assert.equal(r.look, "plain", JSON.stringify(r));
+    assert.ok(rpcCalls(project).some(([fn]) => fn === "fabrik_brand"), "the project's brand is read");
+    const { BRANDS } = await import("../cli/lib/brand.mjs");
+    const page = file => readFileSync(join(me.work, file), "utf-8");
+    for (const file of ["report.html", "glossary.html", "deck-print.html"]) assert.ok(page(file).includes("--paper: #f6f1e7;"), `${file} takes Beagle's cream`);
+    assert.match(page("report.html"), /<strong>Read from Beagle:<\/strong>/);
+    assert.ok(page("report.html").includes(`main::after { background-image: url("${BRANDS.beagle.mark}"); }`));
+    assert.match(page("glossary.html"), /Printed from Beagle on /);
+    assert.ok(page("deck-print.html").includes(`<img class="fabrik-mark" alt="Beagle" src="${BRANDS.beagle.mark}"></footer>`));
+  } finally { await project.close(); }
+});
+
 test("the page's picture is taken with the browser kept off the macOS keychain", () => {
   const work = mkdtempSync(join(tmpdir(), "fabrik-cli-work-"));
   const check = fileURLToPath(new URL("../pages/board/", import.meta.url));

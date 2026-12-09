@@ -13,19 +13,40 @@
   --late: #c0392b;
   --due: #b9770e;
   --done: #2e8b57;
-  /* fabrik's look, as fabrik.tech has it: amber for the key colour, a navy band with cream text, Fraunces for headings
-   * and the hand-drawn rule. The text and background stay the host's, so a card reads in light and dark mode. */
+  /* A tag's colours by its state, the same in both looks. */
+  --fk-late-bg: light-dark(#fde4e1, #4d1d18); --fk-late-ink: light-dark(#9b1c11, #ffb3a8);
+  --fk-today-bg: light-dark(#fff0d1, #4a3410); --fk-today-ink: light-dark(#7d4b00, #ffd488);
+  --fk-doing-bg: light-dark(#e0edff, #15324f); --fk-doing-ink: light-dark(#0a4a8f, #a8d0ff);
+  --fk-paused-bg: light-dark(#ebebeb, #3a3a3a); --fk-paused-ink: light-dark(#454545, #dadada);
+  --fk-pending-bg: light-dark(#e3f3e8, #1b3a24); --fk-pending-ink: light-dark(#1f5f35, #aee3bd);
+  --fk-accent: var(--fk-key);
+  --fk-accent-text: var(--fg);
+  --fk-body-font: var(--font-sans, system-ui, sans-serif);
+  --fk-heading-font: var(--fk-serif);
+}
+/* Each card takes its project's look: data-brand on the root, set by the page's own script. fabrik's is fabrik.tech's
+ * near-monochrome one: ink for the key colour, black buttons, a dark band and Inter for headings. Beagle's is cream,
+ * navy and gold, with Fraunces and the hand-drawn rule. The text and background stay the host's, so a card reads in
+ * light and dark mode. A card with no data-brand takes fabrik's. */
+:root, :root[data-brand="fabrik"] {
+  --fk-key: light-dark(#141414, #F2F3F5);
+  --fk-key-ink: light-dark(#FFFFFF, #0E0F11);
+  --fk-blue: light-dark(#5B6470, #9AA1AB);
+  --fk-navy: light-dark(#141414, #17191C);
+  --fk-cream: light-dark(#F7F8FA, #F2F3F5);
+  --fk-band-key: #F2F3F5;
+  --fk-serif: 'Inter', var(--font-sans, system-ui), 'Helvetica Neue', Arial, sans-serif;
+  --fk-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+:root[data-brand="beagle"] {
   --fk-key: light-dark(#E3A82B, #F0BE4C);
   --fk-key-ink: #1B2433;
   --fk-blue: light-dark(#3F6FA8, #8DB4E2);
   --fk-navy: #14213A;
   --fk-cream: #F6F1E7;
+  --fk-band-key: #F0BE4C;
   --fk-serif: 'Fraunces', Georgia, serif;
-  --fk-hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 6' preserveAspectRatio='none'%3E%3Cpath d='M0 3.2C30 2.1 52 4.3 84 3.1S140 2.2 170 3.6 220 2.6 240 3.1' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
-  --fk-accent: var(--fk-key);
-  --fk-accent-text: var(--fg);
-  --fk-body-font: var(--font-sans, system-ui, sans-serif);
-  --fk-heading-font: var(--fk-serif);
+  --fk-mono: ui-monospace, Menlo, monospace;
 }
 body { margin: 0; padding: 0 4px; font: 14px/1.45 var(--fk-body-font); color: var(--fg); background: transparent; }
 button, select, input { font: inherit; color: inherit; }
@@ -36,6 +57,8 @@ button, select, input { font: inherit; color: inherit; }
 .fk > .fk-head, .fk-hand { position: relative; padding-bottom: 10px; }
 .fk > .fk-head::after, .fk-hand::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: currentColor; opacity: .55;
   -webkit-mask: var(--fk-hand) left center / 100% 6px no-repeat; mask: var(--fk-hand) left center / 100% 6px no-repeat; }
+/* fabrik's rule is a straight hairline. */
+:root:not([data-brand="beagle"]) .fk > .fk-head::after, :root:not([data-brand="beagle"]) .fk-hand::after { height: 1px; opacity: .15; -webkit-mask: none; mask: none; }
 .fk-logo { height: 24px; width: auto; max-width: 160px; object-fit: contain; align-self: center; }
 /* fabrik's mark moves with fabrik.tech's motion. It rises into place as the card opens, as the site's text rises. While
  * the card waits on fabrik, which a .fk-wait line shows, it steps from side to side, at the pace of the site's walker.
@@ -50,6 +73,9 @@ body:has(.fk-wait) .fk-head > .fk-logo { animation: fk-mark-in .45s ease backwar
 .fk-refused { color: var(--danger); overflow-wrap: anywhere; }
 .fk-btn { padding: 3px 12px; border: 1px solid var(--fk-accent); border-radius: var(--radius); background: transparent; color: var(--fk-accent-text); cursor: pointer; }
 .fk-btn:hover, .fk-item:hover { background: var(--soft); }
+/* fabrik's buttons are filled with the key colour, black by day, as fabrik.tech's are. */
+:root:not([data-brand="beagle"]) .fk-btn { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); }
+:root:not([data-brand="beagle"]) .fk-btn:hover { background: var(--fk-key); opacity: .85; }
 .fk-btn:disabled { opacity: .5; cursor: default; }
 /* A switch: a button with role="switch" and aria-checked, a track with a knob, and its label beside it. */
 .fk-switch { display: inline-flex; justify-self: start; align-items: center; gap: 10px; padding: 2px 0; border: 0; background: transparent; color: var(--fg); font: inherit; cursor: pointer; text-align: left; }
@@ -90,7 +116,7 @@ input[type="checkbox"] { accent-color: var(--fk-key); }
 .fk-part > :not(.fk-ic) { grid-column: 2; }
 .fk-part-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .fk-part-name b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
-.fk-code { font: 12px/1.2 ui-monospace, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.fk-code { font: 12px/1.2 var(--fk-mono); color: var(--muted); overflow-wrap: anywhere; }
 .fk-why { color: var(--muted); font-size: 14px; }
 .fk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .fk-chip { display: inline-grid; gap: 1px; padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--fk-blue) 18%, transparent); font-size: 14px; line-height: 1.25; max-width: 100%; overflow-wrap: anywhere; }
@@ -173,7 +199,7 @@ function textOf(r) { return ((r && r.content) || []).map(function (c) { return c
 /** Runs one of the card's tools, and gives its data, or throws its refusal. */
 function read(name, args) {
   return card.call(name, args).then(function (r) {
-    if (!r || r.isError) throw new Error(textOf(r) || "fabrik gave nothing back.");
+    if (!r || r.isError) throw new Error(textOf(r) || "{{product}} gave nothing back.");
     return r.structuredContent || {};
   });
 }
@@ -328,7 +354,7 @@ function planModel(v) {
     };
   }
   var plan = items[v.plan_id];
-  if (!plan) throw new Error("The plan is not among the activities fabrik gave for its scope.");
+  if (!plan) throw new Error("The plan is not among the activities {{product}} gave for its scope.");
   var seen = {}; seen[plan.record_id] = true;
   var all = under(plan.record_id, seen).map(activity);
   var byId = {}; all.forEach(function (a) { byId[a.id] = a; });

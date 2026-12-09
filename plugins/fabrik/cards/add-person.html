@@ -14,7 +14,7 @@
   <div id="fk-body">
     <p class="fk-sub">Type the first password here, never in the chat.</p>
     <p><b id="ap-who"></b></p>
-    <div id="ap-plan"><p class="fk-sub">When you press Add, fabrik will:</p>
+    <div id="ap-plan"><p class="fk-sub">When you press Add, {{product}} will:</p>
     <ul class="ap-steps" id="ap-steps"></ul></div>
     <form class="ap-form" id="ap-form" autocomplete="off">
       <div id="ap-password">
@@ -92,7 +92,7 @@ $("ap-form").addEventListener("submit", function (e) {
   var who = { name: ASKED.name, email: ASKED.email };
   function notAdded(why) { say("Not added: " + why, true); reported("person_add", false, why, who); $("ap-add").disabled = false; }
   card.call("person_add", args).then(function (r) {
-    if (!r || r.isError) return notAdded(textOf(r) || "fabrik gave nothing back.");
+    if (!r || r.isError) return notAdded(textOf(r) || "{{product}} gave nothing back.");
     var d = r.structuredContent || {};
     say(textOf(r).split("\n\n")[0], false);
     reported("person_add", true, "Added " + (ASKED.name || "") + " (" + (ASKED.email || "") + "). The card shows the message to send them.", who);

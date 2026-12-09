@@ -7,7 +7,7 @@
 <div class="fk">
   <div class="fk-head"><h2>Connections</h2></div>
   <div id="fk-body">
-    <p class="fk-sub">fabrik reads who and what your files name, and how they're linked, so a search can follow those links. Anthropic charges your business's API key for each part it reads. Type the key here, not in the chat.</p>
+    <p class="fk-sub">{{product}} reads who and what your files name, and how they're linked, so a search can follow those links. Anthropic charges your business's API key for each part it reads. Type the key here, not in the chat.</p>
     <p id="cs-state"></p>
     <form class="cs-form" id="cs-form" autocomplete="off">
       <label>Anthropic API key: in the Claude Console at platform.claude.com, start a new API key and choose Somewhere else. It starts sk-ant-
@@ -51,10 +51,10 @@ $("cs-form").addEventListener("submit", function (e) {
     if (r && !r.isError) {
       var now = (r.structuredContent && r.structuredContent.state) || "on";
       $("cs-key").value = ""; showState(now, r.structuredContent && r.structuredContent.problem);
-      var line = now === "waiting" ? "Connected, but fabrik reads no part until the glossary has a class." : "Connected. Connections are on.";
+      var line = now === "waiting" ? "Connected, but {{product}} reads no part until the glossary has a class." : "Connected. Connections are on.";
       say(line, false); reported("connections_setup_save", true, line, { state: now });
     }
-    else notKept(textOf(r) || "fabrik gave nothing back.");
+    else notKept(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 $("cs-edit").addEventListener("click", function () { $("cs-form").hidden = false; $("cs-edit").hidden = true; $("cs-key").focus(); });
@@ -62,8 +62,8 @@ $("cs-off").addEventListener("click", function () {
   busy(true);
   function notOff(why) { say("Not turned off: " + why, true); reported("connections_off", false, why, {}); }
   card.call("connections_off", { pass: PASS }).then(function (r) {
-    if (r && !r.isError) { var line = "Connections are off. The connections fabrik already keeps stay."; showState("off"); say(line, false); reported("connections_off", true, line, { state: "off" }); }
-    else notOff(textOf(r) || "fabrik gave nothing back.");
+    if (r && !r.isError) { var line = "Connections are off. The connections {{product}} already keeps stay."; showState("off"); say(line, false); reported("connections_off", true, line, { state: "off" }); }
+    else notOff(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 onResult(function (given, meta) { SAID = given.said || {}; PASS = meta.pass || ""; showState(given.state, given.problem); });

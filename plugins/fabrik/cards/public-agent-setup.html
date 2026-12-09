@@ -21,7 +21,7 @@
         <li>On a Claude Max, Ultra or Team plan, claim its API credits on claude.ai in Settings, then Billing, with Link organization. Otherwise buy credits in the Claude Console under Billing.</li>
         <li>Open the Claude Console at platform.claude.com and start a new API key.</li>
         <li>Where it asks "Where does your code run?", choose Somewhere else.</li>
-        <li>Name it fabrik website, create it and copy it. It starts sk-ant-, and the Console shows it only once.</li>
+        <li>Name it {{product}} website, create it and copy it. It starts sk-ant-, and the Console shows it only once.</li>
       </ol>
       <label>Paste the Anthropic API key here
         <input id="pa-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
@@ -29,7 +29,7 @@
       <ol>
         <li>Open dash.cloudflare.com/?to=/:account/turnstile and sign in. A free Cloudflare account is enough.</li>
         <li>Choose Add widget manually, not Set up with Spin.</li>
-        <li>For Widget name type fabrik chat. Under Hostname management add <span id="pa-host">your chat page's address, which Claude gave you, without https://</span>. Leave Widget mode at Managed.</li>
+        <li>For Widget name type {{product}} chat. Under Hostname management add <span id="pa-host">your chat page's address, which Claude gave you, without https://</span>. Leave Widget mode at Managed.</li>
         <li>Choose Create. Cloudflare shows a site key and a secret key. Copy each into its box below.</li>
       </ol>
       <label>Paste the Turnstile site key here
@@ -92,7 +92,7 @@ $("pa-form").addEventListener("submit", function (e) {
       showState(KEY, TURNSTILE, SITEKEY);
       say("Saved.", false);
       reported("public_agent_setup_save", true, "Saved: " + (kept.join(", ") || "nothing new") + ".", { kept: kept });
-    } else notKept(textOf(r) || "fabrik gave nothing back.");
+    } else notKept(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 $("pa-edit").addEventListener("click", function () { $("pa-form").hidden = false; $("pa-edit").hidden = true; $("pa-key").focus(); });
@@ -104,7 +104,7 @@ $("pa-off").addEventListener("click", function () {
       var line = "The agents are off. Their files and the Turnstile keys stay.";
       KEY = "missing"; showState(KEY, TURNSTILE, SITEKEY); say(line, false); reported("public_agent_off", true, line, {});
     }
-    else notOff(textOf(r) || "fabrik gave nothing back.");
+    else notOff(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 onResult(function (given, meta) {

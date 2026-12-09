@@ -10,7 +10,7 @@
 <div class="fk">
   <div class="fk-head"><h2>Slack</h2></div>
   <div id="fk-body">
-    <p class="fk-sub">Ask your fabrik agent questions in Slack. Each answer goes only to the person who asked, as a direct message, and holds only what they can open in fabrik. To set this up, make a Slack app for your business, then type its keys below. Never paste them into the chat.</p>
+    <p class="fk-sub">Ask your {{product}} agent questions in Slack. Each answer goes only to the person who asked, as a direct message, and holds only what they can open in {{product}}. To set this up, make a Slack app for your business, then type its keys below. Never paste them into the chat.</p>
     <p id="sl-state"></p>
     <form class="sl-form" id="sl-form" autocomplete="off">
       <h3>1. Make the Slack app</h3>
@@ -33,7 +33,7 @@
       <label>Client Secret<input id="sl-secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
       <h3>3. Add an Anthropic API key</h3>
       <ol>
-        <li>Open the Claude Console at platform.claude.com and start a new API key named fabrik Slack. It starts sk-ant-.</li>
+        <li>Open the Claude Console at platform.claude.com and start a new API key named {{product}} Slack. It starts sk-ant-.</li>
         <li>Anthropic bills this key for every answer given in Slack.</li>
       </ol>
       <label>Anthropic API key<input id="sl-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
@@ -83,7 +83,7 @@ $("sl-form").addEventListener("submit", function (e) {
       var line = "Saved: " + (kept.map(function (k) { return NAMES[k]; }).join(", ") || "nothing new") + ".";
       say(line, false);
       reported("slack_setup_save", true, line, { kept: kept });
-    } else notKept(textOf(r) || "fabrik gave nothing back.");
+    } else notKept(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 $("sl-edit").addEventListener("click", function () { $("sl-form").hidden = false; $("sl-edit").hidden = true; $("sl-bot").focus(); });
@@ -94,7 +94,7 @@ $("sl-off").addEventListener("click", function () {
     if (r && !r.isError) {
       var line = "Slack is off. Each person's connection stays.";
       KEYS = {}; showState(); say(line, false); reported("slack_off", true, line, {});
-    } else notOff(textOf(r) || "fabrik gave nothing back.");
+    } else notOff(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
 });
 onResult(function (given, meta) {

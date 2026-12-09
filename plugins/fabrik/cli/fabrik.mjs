@@ -43,7 +43,7 @@ import { fileURLToPath } from "node:url";
 import { accountEmail, contentTypeFor, PROJECT_REF, readSession, resumableUpload, sessionAccess, UPLOAD_LIMIT } from "./lib/session.mjs";
 import { createTools as databaseTools, TOOLS as DATABASE_TOOLS } from "./lib/tools.mjs";
 import { createTools as pageTools, TOOLS as PAGE_TOOLS } from "./lib/pages.mjs";
-import { readBrand } from "./lib/brand.mjs";
+import { readBrand, readProjectBrand } from "./lib/brand.mjs";
 import { readActor } from "./lib/actor-file.mjs";
 import { setup, SETUP_USAGE } from "./setup.mjs";
 import { update, UPDATE_USAGE } from "./update.mjs";
@@ -277,15 +277,15 @@ export async function run({ project, email, name, args }, cwd = process.cwd(), h
     const who = account(project, email, home, cwd);
     return databaseTools({ ref: who.ref, email: who.email, agentFolder: cwd, defaultSchema: SCHEMA });
   };
-  const brand = () => {
-    const database = signedIn();
-    return readBrand(async (fn, callArgs) => {
-      const out = JSON.parse((await database.callTool("rpc", { function: fn, schema: SCHEMA, args: callArgs })).content[0].text);
-      if (!out.ok) throw new Error(out.problem);
-      return out.result;
-    });
+  /** Runs one fabrik function as the signed-in person, and gives its result or throws. */
+  let database = null;
+  const call = async (fn, callArgs) => {
+    database ??= signedIn();
+    const out = JSON.parse((await database.callTool("rpc", { function: fn, schema: SCHEMA, args: callArgs })).content[0].text);
+    if (!out.ok) throw new Error(out.problem);
+    return out.result;
   };
-  const pages = pageTools({ agentFolder: cwd, readBrand: brand });
+  const pages = pageTools({ agentFolder: cwd, readBrand: () => readBrand(call), readProjectBrand: () => readProjectBrand(call) });
   const asked = name ?? "";
   // The watched folders are kept on this computer, so the list needs no sign-in.
   if (asked === "watch_folders") {
@@ -373,11 +373,12 @@ export async function chatPageCommand(argv, cwd = process.cwd(), home = homedir(
   const who = account(options.project, options.email, home, cwd);
   const { url } = readSession(who.ref, who.email);
   const database = databaseTools({ ref: who.ref, email: who.email, agentFolder: cwd, defaultSchema: SCHEMA });
-  const readBrandHere = () => readBrand(async (fn, callArgs) => {
+  const call = async (fn, callArgs) => {
     const out = JSON.parse((await database.callTool("rpc", { function: fn, schema: SCHEMA, args: callArgs })).content[0].text);
     if (!out.ok) throw new Error(out.problem);
     return out.result;
-  }, { strict: true, wait: 30_000 });
+  };
+  const readBrandHere = () => readBrand(call, { strict: true, wait: 30_000 });
   // public-agent's own answer to an administrator's action, or its refusal as an error.
   const agentAction = async body => {
     const out = JSON.parse((await database.callTool("call_function", { name: "public-agent", body })).content[0].text);
@@ -385,7 +386,7 @@ export async function chatPageCommand(argv, cwd = process.cwd(), home = homedir(
     if (!got?.ok) throw new Error(got?.problem ?? "public-agent gave nothing back.");
     return got;
   };
-  const { site, agents } = await chatPage({ ref: who.ref, url, readBrand: readBrandHere, domain: options.domain,
+  const { site, agents } = await chatPage({ ref: who.ref, url, readBrand: readBrandHere, readProjectBrand: () => readProjectBrand(call), domain: options.domain,
     readAgents: async () => (await agentAction({ action: "agents_list" })).agents,
     savePage: page => agentAction({ action: "settings", page }) }, { ask, say, home });
   return { ok: true, site, agents };

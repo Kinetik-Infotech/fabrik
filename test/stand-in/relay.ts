@@ -10,12 +10,13 @@
 // --local lists no tools, and so does a folder whose actor file says local but that isn't on the list of local folders.
 // It also checks the connector's address on fabrik.tech, workers/connector-front/, against the same function: its
 // sign-in metadata and 401 name mcp.fabrik.tech, a tool call goes through it as the person, a path that is no project
-// ref is refused, and the icon paths answer with fabrik's mark.
+// ref is refused, and the icon paths answer with fabrik's mark. The same Worker at mcp.beagle.bot names that address in
+// its metadata and 401, and answers the icon paths with Beagle's paw.
 // run.sh runs it.
 import postgres from "npm:postgres@3.4.9";
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17";
 import front, { passOn } from "../../workers/connector-front/src/index.ts";
-import { ICON_PNG, MARK_SHA256 } from "../../workers/connector-front/src/icons.ts";
+import { BEAGLE_ICON_PNG, BEAGLE_SHA256, ICON_PNG, MARK_SHA256 } from "../../workers/connector-front/src/icons.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const WORK = Deno.env.get("STAND_IN_TMP")!;
@@ -230,6 +231,24 @@ try {
     ico.status === 200 && ico.headers.get("Content-Type") === "image/x-icon" && icoBytes[2] === 1 && png96.status === 200 && png96.headers.get("Content-Type") === "image/png"
       && svg.status === 200 && (await svg.text()) === await Deno.readTextFile(new URL("../../brand/favicon.svg", import.meta.url)) && MARK_SHA256 === markSha
       && atob(ICON_PNG[96]).length < 10_000, { ico: ico.status, png: png96.status, svg: svg.status, drawnFrom: MARK_SHA256, mark: markSha });
+
+  // Beagle's address, the same Worker on mcp.beagle.bot.
+  const viaBeagle = (path: string, init: RequestInit = {}) => front.fetch(new Request(`https://mcp.beagle.bot${path}`, init), env);
+  const beagleMeta = await (await viaBeagle(`/.well-known/oauth-protected-resource/${REF}`)).json().catch(() => null);
+  check("the beagle.bot address's sign-in metadata names mcp.beagle.bot/<ref> as the resource and the project's Auth as its authorization server",
+    beagleMeta?.resource === `https://mcp.beagle.bot/${REF}` && JSON.stringify(beagleMeta?.authorization_servers) === JSON.stringify([`${PROJECT_URL}/auth/v1`]), beagleMeta);
+  const beagleUnsigned = await viaBeagle(`/${REF}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: INIT.params }),
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" } });
+  check("a call with no token through the beagle.bot address answers 401, pointing to the metadata at mcp.beagle.bot",
+    beagleUnsigned.status === 401 && beagleUnsigned.headers.get("WWW-Authenticate") === `Bearer resource_metadata="https://mcp.beagle.bot/.well-known/oauth-protected-resource/${REF}"`,
+    { status: beagleUnsigned.status, header: beagleUnsigned.headers.get("WWW-Authenticate") });
+  const pawIco = await viaBeagle("/favicon.ico"), paw96 = await viaBeagle("/icon-96.png");
+  const paw96Bytes = new Uint8Array(await paw96.arrayBuffer());
+  const pawSha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await Deno.readFile(new URL("../../brand/beagle.png", import.meta.url))))).map((b) => b.toString(16).padStart(2, "0")).join("");
+  check("the beagle.bot address serves Beagle's paw at its icon paths, drawn from brand/beagle.png as it is now, and not fabrik's mark",
+    pawIco.status === 200 && pawIco.headers.get("Content-Type") === "image/x-icon" && paw96.status === 200 && paw96.headers.get("Content-Type") === "image/png"
+      && btoa(String.fromCharCode(...paw96Bytes)) === BEAGLE_ICON_PNG[96] && BEAGLE_ICON_PNG[96] !== ICON_PNG[96] && BEAGLE_SHA256 === pawSha
+      && atob(BEAGLE_ICON_PNG[96]).length < 10_000, { ico: pawIco.status, png: paw96.status, drawnFrom: BEAGLE_SHA256, paw: pawSha });
 
   const plain = await place("plain", token, { project_ref: REF, auth_email: EMAIL });
   const off = await relay(plain, [INIT, { id: 2, method: "tools/list" }]);
