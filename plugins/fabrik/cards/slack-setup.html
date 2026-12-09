@@ -95,7 +95,7 @@ $("sl-channels").addEventListener("submit", function (e) {
       var line = kept.length ? "Open to channels: " + kept.map(function (s) { return s.name; }).join(", ") + "." : "No scope is open to channels.";
       sayChannels(line, false);
       reported("slack_channel_scopes_save", true, line, { scopes: OPEN });
-    } else notSaved(textOf(r) || "fabrik gave nothing back.");
+    } else notSaved(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notSaved(String(e && e.message || e)); }).then(function () { $("sl-channels-save").disabled = false; });
 });
 function say(text, refused) { var p = $("sl-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
