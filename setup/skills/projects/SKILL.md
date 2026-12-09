@@ -1,6 +1,6 @@
 ---
 name: projects
-description: Use when a person has work with several steps, dependencies or deliverables, such as a client job, a product launch or a renovation, or says "let's sprint on", "run a project on", "investigate why", "review the deliverables for" or "let's do a retro on". Runs it as a fabrik project with tasks, through the connector's project and task tools, from planning to completion and a retrospective.
+description: Use when a person has work with several steps, dependencies or deliverables, such as a client job, a product launch or a renovation. Also use when they say "let's sprint on", "run a project on", "investigate why", "review the deliverables for" or "let's do a retro on". Runs it as a fabrik project with tasks, through the connector's project and task tools, from planning to completion and a retrospective.
 ---
 
 # Projects

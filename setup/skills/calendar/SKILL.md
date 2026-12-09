@@ -1,6 +1,6 @@
 ---
 name: calendar
-description: Use when the person asks about their events, meetings, free time, a day or their week. Also use when they ask to add, move or cancel an event. Covers repeating events, invitations and shared calendars. Covers a calendar's feed for Google, Apple or Outlook, and importing a calendar or an .ics file. Covers the connector's calendar tools and the calendar card.
+description: Use for calendars and events. Covers the person's events, meetings, free time, a day or their week. Also use when they ask to add, move or cancel an event. Covers repeating events, invitations and shared calendars. Covers a calendar's feed for Google, Apple or Outlook, and importing a calendar or an .ics file. Covers the connector's calendar tools and the calendar card.
 ---
 
 # Calendar

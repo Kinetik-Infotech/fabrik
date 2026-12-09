@@ -475,7 +475,7 @@ export const INSTRUCTIONS = "fabrik is the person's knowledge base in their Supa
   "Answer a question about their records only from what fabrik's tools return. " +
   "For a customer, supplier or person they name, as in \"show me everything about\" or \"who is\", go to fabrik first. " +
   "Do so even for a name you know: call show_entity, then search if it finds no one. Answer from your own knowledge only when fabrik finds nothing, and say so. " +
-  "For their events or week, call calendar, never a calendar connector, and to add, change or cancel an event, event_create, event_update or event_cancel. " +
+  "For events, call calendar, never a calendar connector. " +
   "For how to do anything in fabrik, call guide with the person's question, and answer from the guide it gives.";
 
 // ---- Which business ----

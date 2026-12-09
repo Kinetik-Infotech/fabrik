@@ -19,8 +19,9 @@ import { importFromIcal, importFromRow, type ImportEvent, occurrencesBetween, ty
 const MOST_EVENTS = 500;
 /** The most events fabrik imports in one call. */
 const IMPORT_BATCH = 2000;
-/** The most rows read from one connector's copy. */
+/** The most rows read from one connector's copy, and the most source-query gives in one call. */
 const COPY_ROWS = 5000;
+const QUERY_ROWS = 1000;
 /** The largest .ics file read. */
 const ICS_BYTES = 12 * 1024 * 1024;
 const DAY_MS = 86_400_000;
@@ -28,7 +29,7 @@ const DAY_MS = 86_400_000;
 const rpc = async (ctx: Ctx, fn: string, args: Record<string, unknown> = {}) => {
   const { data, error } = await ctx.fabrik.rpc(fn, args);
   if (error) throw new Error(error.message);
-  if (data?.refused) throw new Error(String(data.problem ?? "fabrik refused."));
+  if (data?.refused === true) throw new Error(String(data.problem ?? "fabrik refused."));
   return data;
 };
 async function hosted(ctx: Ctx, fn: string, args: unknown): Promise<{ status: number; body: any }> {
@@ -57,11 +58,29 @@ export function connectorCalendars(items: any[]): string[] {
 
 /** One connector's copy of a calendar as events fabrik imports, or why it could not be read. */
 async function copyEvents(ctx: Ctx, source: string, zone: string): Promise<{ events: ImportEvent[]; problem: string | null; truncated: boolean }> {
-  const got = await hosted(ctx, "source-query", { source, object: "events", limit: COPY_ROWS });
-  if (got.body?.ok !== true) return { events: [], problem: String(got.body?.problem ?? `source-query answered ${got.status}.`), truncated: false };
-  const events = ((got.body.rows ?? []) as Record<string, unknown>[]).map((r) => importFromRow(r, source, zone)).filter((e): e is ImportEvent => e !== null);
-  return { events, problem: null, truncated: Boolean(got.body.truncated) };
+  // source-query gives at most QUERY_ROWS rows a call, so the copy is read in pages ordered by the object's key, each
+  // page starting after the last key of the one before, up to COPY_ROWS rows.
+  let key = "id";
+  try {
+    const listed = ((await rpc(ctx, "fabrik_list_sources"))?.items ?? []) as any[];
+    key = String(listed.find((x) => x?.source === source)?.objects?.find((o: any) => o?.name === "events")?.key ?? key);
+  } catch { /* The key stays id, which Google's rows have. */ }
+  const rows: Record<string, unknown>[] = [];
+  let after: unknown = undefined;
+  while (rows.length < COPY_ROWS) {
+    const got = await hosted(ctx, "source-query", { source, object: "events", order: [{ column: key }], limit: QUERY_ROWS,
+      ...(after === undefined ? {} : { filters: [{ column: key, op: ">", value: after }] }) });
+    if (got.body?.ok !== true) return { events: [], problem: String(got.body?.problem ?? `source-query answered ${got.status}.`), truncated: false };
+    const page = (got.body.rows ?? []) as Record<string, unknown>[];
+    rows.push(...page);
+    if (page.length < QUERY_ROWS) return { events: eventsOf(rows, source, zone), problem: null, truncated: false };
+    after = page[page.length - 1][key];
+  }
+  return { events: eventsOf(rows, source, zone), problem: null, truncated: true };
 }
+
+const eventsOf = (rows: Record<string, unknown>[], source: string, zone: string) =>
+  rows.map((r) => importFromRow(r, source, zone)).filter((e): e is ImportEvent => e !== null);
 
 /** Imports events into a calendar, 2000 at a time, adding the counts. p_first marks the person's copies as imported. */
 async function importAll(ctx: Ctx, calendar: string, events: ImportEvent[], preview: boolean, first = false) {
@@ -344,7 +363,7 @@ async function cardState(ctx: Ctx, a: { view?: "day" | "week" | "month"; date?: 
   const w = windowOf(view, date);
   const got = await eventsIn(ctx, { from: w.from, to: w.to });
   if (got.isError) return got;
-  return answer({ ...got.structuredContent, view, date, feed_base: `${Deno.env.get("SUPABASE_URL") ?? ""}/functions/v1/calendar-feed/` });
+  return answer({ ...got.structuredContent, view, date });
 }
 
 const showCalendar = tool({
