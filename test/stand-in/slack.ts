@@ -358,8 +358,8 @@ try {
   script = [{ name: "get_record", input: { record: "Twin note" } }];
   res = await event({ type: "app_mention", channel: "C0GENERAL", channel_type: "channel", user: "U0ANN", text: "<@U0BOT> GRANTS: what is the twin note?", ts: "7.0" });
   const twin = String(posts.find((p) => p.method === "chat.postMessage")?.args.text ?? "");
-  check("in a channel, a title shared with a record outside the channel scopes gives a fixed refusal, naming neither that record's id nor its scope",
-    twin.includes("isn't in a scope open to this channel") && !twin.includes(twinShut.record_id) && !twin.includes("slack_a"), twin);
+  check("in a channel, a title shared with a record outside the channel scopes names the channel scope's record alone, never the other's id nor its scope",
+    twin.includes("Another twin.") && !twin.includes("A twin.") && !twin.includes(twinShut.record_id) && !twin.includes("slack_a"), twin);
   posts.length = 0;
   script = [asking[0], asking[5], { name: "get_record", input: { record: "Open opening hours note" } }];
   res = await event(im("U0ANN", "GRANTS: what is Ann's code word?"));

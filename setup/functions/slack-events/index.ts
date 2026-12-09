@@ -30,7 +30,7 @@
 // anything is answered READ_ONLY. The answer, in plain text and at most MAX_ANSWER characters, goes to the asker's
 // direct message for a direct message. For a mention in a channel it goes in the question's thread, thread_ts set to the
 // question's ts, and is read as the asker within the channel scopes alone, which fabrik.fabrik_slack_channel_scopes gives
-// as the asker: search reads only their buckets, list_records only their records, get_record refuses a record outside
+// as the asker: search reads only their buckets, list_records only their records, get_record finds a title among their records alone and refuses a record outside
 // them, and calendar reads only calendars kept in them, never the asker's own. With no channel scopes, the thread gets
 // NO_CHANNEL_SCOPES and Claude is not called. No question, answer or history is kept: each message is answered on its own.
 //
@@ -407,8 +407,24 @@ async function runTool(uid: string, name: string, input: Record<string, unknown>
         return mergeSearches(found, n);
       }
       if (name === "get_record") {
-        const [r] = await tx`select fabrik.fabrik_show_record(${String(input.record ?? "")}) as result`;
-        if (limit && !open.has(String(r?.result?.scope_id ?? ""))) return { refused: true, problem: NOT_IN_CHANNEL };
+        const asked = String(input.record ?? "").trim();
+        if (!limit) {
+          const [r] = await tx`select fabrik.fabrik_show_record(${asked}) as result`;
+          return r?.result;
+        }
+        // In a channel, a title names a record in a channel scope alone, so one of the same title elsewhere never stops it.
+        let record = asked;
+        if (!UUID.test(asked)) {
+          const ids: string[] = [];
+          for (const s of limit) {
+            const got = await tx.savepoint((sp) => sp`select fabrik_task.record_id(${asked}, ${s.scope_id}::uuid)::text as id`).catch(() => []);
+            if (got[0]?.id) ids.push(String(got[0].id));
+          }
+          if (ids.length !== 1) return { refused: true, problem: NOT_IN_CHANNEL };
+          record = ids[0];
+        }
+        const [r] = await tx`select fabrik.fabrik_show_record(${record}) as result`;
+        if (!open.has(String(r?.result?.scope_id ?? ""))) return { refused: true, problem: NOT_IN_CHANNEL };
         return r?.result;
       }
       if (name === "list_records") {
