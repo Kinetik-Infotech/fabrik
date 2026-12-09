@@ -149,6 +149,8 @@ Each kind gives `waiting`, `done_last_hour`, and `now`, who does it now: `you`, 
 
 `fabrik_waiting_jobs` counts jobs alone. A connections job closes the moment connections are turned on, while each of its file's parts still waits, and an embed job counts a file only once its last part is ready, so `fabrik_waiting_jobs` alone says nothing about how far along the work is.
 
+For an administrator, `fabrik_waiting_jobs` also gives `failed`: the 50 newest jobs that failed on their fifth attempt, in the scopes they read. `fabrik_dismiss_jobs` takes failed jobs off that list once their cause is gone, with the administrator's approval, as the `sources` skill's "A hosted pull failed" says.
+
 - **Responsible:** the person who asks.
 - **Person:** asks "How far along is it?", or presses the home card's Work tile. In Claude Code, the work pane shows the same under "In your fabrik project", read once a minute while it is open.
 - **Agent:**
