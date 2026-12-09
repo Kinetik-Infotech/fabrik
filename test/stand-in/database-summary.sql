@@ -2,8 +2,9 @@
 -- project holds and what waits, in one read, within each person's own grants. An administrator and Pat, who reads
 -- sum_a alone, each read it. Pat sees neither sum_b, the whole graph nor the failed jobs. The running counts of parts
 -- and mentions match a count of their rows after mentions are saved, after a reading is replaced and after a new
--- version, and once settle_work folds them in. Then 3,000 files of 45,000 parts and 20,000 mentions, and one call reads
--- a bounded number of the parts' and mentions' pages, never them whole. run.sh runs it as supabase_admin on its own
+-- version, once settle_work folds them in, and once a record has parts and a file is purged. Then 3,000 files of 45,000
+-- parts and 20,000 mentions, and one call reads a bounded number of the parts' and mentions' pages, never them whole.
+-- Then 100,000 records in sum_b, and Pat's call reads a bounded number of the records' pages. run.sh runs it as supabase_admin on its own
 -- copy of a new build. It ends in a PASS notice, and a failure is an error.
 \set ON_ERROR_STOP on
 create schema summary_check authorization postgres;
@@ -196,6 +197,29 @@ select pg_temp.tally_holds('once the new version is read');
 select pg_temp.settle();
 select pg_temp.tally_holds('once settle_work folds every change in');
 
+-- A record's parts have no file, so no running count takes them. A purged file's counts fall to nothing.
+do $f$
+declare r uuid:=gen_random_uuid(); v uuid; o uuid;
+begin
+ v:=file_search.queue_record(r, gen_random_uuid(), 1, 'sum_a', 'A record of Flat 1', '{"body":"Alex let Flat 1."}');
+ perform file_search.record_file_text(v, 'extracted',
+  '[{"ordinal":0,"place":"A","body":"Alex let Flat 1.","section":0},{"ordinal":1,"place":"B","body":"Blake pays rent.","section":0}]',
+  null, '[{"ordinal":0,"place":"A","body":"A record."}]', file_search.current_chunker());
+ if not exists (select 1 from file_search.chunk where record_id=r) then
+  perform pg_temp.fail('a record''s text gave no parts', r); end if;
+ if exists (select 1 from file_search.work_change where object_id=r and kind in ('chunks','entity_mentions','relation_mentions'))
+  or exists (select 1 from file_search.work_tally where object_id=r and kind in ('chunks','entity_mentions','relation_mentions')) then
+  perform pg_temp.fail('a record''s parts were counted as a file''s', r); end if;
+ select id into o from storage.objects where name='notes/three.md';
+ perform set_config('storage.allow_delete_query', 'true', true);
+ delete from storage.objects where id=o;
+ perform file_search.purge(o);
+ if (select coalesce(sum(n),0) from (select waiting as n from file_search.work_tally where object_id=o and kind in ('chunks','entity_mentions','relation_mentions')
+   union all select waiting from file_search.work_change where object_id=o and kind in ('chunks','entity_mentions','relation_mentions')) x)<>0 then
+  perform pg_temp.fail('a purged file still counts parts or mentions', o); end if;
+end $f$;
+select pg_temp.tally_holds('once a record has parts and a file is purged');
+
 -- 3,000 files of 15 parts, 45,000 in all, and 20,000 entity mentions and 5,000 relation mentions, written past the
 -- triggers as a migration left them, then counted once. One fabrik_database_summary call reads a bounded number of the
 -- parts' and mentions' pages, through file search's running counts, never them whole.
@@ -254,6 +278,33 @@ begin
   perform pg_temp.fail('sum_a''s counts over 3,000 more files are not what its rows give', jsonb_build_object('summary', a, 'rows', want)); end if;
  raise notice 'ok - sum_a gives % parts, % entity mentions and % relation mentions, as its rows do',
   a->>'parts', a->'graph'->>'entity_mentions', a->'graph'->>'relation_mentions';
+end $t$;
+
+-- 100,000 records in sum_b, which Pat may not read. Pat's summary reads a bounded number of the records' pages: it
+-- counts records only in the scopes and kinds Pat's grants cover, never every record of every scope.
+reset role;
+set session_replication_role=replica;
+insert into fabrik.record(record_id, kind, created_by, scope_id)
+ select gen_random_uuid(), (array['activity','decision','model','evidence'])[1+g%4], (select actor from summary_check.who where k='admin'),
+  (select scope_id from fabrik.scope where code='sum_b') from generate_series(1,100000) g;
+set session_replication_role=origin;
+vacuum (analyze) fabrik.record;
+set role postgres;
+select pg_stat_force_next_flush();
+create table summary_check.records_before as select s.heap_blks_read+s.heap_blks_hit+coalesce(s.idx_blks_read+s.idx_blks_hit,0) as touched,
+ c.relpages as pages from pg_statio_all_tables s join pg_class c on c.oid=s.relid where s.relid='fabrik.record'::regclass;
+create table summary_check.pat_got as select pg_temp.summary('pat') as got;
+select pg_stat_force_next_flush();
+do $t$
+declare r record;
+begin
+ select s.heap_blks_read+s.heap_blks_hit+coalesce(s.idx_blks_read+s.idx_blks_hit,0)-b.touched as touched, b.pages into r
+ from summary_check.records_before b, pg_statio_all_tables s where s.relid='fabrik.record'::regclass;
+ if r.pages<50 or r.touched>r.pages/10 then
+  perform pg_temp.fail('Pat''s summary read the records of a scope Pat may not read', jsonb_build_object('pages', r.pages, 'touched', r.touched)); end if;
+ if (select got from summary_check.pat_got)::text like '%sum_b%' then
+  perform pg_temp.fail('Pat sees sum_b', (select got from summary_check.pat_got)->'scopes'); end if;
+ raise notice 'ok - Pat''s summary touches % of the % pages of fabrik.record, with 100,000 records in a scope Pat may not read', r.touched, r.pages;
 end $t$;
 
 do $$ begin raise notice 'PASS: database summary'; end $$;

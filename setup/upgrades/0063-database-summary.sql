@@ -24,11 +24,19 @@ begin
  if to_regprocedure('file_search.scope_counts(text[])') is not null then fs:=file_search.scope_counts(readable); end if;
 
  -- Each enabled scope whose files the person may read, or which holds a record they may read. A private scope another
- -- person holds gives neither, so it is never listed.
- with recs as (
+ -- person holds gives neither, so it is never listed. Records are counted only in the scopes and kinds the person's
+ -- read grants name. A grant over a whole scope and kind reads every record of it, so they are counted through
+ -- record_scope_kind_idx. A grant limited to some records, or to the person's own, counts them with readable_records.
+ with g as materialized (select x.scope_id, x.record_kinds, x.record_id, x.own_records from fabrik_private.read_grants() x),
+ recs as (
   select s.scope_id, s.code, s.display_name, s.is_private, k.kind,
-   (select count(*) from (select 1 from fabrik_private.readable_records(s.scope_id, k.kind, null, null, null) x
-     join fabrik.record r on r.record_id=x and r.deleted_at is null limit cap+1) c) as n
+   case when exists (select 1 from g where g.scope_id=s.scope_id and g.record_id is null and not g.own_records
+     and (g.record_kinds is null or k.kind=any(g.record_kinds)))
+   then (select count(*) from (select 1 from fabrik.record r where r.scope_id=s.scope_id and r.kind=k.kind
+     and r.deleted_at is null limit cap+1) c)
+   when exists (select 1 from g where g.scope_id=s.scope_id and (g.record_kinds is null or k.kind=any(g.record_kinds)))
+   then (select count(*) from (select 1 from fabrik_private.readable_records(s.scope_id, k.kind, null, null, null) x
+     join fabrik.record r on r.record_id=x and r.deleted_at is null limit cap+1) c) else 0 end as n
   from fabrik.scope s cross join (values ('activity'), ('decision'), ('model'), ('evidence')) k(kind)
   where s.enabled),
  per as (
