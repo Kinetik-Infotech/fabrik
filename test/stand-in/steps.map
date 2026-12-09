@@ -36,7 +36,7 @@ setup/upgrades/0057-calendar.*                      versions upgrades setup-flow
 setup/upgrades/0058-dismiss-failed-jobs.*           versions upgrades setup-flow fabrik-apps jobs keep-current
 setup/upgrades/0059-connections-on-the-device.*    versions upgrades setup-flow fabrik-apps jobs connections-device
 setup/upgrades/0060-slack-channel-scopes.*          versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/0062-database-summary.*            versions upgrades setup-flow fabrik-apps database-summary
+setup/upgrades/0063-database-summary.*            versions upgrades setup-flow fabrik-apps database-summary
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary

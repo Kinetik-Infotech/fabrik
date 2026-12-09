@@ -1,5 +1,5 @@
 -- 0027-graph-tally
--- base: 9a85432
+-- base: 363de1e
 -- redeploy: none
 -- A running count of each file's parts, and of the graph's entity and relation mentions in them, so fabrik's
 -- fabrik_database_summary gives a scope's parts and mentions without reading the parts or the mentions themselves.

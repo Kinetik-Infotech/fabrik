@@ -293,7 +293,7 @@ step_connections_device() {
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: connections on the device" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
-# fabrik's upgrade 0062-database-summary and file search's 0027-graph-tally: fabrik_database_summary gives each person
+# fabrik's upgrade 0063-database-summary and file search's 0027-graph-tally: fabrik_database_summary gives each person
 # the scopes they read with their records, files, parts and graph mentions, and the whole graph and the failed jobs to an
 # administrator alone; the running counts of parts and mentions match their rows; and one call over 45,000 parts and
 # 20,000 mentions reads a bounded number of their pages. It ends in a PASS notice, and a failure stops psql.

@@ -158,17 +158,29 @@ export function buildChatPage({ brand, address, folder, agents, project = "fabri
   const business = brand?.name?.trim() || "";
   const fill = (text, values) => text.replace(/\{\{([A-Z_]+)\}\}/g, (_, k) => values[k]);
   const template = readFileSync(join(SOURCE, "page.html"), "utf8");
-  const style = pageStyle(brand, project), logo = movingLogoHtml(brand, "logo", project), look = brandLook(project);
-  // A page's heading beside a logo that already shows it, the business's own name or the logo's alt text, is kept for
-  // screen readers and hidden from view.
-  const shown = new Set([business, brand?.logo?.alt ?? ""].map(n => n.trim().toLowerCase()).filter(Boolean));
-  const heading = name => `<h1${brand?.logo && shown.has(name.trim().toLowerCase()) ? ' class="in-logo"' : ""}>${esc(name)}</h1>`;
-  // The tab's icon: the brand's logo where it has one, and the project's mark otherwise.
-  const icon = esc(brand?.logo?.src || look.mark);
-  // The mark beside each answer: the brand's logo, and its dark-mode copy, where it has them. chat.js shows fabrik's mark
-  // where it has none, so a Beagle project with no logo gives Beagle's paw.
-  const mark = brand?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
-  const marks = `${mark ? ` data-mark="${esc(mark)}"` : ""}${brand?.logo?.dark ? ` data-mark-dark="${esc(brand.logo.dark)}"` : ""}`;
+  // What a page draws from a look: the Brand record and the project's brand for the business's look, or no Brand record
+  // and fabrik's or Beagle's own for an agent whose look is fabrik or beagle.
+  const drawn = (b, p) => {
+    const look = brandLook(p);
+    // A page's heading beside a logo that already shows it, the business's own name or the logo's alt text, is kept for
+    // screen readers and hidden from view.
+    const shown = new Set([b?.name?.trim() || "", b?.logo?.alt ?? ""].map(n => n.trim().toLowerCase()).filter(Boolean));
+    // The mark beside each answer: the brand's logo, and its dark-mode copy, where it has them. chat.js shows fabrik's
+    // mark where it has none, so Beagle's look with no logo gives Beagle's paw.
+    const mark = b?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
+    return {
+      style: pageStyle(b, p), logo: movingLogoHtml(b, "logo", p),
+      heading: name => `<h1${b?.logo && shown.has(name.trim().toLowerCase()) ? ' class="in-logo"' : ""}>${esc(name)}</h1>`,
+      // The tab's icon: the brand's logo where it has one, and the look's mark otherwise.
+      icon: esc(b?.logo?.src || look.mark),
+      marks: `${mark ? ` data-mark="${esc(mark)}"` : ""}${b?.logo?.dark ? ` data-mark-dark="${esc(b.logo.dark)}"` : ""}`,
+      // The logo's name starts with its alt text, the label a visitor sees, so a speech-control user can say it.
+      seen: (b?.logo?.src ? b.logo.alt?.trim() || b?.name?.trim() : look.product) || "Logo",
+    };
+  };
+  const home = drawn(brand, project);
+  // An agent's look: business, the default, is the list's; fabrik and beagle are that product's own.
+  const lookOf = a => a?.look === "fabrik" || a?.look === "beagle" ? drawn(null, a.look) : home;
   const groups = topicGroups(agents), topical = groups.some(g => g.topic), main = mainAgent(agents);
   const items = (list, kind = "agents") => `<ul class="${kind}">${list.map(a => `<li><a href="${a.slug}/"><strong>${esc(a.name)}</strong>` +
     `${a.purpose?.trim() ? `<span>${esc(a.purpose.trim())}</span>` : ""}</a></li>`).join("")}</ul>`;
@@ -182,13 +194,11 @@ export function buildChatPage({ brand, address, folder, agents, project = "fabri
     `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>Close</a>`;
   // The logo links home, to the main agent's page, on the list and on every other agent's page, as the Close link does.
   // Where there is no main agent, and on the main agent's own page, it links nowhere.
-  // Its name starts with the logo's alt text, the label a visitor sees, so a speech-control user can say it.
-  const seen = (brand?.logo?.src ? brand.logo.alt?.trim() || business : look.product) || "Logo";
-  const logoTo = href => href ? `<a class="home" href="${href}" aria-label="${esc(seen)}: home">${logo}</a>` : logo;
+  const logoTo = (d, href) => href ? `<a class="home" href="${href}" aria-label="${esc(d.seen)}: home">${d.logo}</a>` : d.logo;
   const slugs = JSON.stringify(agents.map(a => a.slug));
   const back = `<script>(function () { var from = new URLSearchParams(location.search).get("from"), close = document.querySelector("a.close");
   if (close && ${slugs}.indexOf(from) >= 0) { close.href = from + "/"; close.hidden = false; } })();</script>`;
-  const root = fill(template, { TITLE: esc(business || "Ask a question"), HEADING: heading(business || "Ask a question"), STYLE: style, LOGO: logoTo(main && `${main.slug}/`), ICON: icon,
+  const root = fill(template, { TITLE: esc(business || "Ask a question"), HEADING: home.heading(business || "Ask a question"), STYLE: home.style, LOGO: logoTo(home, main && `${main.slug}/`), ICON: home.icon,
     NAV: agents.length > 1 ? close : "", MAIN: list, SCRIPT: agents.length > 1 ? back : "" });
   const [accent] = token(brand, "accent", project);
   // A widget line from before there were many agents names none, and opens the agent chat, which was that one chat box.
@@ -213,11 +223,12 @@ export function buildChatPage({ brand, address, folder, agents, project = "fabri
         .map(o => `<a href="../${o.slug}/"${o.purpose?.trim() ? ` title="${esc(o.purpose.trim())}"` : ""}>${esc(o.name)}</a>`).join("")}</nav>${MENU_SCRIPT}`;
   };
   for (const a of agents) {
+    const d = lookOf(a);
     mkdirSync(join(folder, a.slug), { mode: 0o700 });
     writeFileSync(join(folder, a.slug, "index.html"), fill(template, {
-      TITLE: esc(business ? `${a.name} | ${business}` : a.name), HEADING: heading(a.name), STYLE: style, LOGO: logoTo(main && main.slug !== a.slug && `../${main.slug}/`), ICON: icon, NAV: nav(a.slug),
+      TITLE: esc(business ? `${a.name} | ${business}` : a.name), HEADING: d.heading(a.name), STYLE: d.style, LOGO: logoTo(d, main && main.slug !== a.slug && `../${main.slug}/`), ICON: d.icon, NAV: nav(a.slug),
       MAIN: '<div id="fabrik-chat"></div>', SCRIPT: `<script src="../chat.js" data-address="${esc(address)}" data-agent="${a.slug}"${business ? ` data-business="${esc(business)}"` : ""}` +
-        `${greetingOf(a) ? ` data-greeting="${escAttribute(greetingOf(a))}"` : ""}${marks}></script>`,
+        `${greetingOf(a) ? ` data-greeting="${escAttribute(greetingOf(a))}"` : ""}${d.marks}></script>`,
     }));
   }
   writeFileSync(join(folder, "chat.js"), readFileSync(join(SOURCE, "chat.js")));

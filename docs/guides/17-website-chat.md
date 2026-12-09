@@ -48,7 +48,7 @@ Claude builds a page for each agent in your brand, with your logo, colours and f
 
 fabrik keeps them on the Cloudflare account they were first put on. For pages on your own domain put up before fabrik 0.38.1, that is the account their Worker is on. If fabrik's Cloudflare sign-in is for another account, fabrik puts nothing up and names both accounts.
 
-The root page lists your agents, and each agent's page adds its slug, such as /bookings/. If you haven't given fabrik your brand, the pages take fabrik's own look until you do. When your brand changes, or you add or remove an agent, Claude puts the pages up again.
+The root page lists your agents, and each agent's page adds its slug, such as /bookings/. If you haven't given fabrik your brand, the pages take fabrik's own look until you do. Any agent can take fabrik's or Beagle's own look instead of your brand's. Ask Claude to change its look. When your brand changes, or you add or remove an agent, Claude puts the pages up again.
 
 ## 5. Three keys
 

@@ -1,5 +1,5 @@
--- 0062-database-summary
--- base: 9a85432
+-- 0063-database-summary
+-- base: 363de1e
 -- redeploy: fabrik-apps
 -- fabrik_database_summary gives, in one read, what the business's database holds and what still waits, within the
 -- person's own grants: each scope they read, with its records by kind, its files and their size, the files' text
@@ -13,7 +13,7 @@
 -- gives them as null. The same text is in setup.sql. Safe to run twice. Run as the postgres login.
 
 -- What the business's database holds and what still waits, in the scopes the person reads. Upgrade
--- 0062-database-summary.
+-- 0063-database-summary.
 create or replace function fabrik.fabrik_database_summary() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; admin boolean; scopes jsonb; whole jsonb;
@@ -67,4 +67,4 @@ grant execute on function fabrik.fabrik_database_summary() to authenticated;
 
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0062-database-summary') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0063-database-summary') on conflict (id) do nothing;
