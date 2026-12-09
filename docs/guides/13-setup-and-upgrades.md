@@ -55,5 +55,5 @@ An administrator can change the brand at any time. Ask Claude to change it to Be
 
 The change saves the task "Publish the sign-in page again" for you, in Administration. Your sign-in page keeps the brand it was put up with until you run setup again, as "Running setup again" says. Then complete the task. In a Code session, the desktop app takes the new look the next time the folder signs in.
 
-Every project's connector address is `https://mcp.fabrik.tech/<project ref>`, a Beagle project's too.
+A Beagle project's connector address is `https://mcp.beagle.bot/<project ref>`. The fabrik address, `https://mcp.fabrik.tech/<project ref>`, keeps working for every project.
 

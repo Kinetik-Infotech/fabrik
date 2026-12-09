@@ -19,9 +19,8 @@
 // The sign-in page's folder is made in ~/.config/fabrik/sign-in/<project reference>, beside fabrik's Cloudflare
 // sign-in, never in the owner's folder. The page takes the project's brand, fabrik or beagle, read from
 // fabrik_private.project_brand on each run. A run after the brand changed puts the page up again in the new brand, which
-// is how the open task "Publish the sign-in page again" is done. The connector's address the summary gives is
-// https://mcp.fabrik.tech/<ref> for every project until mcp.beagle.bot is live, BEAGLE_ADDRESS_LIVE, and then
-// https://mcp.beagle.bot/<ref> for Beagle.
+// is how the open task "Publish the sign-in page again" is done. The connector's address the summary gives follows the
+// brand too: https://mcp.fabrik.tech/<ref>, or https://mcp.beagle.bot/<ref> for Beagle.
 //
 // Exit codes: 0 everything done, 1 a step failed or was refused, 2 bad options, 3 run again later, for the signing
 // key's second run.
@@ -117,13 +116,8 @@ export function functionHash(f) {
   return hash.digest("hex");
 }
 
-/** Whether the connector Worker answers at mcp.beagle.bot. It waits for beagle.bot's DNS to move to the Cloudflare account
- * that holds fabrik.tech, and for the route in workers/connector-front/wrangler.toml. */
-export const BEAGLE_ADDRESS_LIVE = false;
-/** The connector's address Claude adds for a project: on beagle.bot for a Beagle project once that address is live, and
- * on fabrik.tech otherwise. */
-export const connectorAddress = (ref, brand = "fabrik", live = BEAGLE_ADDRESS_LIVE) =>
-  `https://${brand === "beagle" && live ? "mcp.beagle.bot" : "mcp.fabrik.tech"}/${ref}`;
+/** The connector's address Claude adds for a project: on beagle.bot for a Beagle project, and on fabrik.tech otherwise. */
+export const connectorAddress = (ref, brand = "fabrik") => `https://${brand === "beagle" ? "mcp.beagle.bot" : "mcp.fabrik.tech"}/${ref}`;
 
 /** The project's brand, beagle or fabrik, read through the Management API. A project without
  * fabrik_private.project_brand, or without its row, is fabrik. */

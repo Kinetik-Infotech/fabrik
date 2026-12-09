@@ -87,6 +87,8 @@ Follow [Set up fabrik](https://claude.ai/artifact/FYM5oNpqMeacSiUpA2JjNR). You n
 
 Each project is fabrik or Beagle. fabrik is for a business, and Beagle is for one person's own life. Both run the same plugin, folder and connector. The brand sets the name, mark, colours and fonts on the cards, the sign-in page, the desktop app and printed pages. fabrik looks like fabrik.tech, in black, white and grey. Beagle is cream, navy and gold, with a paw for its mark.
 
+A Beagle project's connector address is `https://mcp.beagle.bot/<project ref>`.
+
 Getting started sets the brand from who fabrik is for. Your own life gives Beagle, and a business, or both, gives fabrik. An administrator can change it later, as [Updates, and running setup again](docs/guides/13-setup-and-upgrades.md) says.
 
 ## Updating fabrik
