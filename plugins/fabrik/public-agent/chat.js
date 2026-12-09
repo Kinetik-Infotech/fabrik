@@ -74,7 +74,7 @@
   box.className = (box.className + " fabrik-chat").trim();
 
   // The mark beside each answer: the business's logo that data-mark gives, and in dark mode the one data-mark-dark gives,
-  // or fabrik's mark, the gold "f", where data-mark gives none. A mark that isn't a base64 picture's data address is
+  // or fabrik's mark, the ink tile with its white f, where data-mark gives none. A mark that isn't a base64 picture's data address is
   // passed over, as the Brand record's own logos are such addresses.
   var PICTURE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+\/]+={0,2}$/;
   var pictureOf = function (name) { var v = script && script.getAttribute(name); return v && PICTURE.test(v) ? v : null; };
