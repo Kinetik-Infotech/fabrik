@@ -161,3 +161,26 @@ For an administrator, `fabrik_waiting_jobs` also gives `failed`: the 50 newest j
   2. Answers with one line for each kind that waits: what waits, how many were done in the last hour, and who does it, such as "Connections: 3,248 parts waiting, 410 read in the last hour by your fabrik project." It says "at least" where `at_least` is true. Where a kind waits with nothing done in the last hour and no one doing it, it says so, and names who could: a computer signed in, with `fabrik embed`, or connections, through the `fabrik:connections` skill.
   3. Gives no estimate of when the work ends beyond what the last hour's count shows, and says that the count covers the scopes the person reads.
 - **Evidence:** the `fabrik_work_status` result, quoted.
+
+### What the database holds
+
+`fabrik_database_summary` gives what the business's fabrik project holds and what still waits. It is one read with no arguments, through `run_function`, within the person's own grants. Its `scopes` lists each scope the person reads, with:
+
+- `records`: how many of each kind, `activity`, `decision`, `model` and `evidence`.
+- `files`: how many, and their size in `bytes`.
+- `text`: how many files' text was read, held none, failed or waits. `unsupported` counts files of a kind fabrik does not read, and `not_queued` those never queued, such as a copy of a connected system.
+- `parts`: the parts of each file's latest content.
+- `graph`: the connections' `entity_mentions` and `relation_mentions` in those parts.
+
+`work` is the whole `fabrik_work_status` answer, and `jobs` the `fabrik_waiting_jobs` answer. An administrator's `jobs` holds the 50 newest failed jobs not dismissed. Anyone else gets no failed jobs.
+
+`whole_graph` gives the distinct entities and relations across every scope to an administrator, and is null for anyone else. A scope whose files the person may not read gives `files`, `text`, `parts` and `graph` as null. They are also null when the project's file search lacks its upgrade `0027-graph-tally`. A count stops at 100,000, and `at_least` is then true.
+
+- **Responsible:** the person who asks.
+- **Person:** asks "What's in the database?", or for a summary of the business's knowledge base.
+- **Agent:**
+  1. Calls `fabrik_database_summary` once, and reads nothing else to answer.
+  2. Shows the scopes on `show_card` with `kind` `list`, one row for each scope: its records, files and size, parts and mentions.
+  3. Then gives the work waiting, one line for each kind that waits, as step 2 of this section's steps above says. Where the last hour did some of that kind, it adds the time left at that rate, such as "about 3 hours at the last hour's rate".
+  4. Says "at least" for each count whose `at_least` is true, and says that the counts cover the scopes the person reads.
+- **Evidence:** the `fabrik_database_summary` result, quoted.

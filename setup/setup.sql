@@ -11107,6 +11107,67 @@ end $$;
 revoke all on function fabrik.fabrik_work_status() from public, anon;
 grant execute on function fabrik.fabrik_work_status() to authenticated;
 
+-- What the business's database holds and what still waits, in the scopes the person reads. Upgrade
+-- 0063-database-summary.
+create or replace function fabrik.fabrik_database_summary() returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; admin boolean; scopes jsonb; whole jsonb;
+begin
+ a:=fabrik_private.read_actor();
+ admin:=a.authority_class='administrator';
+ readable:=array(select fabrik_storage.usable_buckets('read'));
+ if to_regprocedure('file_search.scope_counts(text[])') is not null then fs:=file_search.scope_counts(readable); end if;
+
+ -- Each enabled scope whose files the person may read, or which holds a record they may read. A private scope another
+ -- person holds gives neither, so it is never listed. Records are counted only in the scopes and kinds the person's
+ -- read grants name. A grant over a whole scope and kind reads every record of it, so they are counted through
+ -- record_scope_kind_idx. A grant limited to some records, or to the person's own, counts them with readable_records.
+ with g as materialized (select x.scope_id, x.record_kinds, x.record_id, x.own_records from fabrik_private.read_grants() x),
+ recs as (
+  select s.scope_id, s.code, s.display_name, s.is_private, k.kind,
+   case when exists (select 1 from g where g.scope_id=s.scope_id and g.record_id is null and not g.own_records
+     and (g.record_kinds is null or k.kind=any(g.record_kinds)))
+   then (select count(*) from (select 1 from fabrik.record r where r.scope_id=s.scope_id and r.kind=k.kind
+     and r.deleted_at is null limit cap+1) c)
+   when exists (select 1 from g where g.scope_id=s.scope_id and (g.record_kinds is null or k.kind=any(g.record_kinds)))
+   then (select count(*) from (select 1 from fabrik_private.readable_records(s.scope_id, k.kind, null, null, null) x
+     join fabrik.record r on r.record_id=x and r.deleted_at is null limit cap+1) c) else 0 end as n
+  from fabrik.scope s cross join (values ('activity'), ('decision'), ('model'), ('evidence')) k(kind)
+  where s.enabled),
+ per as (
+  select r.scope_id, r.code, r.display_name, r.is_private,
+   jsonb_object_agg(r.kind, least(r.n, cap)) as records, bool_or(r.n>cap) as records_at_least, sum(r.n) as total
+  from recs r group by r.scope_id, r.code, r.display_name, r.is_private)
+ select coalesce(jsonb_agg(jsonb_build_object(
+   'code', p.code, 'name', p.display_name, 'private', p.is_private,
+   'records', p.records||jsonb_build_object('at_least', p.records_at_least),
+   'files', case when p.code=any(readable) then (
+     select jsonb_build_object('count', least(count(*), cap), 'bytes', coalesce(sum((f.metadata->>'size')::bigint), 0),
+      'at_least', count(*)>cap)
+     from (select o.metadata from storage.objects o where o.bucket_id=p.code and o.archived_at is null limit cap+1) f) end,
+   'text', case when p.code=any(readable) then fs->p.code->'text' end,
+   'parts', case when p.code=any(readable) then fs->p.code->'parts' end,
+   'graph', case when p.code=any(readable) and fs ? p.code then jsonb_build_object(
+     'entity_mentions', fs->p.code->'entity_mentions', 'relation_mentions', fs->p.code->'relation_mentions',
+     'at_least', fs->p.code->'at_least') end)
+  order by p.display_name), '[]'::jsonb) into scopes
+ from per p where p.code=any(readable) or p.total>0;
+
+ -- The whole graph's distinct entities and relations, which hold no names, for an administrator alone.
+ if admin and to_regclass('file_search.entity') is not null and to_regclass('file_search.relation') is not null then
+  select jsonb_build_object('entities', least(e.n, cap), 'relations', least(r.n, cap), 'at_least', e.n>cap or r.n>cap) into whole
+  from (select count(*) as n from (select 1 from file_search.entity limit cap+1) x) e,
+   (select count(*) as n from (select 1 from file_search.relation limit cap+1) x) r;
+ end if;
+
+ -- The work waiting, as fabrik_work_status gives it, and the jobs waiting, as fabrik_waiting_jobs gives them. An
+ -- administrator's jobs include the 50 newest failed jobs not dismissed.
+ return jsonb_build_object('drawn_at', clock_timestamp(), 'scopes', scopes, 'whole_graph', whole,
+  'work', fabrik.fabrik_work_status(), 'jobs', fabrik_private.jobs_waiting(a));
+end $$;
+revoke all on function fabrik.fabrik_database_summary() from public, anon;
+grant execute on function fabrik.fabrik_database_summary() to authenticated;
+
 -- Each claim of a job and its end, for the audit log: job_claimed, and job_done, job_released or job_failed, with the
 -- person who claimed it as the actor; and each failed job dismissed, job_dismissed, with the administrator who dismissed
 -- it as the actor, from upgrade 0058-dismiss-failed-jobs.
@@ -15212,7 +15273,7 @@ revoke create on schema fabrik from fabrik_reader;
 notify pgrst, 'reload schema';
 
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope
