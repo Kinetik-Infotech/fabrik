@@ -31,9 +31,9 @@ setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow
 setup/upgrades/0051-slack.*                          versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/0053-archived-chats-not-triaged.*    versions upgrades setup-flow fabrik-apps intake
 setup/upgrades/0054-slack-approvals.*                versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/0055-remove-slack-approvals.*         versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps
-setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog
+setup/upgrades/0056-remove-slack-approvals.*         versions upgrades setup-flow fabrik-apps slack
+setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
+setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches
 test/stand-in/upgrades.sh                           upgrades
 test/stand-in/upgrade-base.sh                       upgrades
 test/stand-in/bases.map                             upgrades
@@ -86,6 +86,7 @@ test/stand-in/file-search-functions.ts              file-search
 test/stand-in/graph-reader.ts                       file-search
 test/stand-in/reference-hits.ts                     file-search
 test/stand-in/embed-stand-in.mjs                    file-search
+test/stand-in/write-batches.ts                      write-batches
 test/stand-in/source-pull.ts                        sources
 test/stand-in/find-by-source.sql                    maxy-import
 test/stand-in/cards/*                               fabrik-apps
@@ -108,7 +109,7 @@ plugins/fabrik/cards/*                              versions fabrik-apps
 plugins/fabrik/public-agent/*                       versions public-agent
 plugins/fabrik/mcp/*                                versions relay
 plugins/fabrik/import/*                             versions maxy-import
-plugins/fabrik/cli/*                                versions setup-flow file-search fabrik-apps mail maxy-import public-agent
+plugins/fabrik/cli/*                                versions setup-flow file-search fabrik-apps mail maxy-import public-agent write-batches
 plugins/fabrik/*                                    versions
 plugins/whatsapp/*                                  none
 plugins/humanizer/*                                 none
