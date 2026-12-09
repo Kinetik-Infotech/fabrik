@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack calendar"
+STEPS="versions claim-once claim-backlog connections-device jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack calendar"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -278,6 +278,19 @@ step_claim_backlog() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: claim backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+}
+
+# fabrik's upgrade 0058-connections-on-the-device and file search's 0026-connections-on-the-device: two people's
+# computers claim a file's parts to read them for connections without overlap and only in their own scopes, the graph
+# reader passes over a held part and a part younger than worker_wait(), a connections job stays with the computers past
+# its wait while connections are on and goes to a session while they are off, and one claim over 50,000 waiting parts
+# reads a bounded number of pages. It ends in a PASS notice, and a failure stops psql.
+step_connections_device() {
+  echo "== connections-device.sql"
+  psql -U supabase_admin -q -f "$HERE/connections-device.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: connections on the device" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
 # The job queue: a job goes only to a person who may change files in its scope, and an admin_only one to an

@@ -17,14 +17,17 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync,
 import { join } from "node:path";
 import { embedWaiting } from "./embed.mjs";
 import { extractWaiting } from "./extract.mjs";
+import { claudeReady, ConnectionsStopped, DEFAULT_CALLS, readConnections, runClaude } from "./connections.mjs";
 import { openDatabase, sqlFile } from "./lib/duckdb.mjs";
 import { loadNormalisers } from "./lib/normalise.mjs";
 import { openCopies, sourceScope } from "./query.mjs";
 
 export const WORK_USAGE = `Usage: node fabrik.mjs work [--project <ref> --email <email>]
 
-work runs fabrik's device jobs on this computer, signed in as you, one at a time: the jobs that need no Claude, such
-as making file search's vectors. It takes jobs only in the scopes where you may open files and add or change them.
+work runs fabrik's device jobs on this computer, signed in as you, one at a time, such as reading your files' text,
+making file search's vectors, and reading your files' parts for connections with Claude Code under your own Claude
+sign-in, up to 3 calls side by side, or as many as the fabrik plugin's connections setting says, 1 to 5. It takes jobs
+only in the scopes where you may open files and add or change them.
 It stops when nothing waits, after 5 minutes, or when the computer goes onto battery. fabrik starts it after each of
 your turns, unless the fabrik plugin's work setting is off.`;
 
@@ -187,6 +190,28 @@ export function embedHandler(loadModel) {
     const result = await embedWaiting({ call, model, file, timeLimitMs, stop: () => battery() === true ? "battery" : null,
       onMade: made => step({ stage: "vectors", made }) });
     const made = { embedded: result.embedded, failed: result.failed, passed_over: result.passed_over, runtime: result.runtime, seconds: result.seconds };
+    if (result.stopped === "time limit" || result.stopped === "battery") throw new Unfinished(result.stopped, made);
+    return made;
+  };
+}
+
+/** The connections handler: reads the job's file's parts for connections on this computer, with Claude Code under the
+ * person's own Claude sign-in, with up to calls calls side by side, as connections.mjs does. Before its first job in a
+ * run, it checks that claude runs and is signed in. When it doesn't, or claude stops for a usage limit or fails, it
+ * throws ConnectionsStopped: the run hands the job back and takes no more connections jobs. A run stopped by time or
+ * the battery hands the job back unfinished. */
+export function connectionsHandler({ ready = () => claudeReady(), claude = runClaude, calls = DEFAULT_CALLS } = {}) {
+  let checked = null;
+  return async ({ job, call, timeLimitMs, battery = () => null, step = () => {} }) => {
+    if (!checked) { step({ stage: "check" }); checked = ready(); }
+    if (!checked.ok) throw new ConnectionsStopped(checked.reason);
+    const file = job.payload?.file;
+    if (!file) throw new Error("The job names no file.");
+    step({ stage: "connections", made: 0, calls });
+    const result = await readConnections({ call, file, claude, timeLimitMs, calls, stop: () => battery() === true ? "battery" : null,
+      onMade: made => step({ stage: "connections", made, calls }) });
+    const made = { saved: result.saved, failed: result.failed, passed_over: result.passed_over, calls: result.calls,
+      side_by_side: result.side_by_side, seconds: result.seconds };
     if (result.stopped === "time limit" || result.stopped === "battery") throw new Unfinished(result.stopped, made);
     return made;
   };
@@ -395,7 +420,9 @@ async function waiting(call, kinds) {
  */
 export async function work({ call, handlers, note = () => {}, battery = () => onBattery(), stop = () => false, clock = Date.now, timeLimitMs = RUN_LIMIT_MS }) {
   const started = clock();
-  const kinds = Object.keys(handlers);
+  // A kind whose handler can do no more in this run, such as connections once claude is not signed in, is left out of
+  // the claims that follow.
+  let kinds = Object.keys(handlers);
   let done = 0, failed = 0, released = 0, stopped = "nothing waits";
   const problems = [], results = [], progress = [];
   // What the pane shows: the job the run holds, as current, and the last jobs it ended, newest first, as recent.
@@ -407,6 +434,7 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
     if (left <= 0) { stopped = "time limit"; break; }
     if (battery() === true) { stopped = "battery"; break; }
     if (stop()) { stopped = "asked"; break; }
+    if (!kinds.length) break;
     const claim = await call("fabrik_claim_job", { p_lane: "device", p_kinds: kinds });
     const job = claim?.job;
     if (!job) break;
@@ -426,6 +454,14 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
     let result = null, problem = null;
     try { result = await handlers[job.kind]({ job, call, timeLimitMs: left, battery: halt, step }); }
     catch (err) {
+      if (err instanceof ConnectionsStopped) {
+        // The job goes back with none of its attempts used, and the run takes no more of its kind.
+        try { await call("fabrik_release_job", { p_job: job.job_id, p_progress: {} }); released++; } catch {}
+        if (!problems.includes(err.reason)) problems.push(err.reason);
+        kinds = kinds.filter(k => k !== job.kind);
+        current = null;
+        continue;
+      }
       if (err instanceof Unfinished) {
         // Handed back, the job uses none of its attempts and waits for the next run. A hand-back fabrik refuses leaves
         // the job to wait out its claim's 10 minutes, which counts its attempt.

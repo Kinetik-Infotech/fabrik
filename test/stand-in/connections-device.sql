@@ -1,0 +1,319 @@
+-- Upgrade 0058-connections-on-the-device and file search's 0026-connections-on-the-device: a file's parts are read for
+-- connections first on the computer of a person signed in, as its vectors are made there first, and the graph reader
+-- reads only what waits after worker_wait() with no computer holding it. Against the real functions, as the people
+-- signed in: two people's claims of one file's parts, and no claim outside a person's scopes; what a computer records;
+-- the graph reader's claim passing over a part a computer holds and a part whose file's text is younger than
+-- worker_wait(); a file's connections job staying with the computers past its wait while connections are on, as the
+-- graph reader reads beside them, and closing once its last part is read, by either; the job falling back to a session
+-- while connections are off; and the pages one claim, and the graph reader's check for work, read over 50,000 waiting
+-- parts. run.sh runs it as supabase_admin on its own copy of a new build. It ends in a PASS notice, and a failure is an
+-- error.
+\set ON_ERROR_STOP on
+create schema conn_check authorization postgres;
+set role postgres;
+create table conn_check.who (k text primary key, auth uuid, actor uuid);
+
+-- An administrator; Pat and Quinn, who may read, add and change files in conn_a; and Rory, who may only read there.
+-- Nobody but the administrator has a grant in conn_b.
+do $f$
+declare h uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); r uuid:=gen_random_uuid();
+ admin_id uuid; a_id uuid;
+begin
+ insert into auth.users(id) values (h), (p), (q), (r);
+ admin_id:=fabrik_private.provision_first_administrator(h, 'Connections check administrator');
+ insert into fabrik.scope(code, display_name, description, created_by) values ('conn_a', 'Connections A', 'Connections check', admin_id) returning scope_id into a_id;
+ insert into fabrik.scope(code, display_name, description, created_by) values ('conn_b', 'Connections B', 'Connections check', admin_id);
+ insert into fabrik.scope(code, display_name, description, created_by) select 'reference', 'Reference', 'Connections check', admin_id
+  where not exists (select 1 from fabrik.scope where code='reference');
+ insert into conn_check.who values ('admin', h, admin_id),
+  ('pat', p, fabrik_private.provision_actor(admin_id, p, 'Pat Connections', 'human', null, 'restricted', false)),
+  ('quinn', q, fabrik_private.provision_actor(admin_id, q, 'Quinn Connections', 'human', null, 'restricted', false)),
+  ('rory', r, fabrik_private.provision_actor(admin_id, r, 'Rory Connections', 'human', null, 'restricted', false));
+ perform fabrik_private.provision_grant(admin_id, gen_random_uuid(), (select actor from conn_check.who where k=w), a_id,
+  array['evidence'], null::uuid, array['read','create','edit'], null::timestamptz, 'Connections check', false) from unnest(array['pat','quinn']) w;
+ perform fabrik_private.provision_grant(admin_id, gen_random_uuid(), (select actor from conn_check.who where k='rory'), a_id,
+  array['evidence'], null::uuid, array['read'], null::timestamptz, 'Connections check', false);
+end $f$;
+
+-- Runs one fabrik function as one person, as the fabrik plugin's rpc does, and gives its answer.
+create function pg_temp.as_person(p_who text, p_sql text) returns jsonb language plpgsql as $$
+declare got jsonb;
+begin
+ perform set_config('request.jwt.claims', jsonb_build_object('sub', (select auth from conn_check.who where k=p_who), 'role', 'authenticated')::text, true);
+ execute 'set local role authenticated';
+ execute p_sql into got;
+ execute 'reset role';
+ perform set_config('request.jwt.claims', '', true);
+ return got;
+end $$;
+create function pg_temp.fail(p_what text, p_got anyelement) returns void language plpgsql as $$
+begin raise exception 'FAIL: %: %', p_what, p_got; end $$;
+-- A file of p_parts parts whose text file search has just taken, as file-search-worker or a computer records it.
+create function pg_temp.upload(p_bucket text, p_name text, p_parts integer) returns uuid language plpgsql as $$
+declare obj uuid; ver uuid;
+begin
+ insert into storage.objects(bucket_id, name, metadata) values (p_bucket, p_name, jsonb_build_object('eTag', gen_random_uuid())) returning id into obj;
+ select version_id into ver from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(ver, 'extracted',
+  (select jsonb_agg(jsonb_build_object('ordinal', i, 'place', 'Part '||i, 'body', 'Ashby Print prints label '||i||' for Bramley Foods.', 'section', 0)) from generate_series(0, p_parts-1) i),
+  null, '[{"ordinal":0,"place":"All","body":"Ashby Print prints the labels for Bramley Foods."}]');
+ return obj;
+end $$;
+-- A part id, as a claim's answer gives it, for the SQL of a call.
+create function pg_temp.ids(p_claim jsonb) returns uuid[] language sql as $$
+ select coalesce(array_agg((x->>'part_id')::uuid), '{}') from jsonb_array_elements(p_claim->'claimed') x
+$$;
+reset role;
+
+-- The glossary's classes and relationship the reads are fitted to, saved as the administrator.
+do $t$
+begin
+ perform pg_temp.as_person('admin', format('select fabrik.fabrik_save_term(%L, %L, %L, %L, %L::text[], %L, %L)', t, k, 'The check''s '||t||'.', 'Connections check', '{}', f, o))
+ from (values ('supplier', 'class', null, null), ('retailer', 'class', null, null), ('supplies', 'relationship', 'supplier', 'retailer')) x(t, k, f, o)
+ where not exists (select 1 from fabrik.glossary_term g where lower(g.term)=x.t);
+end $t$;
+update file_search.worker_settings set worker_wait=interval '1 hour';
+-- jobs_dispatch calls the hosted functions switched on, at the project address the schedule keeps in Vault.
+select vault.create_secret('https://stand-in.example', 'file_search_project_url');
+select vault.create_secret('connections-check-secret', 'fabrik_jobs_secret');
+
+-- Two people's claims of one file never overlap, and nobody claims outside their scopes.
+create table conn_check.f (k text primary key, v uuid);
+do $t$
+declare fa uuid; fb uuid; pat jsonb; quinn jsonb; again jsonb; other jsonb; rory jsonb;
+begin
+ fa:=pg_temp.upload('conn_a', 'files/labels.md', 12);
+ fb:=pg_temp.upload('conn_b', 'files/hidden.md', 3);
+ insert into conn_check.f values ('a', fa), ('b', fb);
+ pat:=pg_temp.as_person('pat', format('select fabrik.fabrik_claim_extraction(%L)', fa));
+ quinn:=pg_temp.as_person('quinn', format('select fabrik.fabrik_claim_extraction(%L)', fa));
+ if jsonb_array_length(pat->'claimed')<>10 or jsonb_array_length(quinn->'claimed')<>2 then
+  perform pg_temp.fail('Pat should claim 10 of the file''s 12 parts and Quinn the other 2', jsonb_build_object('pat', pat, 'quinn', quinn)); end if;
+ if pg_temp.ids(pat) && pg_temp.ids(quinn) then perform pg_temp.fail('Pat and Quinn claimed the same part', jsonb_build_object('pat', pat, 'quinn', quinn)); end if;
+ if pat->'claimed'->0->>'name'<>'files/labels.md' or pat->'claimed'->0->>'text' not like 'Ashby Print prints label 0%' then
+  perform pg_temp.fail('a claimed part does not give its file and text', pat->'claimed'->0); end if;
+ raise notice 'ok - Pat claims 10 of a file''s 12 parts and Quinn the other 2, none of them twice';
+ again:=pg_temp.as_person('pat', format('select fabrik.fabrik_claim_extraction(%L)', fa));
+ if jsonb_array_length(again->'claimed')<>0 then perform pg_temp.fail('Pat claimed again parts already held', again); end if;
+ other:=pg_temp.as_person('pat', format('select fabrik.fabrik_claim_extraction(%L)', fb));
+ rory:=pg_temp.as_person('rory', format('select fabrik.fabrik_claim_extraction(%L)', fa));
+ if jsonb_array_length(other->'claimed')<>0 or jsonb_array_length(rory->'claimed')<>0 then
+  perform pg_temp.fail('a part was claimed outside the person''s scopes', jsonb_build_object('pat_in_conn_b', other, 'rory', rory)); end if;
+ raise notice 'ok - nobody claims a part held, Pat claims nothing in conn_b, and Rory, who only reads conn_a, claims nothing there';
+ insert into conn_check.f select 'pat'||n, x from unnest(pg_temp.ids(pat)) with ordinality u(x, n);
+ insert into conn_check.f select 'quinn'||n, x from unnest(pg_temp.ids(quinn)) with ordinality u(x, n);
+end $t$;
+
+-- What Pat's computer records: a read fitted to the glossary, a failed read, a part handed back, and Quinn's part, which
+-- Pat does not hold.
+do $t$
+declare got jsonb; p1 uuid:=(select v from conn_check.f where k='pat1'); p2 uuid:=(select v from conn_check.f where k='pat2');
+ p3 uuid:=(select v from conn_check.f where k='pat3'); q1 uuid:=(select v from conn_check.f where k='quinn1'); back jsonb; out jsonb;
+begin
+ got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_record_extractions(%L::jsonb)$q$, jsonb_build_array(
+  jsonb_build_object('part_id', p1, 'entities', jsonb_build_array(
+    jsonb_build_object('name', 'Ashby Print', 'type', 'Supplier', 'description', 'Prints the labels.'),
+    jsonb_build_object('name', 'Bramley Foods', 'type', 'retailer', 'description', 'Buys the labels.'),
+    jsonb_build_object('name', 'Label 0', 'type', 'artwork', 'description', 'A label.')),
+   'relations', jsonb_build_array(jsonb_build_object('source', 'Ashby Print', 'target', 'Bramley Foods', 'relationship', 'supplies',
+    'keywords', jsonb_build_array('labels'), 'description', 'Ashby Print prints labels for Bramley Foods.'))),
+  jsonb_build_object('part_id', p2, 'error', 'Claude''s answer is not JSON'),
+  jsonb_build_object('part_id', p3, 'release', true),
+  jsonb_build_object('part_id', q1, 'entities', '[]'::jsonb, 'relations', '[]'::jsonb))));
+ select jsonb_object_agg(x->>'part_id', x) into out from jsonb_array_elements(got->'recorded') x;
+ if out->p1::text->>'outcome'<>'saved' or (out->p1::text->>'entities')::int<>2 or (out->p1::text->>'relations')::int<>1 or (out->p1::text->>'dropped')::int<>1
+  or out->p2::text->>'outcome'<>'failed' or out->p3::text->>'outcome'<>'released' or out->q1::text->>'outcome'<>'passed over' then
+  perform pg_temp.fail('Pat''s record gave the wrong outcomes', got); end if;
+ if (select saved_by from file_search.chunk_extraction where chunk_id=p1)<>(select actor from conn_check.who where k='pat')
+  or not (select graph_read from file_search.chunk where chunk_id=p1)
+  or (select attempts from file_search.chunk_extraction_attempt where chunk_id=p2)<>1
+  or (select graph_claimed_by from file_search.chunk where chunk_id=p3) is not null
+  or exists (select 1 from file_search.chunk_extraction where chunk_id=q1) then
+  perform pg_temp.fail('the parts do not hold what Pat recorded', got); end if;
+ raise notice 'ok - Pat''s read is saved in Pat''s name, fitted to the glossary with one finding dropped; a failed read counts an attempt; a part handed back is free; Quinn''s part is passed over: %', got;
+ back:=pg_temp.as_person('quinn', format('select fabrik.fabrik_claim_extraction(%L)', (select v from conn_check.f where k='a')));
+ if not p3=any(pg_temp.ids(back)) or p2=any(pg_temp.ids(back)) then
+  perform pg_temp.fail('Quinn should claim the part Pat handed back, and not the part whose read failed a moment ago', back); end if;
+ raise notice 'ok - Quinn then claims the part Pat handed back, and not the one whose read failed in the last 10 minutes';
+end $t$;
+
+-- The graph reader passes over a part a computer holds, and every part of a file whose text was taken less than
+-- worker_wait() ago.
+do $t$
+declare fa uuid:=(select v from conn_check.f where k='a'); waiting uuid[]; held uuid[]; free_parts uuid[];
+begin
+ -- Pat's computer hands one part back, so one part waits that no computer holds.
+ perform pg_temp.as_person('pat', format($q$select fabrik.fabrik_record_extractions(%L::jsonb)$q$,
+  jsonb_build_array(jsonb_build_object('part_id', (select v from conn_check.f where k='pat4'), 'release', true))));
+ waiting:=array(select w.chunk_id from file_search.graph_waiting(array['conn_a']) w);
+ if cardinality(waiting)<>0 then perform pg_temp.fail('the graph reader may take parts of a file whose text was taken a moment ago', waiting); end if;
+ update file_search.file_version set finished_at=clock_timestamp()-interval '2 hours' where object_id=fa;
+ held:=array(select chunk_id from file_search.chunk where object_id=fa and graph_claimed_at>=clock_timestamp()-interval '10 minutes' and not graph_read);
+ free_parts:=array(select chunk_id from file_search.chunk where object_id=fa and not graph_read
+  and (graph_claimed_at is null or graph_claimed_at<clock_timestamp()-interval '10 minutes'));
+ waiting:=array(select w.chunk_id from file_search.graph_waiting(array['conn_a']) w);
+ if waiting && held or not waiting @> free_parts or cardinality(held)=0 then
+  perform pg_temp.fail('once the wait is over, the graph reader should take every part no computer holds, and none held',
+   jsonb_build_object('waiting', waiting, 'held', held, 'free', free_parts)); end if;
+ raise notice 'ok - the graph reader takes none of a file whose text is younger than worker_wait(), then only the % parts no computer holds of %',
+  cardinality(waiting), cardinality(waiting)+cardinality(held);
+ update file_search.chunk set graph_claimed_at=clock_timestamp()-interval '11 minutes' where chunk_id=any(held);
+ if not (select array_agg(w.chunk_id) from file_search.graph_waiting(array['conn_a']) w) @> held then
+  perform pg_temp.fail('a computer''s claim over 10 minutes old still holds a part from the graph reader', held); end if;
+ raise notice 'ok - a computer''s claim over 10 minutes old no longer holds a part from the graph reader';
+end $t$;
+
+-- A file whose text is taken, in a scope the graph reader reads, gets a device connections job that waits
+-- worker_wait() for a computer. Past it, the job goes to a session while the graph reader is off. While it is on, the
+-- job stays with the computers until no part of its file waits, and the graph reader reads beside them. A device job is
+-- never closed because the graph reader is on.
+do $t$
+declare off_file uuid; on_file uuid; young uuid; j fabrik_private.job;
+begin
+ delete from fabrik_private.job;
+ off_file:=pg_temp.upload('conn_a', 'files/off.md', 2);
+ select * into j from fabrik_private.job where kind='connections' and payload->>'file'=off_file::text;
+ if j.lane<>'device' or j.fallback_after<>file_search.worker_wait() or j.priority<>6 or j.dedupe_key<>'connections:'||off_file then
+  perform pg_temp.fail('the file''s connections job is not a device job waiting worker_wait()', to_jsonb(j)); end if;
+ raise notice 'ok - a file whose text is taken gets a device connections job, priority 6, falling back after %', j.fallback_after;
+ update fabrik_private.job set created_at=clock_timestamp()-interval '2 hours' where job_id=j.job_id;
+ perform fabrik_private.jobs_dispatch();
+ select * into j from fabrik_private.job where job_id=j.job_id;
+ if j.lane<>'session' or j.state<>'waiting' then perform pg_temp.fail('with the graph reader off, a job past its wait did not go to a session', to_jsonb(j)); end if;
+ raise notice 'ok - with the graph reader off, the job goes to a session once its wait is over';
+ on_file:=pg_temp.upload('conn_a', 'files/on.md', 4);
+ young:=pg_temp.upload('conn_a', 'files/young.md', 2);
+ update fabrik_private.job set created_at=clock_timestamp()-interval '2 hours' where kind='connections' and payload->>'file'=on_file::text;
+ update file_search.file_version set finished_at=clock_timestamp()-interval '2 hours' where object_id=on_file;
+ perform vault.create_secret('sk-ant-connections-check', 'anthropic_api_key');
+ perform fabrik_private.jobs_dispatch();
+ select * into j from fabrik_private.job where kind='connections' and payload->>'file'=on_file::text;
+ if j.lane<>'device' or j.state<>'waiting' then
+  perform pg_temp.fail('with the graph reader on, a job past its wait left the computers while its parts wait', to_jsonb(j)); end if;
+ select * into j from fabrik_private.job where kind='connections' and payload->>'file'=young::text;
+ if j.lane<>'device' or j.state<>'waiting' then perform pg_temp.fail('with the graph reader on, a device job within its wait was closed or moved', to_jsonb(j)); end if;
+ if (select state from fabrik_private.job where kind='connections' and payload->>'file'=off_file::text)<>'done' then
+  perform pg_temp.fail('with the graph reader on, the session''s connections job still waits', (select to_jsonb(x) from fabrik_private.job x where x.payload->>'file'=off_file::text and x.kind='connections')); end if;
+ raise notice 'ok - with the graph reader on, a job past its wait stays with the computers, a device job within its wait stays, and the session''s closes';
+end $t$;
+
+-- With the graph reader on and a file past its wait, a computer still claims its parts, and the graph reader reads only
+-- the parts no computer claimed in the last 10 minutes. The job closes once the last part is read, whoever reads it.
+do $t$
+declare on_file uuid:=(select (payload->>'file')::uuid from fabrik_private.job where kind='connections' and payload->>'name'='files/on.md');
+ claim jsonb; mine uuid[]; reader uuid[]; j fabrik_private.job;
+begin
+ claim:=pg_temp.as_person('pat', format('select fabrik.fabrik_claim_extraction(%L, 2)', on_file));
+ mine:=pg_temp.ids(claim);
+ if cardinality(mine)<>2 then perform pg_temp.fail('past the wait, with the graph reader on, Pat''s computer did not claim 2 of the file''s parts', claim); end if;
+ reader:=array(select w.chunk_id from file_search.graph_waiting(array['conn_a']) w join file_search.chunk c on c.chunk_id=w.chunk_id where c.object_id=on_file);
+ if cardinality(reader)<>2 or reader && mine then
+  perform pg_temp.fail('the graph reader should take the 2 parts Pat''s computer does not hold, and neither it holds', jsonb_build_object('reader', reader, 'pat', mine)); end if;
+ raise notice 'ok - past the wait, Pat''s computer claims 2 parts and the graph reader takes the other 2, none of Pat''s';
+ -- The graph reader saves its two; the job still waits for Pat's.
+ perform file_search.save_extraction(x, '[]', '[]', (select actor from conn_check.who where k='admin'), 'Graph reader') from unnest(reader) x;
+ perform fabrik_private.jobs_dispatch();
+ select * into j from fabrik_private.job where kind='connections' and payload->>'file'=on_file::text;
+ if j.state<>'waiting' or j.lane<>'device' then perform pg_temp.fail('the job closed while Pat''s computer holds parts that wait', to_jsonb(j)); end if;
+ claim:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_record_extractions(%L::jsonb)$q$,
+  (select jsonb_agg(jsonb_build_object('part_id', x, 'entities', '[]'::jsonb, 'relations', '[]'::jsonb)) from unnest(mine) x)));
+ if exists (select 1 from jsonb_array_elements(claim->'recorded') r where r->>'outcome'<>'saved') then
+  perform pg_temp.fail('Pat''s computer could not save its parts past the wait', claim); end if;
+ perform fabrik_private.jobs_dispatch();
+ if (select state from fabrik_private.job where job_id=j.job_id)<>'done' then
+  perform pg_temp.fail('the job still waits once the computer and the graph reader read every part', (select to_jsonb(x) from fabrik_private.job x where x.job_id=j.job_id)); end if;
+ delete from vault.secrets where name='anthropic_api_key';
+ raise notice 'ok - the job waits while Pat''s computer holds parts, and closes once Pat''s computer and the graph reader have read every part';
+end $t$;
+
+do $t$
+declare young uuid:=(select (payload->>'file')::uuid from fabrik_private.job where kind='connections' and payload->>'name'='files/young.md');
+begin
+ -- Once every part of the file is read, its device job closes.
+ insert into file_search.chunk_extraction(chunk_id, object_id, entities, relations, saved_by)
+  select c.chunk_id, c.object_id, 0, 0, (select actor from conn_check.who where k='pat') from file_search.chunk c where c.object_id=young;
+ perform fabrik_private.jobs_dispatch();
+ if (select state from fabrik_private.job where kind='connections' and payload->>'file'=young::text)<>'done' then
+  perform pg_temp.fail('a device connections job still waits once every part of its file is read', young); end if;
+ raise notice 'ok - once every part of its file is read, a device connections job closes';
+end $t$;
+
+-- fabrik_work_status names Pat's computer while it holds parts for their connections, and another's for Quinn.
+do $t$
+declare fa uuid:=pg_temp.upload('conn_a', 'files/status.md', 3); claim jsonb; mine jsonb; theirs jsonb;
+begin
+ claim:=pg_temp.as_person('pat', format('select fabrik.fabrik_claim_extraction(%L)', fa));
+ if jsonb_array_length(claim->'claimed')<>3 then perform pg_temp.fail('Pat did not claim the new file''s 3 parts', claim); end if;
+ update file_search.work_change set at=at-interval '2 minutes' where not settled;
+ perform file_search.settle_work();
+ select x into mine from jsonb_array_elements(pg_temp.as_person('pat', 'select fabrik.fabrik_work_status()')->'work') x where x->>'kind'='connections';
+ select x into theirs from jsonb_array_elements(pg_temp.as_person('quinn', 'select fabrik.fabrik_work_status()')->'work') x where x->>'kind'='connections';
+ if not (mine->'now') ? 'you' or not (theirs->'now') ? 'other' then
+  perform pg_temp.fail('fabrik_work_status does not name the computer that holds parts for their connections', jsonb_build_object('pat', mine, 'quinn', theirs)); end if;
+ raise notice 'ok - fabrik_work_status gives connections as % for Pat and % for Quinn while Pat''s computer holds parts', mine->'now', theirs->'now';
+end $t$;
+
+-- One claim over 50,000 parts waiting for their connections, in 5,000 files, reads a bounded number of pages.
+set session_replication_role=replica;
+insert into storage.objects(id, bucket_id, name, metadata)
+ select gen_random_uuid(), 'conn_a', 'backlog/f'||g||'.md', '{"eTag":"e"}' from generate_series(1,5000) g;
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at)
+ select id, 'e', bucket_id, name, 'extracted', now() from storage.objects where bucket_id='conn_a' and name like 'backlog/%';
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, state, embedded_at)
+ select v.version_id, v.object_id, i, 'Part '||i, 'Part '||i||' of '||v.name||'.', 'embedded', now()
+ from file_search.file_version v cross join generate_series(0,9) i where v.bucket_id='conn_a' and v.name like 'backlog/%';
+set session_replication_role=origin;
+vacuum analyze file_search.chunk; vacuum analyze file_search.file_version; vacuum analyze storage.objects;
+vacuum analyze file_search.chunk_extraction_attempt; vacuum analyze file_search.chunk_extraction;
+insert into conn_check.f select 'backlog', id from storage.objects where bucket_id='conn_a' and name='backlog/f2500.md';
+
+create function pg_temp.pages() returns table(rel regclass, pages bigint) language sql as $$
+ select s.relid::regclass, s.heap_blks_read+s.heap_blks_hit+coalesce(s.idx_blks_read,0)+coalesce(s.idx_blks_hit,0)
+ from pg_statio_all_tables s
+ where s.relid in ('file_search.chunk'::regclass, 'file_search.file_version'::regclass, 'storage.objects'::regclass,
+  'file_search.chunk_extraction_attempt'::regclass, 'file_search.graph_batch'::regclass)
+$$;
+create table conn_check.got (got jsonb, before jsonb, pages jsonb);
+select pg_stat_force_next_flush();
+select pg_stat_clear_snapshot();
+insert into conn_check.got(before) select jsonb_object_agg(rel::text, pages) from pg_temp.pages();
+update conn_check.got set got=pg_temp.as_person('pat', format('select fabrik.fabrik_claim_extraction(%L)', (select v from conn_check.f where k='backlog')));
+select pg_stat_force_next_flush();
+select pg_stat_clear_snapshot();
+update conn_check.got g set pages=(select jsonb_object_agg(p.rel::text, p.pages-(g.before->>(p.rel::text))::bigint) from pg_temp.pages() p);
+do $t$
+declare g conn_check.got; total bigint;
+begin
+ select * into g from conn_check.got;
+ select sum(value::bigint) into total from jsonb_each_text(g.pages);
+ if jsonb_array_length(g.got->'claimed')<>10 or (g.got->'waiting'->>'parts')::int<>10000 or not (g.got->'waiting'->>'at_least')::boolean then
+  perform pg_temp.fail('the claim over the backlog did not take 10 parts and count at least 10,000 waiting', g.got); end if;
+ -- Measured at 2,897: the count stops at 10,000 parts, so what one claim reads stops there however much waits.
+ if total>4000 then perform pg_temp.fail('one claim over 50,000 waiting parts read '||total||' pages, more than 4,000', g.pages); end if;
+ raise notice 'ok - one claim over 50,000 waiting parts takes 10, counts at least 10,000 and reads % pages: %', total, g.pages;
+end $t$;
+
+-- The graph reader's check for work, every 15 minutes, over the same 50,000 parts while their files' text is younger than
+-- worker_wait(): it finds none to take, and reads the files' versions, never the parts.
+create table conn_check.hw (before jsonb, pages jsonb, got boolean);
+update file_search.file_version set finished_at=clock_timestamp() where bucket_id='conn_a';
+select pg_stat_force_next_flush();
+select pg_stat_clear_snapshot();
+insert into conn_check.hw(before) select jsonb_object_agg(rel::text, pages) from pg_temp.pages();
+update conn_check.hw set got=exists(select 1 from file_search.graph_waiting(array['conn_a']));
+select pg_stat_force_next_flush();
+select pg_stat_clear_snapshot();
+update conn_check.hw g set pages=(select jsonb_object_agg(p.rel::text, p.pages-(g.before->>(p.rel::text))::bigint) from pg_temp.pages() p);
+do $t$
+declare g conn_check.hw; total bigint;
+begin
+ select * into g from conn_check.hw;
+ select sum(value::bigint) into total from jsonb_each_text(g.pages);
+ if g.got then perform pg_temp.fail('the graph reader finds a part to take while every file''s text is younger than worker_wait()', g.pages); end if;
+ -- Measured at 180, 173 of them the files' versions: the parts are never read.
+ if (g.pages->>'file_search.chunk')::bigint>50 or total>1000 then
+  perform pg_temp.fail('the graph reader''s check over 50,000 young parts read '||total||' pages', g.pages); end if;
+ raise notice 'ok - the graph reader''s check over 50,000 parts younger than worker_wait() finds none and reads % pages: %', total, g.pages;
+end $t$;
+
+do $$ begin raise notice 'PASS: connections on the device'; end $$;
