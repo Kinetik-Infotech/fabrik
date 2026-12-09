@@ -2,20 +2,22 @@
 #
 # Each line is a pattern and the steps that cover the files it matches. A pattern is a shell pattern, where * also
 # matches a slash, against the file's path from the repository's root. The first line whose pattern matches a file
-# gives its steps. "all" is every step, and "none" says that no step checks the file, which is a choice made here,
-# never a default. A file no line matches fails --changed with its name, and the versions step fails when any file in
-# the repository matches no line, or a line names a step run.sh does not have. So a new file gets its line in the
-# same change.
+# gives its steps. "none" says that no step checks the file, which is a choice made here, never a default, and
+# "by-sql" and "by-step" read what changed in the file, as steps.py says. No line gives every step. A file no line
+# matches fails --changed with its name, and the versions step fails when any file in the repository matches no line,
+# or a line names a step run.sh does not have. So a new file gets its line in the same change.
 #
 # A change under plugins/fabrik/ or setup/ raises the fabrik plugin's version, which the versions step checks, so each
 # of their lines names versions.
 
-# What builds the database, or runs every step.
-test/stand-in/run.sh                                all
-test/stand-in/supabase.sql                          all
-setup/setup.sql                                     all
-setup/file-search.sql                               all
-setup/file-search-scopes.sql                        all
+# What builds the database, read for what changed in it, and the runner, read for the part of it that changed, as
+# steps.py's by-sql and by-step say. The upgrades step checks the setup files build what the upgrades do, and
+# stored-checks runs when no step names what changed.
+test/stand-in/run.sh                                by-step else stored-checks
+test/stand-in/supabase.sql                          by-sql upgrades else stored-checks
+setup/setup.sql                                     by-sql versions upgrades else stored-checks
+setup/file-search.sql                               by-sql versions upgrades else stored-checks
+setup/file-search-scopes.sql                        by-sql versions upgrades else stored-checks
 
 # The stored checks, whose versions the versions step checks.
 setup/tests.*                                       versions stored-checks
@@ -26,9 +28,15 @@ test/stand-in/steps.*                               versions
 
 # fabrik's and file search's upgrades: signed, applied over their bases, bundled by the connector and applied by setup.
 setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow fabrik-apps own-records-times
+setup/upgrades/0051-slack.*                          versions upgrades setup-flow fabrik-apps slack
+setup/upgrades/0053-archived-chats-not-triaged.*    versions upgrades setup-flow fabrik-apps intake
+setup/upgrades/0054-slack-approvals.*                versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
-setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once write-batches
+setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches
 test/stand-in/upgrades.sh                           upgrades
+test/stand-in/upgrade-base.sh                       upgrades
+test/stand-in/bases.map                             upgrades
+test/stand-in/bases/*                               upgrades
 test/stand-in/release.mjs                           versions
 scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
 
@@ -41,6 +49,7 @@ setup/functions/fabrik-upgrade/*                    versions fabrik-apps setup-f
 setup/functions/file-search*                        versions file-search fabrik-apps relay setup-flow
 setup/functions/graph-reader/*                      versions file-search triage fabrik-apps setup-flow
 setup/functions/public-agent/*                      versions public-agent fabrik-apps setup-flow
+setup/functions/slack-events/*                      versions slack fabrik-apps setup-flow
 setup/functions/source-alert/*                      versions keep-current setup-flow
 setup/functions/source-watch/*                      versions keep-current setup-flow
 setup/functions/source-pull/*                       versions sources setup-flow
@@ -63,6 +72,8 @@ test/stand-in/relation-types.sql                    work-requests
 test/stand-in/permission-checks.sql                 work-requests
 test/stand-in/grant-lookup.sql                      work-requests
 test/stand-in/work-tally-race.sql                   jobs
+test/stand-in/search-backlog.sql                    search-backlog
+test/stand-in/claim-backlog.sql                     claim-backlog
 test/stand-in/own-records-*                         own-records-times
 test/stand-in/state-machine*                        drawings
 test/stand-in/progress-board.sql                    drawings
@@ -79,6 +90,7 @@ test/stand-in/source-pull.ts                        sources
 test/stand-in/find-by-source.sql                    maxy-import
 test/stand-in/cards/*                               fabrik-apps
 test/stand-in/mail-send.ts                          mail
+test/stand-in/slack.ts                              slack
 test/stand-in/fake-smtp.ts                          mail
 test/stand-in/fake-imap.ts                          mail keep-current
 test/stand-in/*                                     file-named
@@ -114,6 +126,7 @@ scripts/make-reader.mjs                             file-search
 scripts/reader/*                                    file-search
 scripts/maxy-export.mjs                             maxy-import
 scripts/deploy-check.mjs                            none
+scripts/deploy-worker.sh                            none
 scripts/compare-embeddings.mjs                      none
 
 # fabrik's connector at mcp.fabrik.tech, which the relay step runs against the real function, and the mark it draws.

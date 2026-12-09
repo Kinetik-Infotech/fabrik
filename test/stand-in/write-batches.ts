@@ -1,4 +1,4 @@
-// File search's upgrade 0022-writes-in-batches and fabrik's 0052-record-embeddings: recording a file's text and its
+// File search's upgrade 0025-writes-in-batches and fabrik's 0055-record-embeddings: recording a file's text and its
 // vectors costs a statement for each batch, never one for each sentence or vector. Each sentence's insert looked its
 // part up again in a trigger of its own, and the computer kept each vector in a call and a statement of its own, each
 // counted for the running tally. A business that uploaded its files 4 at a time, read and embedded on the computer, ran

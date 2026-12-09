@@ -1,5 +1,5 @@
--- 0022-writes-in-batches
--- base: da19273
+-- 0025-writes-in-batches
+-- base: 9576444
 -- redeploy: none
 -- Upgrade 0020-work-tally put a cost on each statement that writes file search's parts and sentences: a part's
 -- sentences were each looked up again by a trigger of their own as they were inserted, and each statement that changes
@@ -16,7 +16,7 @@
 -- Each sentence of a version's chunks, waiting for its vector, in a bucket searched by default. A
 -- bucket searched only by name, such as a person's sessions, keeps its chunks' sentences unsplit.
 -- Each sentence is held from the start while its part is superseded, withheld or failed, taken from the part the insert
--- already reads. Upgrade 0022-writes-in-batches. Safe to run twice.
+-- already reads. Upgrade 0025-writes-in-batches. Safe to run twice.
 create or replace function file_search.split_sentences(p_version_id uuid) returns integer
 language plpgsql volatile set search_path=pg_catalog as $$
 declare n integer;
@@ -35,7 +35,7 @@ drop function if exists file_search.sentence_held_at_insert();
 -- A sentence inserted by any other writer takes its part's held once its statement ends: held while the part is
 -- superseded, withheld or failed, and not held otherwise, whatever the insert gave, as the row trigger it replaces set
 -- it. One update for the statement's sentences whose held differs from their part's, and none when none does, in place
--- of a trigger that read each sentence's part again. Upgrade 0022-writes-in-batches.
+-- of a trigger that read each sentence's part again. Upgrade 0025-writes-in-batches.
 create or replace function file_search.sentences_held_at_insert() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 begin
@@ -60,7 +60,7 @@ revoke all on function file_search.sentences_held_at_insert() from public, anon,
 -- p_buckets no longer names. A row that no longer waits is passed over. A vector that is not of unit length, as
 -- gte-small's normalised vectors are, is kept as the reason it was refused. Gives each row's outcome: kept, failed,
 -- refused or passed over. Rows that are not as described are refused whole, so a caller can record them one at a
--- time. Upgrade 0022-writes-in-batches.
+-- time. Upgrade 0025-writes-in-batches.
 create or replace function file_search.record_batch_for_device(p_claimant uuid, p_buckets text[], p_rows jsonb)
 returns table(kind text, id uuid, outcome text, problem text, bucket text)
 language plpgsql volatile set search_path=pg_catalog as $$
@@ -131,4 +131,4 @@ begin
 end $$;
 revoke all on function file_search.record_batch_for_device(uuid,text[],jsonb) from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0022-writes-in-batches') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0025-writes-in-batches') on conflict (id) do nothing;

@@ -9,7 +9,7 @@
 //
 // It claims 50 parts at a time with fabrik_claim_embedding, makes each one's vector, and keeps the claim's vectors, or
 // the reasons they were not made, in one call with fabrik_record_embeddings, or one at a time with
-// fabrik_record_embedding on a project without fabrik's upgrade 0052-record-embeddings. It stops when nothing waits, or after 10 minutes, once it has
+// fabrik_record_embedding on a project without fabrik's upgrade 0055-record-embeddings. It stops when nothing waits, or after 10 minutes, once it has
 // finished the claim it holds, and says how many it made, how many failed and how many still wait. A claim lasts 10
 // minutes, so a part claimed by a run that was stopped waits again after that. upload_file runs the same code for the
 // file it uploaded, 10 parts at a time, once its text is read, on this computer as extract.mjs reads it, or by the
@@ -60,7 +60,7 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
   let embedding = file ? null : started;
   const made = { chunk: 0, sentence: 0 };
   let failed = 0, passedOver = 0, stopped = "nothing waits", fileState;
-  // Whether this project keeps a claim's vectors in one call: fabrik's upgrade 0052-record-embeddings. Until it is
+  // Whether this project keeps a claim's vectors in one call: fabrik's upgrade 0055-record-embeddings. Until it is
   // applied, each vector is kept in a call of its own.
   const batches = { on: true };
   const over = () => embedding !== null && clock() - embedding >= timeLimitMs;
@@ -111,8 +111,8 @@ export async function embedWaiting({ call, model, file = null, limit = CLAIM_SIZ
 /**
  * A claim's vectors, or the reasons they were not made, kept with fabrik_record_embeddings in one call: "kept", "failed"
  * or "passed over" for each, in order. A part fabrik refuses, which it logs as a refusal, is passed over, as keep() passes
- * over one it refuses. A project without fabrik's upgrade 0052-record-embeddings, or without file search's
- * 0022-writes-in-batches, keeps each one with keep() instead, and so does the rest of the run: batches.on is false from
+ * over one it refuses. A project without fabrik's upgrade 0055-record-embeddings, or without file search's
+ * 0025-writes-in-batches, keeps each one with keep() instead, and so does the rest of the run: batches.on is false from
  * then on. A claim fabrik refuses as not described, such as a vector it cannot read, is kept one at a time, so only the
  * part at fault is refused. Any other failure, such as a timeout, passes the claim over, to wait out its 10 minutes,
  * and the run keeps batching: recording each vector on its own is the load that ran the project past its limit.
@@ -171,11 +171,13 @@ export function describe(result) {
     : "Made no vectors: nothing was waiting for one."];
   if (result.failed) lines.push(`${count(result.failed, "vector", "vectors")} could not be made, and ${result.failed === 1 ? "waits" : "wait"} to be tried again in 10 minutes.`);
   if (result.passed_over) lines.push(`${count(result.passed_over, "part was", "parts were")} passed over, because the file changed or fabrik did not take the vector. ${result.passed_over === 1 ? "It waits" : "They wait"} to be tried again in 10 minutes.`);
+  // fabrik stops each count at 10,000 and says at_least, from file search's upgrade 0021-claims-by-index.
+  const atLeast = w => (w?.at_least ? "At least " : "");
   const others = waitingCount(result.waiting_for_others);
-  if (others) lines.push(`${others} more wait in scopes where you may only read files. Someone who may add or change files there makes them, or fabrik itself within the hour.`);
+  if (others) lines.push(`${atLeast(result.waiting_for_others)}${others} more wait in scopes where you may only read files. Someone who may add or change files there makes them, or fabrik itself within the hour.`);
   const left = waitingCount(result.waiting);
-  if (result.stopped === "time limit") lines.push(`Stopped after 10 minutes. ${left} still wait: run fabrik embed again to make them.`);
-  else lines.push(left ? `${left} still wait, held by another computer or waiting to be tried again.` : "Nothing else waits.");
+  if (result.stopped === "time limit") lines.push(`Stopped after 10 minutes. ${atLeast(result.waiting)}${left} still wait: run fabrik embed again to make them.`);
+  else lines.push(left ? `${atLeast(result.waiting)}${left} still wait, held by another computer or waiting to be tried again.` : "Nothing else waits.");
   return lines;
 }
 

@@ -64,6 +64,24 @@ export function entry(m, timeZone) {
   return [`- ${when(m.at, timeZone).time} **${oneLine(senderName(m))}:** ${first} <!-- wa:${safeId(m.id)} -->`, ...rest.map(line => `  ${line}`)].join("\n");
 }
 
+/** The line that marks a chat the person archived in WhatsApp, under the line naming the chat. fabrik sends no new
+ * message of a marked chat to triage. */
+export const ARCHIVED = "<!-- wa-archived -->";
+
+/** The file's text with its head, the lines before its first day, marked archived or not. */
+export function withArchived(text, archived) {
+  if (typeof text !== "string") return text;
+  const lines = text.split("\n");
+  const firstDay = lines.findIndex(l => DAY.test(l));
+  const end = firstDay === -1 ? lines.length : firstDay;
+  const head = lines.slice(0, end).filter(l => l !== ARCHIVED);
+  if (archived) {
+    const chat = head.findIndex(l => CHAT.test(l));
+    head.splice(chat === -1 ? Math.min(1, head.length) : chat + 1, 0, ARCHIVED);
+  }
+  return [...head, ...lines.slice(end)].join("\n");
+}
+
 /** The chat a file says it belongs to, or null for a file with no such line. */
 export const chatIn = text => CHAT.exec(String(text ?? ""))?.[1] ?? null;
 
@@ -332,6 +350,8 @@ export async function saveChats(records, groupNames, { dir, files, timeZone, lim
   const titled = [];
   for (const [chat, list] of byChat) {
     const { title, name } = chatTitle(list, groupNames?.[chat]);
+    // A chat the person archived in WhatsApp is marked so, and a chat they took out of the archive loses the mark.
+    const archived = list.some(m => m.archived === true);
     let path = map[chat];
     try {
       let existing = path ? await files.read(path) : null;
@@ -376,6 +396,7 @@ export async function saveChats(records, groupNames, { dir, files, timeZone, lim
       for (const [file, recs] of toParts) {
         const was = await files.read(file);
         const merged = mergeChat(was, `${title}, ${dayOf(recs[0]).slice(0, 7)}`, recs, { timeZone, chat });
+        merged.text = withArchived(merged.text, archived);
         if (!merged.added && merged.text === was) continue;
         added += merged.added;
         if (Buffer.byteLength(merged.text, "utf8") <= limit) { await files.write(file, merged.text); continue; }
@@ -387,6 +408,7 @@ export async function saveChats(records, groupNames, { dir, files, timeZone, lim
       // The chat file keeps its newest days, within one month and half the limit, so it has room to grow. The days
       // before them move to new parts.
       let { text, added: fresh } = mergeChat(existing, title, toMain, { timeZone, chat });
+      text = withArchived(text, archived);
       const changed = fresh > 0 || existing !== before || text !== existing;
       if (changed && Buffer.byteLength(text, "utf8") > limit) {
         const { head, days } = parseChat(text);

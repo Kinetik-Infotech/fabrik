@@ -20,7 +20,7 @@ function repository(t, extra = {}) {
   put("lib/a.mjs", "export const a = 1;\n");
   put("lib/b.mjs", 'import { a } from "./a.mjs";\nexport const b = a + 1;\n');
   put("tests/b.test.mjs", 'import { test } from "node:test";\nimport { b } from "../lib/b.mjs";\ntest("b", () => { if (b !== 2) throw new Error("b"); });\n');
-  put("tests/name.test.mjs", 'import { test } from "node:test";\n// Reads data/table.csv.\ntest("name", () => {});\n');
+  put("tests/name.test.mjs", 'import { test } from "node:test";\nconst table = "data/table.csv";\ntest("name", () => {});\n');
   put("tests/other.test.mjs", 'import { test } from "node:test";\ntest("other", () => {});\n');
   put("data/table.csv", "a,b\n");
   put("docs/guide.md", "A guide.\n");
@@ -63,6 +63,19 @@ test("a change to a file a test file names by its path runs that test file", t =
   const { put, run } = repository(t);
   put("data/table.csv", "a,b\n1,2\n");
   assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/name.test.mjs"]);
+});
+
+test("a name in a comment, or a file name other files share, names no file", t => {
+  const { put, run } = repository(t, {
+    "tests/comment.test.mjs": 'import { test } from "node:test";\n// Run with: node scripts/test.mjs, after docs/guide.md.\ntest("comment", () => {});\n',
+    "tests/skill.test.mjs": 'import { test } from "node:test";\nconst name = "SKILL.md";\ntest("skill", () => {});\n',
+    "one/SKILL.md": "One.\n",
+    "two/SKILL.md": "Two.\n",
+    "test/tests.map": "docs/*  tests/other.test.mjs\none/*  tests/other.test.mjs\ntwo/*  none\nscripts/*  none\ntest/*  none\n",
+  });
+  put("docs/guide.md", "A changed guide.\n");
+  put("one/SKILL.md", "One, changed.\n");
+  assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
 });
 
 test("a changed file no test file names runs the test files its line of test/tests.map gives", t => {

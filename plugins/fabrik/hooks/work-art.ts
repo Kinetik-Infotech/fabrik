@@ -70,6 +70,32 @@ export function stepsSvg(steps: string[], at: number, width = 420): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${h}" width="${width}" height="${h}">${motion}${parts.join('')}</svg>`
 }
 
+/** The drawing while fabrik has nothing to do on this computer, width wide. The document starts a green line, and a
+ * green tick at its end glows slowly. With reduced motion asked for, it stands still. */
+export function restSvg(width = 420): string {
+  const h = 72
+  const cy = 34
+  const end = width - 62
+  const motion = `<style>
+.glow{transform-box:fill-box;transform-origin:center;animation:glow 3.2s ease-in-out infinite}
+@keyframes glow{0%,100%{transform:scale(1);opacity:.5}50%{transform:scale(1.35);opacity:0}}
+@media (prefers-reduced-motion:reduce){.glow{animation:none;opacity:0}}
+</style>`
+
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${h}" width="${width}" height="${h}">${motion}` +
+    `<path d="M8 18h16l8 8v22H8z" fill="none" stroke="${GREEN}" stroke-width="2" stroke-linejoin="round"/>` +
+    `<path d="M24 18v8h8" fill="none" stroke="${GREEN}" stroke-width="2" stroke-linejoin="round"/>` +
+    `<path d="M13 33h14M13 38h14M13 43h9" stroke="${GREEN}" stroke-width="1.6" stroke-linecap="round"/>` +
+    `<line x1="40" y1="${cy}" x2="${end}" y2="${cy}" stroke="${GREEN}" stroke-width="3" stroke-linecap="round"/>` +
+    `<circle class="glow" cx="${end}" cy="${cy}" r="13" fill="none" stroke="${GREEN}" stroke-width="2"/>` +
+    `<circle cx="${end}" cy="${cy}" r="13" fill="${GREEN}"/>` +
+    `<path d="M${end - 6} ${cy}l4 4 8-8.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<text x="${end}" y="${cy + 32}" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" font-size="12" font-weight="600" fill="${GREEN}">Up to date</text>` +
+    `</svg>`
+  )
+}
+
 /** Three dots in a row centred on (cx, cy), r across, gap apart, that light up in turn. */
 function dots(cx: number, cy: number, fill: string, r: number, gap: number): string {
   return [-1, 0, 1].map((k, i) => `<circle class="dot d${i + 1}" cx="${cx + k * gap}" cy="${cy}" r="${r}" fill="${fill}"/>`).join('')

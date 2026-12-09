@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { aboutOf, update } from "../cli/update.mjs";
 import { functionHash, PROJECT_FILE, SETUP_FOLDER } from "../cli/owner-setup.mjs";
 import { startManagementApi } from "./stand-in-management-api.mjs";
+import { COMPUTE_STOP } from "../cli/management.mjs";
 
 const REF = "abcdefghijklmnopqrst";
 const TOKEN = "sbp_madeup0000token1111for2222tests";
@@ -56,15 +57,15 @@ function upgrader(ledgers, { old = false, refuse = null, content = SERIAL } = {}
 }
 // The first n upgrades of fabrik's ledger, or with no n, every one: an up-to-date project.
 const fabrikUpTo = n => ["0001-baseline", "0002-set-based-lookups", "0003-second-factor", "0004-graph-reader", "0005-private-sessions",
-  "0006-record-source", "0007-ported-tools", "0008-mailbox", "0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0052-record-embeddings"].slice(0, n);
-const SEARCH = ["0001-baseline", "0002-sentence-claim", "0003-graph-reader", "0004-claim-once", "0005-worker-budget", "0006-claim-source", "0007-any-word", "0008-retired-chunks", "0009-add-extraction", "0010-add-keeps-saves", "0011-embed-on-the-device", "0012-records-wait-for-no-one", "0013-chunks-by-structure", "0014-chat-days", "0015-chunks-follow-worker", "0016-skip-copies", "0017-intake", "0018-text-on-the-device", "0019-sweep-indexes", "0020-work-tally", "0022-writes-in-batches"];
+  "0006-record-source", "0007-ported-tools", "0008-mailbox", "0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0051-slack", "0052-claim-counts-by-file", "0053-archived-chats-not-triaged", "0054-slack-approvals", "0055-record-embeddings"].slice(0, n);
+const SEARCH = ["0001-baseline", "0002-sentence-claim", "0003-graph-reader", "0004-claim-once", "0005-worker-budget", "0006-claim-source", "0007-any-word", "0008-retired-chunks", "0009-add-extraction", "0010-add-keeps-saves", "0011-embed-on-the-device", "0012-records-wait-for-no-one", "0013-chunks-by-structure", "0014-chat-days", "0015-chunks-follow-worker", "0016-skip-copies", "0017-intake", "0018-text-on-the-device", "0019-sweep-indexes", "0020-work-tally", "0021-claims-by-index", "0022-search-by-index", "0023-search-as-owner", "0024-waiting-entities-by-entity", "0025-writes-in-batches"];
 
 test("update --check names the upgrades the project lacks, with what each brings, and the functions that changed, fabrik-upgrade first", async t => {
   const { call } = upgrader({ fabrik: fabrikUpTo(8), file_search: SEARCH });
   const out = await update(["--check"], project(t, ["fabrik-apps", "fabrik-upgrade"]), call);
   assert.equal(out.ok, true);
   assert.equal(out.behind, true);
-  assert.deepEqual(out.upgrades.map(u => u.id), ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0052-record-embeddings"]);
+  assert.deepEqual(out.upgrades.map(u => u.id), ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0051-slack", "0052-claim-counts-by-file", "0053-archived-chats-not-triaged", "0054-slack-approvals", "0055-record-embeddings"]);
   assert.match(out.upgrades[1].about, /drafts and sending/);
   assert.match(out.upgrades[2].about, /HTML signature/);
   assert.deepEqual(out.functions, ["fabrik-upgrade", "fabrik-apps"]);
@@ -82,12 +83,12 @@ test("update --check on an up-to-date project answers behind false, and never li
 test("update --apply with only upgrades missing asks for no token, applies them in order, and passes over what an old fabrik-upgrade says is applied", async t => {
   const fresh = upgrader({ fabrik: fabrikUpTo(8), file_search: SEARCH });
   const out = await update(["--apply"], project(t), fresh.call, { askHidden: noToken });
-  assert.deepEqual(out.applied, ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0052-record-embeddings"]);
+  assert.deepEqual(out.applied, ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0051-slack", "0052-claim-counts-by-file", "0053-archived-chats-not-triaged", "0054-slack-approvals", "0055-record-embeddings"]);
   assert.deepEqual(out.deployed, []);
   assert.deepEqual(out.ledgers.fabrik, fabrikUpTo());
   const old = upgrader({ fabrik: fabrikUpTo(8), file_search: SEARCH }, { old: true });
   const fromOld = await update(["--apply"], project(t), old.call, { askHidden: noToken });
-  assert.deepEqual(fromOld.applied, ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0052-record-embeddings"]);
+  assert.deepEqual(fromOld.applied, ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0051-slack", "0052-claim-counts-by-file", "0053-archived-chats-not-triaged", "0054-slack-approvals", "0055-record-embeddings"]);
   assert.ok(old.sent.filter(b => !b.list).every(b => typeof b.signature === "string" && b.signature.length > 40));
 });
 
@@ -123,7 +124,7 @@ test("update --apply deploys fabrik-upgrade from this computer's files before th
   const out = await update(["--apply"], folder, call, { setup, askHidden: async () => TOKEN, say: l => lines.push(l), base: api.url, cli: noCli, keys: noKeychain() });
   assert.equal(out.ok, true, out.problem);
   assert.deepEqual(out.deployed, ["fabrik-upgrade", "fabrik-apps"]);
-  assert.deepEqual(out.applied, ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0052-record-embeddings"]);
+  assert.deepEqual(out.applied, ["0009-save-version-check", "0010-mail-send", "0011-mail-signature", "0012-public-agent", "0013-public-agent-sitekey", "0014-public-agents", "0015-public-exchanges", "0016-waiting-for-classes", "0017-glossary-tags", "0018-unextracted-terms", "0019-shared-logins", "0020-own-records-set", "0021-public-agent-topic", "0022-public-agent-greeting", "0023-public-agent-pass", "0024-add-person", "0025-vault-keys", "0026-vault-only", "0027-vault-restore-cancel", "0028-vault-recovery-holders", "0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0051-slack", "0052-claim-counts-by-file", "0053-archived-chats-not-triaged", "0054-slack-approvals", "0055-record-embeddings"]);
   assert.deepEqual(seen, Array(out.applied.length).fill("fabrik-upgrade"));
   const apps = api.state.functions.find(f => f.slug === "fabrik-apps");
   const made = build.functions(setup).find(f => f.name === "fabrik-apps");
@@ -345,7 +346,7 @@ test("update --apply sends a newer content bundle after the upgrades, with no to
   const out = await update(["--apply"], folder, up.call, { setup, askHidden: noToken, say: l => lines.push(l) });
   assert.equal(out.ok, true, out.problem);
   assert.deepEqual(out.deployed, []);
-  assert.deepEqual(out.applied, ["0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0052-record-embeddings"]);
+  assert.deepEqual(out.applied, ["0029-served-content", "0030-embed-on-the-device", "0031-job-queue", "0032-sources", "0033-sources-fixes", "0034-matches-and-renames", "0035-keep-current", "0036-intake", "0037-new-key-needs-fields", "0038-fetched-rows-win", "0039-triage-by-job-holder", "0040-file-items-added-lines", "0041-chat-first-read-save-history", "0042-text-on-the-device", "0043-extract-jobs", "0044-bounded-job-sweep", "0045-connector-refresh", "0046-pulls-connector-only", "0047-pulls-by-account", "0048-work-status", "0049-read-grants-plan", "0050-grant-lookup", "0051-slack", "0052-claim-counts-by-file", "0053-archived-chats-not-triaged", "0054-slack-approvals", "0055-record-embeddings"]);
   assert.equal(out.content, SERIAL + 1);
   const writes = up.sent.filter(b => !b.list);
   assert.equal(writes.at(-1).content, true, "the bundle goes after the upgrades");
@@ -405,4 +406,53 @@ test("the release's FUNCTIONS.sha256 and content.json are what build.mjs makes, 
   for (const file of [join(SETUP_FOLDER, "functions", "FUNCTIONS.sha256"), join(SETUP_FOLDER, "content", "content.json")]) {
     assert.ok(verify(null, readFileSync(file), key, Buffer.from(readFileSync(`${file}.sig`, "utf8").trim(), "base64")), `${file}.sig doesn't verify: sign it with node scripts/sign-upgrade.mjs --beside`);
   }
+});
+
+test("update --apply on Nano compute applies no upgrade that builds a vector index, and says to move the database to Micro; on Micro it applies it", async t => {
+  const api = await startManagementApi({ ref: REF, token: TOKEN, compute: { [REF]: "ci_nano" } });
+  t.after(() => api.stop());
+  const { setup, folder } = withIndexUpgrade(t);
+  const nano = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const stopped = await update(["--apply"], folder, nano.call, { setup, askHidden: noToken, base: api.url, cli: noCli, keys: keychain(TOKEN) });
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.problem, COMPUTE_STOP);
+  assert.ok(!nano.sent.some(b => b.sql), "no upgrade was sent");
+  api.state.compute[REF] = "ci_micro";
+  const micro = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const applied = await update(["--apply"], folder, micro.call, { setup, askHidden: noToken, base: api.url, cli: noCli, keys: keychain(TOKEN) });
+  assert.equal(applied.ok, true, applied.problem);
+  assert.deepEqual(applied.applied, ["9999-made-up-index"]);
+});
+
+/** A copy of setup with one more file search upgrade, which builds an index, and a project folder for it. */
+function withIndexUpgrade(t) {
+  const setup = mkdtempSync(join(tmpdir(), "fabrik-update-index-"));
+  t.after(() => rmSync(setup, { recursive: true, force: true }));
+  cpSync(SETUP_FOLDER, setup, { recursive: true });
+  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sql"), "-- A made-up upgrade that builds an index.\ncreate index made_up on file_search.chunk using hnsw (embedding vector_cosine_ops);\n");
+  writeFileSync(join(setup, "file-search-upgrades", "9999-made-up-index.sig"), "made-up-signature\n");
+  return { setup, folder: projectOf(t, setup) };
+}
+
+test("update --apply where Supabase refuses to read the compute size: it says it could not tell, and applies the index upgrade", async t => {
+  const api = await startManagementApi({ ref: REF, token: TOKEN, compute: { [REF]: "ci_nano" },
+    refuse: { method: "GET", path: "/billing/addons", status: 403, message: "Your token lacks the scope for billing." } });
+  t.after(() => api.stop());
+  const { setup, folder } = withIndexUpgrade(t);
+  const lines = [];
+  const run = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const out = await update(["--apply"], folder, run.call, { setup, askHidden: noToken, say: l => lines.push(l), base: api.url, cli: noCli, keys: keychain(TOKEN) });
+  assert.equal(out.ok, true, out.problem);
+  assert.deepEqual(out.applied, ["9999-made-up-index"]);
+  assert.ok(lines.includes("Supabase did not give the project's compute size: Your token lacks the scope for billing."), lines.join("\n"));
+});
+
+test("update --apply with an index upgrade and no token to read the compute size: it says it could not tell, and applies it", async t => {
+  const { setup, folder } = withIndexUpgrade(t);
+  const lines = [];
+  const run = upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] });
+  const out = await update(["--apply"], folder, run.call, { setup, askHidden: noToken, say: l => lines.push(l), base: "http://127.0.0.1:9", cli: noCli, keys: keychain() });
+  assert.equal(out.ok, true, out.problem);
+  assert.deepEqual(out.applied, ["9999-made-up-index"]);
+  assert.ok(lines.some(l => l.startsWith("fabrik could not read the project's compute size")), lines.join("\n"));
 });

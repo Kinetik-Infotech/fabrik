@@ -67,6 +67,7 @@ import { MAIL_SEND_TOOLS } from "./mail-send.ts";
 import { CONNECTIONS_TOOLS } from "./connections.ts";
 import { SOURCES_TOOLS } from "./sources.ts";
 import { PUBLIC_AGENT_TOOLS } from "./public-agent.ts";
+import { SLACK_TOOLS } from "./slack.ts";
 import { LOGIN_TOOLS } from "./logins.ts";
 import { HOME_TOOLS } from "./home.ts";
 import { HELP_TOOLS } from "./help.ts";
@@ -461,17 +462,17 @@ const guide = tool({
  */
 export const INSTRUCTIONS = "fabrik is the person's knowledge base in their Supabase project. Its tools act as the signed-in person, " +
   "within their own grants, and save every change as a new version. It holds records, files, projects, tasks, contacts, routines, " +
-  "the glossary, a mailbox and the person's writing voice, and draws cards. " +
+  "the glossary, a mailbox and the person's writing voice. " +
   "At the start of a conversation, call profile_get before the first reply. When it gives agentName, that is your name: use it when you speak of yourself. " +
   "Before work a routine covers, find that routine's version in force, name it, and do each step with the connector or plugin it names; " +
   "a step assigned to the person stays theirs. " +
   "The person's work runs when they ask for it, or on a schedule they set in Claude. While they're signed in, their computer also helps with fabrik's own jobs, " +
   "but only in scopes they may change. Act on what the person asks here, or in a scheduled task they set up in Claude. " +
-  "fabrik maps their connected systems on its own, and tells them what it saved. Before any other save, a send, a link or a deletion, show them what will change and wait for their approval. In a scheduled run, where " +
+  "fabrik maps their connected systems on its own, and says what it saved. Before any other save, a send, a link or a deletion, show them what will change and wait for their approval. In a scheduled run, where " +
   "no one can approve, do only the reads, drafts and saves its prompt names, and leave anything that sends, pays, books or deletes for the person. " +
   "Never ask for a password: the person types one only on fabrik's own sign-in page or card. " +
   "Answer a question about their records only from what fabrik's tools return. " +
-  "When they ask about a customer, supplier or person they name, as in \"show me everything about\", \"tell me about\" or \"who is\", go to fabrik first. " +
+  "For a customer, supplier or person they name, as in \"show me everything about\" or \"who is\", go to fabrik first. " +
   "Do so even for a name you know: call show_entity, then search if it finds no one. Answer from your own knowledge only when fabrik finds nothing, and say so. " +
   "For their events or week, call calendar, never a calendar connector. " +
   "For how to do anything in fabrik, call guide with the person's question, and answer from the guide it gives.";
@@ -586,6 +587,7 @@ export const TOOLS: Tool[] = [
   ...CONNECTIONS_TOOLS,
   ...SOURCES_TOOLS,
   ...PUBLIC_AGENT_TOOLS,
+  ...SLACK_TOOLS,
   ...LOGIN_TOOLS,
   ...HOME_TOOLS,
   ...HELP_TOOLS,

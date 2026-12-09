@@ -32,10 +32,12 @@ PRINT=${PRINT:-$HERE/../../plugins/fabrik/skills/print}
 # The steps, in the order their output is printed. Those in NO_BUILD need no build: upgrades and setup-flow start
 # clusters of their own. The plugins' node tests need no database, and are no step: node scripts/test.mjs runs them.
 NO_BUILD="versions upgrades setup-flow"
+# Of those, the steps that set a database up themselves, from the setup files, and so check what they build.
+OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once jobs sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent"
+STEPS="versions claim-once claim-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -76,7 +78,10 @@ DB=fabrik
 psql() { "$PG/psql" -h "$SOCK" -p "$PORT" -d "$DB" -v ON_ERROR_STOP=1 "$@"; }
 
 # A step runs in the background, with its own work folder and its output kept apart, and a step that needs the build on
-# its own copy of it.
+# its own copy of it. The step's own subshell writes its exit status to $OUT/<name>.status as it ends, and that file
+# alone says whether the step passed: the shell's wait is no record of it, since /bin/sh forgets a finished step's job
+# when a later child of the run takes its process id, and wait then answers 127, "not a child of this shell", for a step
+# that passed.
 ORDER=""
 start() {
   case "$NAMED" in *" $1 "*) ;; *) return ;; esac
@@ -86,16 +91,28 @@ start() {
     "$PG/psql" -h "$SOCK" -p "$PORT" -d fabrik -U supabase_admin -q -c "grant create on database $(echo "$1" | tr - _) to postgres;" || exit 1 ;;
   esac
   ( WORK=$WORK/$1; DB=$(echo "$1" | tr - _); mkdir -p "$WORK"; began=$(date +%s); ( "step_$(echo "$1" | tr - _)" ); status=$?
-    echo "$1 $(( $(date +%s) - began ))s" >"$OUT/$1.time"; echo "-- $1: $(( $(date +%s) - began )) s"; exit $status ) >"$OUT/$1.out" 2>&1 &
+    echo "$1 $(( $(date +%s) - began ))s" >"$OUT/$1.time"; echo "-- $1: $(( $(date +%s) - began )) s"
+    echo "$status" >"$OUT/$1.status.new" && mv "$OUT/$1.status.new" "$OUT/$1.status"; exit $status ) >"$OUT/$1.out" 2>&1 &
   echo "$!" >"$OUT/$1.pid"; ORDER="$ORDER $1"
+}
+# STAND_IN_FORGET_JOBS=1, for the runner's own check, makes the shell forget every step's job once they are started, as
+# a reused process id does, so that a run shows it takes each step's result from its status file.
+forget() { [ -z "${STAND_IN_FORGET_JOBS:-}" ] || disown -a; }
+# Waits until the step has written its status: wait while the shell still holds its job, and a second at a time once it
+# no longer does. A step whose process has gone without writing one, as a killed step does, failed.
+ended() {
+  until [ -f "$OUT/$1.status" ]; do
+    if ! kill -0 "$(cat "$OUT/$1.pid")" 2>/dev/null; then [ -f "$OUT/$1.status" ] || echo 1 >"$OUT/$1.status"; break; fi
+    wait "$(cat "$OUT/$1.pid")" 2>/dev/null || sleep 1
+  done
 }
 # Waits for every step, then runs each ALONE step named, on its own, then prints each step's output in the order they
 # started, then each step's time, and exits 1 if any failed.
 finish() {
-  for name in $ORDER; do wait "$(cat "$OUT/$name.pid")"; echo $? >"$OUT/$name.status"; done
+  for name in $ORDER; do ended "$name"; done
   for name in $ALONE; do
     case "$NAMED" in *" $name "*) ;; *) continue ;; esac
-    start "$name"; wait "$(cat "$OUT/$name.pid")"; echo $? >"$OUT/$name.status"
+    start "$name"; forget; ended "$name"
   done
   failed=""
   for name in $ORDER; do
@@ -252,6 +269,17 @@ sys.exit(0 if ok else 1)
 PY
 }
 
+# File search's upgrade 0021-claims-by-index and fabrik's 0052-claim-counts-by-file: fabrik_claim_embedding counts and
+# claims over 40,000 waiting parts and 180,000 waiting sentences, reading a bounded number of pages of each table. It ends
+# in a PASS notice, and a failure stops psql.
+step_claim_backlog() {
+  echo "== claim-backlog.sql"
+  psql -U supabase_admin -q -f "$HERE/claim-backlog.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: claim backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+}
+
 # The job queue: a job goes only to a person who may change files in its scope, and an admin_only one to an
 # administrator; two claims at once never take one job; a claim runs out after 10 minutes; only the claimant finishes a
 # job; a device job falls back to the hosted lane; a dedupe key keeps one open job; and a file gets its jobs once file
@@ -276,6 +304,17 @@ step_jobs() {
   wait "$side" || { cat "$WORK/side"; exit 1; }
   race check
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+}
+
+# One file search over a backlog of 45,000 parts, 9,000 entities and their relations reads each table through its
+# indexes: a bounded number of pages of each, no temporary file, and counts of what waits that stop at 100. It ends in a
+# PASS notice, and a failure stops psql.
+step_search_backlog() {
+  echo "== search-backlog.sql"
+  psql -U supabase_admin -q -f "$HERE/search-backlog.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: search backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
 # Sources and their matches: only a person who reads a source's scope reads its matches, a match without a reason is
@@ -630,7 +669,7 @@ step_file_search() {
     --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/reference-hits.ts" || exit 1
 }
 
-# File search's upgrade 0022-writes-in-batches and fabrik's 0052-record-embeddings: a file's text and its vectors are
+# File search's upgrade 0025-writes-in-batches and fabrik's 0055-record-embeddings: a file's text and its vectors are
 # kept a batch to a statement, never a statement for each sentence or vector, so an upload read and embedded on the
 # computer 4 files at a time does not hold the project past its statement limit.
 step_write_batches() {
@@ -737,11 +776,21 @@ step_public_agent() {
     --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys --allow-import "$HERE/public-agent.ts" || exit 1
 }
 
+# Ask in Slack: an event is answered only with Slack's signature, an untied Slack user gets one sentence and nothing
+# else, a tied one's questions are read as their own actor within their grants, and every answer goes to the asker's
+# direct message. Anthropic, Slack and Auth are answered by the test.
+step_slack() {
+  echo "== slack"
+  STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/slack.ts" || exit 1
+}
+
 # A run of steps that need no build builds nothing.
 BUILD=""
 for name in $NAMED; do case " $NO_BUILD " in *" $name "*) ;; *) BUILD=yes ;; esac; done
 if [ -z "$BUILD" ]; then
   for name in $STEPS; do start "$name"; done
+  forget
   finish
   exit 0
 fi
@@ -766,4 +815,5 @@ psql -U postgres -q -c analyze || exit 1
 echo "build $(( $(date +%s) - began ))s" >"$OUT/build.time"
 
 for name in $STEPS; do case " $NO_BUILD $ALONE " in *" $name "*) ;; *) start "$name" ;; esac; done
+forget
 finish

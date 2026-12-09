@@ -2,7 +2,7 @@
 // claim's vectors are kept in one call, or one at a time on a project without fabrik_record_embeddings.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { embedWaiting } from "../cli/embed.mjs";
+import { describe, embedWaiting } from "../cli/embed.mjs";
 
 const unit = () => { const v = new Array(384).fill(0); v[0] = 1; return v; };
 
@@ -107,4 +107,13 @@ test("a batch that times out passes its claim over and the run keeps batching; o
     ["fabrik_record_embeddings", "a1 b1"], ["fabrik_record_embedding", "a1"], ["fabrik_record_embedding", "b1"],
     ["fabrik_record_embeddings", "a2 b2"]]);
   assert.deepEqual([result.embedded.chunk, result.passed_over], [4, 2]);
+});
+
+test("a count fabrik stopped at 10,000 is said as at least that many", () => {
+  const result = { embedded: { chunk: 50, sentence: 0 }, seconds: 3, runtime: "native", failed: 0, passed_over: 0,
+    waiting: { chunks: 10000, sentences: 10000, at_least: true }, waiting_for_others: { chunks: 5, sentences: 0, at_least: false } };
+  const lines = describe(result);
+  assert.ok(lines.includes("At least 20000 still wait, held by another computer or waiting to be tried again."), lines.join("\n"));
+  assert.ok(lines.some(line => line.startsWith("5 more wait in scopes")), lines.join("\n"));
+  assert.ok(describe({ ...result, stopped: "time limit" }).includes("Stopped after 10 minutes. At least 20000 still wait: run fabrik embed again to make them."));
 });

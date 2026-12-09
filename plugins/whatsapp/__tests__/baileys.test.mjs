@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { pullWhatsApp, linkedState, halfLinked, loadBaileys } from "../mcp/baileys.mjs";
+import { pullWhatsApp, linkedState, halfLinked, loadBaileys, contactsOf } from "../mcp/baileys.mjs";
 
 function fake({ creds = { me: { id: "447700900123:5@s.whatsapp.net" }, account: {} } } = {}) {
   const ev = new EventEmitter();
@@ -177,4 +177,14 @@ test("loadBaileys installs the packages once when they are missing, and names th
     /installing it failed: npm_ERR!_network\. In a Terminal, run: cd '\/plugin root' && npm ci --omit=dev --ignore-scripts/,
   );
   assert.deepEqual(installs, ["/plugin root"]);
+});
+
+test("contactsOf gives each chat's archive state WhatsApp gave, and nothing for a chat that gave none", () => {
+  const { archived } = contactsOf({ chats: [
+    { id: "447111000111:3@s.whatsapp.net", archived: true },
+    { id: "1203@g.us", subject: "Family", archived: false },
+    { id: "447222000222@s.whatsapp.net", name: "Lee" },
+    { id: "900@lid", archived: null },
+  ] });
+  assert.deepEqual(archived, { "447111000111@s.whatsapp.net": true, "1203@g.us": false });
 });
