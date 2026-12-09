@@ -30,7 +30,7 @@ A search a person runs is bounded the same way. `file_search.search` reaches eac
 
 The handler runs the fabrik plugin's `connections` setting's number of calls side by side: `off` runs none, 1 to 5 that many, and anything else 3. One call's failure stops the others before their next claim, and a usage limit hands the parts and the job back.
 
-File search's upgrade `0026-connections-on-the-device` adds the claim to each chunk. `file_search.graph_waiting` then skips a part a computer claimed in the last 10 minutes. It also skips every part of a file whose text was taken less than `worker_wait()` ago. fabrik's upgrade `0058-connections-on-the-device` adds the two functions and keeps each file's `connections` job in the device lane.
+File search's upgrade `0026-connections-on-the-device` adds the claim to each chunk. `file_search.graph_waiting` then skips a part a computer claimed in the last 10 minutes. It also skips every part of a file whose text was taken less than `worker_wait()` ago. fabrik's upgrade `0059-connections-on-the-device` adds the two functions and keeps each file's `connections` job in the device lane.
 
 While connections are on, `jobs_dispatch` leaves it there until no part of the file waits, and the graph reader reads what no computer holds. While they're off, the job moves to the session lane after `worker_wait()`. `sh test/stand-in/run.sh connections-device` and `plugins/fabrik/__tests__/connections.test.mjs` test it.
 

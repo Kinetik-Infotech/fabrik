@@ -273,6 +273,78 @@ begin
  raise notice 'ok - the audit log gives each of the 5 claims and its end, with Pat as the actor, to the administrator and to Pat, and none to Rory';
 end $t$;
 
+-- An administrator dismisses failed jobs, from upgrade 0058-dismiss-failed-jobs: a dismissed job keeps its row and its
+-- error, leaves the failed list, and is job_dismissed in the audit log. A person who is not an administrator, and a call
+-- naming any job that is not failed, already dismissed, or in a scope the administrator does not read, dismiss nothing.
+do $t$
+declare one uuid; two uuid; w uuid; priv uuid; got jsonb; refusals int; j fabrik_private.job; audit jsonb;
+begin
+ perform pg_temp.clear();
+ insert into fabrik_private.job(lane, kind, scope_id, payload, state, attempts, error, finished_at)
+  values ('device', 'embed', (select scope_id from fabrik.scope where code='jobs_a'), '{"file":"a/one.pdf"}', 'failed', 5, 'The model would not load', clock_timestamp())
+  returning job_id into one;
+ insert into fabrik_private.job(lane, kind, scope_id, payload, state, attempts, error, finished_at)
+  values ('device', 'embed', (select scope_id from fabrik.scope where code='jobs_a'), '{"file":"a/two.pdf"}', 'failed', 5, 'The file was empty', clock_timestamp())
+  returning job_id into two;
+ w:=fabrik_private.enqueue_job('device', 'embed', 'jobs_a', '{"file":"a/three.pdf"}');
+ select count(*) into refusals from fabrik.refusal_event where function_name='fabrik_dismiss_jobs';
+ got:=pg_temp.as_person('pat', format($q$select fabrik.fabrik_dismiss_jobs(array[%L]::uuid[])$q$, one));
+ raise notice 'observed - Pat dismisses a failed job: %', got;
+ if got->>'refused' is distinct from 'true' or (select dismissed_at from fabrik_private.job where job_id=one) is not null
+    or (select count(*) from fabrik.refusal_event where function_name='fabrik_dismiss_jobs')<>refusals+1 then
+  perform pg_temp.fail('Pat, not an administrator, dismissed a failed job, or the refusal was not logged', got); end if;
+ got:=pg_temp.as_person('admin', format($q$select fabrik.fabrik_dismiss_jobs(array[%L, %L, %L]::uuid[])$q$, one, w, two));
+ raise notice 'observed - the administrator dismisses two failed jobs and one that waits: %', got;
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%'||w::text||'%'
+    or exists (select 1 from fabrik_private.job where job_id in (one, two) and dismissed_at is not null) then
+  perform pg_temp.fail('a call naming a job that waits dismissed something, or did not name the job', got); end if;
+ raise notice 'ok - Pat, not an administrator, dismisses nothing, and a waiting job in the call refuses it whole: %', got->>'problem';
+ got:=null;
+ begin perform pg_temp.as_person('admin', $q$select fabrik.fabrik_dismiss_jobs(array[]::uuid[])$q$);
+ exception when invalid_parameter_value then got:=to_jsonb(sqlerrm); end;
+ if got is null then perform pg_temp.fail('an empty list was taken', 'no refusal'::text); end if;
+ got:=null;
+ begin perform pg_temp.as_person('admin', format($q$select fabrik.fabrik_dismiss_jobs(array_fill(%L::uuid, array[51]))$q$, one));
+ exception when invalid_parameter_value then got:=to_jsonb(sqlerrm); end;
+ if got is null then perform pg_temp.fail('a list of 51 jobs was taken', 'no refusal'::text); end if;
+ got:=pg_temp.as_person('admin', format($q$select fabrik.fabrik_dismiss_jobs(array[%L, %L]::uuid[])$q$, one, two));
+ raise notice 'observed - the administrator dismisses the two failed jobs: %', got;
+ select * into j from fabrik_private.job where job_id=one;
+ if got->>'dismissed' is distinct from '2' or jsonb_array_length(got->'failed')<>0
+    or j.state<>'failed' or j.error<>'The model would not load' or j.dismissed_at is null
+    or j.dismissed_by<>(select actor from jobs_check.who where k='admin') then
+  perform pg_temp.fail('dismissing did not mark the jobs and take them off the failed list', jsonb_build_object('got', got, 'job', to_jsonb(j))); end if;
+ got:=pg_temp.as_person('admin', $q$select fabrik.fabrik_waiting_jobs()$q$);
+ if jsonb_array_length(got->'failed')<>0 then perform pg_temp.fail('a dismissed job is still on the failed list', got); end if;
+ raise notice 'ok - the administrator dismisses two failed jobs: each keeps its row and error, and the failed list is empty';
+ got:=pg_temp.as_person('admin', format($q$select fabrik.fabrik_dismiss_jobs(array[%L]::uuid[])$q$, one));
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%'||one::text||'%already dismissed%' then
+  perform pg_temp.fail('a dismissed job was dismissed again', got); end if;
+ -- A failed job in Pat's private scope, which the administrator may not read, is refused as one they cannot see.
+ insert into fabrik_private.job(lane, kind, scope_id, payload, state, attempts, error, finished_at)
+  values ('device', 'embed', (select scope_id from fabrik.scope where code='jobs_pat'), '{"file":"pat/diary.md"}', 'failed', 5, 'Private', clock_timestamp())
+  returning job_id into priv;
+ got:=pg_temp.as_person('admin', format($q$select fabrik.fabrik_dismiss_jobs(array[%L]::uuid[])$q$, priv));
+ if got->>'refused' is distinct from 'true' or got->>'problem' not like '%no failed job you may read%'
+    or (select dismissed_at from fabrik_private.job where job_id=priv) is not null then
+  perform pg_temp.fail('the administrator dismissed a job in a scope they may not read', got); end if;
+ got:=null;
+ begin update fabrik_private.job set dismissed_at=clock_timestamp(), dismissed_by=(select actor from jobs_check.who where k='admin') where job_id=w;
+ exception when check_violation then got:=to_jsonb(sqlerrm); end;
+ if got is null then perform pg_temp.fail('a waiting job was marked dismissed', 'no check'::text); end if;
+ raise notice 'ok - a job dismissed already, one in a scope the administrator does not read, and a waiting one are never dismissed';
+ audit:=pg_temp.as_person('admin', $q$select fabrik.fabrik_get_audit(now()-interval '1 hour', now()+interval '1 hour', null, 100)$q$);
+ select jsonb_agg(x) into got from jsonb_array_elements(audit->'items') x where x->>'event'='job_dismissed';
+ raise notice 'observed - the audit log''s job_dismissed items: %', got;
+ if jsonb_array_length(got)<>2 or exists (select 1 from jsonb_array_elements(got) x
+     where x->>'actor_name'<>'Jobs check administrator' or x->>'job_id' not in (one::text, two::text)) then
+  perform pg_temp.fail('the audit log does not give each dismissal, by the administrator', got); end if;
+ if exists (select 1 from jsonb_array_elements(pg_temp.as_person('pat', $q$select fabrik.fabrik_get_audit(now()-interval '1 hour', now()+interval '1 hour', null, 100)$q$)->'items') x
+     where x->>'event'='job_dismissed') then
+  perform pg_temp.fail('Pat sees the administrator''s dismissals', 'job_dismissed'::text); end if;
+ raise notice 'ok - the audit log gives each dismissal as job_dismissed, with the administrator as its actor, and Pat sees none';
+end $t$;
+
 -- A job handed back unfinished waits again at once, without using an attempt, keeps its progress, and ends its claim
 -- in the audit log as job_released; only its claimant may hand it back, once, while the claim holds.
 do $t$

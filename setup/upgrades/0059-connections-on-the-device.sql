@@ -1,5 +1,5 @@
--- 0058-connections-on-the-device
--- base: 23fe9c7
+-- 0059-connections-on-the-device
+-- base: 44c5e74
 -- redeploy: none
 -- A file's connections, the entities and relations read out of its parts, are read first on the computer of a person
 -- signed in, with Claude Code under their own Claude sign-in, as its vectors are made there first. Each file whose text
@@ -13,7 +13,7 @@
 -- twice. Run as the postgres login.
 
 -- The scopes whose parts a person's computer reads for connections: those the graph reader reads, where the person may
--- open files and add or change them, as for a vector. Upgrade 0058-connections-on-the-device.
+-- open files and add or change them, as for a vector. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik_private.connection_buckets() returns text[]
 language sql stable security definer set search_path=pg_catalog as $$
  select coalesce(array_agg(b order by b), '{}'::text[]) from unnest(fabrik_private.embedding_buckets()) b
@@ -25,7 +25,7 @@ revoke all on function fabrik_private.connection_buckets() from public, anon, au
 -- order, for 10 minutes, in a scope the graph reader reads where the person may open files and add or change them.
 -- Gives each part's id, the file's name, the part's place and text, and how many parts of those scopes still wait that
 -- the person may claim, to 10,000. A part another call or computer holds is passed over. Upgrade
--- 0058-connections-on-the-device.
+-- 0059-connections-on-the-device.
 create or replace function fabrik.fabrik_claim_extraction(p_file uuid, p_limit integer default 10) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; b text[]; claimed jsonb;
@@ -54,7 +54,7 @@ grant execute on function fabrik.fabrik_claim_extraction(uuid,integer) to authen
 -- off. A part not claimed by the person in the last 10 minutes, or no longer in a scope where
 -- they may open files and add or change them, is passed over. Gives each part's outcome: saved; not saved, with file
 -- search's reason, such as a part saved before or withheld since; failed; released; or passed over. Upgrade
--- 0058-connections-on-the-device.
+-- 0059-connections-on-the-device.
 create or replace function fabrik.fabrik_record_extractions(p_rows jsonb) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; b text[]; r jsonb; ch uuid; ok boolean; f jsonb; t jsonb; res jsonb; outcome text; reason text;
@@ -121,7 +121,7 @@ grant execute on function fabrik.fabrik_record_extractions(jsonb) to authenticat
 -- a session while connections are off; while they are on, the job stays for the computers until no part of its file
 -- waits. Before file search's 0026-connections-on-the-device, a connections job is a session's, and only while
 -- connections are off. A job that cannot be added never stops file search: the file's parts wait as before, and a
--- warning names the reason. Upgrade 0058-connections-on-the-device.
+-- warning names the reason. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik_private.file_text_jobs() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 begin
@@ -154,7 +154,7 @@ revoke all on function fabrik_private.file_text_jobs() from public, anon, authen
 -- once worker_wait() has passed; a device job stays, so the computers keep reading its file beside the graph reader
 -- until no part of it waits. While connections are off, a connections job in the hosted lane moves to the session lane.
 -- Checks at most 500 jobs a call for files with nothing left. Returns how many it closed. Upgrade
--- 0058-connections-on-the-device.
+-- 0059-connections-on-the-device.
 create or replace function fabrik_private.close_connections_jobs() returns integer
 language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan to off as $$
 declare n integer:=0; m integer;
@@ -201,7 +201,7 @@ revoke all on function fabrik_private.close_connections_jobs() from public, anon
 -- each job whose fifth claim ran out, closes the extract, embed and connections jobs with nothing left to do, ends each
 -- claim that ran out, releases each new item that waited 30 minutes for its attachments, and calls the hosted function
 -- of each kind job_settings switches on while one of its jobs waits in the hosted lane. Returns how many functions it
--- called. Upgrade 0058-connections-on-the-device.
+-- called. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik_private.jobs_dispatch() returns integer
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare address text; secret text; k record; called integer:=0; reader boolean:=fabrik_private.graph_reader_on();
@@ -246,7 +246,7 @@ revoke all on function fabrik_private.jobs_dispatch() from public, anon, authent
 -- the file counts; without it, only the queue's jobs are counted. Upgrade 0048-work-status. Connections name the
 -- person's computer, or another person's, while one holds a claim of a file's parts to read them for connections, from
 -- file search's 0026-connections-on-the-device; the graph reader while connections are on; and a session that claimed
--- a connections job. Upgrade 0058-connections-on-the-device.
+-- a connections job. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik.fabrik_work_status() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; reader boolean:=fabrik_private.graph_reader_on();
@@ -327,4 +327,4 @@ begin
  end if;
 end $$;
 
-insert into fabrik_private.schema_upgrade(id) values ('0058-connections-on-the-device') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0059-connections-on-the-device') on conflict (id) do nothing;

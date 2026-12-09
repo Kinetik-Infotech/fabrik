@@ -1,4 +1,4 @@
--- Upgrade 0058-connections-on-the-device and file search's 0026-connections-on-the-device: a file's parts are read for
+-- Upgrade 0059-connections-on-the-device and file search's 0026-connections-on-the-device: a file's parts are read for
 -- connections first on the computer of a person signed in, as its vectors are made there first, and the graph reader
 -- reads only what waits after worker_wait() with no computer holding it. Against the real functions, as the people
 -- signed in: two people's claims of one file's parts, and no claim outside a person's scopes; what a computer records;
