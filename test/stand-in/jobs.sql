@@ -425,9 +425,8 @@ begin
  raise notice 'ok - a waiting file gets a device extract job, closed once its text is read, or once it falls back to file search''s hosted worker';
 end $t$;
 
--- A file whose text file search takes gets an embed job for a computer, falling back after file search's worker_wait,
--- and, with connections off, a connections job for a session. Once nothing of the file waits for a vector, the
--- schedule closes the embed job.
+-- A file whose text file search takes gets an embed job and a connections job for a computer, each falling back after
+-- file search's worker_wait. Once nothing of the file waits for a vector, the schedule closes the embed job.
 do $t$
 declare obj uuid; ver uuid; e fabrik_private.job; c fabrik_private.job; n int;
 begin
@@ -442,8 +441,9 @@ begin
  select * into c from fabrik_private.job where kind='connections';
  if e.lane<>'device' or e.payload->>'file'<>obj::text or e.fallback_after<>file_search.worker_wait() or e.dedupe_key<>'embed:'||obj then
   perform pg_temp.fail('the file''s embed job is wrong', to_jsonb(e)); end if;
- if c.lane<>'session' or c.payload->>'file'<>obj::text then perform pg_temp.fail('the file''s connections job is wrong', to_jsonb(c)); end if;
- raise notice 'ok - a file whose text is taken gets a device embed job, falling back after %, and a session connections job', e.fallback_after;
+ if c.lane<>'device' or c.payload->>'file'<>obj::text or c.fallback_after<>file_search.worker_wait() then
+  perform pg_temp.fail('the file''s connections job is wrong', to_jsonb(c)); end if;
+ raise notice 'ok - a file whose text is taken gets a device embed job and a device connections job, each falling back after %', e.fallback_after;
  n:=fabrik_private.close_embed_jobs();
  if n<>0 then perform pg_temp.fail('an embed job closed while its parts wait', n); end if;
  update file_search.chunk set state='embedded', embedded_at=clock_timestamp() where object_id=obj;
@@ -459,15 +459,22 @@ begin
  if (select state from fabrik_private.job where job_id=c.job_id)<>'done' then
   perform pg_temp.fail('a connections job still waits once every part of its file is read', (select to_jsonb(j) from fabrik_private.job j where j.job_id=c.job_id)); end if;
  raise notice 'ok - once every part of the file is read, the schedule closes its connections job';
- -- Once connections are on, fabrik reads the file itself, so a session's connections job is closed.
+ -- Once connections are on, a connections job past its wait stays for the computers while a part of its file waits,
+ -- and the graph reader reads beside them; it closes once no part waits.
  delete from file_search.chunk_extraction where object_id=obj;
- update fabrik_private.job set state='waiting', finished_at=null, result=null where job_id=c.job_id;
+ update fabrik_private.job set state='waiting', finished_at=null, result=null,
+  created_at=created_at-file_search.worker_wait()-interval '1 minute' where job_id=c.job_id;
  perform vault.create_secret('sk-ant-jobs-check', 'anthropic_api_key');
  perform fabrik_private.jobs_dispatch();
+ if (select state||'/'||lane from fabrik_private.job where job_id=c.job_id)<>'waiting/device' then
+  perform pg_temp.fail('a connections job past its wait left the computers while its parts wait and connections are on', (select to_jsonb(j) from fabrik_private.job j where j.job_id=c.job_id)); end if;
+ insert into file_search.chunk_extraction(chunk_id, object_id, entities, relations, saved_by)
+  select p.chunk_id, p.object_id, 0, 0, (select actor from jobs_check.who where k='pat') from file_search.chunk p where p.object_id=obj;
+ perform fabrik_private.jobs_dispatch();
  if (select state from fabrik_private.job where job_id=c.job_id)<>'done' then
-  perform pg_temp.fail('a connections job still waits for a session once connections are on', (select to_jsonb(j) from fabrik_private.job j where j.job_id=c.job_id)); end if;
+  perform pg_temp.fail('a device connections job still waits once every part is read, with connections on', (select to_jsonb(j) from fabrik_private.job j where j.job_id=c.job_id)); end if;
  delete from vault.secrets where name='anthropic_api_key';
- raise notice 'ok - once connections are on, the schedule closes the session''s connections job';
+ raise notice 'ok - once connections are on, a connections job past its wait stays for the computers while its parts wait, and closes once none waits';
 end $t$;
 
 -- Upgrade 0044-bounded-job-sweep and file search's 0019-sweep-indexes. The schedule's sweep reads no more of a large
@@ -629,21 +636,23 @@ begin
 end $t$;
 select pg_temp.tally_holds('once files are read and their parts embedded');
 
--- With files waiting for their connections, the graph reader comes on and the schedule closes their connections jobs.
--- The connections count holds, with the business's database doing the work, and falls as the reader saves each part.
+-- With files waiting for their connections past file search's worker_wait, the graph reader comes on. Their connections
+-- jobs stay for the computers while their parts wait. The connections count holds, with the business's database doing
+-- the work, and falls as the reader saves each part.
 do $t$
 declare before jsonb; got jsonb; ch uuid; n bigint;
 begin
  before:=pg_temp.work('pat', 'connections');
  if (select count(*) from fabrik_private.job where kind='connections' and state='waiting')=0 then
   perform pg_temp.fail('no connections job waits for the files', before); end if;
+ update fabrik_private.job set created_at=created_at-file_search.worker_wait()-interval '1 minute' where kind='connections' and state='waiting';
  perform vault.create_secret('sk-ant-jobs-check', 'anthropic_api_key');
  perform fabrik_private.jobs_dispatch();
  got:=pg_temp.work('pat', 'connections');
- if exists (select 1 from fabrik_private.job where kind='connections' and state='waiting')
+ if exists (select 1 from fabrik_private.job where kind='connections' and state='waiting' and lane<>'device')
   or got->'waiting'<>before->'waiting' or got->'now'<>'["database"]'::jsonb then
-  perform pg_temp.fail('the connections count fell when their jobs closed, or does not name the business''s database', jsonb_build_object('before', before, 'after', got)); end if;
- raise notice 'ok - with the reader on and its jobs closed, % parts still wait for their connections, read by the business''s database', got->'waiting';
+  perform pg_temp.fail('the connections jobs left the computers, the count fell, or it does not name the business''s database', jsonb_build_object('before', before, 'after', got)); end if;
+ raise notice 'ok - with the reader on, the jobs stay for the computers, and % parts still wait for their connections, read by the business''s database', got->'waiting';
  for ch in select k.chunk_id from file_search.chunk k join storage.objects o on o.id=k.object_id where o.bucket_id='work_a' order by k.chunk_id limit 3 loop
   perform file_search.save_extraction(ch, '[]', '[]', (select actor from jobs_check.who where k='admin'), 'Graph reader');
  end loop;

@@ -34,7 +34,9 @@ setup/upgrades/0054-slack-approvals.*                versions upgrades setup-flo
 setup/upgrades/0056-remove-slack-approvals.*         versions upgrades setup-flow fabrik-apps slack
 setup/upgrades/0057-calendar.*                      versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0058-dismiss-failed-jobs.*           versions upgrades setup-flow fabrik-apps jobs keep-current
+setup/upgrades/0059-connections-on-the-device.*    versions upgrades setup-flow fabrik-apps jobs connections-device
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
+setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches
 test/stand-in/upgrades.sh                           upgrades
 test/stand-in/upgrade-base.sh                       upgrades
@@ -79,6 +81,7 @@ test/stand-in/grant-lookup.sql                      work-requests
 test/stand-in/work-tally-race.sql                   jobs
 test/stand-in/search-backlog.sql                    search-backlog
 test/stand-in/claim-backlog.sql                     claim-backlog
+test/stand-in/connections-device.sql                connections-device
 test/stand-in/own-records-*                         own-records-times
 test/stand-in/state-machine*                        drawings
 test/stand-in/progress-board.sql                    drawings

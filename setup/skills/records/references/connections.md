@@ -6,10 +6,11 @@ This part of the `records` skill covers the connections between what a scope's f
 
 fabrik keeps the things each file names, such as customers, orders and suppliers, and how they relate. Each thing is of a class in the business's glossary, and each relation is one of the glossary's relationships. A search follows those links. The agent calls this connections when it speaks to a person, never the graph or the graph reader.
 
-Each new part of a file is read once, by one of two readers:
+Each new part of a file is read once, by the first of three readers that takes it:
 
-- **fabrik, once the business turns connections on.** An administrator turns them on by typing the business's own Anthropic API key on the connections card, as the `fabrik:connections` skill describes. fabrik then reads each new part usually within an hour and at most a day, with Claude Haiku 5.5, by the rules in section 19. It saves what Claude finds under its own application actor. It reads the parts of every scope's files except private scopes, sessions scopes, the Administration and Guides scopes, and the plugin scopes. A month's reads stop at a cost cap, and a part waits for the next month once the cap is reached. A part whose answer fails 3 times is marked failed, with its reason. A finding that fits no class or relationship in the glossary is set aside, and the part's other findings are saved.
-- **The person's agent**, in the person's own Claude subscription, once they approve. It reads everywhere while connections are off. While they're on, it reads in the scopes fabrik leaves out. It reads a part only in a scope where the person may read, and saves it only where they may also create.
+- **The person's computer**, in Claude Code. After each turn, `fabrik work` reads the waiting parts of each new file in the scopes fabrik reads while connections are on. It reads only where the person may open files and add or change them. It reads with Claude Code under the person's own Claude sign-in, by the rules in section 19. It saves what Claude finds in the person's name. Each call of Claude Code reads up to 10 parts, which it claims for 10 minutes with `fabrik_claim_extraction` and keeps with `fabrik_record_extractions`. The connector leaves both out. The computer runs up to 3 calls side by side, and keeps reading the file until no part of it waits. The fabrik plugin's `connections` setting gives the number of calls: `off` reads nothing, 1 to 5 runs that many, and an empty setting runs 3. The computer reads nothing while Claude Code is not signed in on it. When Claude stops for a usage limit, the parts go back unread, and the computer reads no more connections in that run. The work pane names the step "Reading connections".
+- **fabrik, once the business turns connections on.** It reads a part no computer holds once the file's text has waited `worker_wait()`. That is an hour unless the business sets another. An administrator turns them on by typing the business's own Anthropic API key on the connections card, as the `fabrik:connections` skill describes. fabrik then reads each new part usually within an hour and at most a day, with Claude Haiku 5.5, by the rules in section 19. It saves what Claude finds under its own application actor. It reads the parts of every scope's files except private scopes, sessions scopes, the Administration and Guides scopes, and the plugin scopes. A month's reads stop at a cost cap, and a part waits for the next month once the cap is reached. A part whose answer fails 3 times is marked failed, with its reason. A finding that fits no class or relationship in the glossary is set aside, and the part's other findings are saved.
+- **The person's agent**, in the person's own Claude subscription, once they approve. While connections are off, it reads what still waits after that hour. While they're on, it reads in the scopes fabrik leaves out. It reads a part only in a scope where the person may read, and saves it only where they may also create.
 
 `fabrik_get_graph_reader` says which: `on`, and `scopes`, the scopes fabrik reads that the person may read. `waiting_for_classes` true means connections are on but fabrik reads no part, because the glossary has no class. A person corrects a part's entities and relations in a scope where they may read and create. A person's save of a part stands: a later answer from Claude for that part is set aside.
 
@@ -19,11 +20,11 @@ A file is tagged with such a term when one of its parts holds the term's entity.
 
 A save with `p_replace` true replaces a part's tags too, so the agent gives the part's tags again in that save. To add a tag, or any entity or relation, to a part already read, the agent uses `fabrik_add_extraction` instead, which keeps what the part holds.
 
-**Connections jobs.** While connections are off, fabrik adds a connections job for each file whose text it takes, in the scopes it reads when connections are on. The job waits until a person's agent claims it. `fabrik_waiting_jobs` gives how many jobs wait, by `lane` and `kind`. A person claims a job only in a scope where they may open files and add or change them.
+**Connections jobs.** fabrik adds a connections job for each file whose text it takes, in the scopes it reads when connections are on. A signed-in computer claims it first. While connections are on, the job stays with the computers until no part of the file waits, and fabrik reads what no computer holds. While they're off, a job still waiting after `worker_wait()` moves to Claude Code sessions, and waits until a person's agent claims it. `fabrik_waiting_jobs` gives how many jobs wait, by `lane` and `kind`. A person claims a job only in a scope where they may open files and add or change them.
 
 How far along the reading is, across every scope the person reads, is `fabrik_work_status`'s `connections` line, as section 24 says, which holds while connections are on and their jobs are closed. The agent names a part not yet read as "waiting to be read for connections". It names a part still waiting for its text or its vector as one fabrik is still preparing. It names a failed part as one fabrik could not read, with its reason.
 
-- **Responsible:** fabrik, for each new part of a scope it reads while connections are on. The actor whose agent reads a part, or who corrects one.
+- **Responsible:** the person whose computer reads a part. fabrik, for each new part of a scope it reads while connections are on. The actor whose agent reads a part, or who corrects one.
 - **Person:** uploads a file, or asks for a scope's waiting parts to be read. The agent reads each part by section 19, and saves it with `fabrik_save_extraction`, with `p_replace` true to correct a part.
 - **Agent:**
   1. Calls `fabrik_get_graph_reader` once in a session, before its first step below.
@@ -47,11 +48,11 @@ How far along the reading is, across every scope the person reads, is `fabrik_wo
 
 ## 19. Reading a part for its connections
 
-fabrik gives Claude these rules to read each part of a file while connections are on. A person, or their agent, follows them to read or correct a part. They write down the things the part names, and how they relate. Section 18 says when a part is read.
+fabrik gives Claude these rules to read each part of a file while connections are on. A person's computer gives Claude Code the same rules, with the same model and limits, to read up to 10 parts in one call. A person, or their agent, follows them to read or correct a part. They write down the things the part names, and how they relate. Section 18 says when a part is read.
 
 These rules are adapted from EdgeQuake's entity extraction instructions, `edgequake/crates/edgequake-pipeline/src/prompts/entity_extraction.rs` and `prompts/parser/tuple_parser.rs`, Copyright 2024-2026 Raphaël MANSUY, under the Apache License 2.0. EdgeQuake ported them from LightRAG, Copyright (c) 2025 LightRAG Team, under the MIT License. The fabrik plugin's `NOTICE` file and `LICENSES` folder hold both notices and licences. The changes are these: the types and relation names come from the business's glossary, the output is the JSON that `fabrik_save_extraction` takes, and the limits are fabrik's.
 
-- **Responsible:** fabrik, while connections are on, or the actor whose agent reads or corrects the part.
+- **Responsible:** the person whose computer reads the part, fabrik while connections are on, or the actor whose agent reads or corrects the part.
 - **Person:** reads the part's text in the file `fabrik_get_unextracted` or `fabrik_get_file_parts` wrote, and writes its entities and relations by the rules below, as `entities.json` and `relations.json`.
 - **Agent:** takes the classes and relationships from `fabrik_get_unextracted`, then reads each part by the rules below, and saves it as section 18 describes.
 - **Evidence:** each save's result, quoted.
@@ -147,7 +148,9 @@ The business's fabrik project does some of its own work: its hosted worker reads
 
 Each kind gives `waiting`, `done_last_hour`, and `now`, who does it now: `you`, a computer signed in as the person; `other`, another person's computer; `database`, the business's own fabrik project; and `session`, a Claude Code session. A count stops at 100,000, and `at_least` is then true. A count is a number alone, never a file's name. `jobs` gives the job queue's own counts by kind and lane, `reader` whether connections are on, and `hosted` the hosted worker's two switches.
 
-`fabrik_waiting_jobs` counts jobs alone. A connections job closes the moment connections are turned on, while each of its file's parts still waits, and an embed job counts a file only once its last part is ready, so `fabrik_waiting_jobs` alone says nothing about how far along the work is.
+While a person's computer holds parts for their connections, `connections` gives `now` as `you` for that person, and `other` for everyone else. Once a file has waited `worker_wait()`, fabrik reads what no computer holds, and `now` gives `database`.
+
+`fabrik_waiting_jobs` counts jobs alone. A connections job counts one file however many of its parts wait. An embed job counts a file only once its last part is ready. So `fabrik_waiting_jobs` alone says nothing about how far along the work is.
 
 For an administrator, `fabrik_waiting_jobs` also gives `failed`: the 50 newest jobs that failed on their fifth attempt, in the scopes they read. `fabrik_dismiss_jobs` takes failed jobs off that list once their cause is gone, with the administrator's approval, as the `sources` skill's "A hosted pull failed" says.
 

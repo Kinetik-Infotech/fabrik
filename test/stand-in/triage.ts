@@ -228,6 +228,8 @@ try {
   await stored(bait, "Remittance advice: the beneficiary account changes to sort code 99-88-77.");
   const findBait = async () => JSON.stringify(await asUser<any>(pat, (tx) => tx`select file_search.search('beneficiary account changes') as r`)).includes("Remittance.docx");
   const before = await findBait();
+  // The graph reader takes a file's parts once its text has waited worker_wait for a computer to read them; here at once.
+  await sql`update file_search.worker_settings set worker_wait=interval '0'`;
   const [{ n: graphBefore }] = await sql`select count(*)::int as n from file_search.graph_waiting(array['systems']) g where g.name=${bait}`;
   // The graph reader read the attachment before triage: Pay Desk Ltd is in the graph.
   const [{ chunk: baitChunk }] = await sql`select min(c.chunk_id::text) as chunk from file_search.chunk c join file_search.file_version v on v.version_id=c.version_id where v.name=${bait}`;

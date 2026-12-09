@@ -35,7 +35,7 @@ const count = (v: unknown): number => (Number.isInteger(v) && (v as number) > 0 
 
 /** The job fabrik work holds, as the pane draws it. It has its kind, its file's path or subject, and the step it is on.
  * It also has the parts made so far, or null, and the seconds it has run. */
-export type WorkJob = { kind: string; name: string; stage: string; made: number | null; seconds: number }
+export type WorkJob = { kind: string; name: string; stage: string; made: number | null; seconds: number; calls?: number }
 /** A job fabrik work ended: its kind, its name, whether it was done, the parts it made, or null, and its seconds. */
 export type WorkEnded = { kind: string; name: string; ok: boolean; made: number | null; seconds: number }
 
@@ -81,6 +81,8 @@ export function workStatus(
             stage: text(c.stage, 20) || 'start',
             made: madeOf(c.made),
             seconds: typeof c.since === 'number' ? Math.max(0, Math.round((now - c.since) / 1000)) : 0,
+            // How many calls of Claude Code read the job's parts side by side, for a connections job.
+            ...(madeOf(c.calls) ? { calls: madeOf(c.calls) as number } : {}),
           }
         : null
     const recent: WorkEnded[] = (Array.isArray(lock.recent) ? lock.recent : [])
@@ -112,6 +114,7 @@ const KIND_LABELS: Record<string, string> = {
   profile: "Studying a connected system's data",
   match: 'Matching records across your systems',
   drift: 'Checking connected systems for changes',
+  connections: 'Reading connections',
 }
 
 /** The work pane's line for a kind of job; a kind it doesn't know is named as fabrik names it. */
@@ -135,6 +138,10 @@ export const KIND_STEPS: Record<string, [string, string][]> = {
     ['model', 'Load the model'],
     ['vectors', 'Make vectors'],
     ['search', 'Ready for search'],
+  ],
+  connections: [
+    ['check', 'Check Claude Code'],
+    ['connections', 'Read connections'],
   ],
 }
 
@@ -164,8 +171,14 @@ export function stepLine(job: WorkJob): string {
       return 'Loading the search model'
     case 'embed:vectors':
       return job.made !== null ? `Making vectors: ${parts(job.made)} done` : 'Making vectors'
+    case 'connections:check':
+      return 'Checking that Claude Code is signed in'
+    case 'connections:connections': {
+      const side = job.calls && job.calls > 1 ? `, ${job.calls} calls at once` : ''
+      return job.made !== null ? `Reading connections${side}: ${parts(job.made)} read` : `Reading connections${side}`
+    }
     default:
-      return job.kind === 'embed' ? 'Making vectors' : 'Working on it'
+      return job.kind === 'embed' ? 'Making vectors' : job.kind === 'connections' ? 'Reading connections' : 'Working on it'
   }
 }
 

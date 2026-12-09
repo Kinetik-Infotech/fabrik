@@ -10507,6 +10507,109 @@ end $$;
 revoke all on function fabrik.fabrik_record_embeddings(jsonb) from public, anon;
 grant execute on function fabrik.fabrik_record_embeddings(jsonb) to authenticated;
 
+-- The scopes whose parts a person's computer reads for connections: those the graph reader reads, where the person may
+-- open files and add or change them, as for a vector. Upgrade 0059-connections-on-the-device.
+create or replace function fabrik_private.connection_buckets() returns text[]
+language sql stable security definer set search_path=pg_catalog as $$
+ select coalesce(array_agg(b order by b), '{}'::text[]) from unnest(fabrik_private.embedding_buckets()) b
+ where b=any(fabrik_private.graph_reader_buckets())
+$$;
+revoke all on function fabrik_private.connection_buckets() from public, anon, authenticated;
+
+-- Claims up to p_limit, 1 through 10, of the parts of the file p_file waiting to be read for connections, in place
+-- order, for 10 minutes, in a scope the graph reader reads where the person may open files and add or change them.
+-- Gives each part's id, the file's name, the part's place and text, and how many parts of those scopes still wait that
+-- the person may claim, to 10,000. A part another call or computer holds is passed over. Upgrade
+-- 0059-connections-on-the-device.
+create or replace function fabrik.fabrik_claim_extraction(p_file uuid, p_limit integer default 10) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; b text[]; claimed jsonb;
+begin
+ a:=fabrik_private.current_actor();
+ if p_limit is null or p_limit not between 1 and 10 then raise exception 'p_limit is 1 through 10' using errcode='22023'; end if;
+ if p_file is null then raise exception 'Name the file whose parts to claim, as its connections job gives it' using errcode='22023'; end if;
+ if to_regprocedure('file_search.claim_graph_for_device(uuid,text[],uuid,integer)') is null then
+  raise exception 'This project''s file search reads connections in a hosted function alone: ask the administrator to apply file search''s upgrade 0026-connections-on-the-device' using errcode='55000';
+ end if;
+ b:=fabrik_private.connection_buckets();
+ select coalesce(jsonb_agg(jsonb_build_object('part_id',c.chunk_id,'file',c.object_id,'name',c.name,'place',c.place,'text',c.body)
+   order by c.ordinal),'[]'::jsonb) into claimed
+ from file_search.claim_graph_for_device(a.actor_id,b,p_file,p_limit) c;
+ return jsonb_build_object('claimed',claimed,'claim_minutes',10,'waiting',file_search.graph_waiting_for_device(a.actor_id,b));
+end $$;
+revoke all on function fabrik.fabrik_claim_extraction(uuid,integer) from public, anon;
+grant execute on function fabrik.fabrik_claim_extraction(uuid,integer) to authenticated;
+
+-- Keeps what the person's computer read of up to 10 claimed parts. p_rows is [{part_id, entities, relations}] for a
+-- read, [{part_id, error}] for a read that failed, and [{part_id, release: true}] to hand a part back unread, with no
+-- attempt counted. A read is fitted to the glossary and trimmed as the graph reader's are, each finding that fits none
+-- dropped and counted, and saved in the person's name. A failed read, or a save file search refuses, counts one failed
+-- attempt, with its reason, and the third marks the part failed. A part whose read failed goes back at once, so the
+-- computer reads it again before it ends the file's job, which would otherwise leave it unread while connections are
+-- off. A part not claimed by the person in the last 10 minutes, or no longer in a scope where
+-- they may open files and add or change them, is passed over. Gives each part's outcome: saved; not saved, with file
+-- search's reason, such as a part saved before or withheld since; failed; released; or passed over. Upgrade
+-- 0059-connections-on-the-device.
+create or replace function fabrik.fabrik_record_extractions(p_rows jsonb) returns jsonb
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare a fabrik.actor; b text[]; r jsonb; ch uuid; ok boolean; f jsonb; t jsonb; res jsonb; outcome text; reason text;
+ dropped integer; out jsonb:='[]'::jsonb; seen uuid[]:='{}';
+begin
+ a:=fabrik_private.current_actor();
+ if to_regprocedure('file_search.release_graph_claims(uuid,uuid[])') is null then
+  raise exception 'This project''s file search reads connections in a hosted function alone: ask the administrator to apply file search''s upgrade 0026-connections-on-the-device' using errcode='55000';
+ end if;
+ if jsonb_typeof(coalesce(p_rows,'null'))<>'array' or jsonb_array_length(p_rows) not between 1 and 10 then
+  raise exception 'p_rows is a list of 1 to 10 parts, each {part_id, entities, relations}, {part_id, error} or {part_id, release: true}' using errcode='22023';
+ end if;
+ if exists (select 1 from jsonb_array_elements(p_rows) x where jsonb_typeof(x)<>'object' or coalesce(x->>'part_id','') !~ '^[0-9a-f-]{36}$'
+   or not (x ? 'entities' or x ? 'error' or x ? 'release')) then
+  raise exception 'Each row names its part_id and holds entities and relations, an error, or release' using errcode='22023';
+ end if;
+ b:=fabrik_private.connection_buckets();
+ for r in select x from jsonb_array_elements(p_rows) x loop
+  ch:=(r->>'part_id')::uuid; dropped:=0; reason:=null;
+  continue when ch=any(seen);
+  seen:=seen||ch;
+  select true into ok from file_search.chunk c join storage.objects o on o.id=c.object_id
+  where c.chunk_id=ch and c.graph_claimed_by=a.actor_id and c.graph_claimed_at>=clock_timestamp()-interval '10 minutes'
+   and not c.graph_read and o.bucket_id=any(b)
+  for update of c;
+  if ok is null then
+   outcome:='passed over';
+  elsif coalesce((r->>'release')::boolean,false) then
+   perform file_search.release_graph_claims(a.actor_id,array[ch]);
+   outcome:='released';
+  elsif r ? 'error' then
+   reason:=left(coalesce(nullif(btrim(r->>'error'),''),'No reason given'),2000);
+   perform file_search.fail_extraction(ch,reason);
+   perform file_search.release_graph_claims(a.actor_id,array[ch]);
+   outcome:='failed';
+  else
+   begin
+    f:=fabrik_private.fit_glossary(r->'entities',coalesce(r->'relations','[]'::jsonb));
+    t:=file_search.trim_extraction(f->'entities',f->'relations');
+    dropped:=coalesce(jsonb_array_length(f->'dropped'),0)+coalesce(jsonb_array_length(t->'dropped'),0);
+    res:=file_search.save_extraction(ch,t->'entities',t->'relations',a.actor_id,a.display_name,false);
+    outcome:=case when (res->>'saved')::boolean then 'saved' else 'not saved' end;
+    if outcome='not saved' then reason:=res->>'reason'; end if;
+   exception when others then
+    reason:=left(sqlerrm,2000);
+    perform file_search.fail_extraction(ch,reason);
+    perform file_search.release_graph_claims(a.actor_id,array[ch]);
+    outcome:='failed';
+   end;
+  end if;
+  ok:=null;
+  out:=out||jsonb_build_array(jsonb_build_object('part_id',ch,'outcome',outcome)
+   ||case when reason is not null then jsonb_build_object('reason',reason) else '{}'::jsonb end
+   ||case when outcome='saved' then jsonb_build_object('entities',res->'entities','relations',res->'relations','dropped',dropped) else '{}'::jsonb end);
+ end loop;
+ return jsonb_build_object('recorded',out);
+end $$;
+revoke all on function fabrik.fabrik_record_extractions(jsonb) from public, anon;
+grant execute on function fabrik.fabrik_record_extractions(jsonb) to authenticated;
+
 -- ===================================================================
 -- 8zc. The job queue. Upgrade 0031-job-queue.
 -- ===================================================================
@@ -10835,9 +10938,11 @@ revoke all on function fabrik_private.work_now(boolean,boolean,boolean,boolean) 
 -- vectors, sentences' vectors and connections, counted from file search's running counts, then triage and each other
 -- kind of job in the job queue. Each count stops at 100,000, with at_least true when it stopped there. A count is a
 -- number alone, never a file's name. The job queue's extract, embed and connections jobs are counted in their kinds'
--- parts, not again: a connections job closes the moment connections are on, while its file's parts still wait. jobs
--- gives the queue's own counts by kind and lane. Needs file search's upgrade 0020-work-tally for the file counts;
--- without it, only the queue's jobs are counted. Upgrade 0048-work-status.
+-- parts, not again. jobs gives the queue's own counts by kind and lane. Needs file search's upgrade 0020-work-tally for
+-- the file counts; without it, only the queue's jobs are counted. Upgrade 0048-work-status. Connections name the
+-- person's computer, or another person's, while one holds a claim of a file's parts to read them for connections, from
+-- file search's 0026-connections-on-the-device; the graph reader while connections are on; and a session that claimed
+-- a connections job. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik.fabrik_work_status() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; reader boolean:=fabrik_private.graph_reader_on();
@@ -10882,13 +10987,14 @@ begin
     'now',fabrik_private.work_now((c->>'claimed_by_you')::boolean,(c->>'claimed_by_others')::boolean,
      (fs->'hosted'->>case k when 'text' then 'extract' else 'embed' end)::boolean and (c->>'waiting')::bigint>0,false)));
   end loop;
-  -- Connections: the graph reader in the business's project while connections are on, else a session that claimed a
-  -- connections job.
+  -- Connections: a computer that claimed parts to read them for connections, the graph reader in the business's project
+  -- while connections are on, and a session that claimed a connections job.
   c:=fs->'connections';
   j:=(select x from jsonb_array_elements(jobs) x where x->>'kind'='connections');
   work:=work||jsonb_build_array(jsonb_build_object('kind','connections','label','Connections','unit','parts',
    'waiting',c->'waiting','files',c->'files','done_last_hour',c->'done_last_hour','at_least',c->'at_least',
-   'now',fabrik_private.work_now(false,false,reader and (c->>'waiting')::bigint>0,coalesce(j->'now' ? 'session',false))));
+   'now',fabrik_private.work_now(coalesce((c->>'claimed_by_you')::boolean,false),coalesce((c->>'claimed_by_others')::boolean,false),
+    reader and (c->>'waiting')::bigint>0,coalesce(j->'now' ? 'session',false))));
  end if;
  -- Triage and each other kind of job, counted by jobs.
  work:=work||coalesce((select jsonb_agg(jsonb_build_object('kind',x->>'kind',
@@ -10954,25 +11060,31 @@ begin
 end $$;
 revoke all on function fabrik_private.close_embed_jobs() from public, anon, authenticated;
 
--- Closes each connections job no session holds once connections are on, since fabrik then reads the file itself, or
--- once no part of its file waits to be read. Checks at most 500 jobs a call while connections are off. Returns how many
--- it closed.
+-- Closes each connections job no one holds once no part of its file waits to be read, in any lane. While connections
+-- are on, it also closes each connections job in the hosted or session lane, since the graph reader reads what waits
+-- once worker_wait() has passed; a device job stays, so the computers keep reading its file beside the graph reader
+-- until no part of it waits. While connections are off, a connections job in the hosted lane moves to the session lane.
+-- Checks at most 500 jobs a call for files with nothing left. Returns how many it closed. Upgrade
+-- 0059-connections-on-the-device.
 create or replace function fabrik_private.close_connections_jobs() returns integer
 language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan to off as $$
-declare n integer;
+declare n integer:=0; m integer;
 begin
  if to_regclass('file_search.chunk_extraction') is null or to_regclass('file_search.chunk_extraction_attempt') is null then return 0; end if;
  if fabrik_private.graph_reader_on() then
   update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
-   result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so fabrik reads the file itself')
-  where j.kind='connections' and j.lane='session'
+   result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so the graph reader reads the file''s parts that wait')
+  where j.kind='connections' and j.lane in ('hosted','session')
    and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
   get diagnostics n=row_count;
-  return n;
+ else
+  update fabrik_private.job j set lane='session', fallback_after=null, state='waiting'
+  where j.kind='connections' and j.lane='hosted'
+   and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
  end if;
  with batch as materialized (
   select j.job_id, (j.payload->>'file')::uuid as file from fabrik_private.job j
-  where j.kind='connections' and j.lane='session' and j.state in ('waiting','claimed')
+  where j.kind='connections' and j.state in ('waiting','claimed')
    and (j.state='waiting' or not fabrik_private.job_claim_holds(j.claimed_at))
   order by j.swept_at nulls first, j.created_at limit 500 for update skip locked),
  judged as materialized (
@@ -10989,8 +11101,8 @@ begin
    result=case when g.finished then jsonb_build_object('closed_by', 'fabrik', 'reason', 'No part of the file waits to be read') else j.result end
   from judged g where j.job_id=g.job_id
   returning g.finished)
- select count(*) filter (where finished) into n from swept;
- return n;
+ select count(*) filter (where finished) into m from swept;
+ return n+m;
 end $$;
 revoke all on function fabrik_private.close_connections_jobs() from public, anon, authenticated;
 
@@ -11032,9 +11144,12 @@ end $$;
 revoke all on function fabrik_private.jobs_dispatch() from public, anon, authenticated;
 
 -- A file whose text file search has taken gets an embed job, for the computer of a person who may change files in its
--- scope, falling back to file search's worker after worker_wait, once file search makes vectors on the device. While
--- connections are off, a file in a scope they read gets a connections job for a session too. A job that cannot be added
--- never stops file search: the file's parts wait as before, and a warning names the reason.
+-- scope, falling back to file search's worker after worker_wait, once file search makes vectors on the device. In a
+-- scope the graph reader reads, it gets a connections job for such a computer too, falling back after the same wait to
+-- a session while connections are off; while they are on, the job stays for the computers until no part of its file
+-- waits. Before file search's 0026-connections-on-the-device, a connections job is a session's, and only while
+-- connections are off. A job that cannot be added never stops file search: the file's parts wait as before, and a
+-- warning names the reason. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik_private.file_text_jobs() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 begin
@@ -11045,9 +11160,15 @@ begin
     jsonb_build_object('file', new.object_id, 'name', new.name, 'version', new.version_id), 5, 'embed:'||new.object_id, false,
     file_search.worker_wait());
   end if;
-  if not fabrik_private.graph_reader_on() and new.bucket_id=any(fabrik_private.graph_reader_buckets()) then
-   perform fabrik_private.enqueue_job('session', 'connections', new.bucket_id,
-    jsonb_build_object('file', new.object_id, 'name', new.name, 'version', new.version_id), 5, 'connections:'||new.object_id);
+  if new.bucket_id=any(fabrik_private.graph_reader_buckets()) then
+   if to_regprocedure('file_search.claim_graph_for_device(uuid,text[],uuid,integer)') is not null then
+    perform fabrik_private.enqueue_job('device', 'connections', new.bucket_id,
+     jsonb_build_object('file', new.object_id, 'name', new.name, 'version', new.version_id), 6, 'connections:'||new.object_id, false,
+     file_search.worker_wait());
+   elsif not fabrik_private.graph_reader_on() then
+    perform fabrik_private.enqueue_job('session', 'connections', new.bucket_id,
+     jsonb_build_object('file', new.object_id, 'name', new.name, 'version', new.version_id), 5, 'connections:'||new.object_id);
+   end if;
   end if;
  exception when others then
   raise warning 'fabrik added no job for the file %: %', new.name, sqlerrm;
@@ -13605,16 +13726,20 @@ end $$;
 revoke all on function fabrik_private.close_extract_jobs() from public, anon, authenticated;
 
 -- Called every minute by the schedule schedule.sql sets up. Moves each device job past its fallback_after to the hosted
--- lane, fails each job whose fifth claim ran out, closes the extract, embed and connections jobs with nothing left to do, ends
--- each claim that ran out, releases each new item that waited 30 minutes for its attachments, and calls the hosted
--- function of each kind job_settings switches on while one of its jobs waits in the hosted lane. Returns how many
--- functions it called.
+-- lane, and a connections job to the session lane while connections are off; while they are on, a connections job
+-- stays in the device lane, and the graph reader reads its file's parts that waited beside the computers. It fails
+-- each job whose fifth claim ran out, closes the extract, embed and connections jobs with nothing left to do, ends each
+-- claim that ran out, releases each new item that waited 30 minutes for its attachments, and calls the hosted function
+-- of each kind job_settings switches on while one of its jobs waits in the hosted lane. Returns how many functions it
+-- called. Upgrade 0059-connections-on-the-device.
 create or replace function fabrik_private.jobs_dispatch() returns integer
 language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare address text; secret text; k record; called integer:=0;
+declare address text; secret text; k record; called integer:=0; reader boolean:=fabrik_private.graph_reader_on();
 begin
- update fabrik_private.job set lane='hosted', state='waiting'
+ update fabrik_private.job set lane=case when kind='connections' then 'session' else 'hosted' end,
+  fallback_after=case when kind='connections' then null else fallback_after end, state='waiting'
  where lane='device' and fallback_after is not null and created_at+fallback_after<clock_timestamp() and attempts<5
+  and not (kind='connections' and reader)
   and (state='waiting' or (state='claimed' and not fabrik_private.job_claim_holds(claimed_at)));
  update fabrik_private.job set state='failed', finished_at=clock_timestamp(), error=coalesce(error, 'No answer after five attempts')
  where state='claimed' and attempts>=5 and not fabrik_private.job_claim_holds(claimed_at);
@@ -14749,7 +14874,7 @@ reset role;
 revoke create on schema fabrik from fabrik_reader;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

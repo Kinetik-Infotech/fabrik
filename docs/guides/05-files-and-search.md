@@ -52,9 +52,11 @@ Connections are the links between the people, companies, orders and other things
 
 A search then follows those links. Ask about a customer, and search also finds the invoice that names the customer's director, though the invoice never names the customer.
 
-fabrik reads connections in one of two places. With your business's own Anthropic API key, it reads them on your Supabase project. Anthropic charges that key for each part of a file it reads. Claude tells you how many parts are waiting before you turn connections on. See anthropic.com/pricing for the rates.
+Your computer reads a new file's connections first. After each turn, fabrik runs Claude Code on your computer, under your own Claude sign-in, and your Claude plan pays for it. It runs 3 calls of Claude Code at once, each reading 10 parts, until no part of the file waits. To change that, set the fabrik plugin's Read connections with my Claude setting. A number from 1 to 5 runs that many calls at once, and off turns it off. When Claude stops for your plan's usage limit, the parts wait for the next turn.
 
-With no key kept, Claude reads them in your Claude sessions instead, and your Claude plan pays for it. At the start of a session, Claude offers once to read the parts waiting. The nightly task Claude offers reads them too.
+With your business's own Anthropic API key, your Supabase project reads what no computer has read an hour after the file arrived. Anthropic charges that key for each part of a file it reads. Claude tells you how many parts are waiting before you turn connections on. See anthropic.com/pricing for the rates.
+
+With no key kept, Claude reads what still waits after that hour in your Claude sessions. At the start of a session, Claude offers once to read the parts waiting. The nightly task Claude offers reads them too.
 
 Connections are worth it when many of your files are about the same customers, suppliers, people or orders. For a handful of files, or a one-off lookup, words and meaning are enough. Without connections, search still finds files by their words and their meaning.
 

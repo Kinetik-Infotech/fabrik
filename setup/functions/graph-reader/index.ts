@@ -45,6 +45,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import postgres from "npm:postgres@3.4.9";
 import Anthropic from "npm:@anthropic-ai/sdk@0.137.0";
 import { PROMPT } from "./prompt.ts";
+import { MAX_TOKENS as READ_MAX_TOKENS, MODEL as READ_MODEL, partBlock, readResult as readPart, SCHEMA as READ_SCHEMA, systemPrompt } from "./read.js";
 
 /** The level of the request's sign-in: aal2 once Supabase Auth has confirmed a token whose sign-in gave a code
  * from an authenticator app, aal1 otherwise. fabrik refuses a call at aal1 where its second factor setting says. */
@@ -60,31 +61,15 @@ function confirmed(token: string) {
 
 
 const PROJECT = Deno.env.get("SUPABASE_URL")!;
-const MODEL = "claude-haiku-5-5";
-const MAX_TOKENS = 16000;
+// The model and the schema, which fabrik work's connections handler reads with too, from read.js, which also holds
+// the limits readResult checks.
+const MODEL = READ_MODEL;
+const MAX_TOKENS = READ_MAX_TOKENS;
 // A batch's rates, in dollars a million tokens: half of Claude Haiku 5.5's $0.10 input and $0.50 output.
 // The rules are cached for an hour: a cache write costs 2 times the input rate, and a cache read 0.1 times.
 const RATES = { input: 0.05, cacheWrite: 0.1, cacheRead: 0.005, output: 0.25 };
-// The limits fabrik_save_extraction holds a part's entities and relations to.
-const LIMITS = { entities: 100, relations: 200, name: 200, type: 100, description: 2000 };
 const VAULT_KEY = "anthropic_api_key";
-const SCHEMA = {
-  type: "object", additionalProperties: false, required: ["entities", "relations"],
-  properties: {
-    entities: {
-      type: "array", items: {
-        type: "object", additionalProperties: false, required: ["name", "type", "description"],
-        properties: { name: { type: "string" }, type: { type: "string" }, description: { type: "string" } },
-      },
-    },
-    relations: {
-      type: "array", items: {
-        type: "object", additionalProperties: false, required: ["source", "target", "relationship", "keywords", "description"],
-        properties: { source: { type: "string" }, target: { type: "string" }, relationship: { type: "string" }, keywords: { type: "array", items: { type: "string" } }, description: { type: "string" } },
-      },
-    },
-  },
-};
+const SCHEMA = READ_SCHEMA;
 
 // Each request's own connection and keys: the key it uses, and a new key set_key is checking.
 const runs = new AsyncLocalStorage<{ sql: postgres.Sql; current: string; offered: string }>();
@@ -116,25 +101,9 @@ class Refusal extends Error {
 }
 const refuse = (status: number, problem: string, more: Record<string, unknown> = {}) => new Refusal(status, { ok: false, problem, ...more });
 
-/** A result's entities and relations, held to the schema and fabrik's limits, or the reason it fails. */
+/** A result's entities and relations, held to the schema and fabrik's limits, or the reason it fails, as read.js checks them. */
 export function readResult(text: string): { entities: unknown[]; relations: unknown[] } | { error: string } {
-  let got: any;
-  try { got = JSON.parse(text); } catch { return { error: "Claude's answer is not JSON" }; }
-  if (!got || typeof got !== "object" || !Array.isArray(got.entities) || !Array.isArray(got.relations))
-    return { error: "Claude's answer has no entities and relations lists" };
-  if (got.entities.length > LIMITS.entities || got.relations.length > LIMITS.relations)
-    return { error: `Claude gave ${got.entities.length} entities and ${got.relations.length} relations: a part takes at most ${LIMITS.entities} and ${LIMITS.relations}` };
-  const within = (v: unknown, max: number) => typeof v === "string" && v.trim().length >= 1 && v.trim().length <= max;
-  for (const e of got.entities) {
-    if (!e || !within(e.name, LIMITS.name) || !within(e.type, LIMITS.type) || !within(e.description, LIMITS.description))
-      return { error: `An entity is outside the schema: ${JSON.stringify(e).slice(0, 300)}` };
-  }
-  for (const r of got.relations) {
-    if (!r || !within(r.source, LIMITS.name) || !within(r.target, LIMITS.name) || !within(r.relationship, LIMITS.type) || !within(r.description, LIMITS.description)
-      || !Array.isArray(r.keywords) || r.keywords.some((k: unknown) => typeof k !== "string"))
-      return { error: `A relation is outside the schema: ${JSON.stringify(r).slice(0, 300)}` };
-  }
-  return { entities: got.entities, relations: got.relations };
+  return readPart(text) as { entities: unknown[]; relations: unknown[] } | { error: string };
 }
 
 /** The system prompt: section 19's rules, then the glossary's classes and relationships, and its terms that each name one
@@ -144,10 +113,9 @@ async function system(): Promise<string> {
   const relationships = await sql`select term, from_class, to_class from fabrik.glossary_term where kind = 'relationship' order by lower(term)`;
   const instances = await sql`select term, class, broader, left(definition, 300) as definition from fabrik_private.glossary_instances()
     order by lower(class), lower(coalesce(broader, term)), broader is not null, lower(term)`;
-  return `${PROMPT}\n\n**The glossary's classes:**\n\n${classes.map((r) => `- ${r.term}`).join("\n")}\n\n**The glossary's relationships:**\n\n${
-    relationships.map((r) => `- ${r.term}, from a ${r.from_class} to a ${r.to_class}`).join("\n") || "- The glossary has no relationships yet. Give no relations."}${
-    instances.length ? `\n\n**The glossary's terms of a class:**\n\n${instances.map((r) =>
-      `- ${r.term}, a ${r.class}${r.broader ? ` under ${r.broader}` : ""}: ${r.definition}`).join("\n")}` : ""}`;
+  return systemPrompt(PROMPT, classes as unknown as { term: string }[],
+    relationships as unknown as { term: string; from_class: string; to_class: string }[],
+    instances as unknown as { term: string; class: string; broader: string | null; definition: string }[]);
 }
 
 /** The open batch's state from the API. Once it has ended, each result is saved and the batch closed. */
@@ -203,7 +171,7 @@ async function send() {
     params: {
       model: MODEL, max_tokens: MAX_TOKENS,
       system: [{ type: "text", text: rules, cache_control: { type: "ephemeral", ttl: "1h" } }],
-      messages: [{ role: "user", content: `<part>\n${c.text.replaceAll("</part>", "</ part>")}\n</part>` }],
+      messages: [{ role: "user", content: partBlock(c.text) }],
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
     },
   }));
