@@ -21,14 +21,24 @@ Only an administrator sets Slack up. When `fabrik_get_actor` gives another `auth
 2. With the fabrik plugin, make the Slack app in Claude in Chrome, as the plugin's `fabrik:browse` skill says. Ask which Slack workspace it goes in. Open api.slack.com/apps and choose Create New App, then From a manifest. Pick that workspace, clear the sample, and type the result's `manifest` as one line of JSON. Before pressing Create, ask the administrator to approve making the app. Then open Install App and press Install to Workspace. The administrator presses Allow on Slack's page themselves.
 3. Open each key's page in Chrome and point the administrator to its field. Never read, copy or type a key yourself. The token that starts xoxb- is under OAuth & Permissions, in OAuth Tokens. It shows only once the app is installed: when it is missing, install the app first. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials. The Client Secret and Signing Secret need Show. The Anthropic API key comes from the Claude Console at platform.claude.com: open API keys and choose Create key. It starts sk-ant-. When Claude in Chrome isn't connected, the card's Make it by hand instead gives the same steps.
 4. On the card the administrator types the app's four keys and an Anthropic API key, then press Save. The app's keys are its Bot User OAuth Token, Signing Secret, Client ID and Client Secret. They type them on the card alone. Never ask for a key in the chat, and never pass one to a tool.
-5. Ask the administrator to tell each person to open the Slack card in Claude and press Connect.
+5. Tell the administrator that installing the app connects no one. Take them through section 2 for their own account now, then ask them to tell each person to say "Connect my Slack" in Claude.
 
 Turn off on the card removes every key, and Slack's answers stop. Each person's connection stays, and works again once the keys are saved again.
 
 ## 2. Connecting a person's Slack account
 
-1. Call `show_slack_connect`. The card says whether the person's Slack account is connected.
-2. Connect opens Sign in with Slack in a new tab. The person signs in to the business's workspace with the account whose email is the one they sign in to fabrik with. fabrik connects the account only when Slack confirms that email. A Connect link works once, for 10 minutes.
-3. Disconnect on the card ends the connection. The Slack app then answers the person "You aren't connected yet. Ask your administrator to connect you." until they connect again.
+Each person connects their own Slack account once. Until they do, the app answers them "You aren't connected yet. In Claude, ask for the Slack card and press Connect."
 
-No administrator and no tool can connect someone else's Slack account. When a person's Slack email isn't their fabrik email, an administrator changes one of them, and the person presses Connect again.
+1. Call `show_slack_connect`. The card says whether the person's Slack account is connected.
+2. When it isn't, give the person these steps in the reply, numbered:
+   1. Press Connect on the card. Slack's sign-in page opens in the browser.
+   2. Choose the business's workspace, at the top right of the page.
+   3. Press Allow.
+   4. Come back here and press Done.
+3. Give the result's `link` in the reply too, for a person who can't see the card. It works once, for 10 minutes. When it has run out, call `show_slack_connect` again for a new one.
+4. When they press Done, call `show_slack_connect` again. When it says connected, tell them to open the app in Slack, under Apps in the sidebar. They send it a direct message, such as "What's on my task list?"
+5. When it still isn't connected, the person's Slack email may differ from the one they sign in to fabrik with. fabrik connects only when Slack confirms that email. An administrator changes one of them, and the person presses Connect again.
+
+Disconnect on the card ends the connection, and the app stops answering the person until they connect again.
+
+No administrator and no tool can connect someone else's Slack account.

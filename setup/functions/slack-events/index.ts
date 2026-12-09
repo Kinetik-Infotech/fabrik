@@ -64,7 +64,7 @@ const KEY_SAID: Record<KeyName, string> = {
 };
 
 /** The one sentence a Slack user who isn't tied to an actor gets. */
-export const NOT_CONNECTED = "You aren't connected yet. Ask your administrator to connect you.";
+export const NOT_CONNECTED = "You aren't connected yet. In Claude, ask for the Slack card and press Connect.";
 /** What a request to change anything gets. */
 export const READ_ONLY = "Ask for that in Claude, where you can approve it.";
 /** The note in a channel, which only the asker sees, when their answer went to a direct message. */

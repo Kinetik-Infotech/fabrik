@@ -14,12 +14,25 @@ Only an administrator sets up your business's own Slack app.
 
 1. Ask Claude to set up Slack. Claude shows the Slack setup card, then makes the Slack app in Claude in Chrome from the card's manifest. You approve installing it in your workspace.
 2. Open your app at api.slack.com/apps. The Bot User OAuth Token is under OAuth & Permissions, in OAuth Tokens. It starts xoxb-, and shows only once the app is installed. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials. Type the four keys on the Slack setup card. Type an Anthropic API key, then press Save. Type them on the card alone, never in the chat.
-3. Ask each person to open the Slack card in Claude and press Connect.
+3. Connect your own Slack account, as section 2 says. Installing the app doesn't connect anyone, you included.
+4. Ask each person to connect their own Slack account. No one can connect it for them.
 
 Anthropic charges that API key for every answer in Slack. Turn off on the card removes the keys, and the app stops answering.
 
 ## 2. Connecting your Slack account
 
-Ask Claude for the Slack card and press Connect. Sign in to Slack with the email you sign in to fabrik with. fabrik connects it only when Slack confirms that email. The Connect link works once, for 10 minutes.
+Each person connects their own Slack account once. Until you do, the app doesn't answer your questions.
 
-Until you connect, the app answers "You aren't connected yet. Ask your administrator to connect you." Press Disconnect on the Slack card to stop its answers.
+1. In Claude, say "Connect my Slack".
+2. On the Slack card, press Connect. Slack's sign-in page opens in your browser.
+3. Choose your business's workspace, at the top right of the page.
+4. Press Allow.
+5. The page says your Slack account is connected. Go back to Claude and say "Done".
+6. To check, open the app in Slack, under Apps in the sidebar. Send it a direct message, such as "What's on my task list?"
+
+The Connect link works once, for 10 minutes. If it has run out, ask Claude for the Slack card again.
+
+fabrik connects your account only when your Slack email is the email you sign in to fabrik with. If they differ, ask your administrator to change one of them, then press Connect again.
+
+Until you connect, the app answers "You aren't connected yet. In Claude, ask for the Slack card and press Connect." Press Disconnect on the Slack card to stop its answers.
+
