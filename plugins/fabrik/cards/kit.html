@@ -50,9 +50,18 @@
 }
 body { margin: 0; padding: 0 4px; font: 14px/1.45 var(--fk-body-font); color: var(--fg); background: transparent; }
 button, select, input { font: inherit; color: inherit; }
-.fk { display: grid; gap: 12px; padding: 6px 0 12px; }
-.fk-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
-.fk-head h2 { margin: 0; font: 600 20px/1.2 var(--fk-heading-font); letter-spacing: -.01em; flex: 1 1 240px; overflow-wrap: anywhere; }
+/* The frame every card takes: one panel with a rule round it, 600px wide at most. A card whose content needs the width,
+ * such as a board, adds wide. Inside it, top to bottom: the head, one line, the card's sections, its buttons, its status line. */
+.fk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; box-sizing: border-box; max-width: 600px; margin: 2px 0 8px; padding: 20px 22px 22px; border: 1px solid var(--line); border-radius: 14px; }
+.fk.wide { max-width: none; }
+/* A stack inside the panel, for content a card draws again: the panel's spacing with no rule of its own. */
+.fk-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+/* The head: the mark and the product's name, the business's name at the right, and the card's title under them. */
+.fk-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.fk-product { font: 600 17px/1.2 var(--fk-heading-font); letter-spacing: -.01em; }
+.fk-biz { margin-left: auto; max-width: 60%; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fk-biz:empty { display: none; }
+.fk-head h2 { margin: 10px 0 0; font: 600 28px/1.15 var(--fk-heading-font); letter-spacing: -.02em; flex: 1 1 100%; overflow-wrap: anywhere; }
 /* The hand-drawn rule under a title, in the host's text colour. */
 .fk > .fk-head, .fk-hand { position: relative; padding-bottom: 10px; }
 .fk > .fk-head::after, .fk-hand::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: currentColor; opacity: .55;
@@ -69,14 +78,40 @@ button, select, input { font: inherit; color: inherit; }
 body:has(.fk-wait) .fk-head > .fk-logo { animation: fk-mark-in .45s ease backwards, fk-mark-step .5s ease-in-out .45s infinite alternate; }
 @media (hover: hover) { .fk-head > .fk-logo:hover { translate: 0 -3px; } }
 @media (prefers-reduced-motion: reduce) { .fk-head > .fk-logo, body:has(.fk-wait) .fk-head > .fk-logo { animation: none; transition: none; } .fk-head > .fk-logo:hover { translate: none; } }
-.fk-sub { color: var(--muted); font-size: 13px; }
+.fk-sub { margin: 0; color: var(--muted); font-size: 13px; }
 .fk-refused { color: var(--danger); overflow-wrap: anywhere; }
-.fk-btn { padding: 3px 12px; border: 1px solid var(--fk-accent); border-radius: var(--radius); background: transparent; color: var(--fk-accent-text); cursor: pointer; }
+/* A section's heading, and the rows under it: each row a line with a rule below, its own small button at the right. An
+ * empty section is one muted row, directly above the button that fills it. */
+.fk-h { margin: 10px 0 -4px; font: 500 13px/1.3 var(--fk-body-font); color: var(--muted); }
+.fk-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.fk-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; min-height: 46px; box-sizing: border-box; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.fk-row:has(> .fk-ic) { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.fk-row b { font-weight: 600; }
+.fk-row small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+.fk-row-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.fk-empty { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); color: var(--muted); }
+/* A button is outlined. A card fills one, its main action, with the key colour. A row's own button is small. */
+.fk-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 42px; padding: 0 16px; border: 1.5px solid var(--fk-accent); border-radius: var(--radius); background: transparent; color: var(--fk-accent-text); font-weight: 600; text-align: center; cursor: pointer; transition: transform .1s ease; }
 .fk-btn:hover, .fk-item:hover { background: var(--soft); }
-/* fabrik's buttons are filled with the key colour, black by day, as fabrik.tech's are. */
-:root:not([data-brand="beagle"]) .fk-btn { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); }
-:root:not([data-brand="beagle"]) .fk-btn:hover { background: var(--fk-key); opacity: .85; }
-.fk-btn:disabled { opacity: .5; cursor: default; }
+.fk-btn:active { transform: scale(.97); }
+.fk-btn.main { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); }
+.fk-btn.main:hover { background: var(--fk-key); opacity: .85; }
+.fk-btn.small { min-height: 32px; padding: 0 12px; font-size: 13.5px; }
+.fk-btn:disabled { opacity: .55; cursor: default; }
+.fk-btn.is-asked { opacity: 1; background: var(--soft); }
+/* The card's buttons: a grid of two columns at its foot, one column on a narrow card. An odd last button takes the row. */
+.fk-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.fk-acts > :nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])) { grid-column: 1 / -1; }
+@media (max-width: 420px) {
+  .fk-acts { grid-template-columns: minmax(0, 1fr); }
+  .fk-row { grid-template-columns: minmax(0, 1fr); }
+  .fk-row:has(> .fk-ic) { grid-template-columns: 20px minmax(0, 1fr); }
+  .fk-row > .fk-btn, .fk-row > .fk-row-acts { grid-column: -2 / -1; justify-self: start; justify-content: flex-start; }
+}
+/* The status line under the buttons: what the last press did, or why it was refused. */
+.fk-said { min-height: 22px; margin: 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.fk-said.fk-refused { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .fk-btn { transition: none; } .fk-btn:active { transform: none; } }
 /* A switch: a button with role="switch" and aria-checked, a track with a knob, and its label beside it. */
 .fk-switch { display: inline-flex; justify-self: start; align-items: center; gap: 10px; padding: 2px 0; border: 0; background: transparent; color: var(--fg); font: inherit; cursor: pointer; text-align: left; }
 .fk-switch:disabled { opacity: .5; cursor: default; }
@@ -87,7 +122,7 @@ body:has(.fk-wait) .fk-head > .fk-logo { animation: fk-mark-in .45s ease backwar
 .fk-switch:focus-visible { outline: none; }
 .fk-switch:focus-visible .fk-switch-track { outline: 2px solid var(--fk-key); outline-offset: 2px; }
 input[type="checkbox"] { accent-color: var(--fk-key); }
-.fk-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; background: transparent; cursor: pointer; min-width: 0; }
+.fk-item { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); padding: 8px 4px; background: transparent; cursor: pointer; min-width: 0; }
 .fk-item b { font: 600 15px/1.25 var(--fk-heading-font); overflow-wrap: anywhere; }
 .fk-item.gap { border-style: dashed; }
 .fk-badges { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -95,7 +130,8 @@ input[type="checkbox"] { accent-color: var(--fk-key); }
 .fk-badge.late { color: var(--late); }
 .fk-badge.due { color: var(--due); }
 .fk-badge.blocked { color: var(--late); }
-.fk-panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--soft); display: grid; gap: 6px; }
+/* A panel inside the card, such as an open record: a rule above it, and no rule round it or fill of its own. */
+.fk-panel { border-top: 1px solid var(--line); padding: 12px 0 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .fk-panel[hidden] { display: none; }
 .fk [hidden] { display: none !important; }
 .fk-panel h3 { margin: 0; font: 600 17px/1.25 var(--fk-heading-font); overflow-wrap: anywhere; }
@@ -128,7 +164,10 @@ input[type="checkbox"] { accent-color: var(--fk-key); }
 /* An icon: an uneven line in the text colour, with one part filled amber. */
 .fk-ic { display: block; width: 34px; height: 34px; flex: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .fk-ic .g { fill: var(--fk-key); stroke: none; }
-@media (max-width: 560px) { .fk-table th { width: 40%; } .fk-head h2 { font-size: 18px; } }
+/* A button's or a row's icon: the same drawing at 20px, with a heavier line and its filled part in the text colour. */
+.fk-ic.small { width: 20px; height: 20px; stroke-width: 3.4; }
+.fk-ic.small .g { fill: currentColor; opacity: .22; }
+@media (max-width: 560px) { .fk-table th { width: 40%; } .fk-head h2 { font-size: 24px; } .fk { padding: 16px 16px 18px; } }
 </style>
 <script>
 // fabrik's card kit: the helpers every card's code uses. card is the shell's: card.call runs one of the card's tools, and
@@ -182,16 +221,28 @@ var ICONS = {
   "dot": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"9\"/><circle cx=\"24\" cy=\"24\" r=\"10\"/>"
 };
 
-/** An icon by its name, from ICONS, as an <svg> drawn rough as fabrik.tech's are; the dot for a name it doesn't have. */
-function icon(name) {
+// The drawings a card's own buttons use, beside those of ICONS. A record's row never names one of these.
+var ACT_ICONS = {
+  "help": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"17\"/><path d=\"M24 6Q41.4 6.6 42 24Q41.4 41.4 24 42Q6.6 41.4 6 24Q6.6 6.6 24 6Z\"/><path d=\"M18 19Q18.3 13 24 13Q30 13.3 30 18.5Q29.7 22.5 24 25.5V29\"/><path d=\"M24 35V35.6\"/>",
+  "dashboard": "<path class=\"g\" d=\"M8 8H21V21H8Z\"/><path d=\"M7 7Q14 6.6 21 7V21H7Z\"/><path d=\"M27 7Q34 6.6 41 7V21H27Z\"/><path d=\"M7 27H21V41Q14 41.4 7 41Z\"/><path d=\"M27 27H41V41Q34 41.4 27 41Z\"/>",
+  "plus": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"17\"/><path d=\"M24 6Q41.4 6.6 42 24Q41.4 41.4 24 42Q6.6 41.4 6 24Q6.6 6.6 24 6Z\"/><path d=\"M24 15V33M15 24H33\"/>",
+  "search": "<circle class=\"g\" cx=\"21\" cy=\"21\" r=\"12\"/><path d=\"M21 8Q33.5 8.5 34 21Q33.5 33.5 21 34Q8.5 33.5 8 21Q8.5 8.5 21 8Z\"/><path d=\"M31 31L42 42\"/>",
+  "refresh": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"6\"/><path d=\"M40 25Q39 39.5 24 40Q8.5 39.5 8 24Q8.5 8.5 24 8Q32 8.2 37 14\"/><path d=\"M38 5V15H28\"/>",
+  "close": "<circle class=\"g\" cx=\"24\" cy=\"24\" r=\"17\"/><path d=\"M24 6Q41.4 6.6 42 24Q41.4 41.4 24 42Q6.6 41.4 6 24Q6.6 6.6 24 6Z\"/><path d=\"M17 17L31 31M31 17L17 31\"/>"
+};
+
+/** An icon by its name, from ICONS, as an <svg> drawn rough as fabrik.tech's are; the dot for a name it doesn't have.
+ * small draws it at 20px in the text's own line, for a button or a row, and takes a name from ACT_ICONS too. */
+function icon(name, small) {
   if (typeof document !== "undefined" && !document.getElementById("fk-rough")) {
     var defs = document.createElement("div");
     defs.innerHTML = '<svg width="0" height="0" style="position: absolute" aria-hidden="true"><filter id="fk-rough" x="-10%" y="-10%" width="120%" height="120%">' +
       '<feTurbulence type="fractalNoise" baseFrequency="0.07" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="1.6" xChannelSelector="R" yChannelSelector="G"/></filter></svg>';
     (document.body || document.documentElement).appendChild(defs.firstChild);
   }
-  var inside = Object.prototype.hasOwnProperty.call(ICONS, name) ? ICONS[name] : ICONS.dot;
-  return '<svg class="fk-ic" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#fk-rough)">' + inside + "</g></svg>";
+  var has = Object.prototype.hasOwnProperty;
+  var inside = has.call(ICONS, name) ? ICONS[name] : small && has.call(ACT_ICONS, name) ? ACT_ICONS[name] : ICONS.dot;
+  return '<svg class="fk-ic' + (small ? " small" : "") + '" viewBox="0 0 48 48" aria-hidden="true"><g filter="url(#fk-rough)">' + inside + "</g></svg>";
 }
 function $(id) { return document.getElementById(id); }
 /** A tool result's text. */
@@ -256,13 +307,13 @@ function fieldsTable(fields) {
 }
 
 /** A record as fabrik_show_record gives it: its title, kind, scope and version, its reason, its fields and its links. A
- * model's graph is counted, not listed. Each link opens the record it goes to. */
+ * model's graph is counted, not listed. Each link opens the record it goes to. The grid's Close closes it. */
 function recordHtml(r) {
   var payload = Object.assign({}, r.payload || {});
   var graph = payload.graph;
   delete payload.graph;
   var links = r.links || [];
-  return '<div class="fk-head"><h3 id="fk-record-title">' + esc(r.title) + '</h3><button class="fk-btn" data-close>Close</button></div>' +
+  return '<div class="fk-head"><h3 id="fk-record-title">' + esc(r.title) + "</h3></div>" +
     '<p class="fk-sub">' + esc([KINDS[r.kind] || r.kind, r.scope_name, "version " + r.version_number, "saved " + full(r.saved_at)].filter(Boolean).join(" · ")) + "</p>" +
     (r.reason ? "<p>" + esc(r.reason) + "</p>" : "") +
     fieldsTable(payload) +
@@ -273,29 +324,116 @@ function recordHtml(r) {
     }).join("") + "</ul>" : '<p class="fk-sub">No links.</p>');
 }
 
+/** Shows the panel, or hides and empties it, and with it Close, the button of the card's grid that closes it. */
+function panelShown(panel, shown) {
+  panel.hidden = !shown;
+  if (!shown) panel.innerHTML = "";
+  if ($("fk-close")) $("fk-close").hidden = !shown;
+}
 /** Opens a record in the panel: its fields and links, read now through card_record. Close hides the panel. */
 function openRecord(panel, id) {
-  panel.hidden = false;
+  panelShown(panel, true);
   panel.innerHTML = '<p class="fk-sub fk-wait">Opening the record…</p>';
   return read("card_record", { record: id }).then(function (r) { panel.innerHTML = recordHtml(r); }, function (e) { failed(panel, e); });
 }
-/** Wires a container's buttons: one with data-open opens its record in the panel, and Close closes the panel. */
+/** Wires a container's buttons: one with data-open opens its record in the panel. Close, the grid's button with the id
+ * fk-close, closes the panel. */
 function wireRecords(container, panel) {
   container.addEventListener("click", function (e) {
-    var t = e.target && e.target.closest ? e.target.closest("[data-open],[data-close]") : null;
-    if (!t) return;
-    if (t.hasAttribute("data-close")) { panel.hidden = true; panel.innerHTML = ""; return; }
-    openRecord(panel, t.getAttribute("data-open"));
+    var t = e.target && e.target.closest ? e.target.closest("[data-open]") : null;
+    if (t) openRecord(panel, t.getAttribute("data-open"));
+  });
+  var close = $("fk-close");
+  if (close && !close.hasAttribute("data-wired")) {
+    close.setAttribute("data-wired", "");
+    close.addEventListener("click", function () { panelShown(panel, false); });
+  }
+}
+
+// ---- The card's buttons and its status line ----
+
+/** Writes the card's status line, under its buttons: what the last press did, a refusal, or that the card waits. */
+function tell(text, refused, waiting) {
+  var p = $("fk-said");
+  if (!p) return;
+  p.className = "fk-said" + (refused ? " fk-refused" : "") + (waiting ? " fk-wait" : "");
+  p.textContent = text || "";
+}
+/** Puts a request in the person's message box, for a press of button. Every button rests for a moment, so one press
+ * sends one request, and a press on a resting button sends none. A button a card marks data-sent stays off. The status line then says to press Enter, or, where Claude takes no message from a card, what to
+ * type. It gives whether Claude took the request. */
+function sends(button, ask) {
+  if (button && button.disabled) return Promise.resolve(false);
+  var rested = [].slice.call(document.querySelectorAll("button:not(:disabled)"));
+  rested.forEach(function (b) { b.disabled = true; });
+  if (button) button.classList.add("is-asked");
+  setTimeout(function () {
+    rested.forEach(function (b) { if (!b.hasAttribute("data-sent")) b.disabled = false; });
+    if (button) button.classList.remove("is-asked");
+  }, 1200);
+  var typed = function () { tell("Type this to Claude: " + ask); return false; };
+  if (!card.ask) return Promise.resolve(typed());
+  return card.ask(ask).then(function () { tell("It's in your message box. Press Enter to send it."); return true; }, typed);
+}
+/** A button of the card's grid: its icon at 20px and its label. */
+function actButton(a) {
+  var b = document.createElement("button");
+  b.type = "button";
+  b.className = "fk-btn" + (a.main ? " main" : "");
+  if (a.id) b.id = a.id;
+  b.innerHTML = (a.icon ? icon(a.icon, true) : "") + "<span>" + esc(a.label) + "</span>";
+  b.addEventListener("click", function () { if (a.ask) sends(b, a.ask); else if (a.press) a.press(b); });
+  return b;
+}
+/** Draws the card's own buttons in its grid, before Dashboard and Help, in place of those it drew before. Each is
+ * { label, icon, main, id } with ask, a request a press puts in the message box, or press, the card's own function,
+ * which takes the button. One of a card's buttons is main, the filled one. */
+function actions(list) {
+  var grid = $("fk-acts");
+  [].slice.call(grid.querySelectorAll("[data-act]")).forEach(function (b) { b.remove(); });
+  var foot = grid.querySelector("[data-foot]");
+  list.forEach(function (a) {
+    var b = actButton(a);
+    b.setAttribute("data-act", "");
+    grid.insertBefore(b, foot);
+  });
+}
+/** Ends the card's grid with Dashboard and Help, each a request to Claude. The home card has Help alone, and the help
+ * card Dashboard alone. main fills Dashboard, for a card with no action of its own. It also puts each icon a button
+ * of the card's markup names, as data-icon, in front of its label. */
+function footer(options) {
+  var grid = $("fk-acts");
+  if (!grid || grid.querySelector("[data-foot]")) return;
+  [].slice.call(document.querySelectorAll("button[data-icon]")).forEach(function (b) {
+    b.innerHTML = icon(b.getAttribute("data-icon"), true) + "<span>" + b.innerHTML + "</span>";
+    b.removeAttribute("data-icon");
+  });
+  [{ label: "Dashboard", icon: "dashboard", ask: "Dashboard", card: "home", main: !!(options && options.main) },
+    { label: "Help", icon: "help", ask: "Help", card: "help" }].forEach(function (a) {
+    if (card.name === a.card) return;
+    var b = actButton(a);
+    b.setAttribute("data-foot", "");
+    grid.appendChild(b);
   });
 }
 
-/** Starts the card once Claude gives the tool's result: draws a refusal, or calls begin with the result's data. */
+/** Starts the card once Claude gives the tool's result: draws a refusal, or calls begin with the result's data. A
+ * refusal replaces the card's body, so the card's own buttons go with it, and Dashboard and Help stay. Before
+ * that it ends the card's grid with Dashboard and Help, unless the card's own code did. The result names the business
+ * whose {{product}} this is, which the head's chip then shows. */
 function onResult(begin) {
   var begun = false;
+  footer();
   card.on("ui/notifications/tool-result", function (p) {
     if (begun) return;
     begun = true;
-    if (p.isError) { failed($("fk-body"), new Error(textOf(p))); return; }
+    var named = $("fk-business"), from = (p.structuredContent || {}).fabrik || {};
+    if (named) named.textContent = typeof from.business === "string" ? from.business : "";
+    if (p.isError) {
+      [].slice.call(document.querySelectorAll("#fk-acts > :not([data-foot])")).forEach(function (b) { b.hidden = true; });
+      failed($("fk-body"), new Error(textOf(p)));
+      return;
+    }
     firstData = (p._meta && p._meta.card_data) || null;
     begin(p.structuredContent || {}, p._meta || {});
   });

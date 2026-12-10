@@ -7,17 +7,21 @@ description: Use when a person asks "What is outstanding?", says Dashboard or ho
 
 Outstanding shows a person what is theirs to do in fabrik. Their tasks are the open tasks assigned to them, and the open tasks they own that nobody is assigned to. A task is open until it is completed or cancelled.
 
-"What is outstanding?", "Dashboard" and "home" are one request. The Dashboard button above the message box sends "What is outstanding?". The agent never asks which dashboard the person means.
+"What is outstanding?", "Dashboard" and "home" are one request. The Dashboard button above the message box sends "What is outstanding?". The Dashboard button at the end of each card sends "Dashboard". The agent never asks which dashboard the person means.
 
 ## 1. Show the home card
 
 The agent calls the connector's `show_home` with no arguments, then ends the turn with no question. It adds no lead-in and says nothing about what the card holds.
 
-The card reads the person's tasks from fabrik itself, as the person. It shows their name, the day, and how many tasks are open, overdue and due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending. On the card the person opens a task, and starts, pauses or completes it once they press Yes. They also open its project's board, add a task and open the Login card.
+The card reads the person's tasks from fabrik itself, as the person. Its title is Dashboard. The line under it names the business, and says whether the person is an administrator. Three tabs count the person's open tasks, the overdue ones and those due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending.
 
-The card shows a New tile when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
+On the card the person opens a task, and starts, pauses or completes it once they press Yes. They also open its project's board.
 
-The card shows a Work tile while the business's own work waits in the scopes the person reads: files waiting for their text, parts waiting to be found by meaning or read for connections, and jobs. Each line says how many were done in the last hour, and who does them. Its button sends "How far along is fabrik's work?", which section 3 answers.
+The card ends with four buttons. New task adds a task on the card. Projects sends "Show my projects.", Logins sends "Show my shared logins." and Help sends "Help". The line under the buttons says what the last press did.
+
+Under the heading Waiting, the card shows a New row when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
+
+It shows a Work row there while the business's own work waits in the scopes the person reads. That work is files waiting for their text, parts waiting to be found by meaning or read for connections, and jobs. Each line says how many were done in the last hour, and who does them. Its button sends "How far along is fabrik's work?", which section 3 answers.
 
 When `show_home` is refused, the agent's whole reply is fabrik's own message, as it came.
 

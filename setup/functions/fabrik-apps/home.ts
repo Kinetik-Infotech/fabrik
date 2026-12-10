@@ -1,15 +1,16 @@
 // The home card. show_home shows it, with no arguments, and the card reads everything itself, as the signed-in person,
 // through four app-only tools that card_call runs for the home card alone.
 //
-// home_state gives the person's name, the day, three counts (open, overdue and due this week) and the rows. A row is an
+// home_state gives the person's name, whether they are an administrator, the day, three counts (open, overdue and due
+// this week) and the rows. A row is an
 // open task that is assigned to the person, as fabrik_get_assigned gives them, or one the person owns that nobody is
 // assigned to, from every activity the person may read. A deleted task is left out. Each row gives the task's project, or
 // its scope where it is in none, its due day, and one tag: Overdue, Due today, In progress, Paused or Pending. Dated
 // tasks come first, soonest due first, then the undated by priority, then by title.
 //
-// home_state also gives the New tile: how many items have arrived that the person hasn't been shown, by triage's class,
-// from fabrik_waiting_items, or null when none waits. Its button asks Claude, as the person, "Show what's new.", which
-// the outstanding skill answers.
+// home_state also gives the new items: how many have arrived that the person hasn't been shown, by triage's class,
+// from fabrik_waiting_items, or null when none waits. The card shows them as a row under Waiting, whose button asks
+// Claude, as the person, "Show what's new.", which the outstanding skill answers.
 //
 // home_task reads one task for the card's Open. home_task_state starts, pauses or completes it, as the person, only
 // while fabrik holds the version the card read: a task changed since is refused, and nothing is saved. Completing it
@@ -33,7 +34,7 @@ const rankOf = (p: unknown) => PRIORITY[String(p)] ?? 3;
 
 /** A day's date in the UK, as 2026-12-01. */
 export const ukDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
-/** The day as the greeting shows it: Tuesday 1 December. */
+/** The day as home_state gives it: Tuesday 1 December. */
 const longDay = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/London" }).replace(",", "");
 /** A due day as a row shows it: Thu 3 Dec. */
 const shortDay = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/London" }).replace(",", "");
@@ -113,7 +114,7 @@ async function assigned(ctx: Ctx): Promise<any[] | Result> {
   return tasks;
 }
 
-/** What the home card draws: the person's name, the day, the counts and the rows. */
+/** What the home card draws: the person's name, whether they are an administrator, the day, the counts and the rows. */
 async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
   const me = await data(ctx, "fabrik_get_actor");
   if (!me.ok) return me.result;
@@ -138,7 +139,7 @@ async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
     };
   });
   return answer({
-    title: String(me.data.display_name ?? ""), day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work,
+    title: String(me.data.display_name ?? ""), administrator: me.data.authority_class === "administrator", day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work,
     counts: { open: rows.length, overdue: rows.filter((r) => r.tone === "late").length, week: rows.filter((r) => r.week).length },
     rows,
   });
@@ -146,12 +147,12 @@ async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** The New tile's counts: the items waiting for the person, at most WAITING_LIMIT, by triage's class, and the noise. */
+/** The New row's counts: the items waiting for the person, at most WAITING_LIMIT, by triage's class, and the noise. */
 export type News = { suspect: number; action: number; promise: number; know: number; noise: number; total: number; more: boolean };
 /** The most waiting items fabrik_waiting_items lists. */
 const WAITING_LIMIT = 50;
 
-/** The New tile's counts, from fabrik_waiting_items, or null when no item waits for the person or fabrik can't say. */
+/** The New row's counts, from fabrik_waiting_items, or null when no item waits for the person or fabrik can't say. */
 export async function newItems(ctx: Ctx): Promise<News | null> {
   const { data, error } = await ctx.fabrik.rpc("fabrik_waiting_items", { p_limit: WAITING_LIMIT });
   if (error || !data) return null;
@@ -162,11 +163,11 @@ export async function newItems(ctx: Ctx): Promise<News | null> {
   news.total = news.suspect + news.action + news.promise + news.know;
   return news.total ? news : null;
 }
-/** One kind of the business's own work, as the home card's Work tile shows it: what waits, how many were done in the
+/** One kind of the business's own work, as the home card's Work row shows it: what waits, how many were done in the
  * last hour, and who does it now: you, other, database or session, as fabrik_work_status names them. */
 export type WorkLine = { kind: string; label: string; unit: string; waiting: number; at_least: boolean; done_last_hour: number; now: string[] };
 
-/** The Work tile's lines, from fabrik_work_status as the person: each kind of work in the scopes they read that still
+/** The Work row's lines, from fabrik_work_status as the person: each kind of work in the scopes they read that still
  * waits, or null when none waits or fabrik can't say. A line holds counts alone, never a file's name. */
 export async function projectWork(ctx: Ctx): Promise<WorkLine[] | null> {
   const { data, error } = await ctx.fabrik.rpc("fabrik_work_status");
@@ -182,13 +183,13 @@ export async function projectWork(ctx: Ctx): Promise<WorkLine[] | null> {
 const WAITING: Record<string, [string, string]> = { match: ["match needs", "matches need"], term: ["term needs", "terms need"],
   field: ["field meaning needs", "field meanings need"], relation: ["relation needs", "relations need"] };
 
-/** A system Data mapper has read, as the home card's tile shows it. */
+/** A system Data mapper has read, as its row on the home card shows it. */
 export type Tile = { source: string; system: string; icon: string; labels: number; rows: number; object: string; at: string | null };
 
 /**
- * The home card's tiles and lines about the systems fabrik copies. A tile for each source whose record holds what Data
+ * The home card's rows and lines about the systems fabrik copies. A row for each source whose record holds what Data
  * mapper learned, the latest first, at most 4, from fabrik_list_sources and each source record. The lines say what
- * waits for a person, such as "12 matches need you.", from fabrik_source_report. While no source has a tile, the lines
+ * waits for a person, such as "12 matches need you.", from fabrik_source_report. While no source has a row, the lines
  * also keep the latest run's report, naming the system where it read one: "Data mapper saved 9 terms for your
  * calendar. Ask me to correct any of them." A line says when matching last ran, or that it waits for a computer. None
  * for a project without sources, or one whose report fabrik can't give.
@@ -270,9 +271,10 @@ const NAMES: Record<string, string> = { pending: "Pending", in_progress: "In pro
 
 const showHome = tool({
   name: "show_home",
-  description: "Show the home card, as the outstanding skill describes: the signed-in person's name, the day, counts of open, overdue and " +
-    "due-this-week tasks, and a row for each open task assigned to them or owned by them with nobody assigned. On the card the person " +
-    "opens a task, starts, pauses or completes it, opens its project's board, adds a task and opens the Login card. A New tile counts the " +
+  description: "Show the home card, the dashboard, as the outstanding skill describes: whether the signed-in person is an administrator of the " +
+    "business, what waits for them, tabs that count their open, overdue and due-this-week tasks, and a row for each open task assigned " +
+    "to them or owned by them with nobody assigned. On the card the person opens a task, starts, pauses or completes it, opens its " +
+    "project's board, adds a task, and asks for their projects, the Login card and help. A row under Waiting counts the " +
     "items that have arrived the person hasn't been shown; its button sends \"Show what's new.\". It takes no arguments. " +
     "The card reads fabrik itself, as the person. After the card is shown, end the turn with no question.",
   input: z.object({}),
@@ -285,7 +287,7 @@ const showHome = tool({
 
 const homeStateTool = appTool(["home"], {
   name: "home_state",
-  description: "Read what the home card draws: the person's name, the day, the counts, a row for each open task assigned to them or owned by them with nobody assigned, and the New tile's counts.",
+  description: "Read what the home card draws: the person's name, whether they are an administrator, the day, the counts, a row for each open task assigned to them or owned by them with nobody assigned, and the new items' counts.",
   input: z.object({}),
   run: (ctx) => homeState(ctx),
 });

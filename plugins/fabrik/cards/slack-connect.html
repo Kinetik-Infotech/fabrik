@@ -1,30 +1,34 @@
 <style>
-.sc-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.sc-buttons a.fk-btn { text-decoration: none; }
+a.fk-btn { text-decoration: none; }
+.sc-about, #sc-steps { margin: 0; }
+#sc-steps { padding-left: 20px; display: grid; gap: 2px; }
 </style>
 <div class="fk">
   <div class="fk-head"><h2>Slack</h2></div>
-  <div id="fk-body">
-    <p class="fk-sub">Ask your {{product}} agent in Slack, in a direct message to the app or by mentioning it in a channel. Each answer comes to you alone, in a direct message, and reads only what you can open in {{product}}. In Slack it only reads: ask for changes in Claude.</p>
-    <p id="sc-state"></p>
+  <p class="fk-sub">Ask your {{product}} agent in Slack, where each answer comes to you alone.</p>
+  <div class="fk-stack" id="fk-body">
+    <h3 class="fk-h">How it answers</h3>
+    <p class="sc-about">Send the app a direct message, or mention it in a channel. Each answer comes to you in a direct message, and reads only what you can open in {{product}}. In Slack it only reads: ask for changes in Claude.</p>
     <ol id="sc-steps" hidden>
       <li>Press Connect. Slack's sign-in page opens in your browser.</li>
       <li>Choose your business's workspace, at the top right of the page.</li>
       <li>Press Allow, then come back to Claude.</li>
     </ol>
-    <div class="sc-buttons">
-      <a class="fk-btn" id="sc-connect" target="_blank" rel="noopener noreferrer" hidden>Connect</a>
-      <button class="fk-btn" id="sc-disconnect" type="button" hidden>Disconnect</button>
-    </div>
-    <p id="sc-said" aria-live="polite"></p>
+    <p class="fk-empty" id="sc-state"></p>
   </div>
+  <div class="fk-acts" id="fk-acts">
+    <a class="fk-btn main" id="sc-connect" target="_blank" rel="noopener noreferrer" hidden>Connect</a>
+    <button type="button" class="fk-btn" id="sc-disconnect" hidden>Disconnect</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
 // The Slack card: whether the person's own Slack account is connected, from show_slack_connect's result. Connect opens
 // the person's own Sign in with Slack, which connects only when Slack confirms the email they sign in to fabrik with.
 // The link works for ten minutes and once, so the card asks slack_connect_link for a new one after each press.
-// Disconnect calls slack_disconnect.
-function say(text, refused) { var p = $("sc-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+// Disconnect calls slack_disconnect. One line says whether the account is connected, directly above Connect. Where
+// Slack isn't set up, that line says an administrator sets it up, since no button here does.
+function say(text, refused) { tell(text, refused); }
 function show(given) {
   var connected = given.connected === true, setUp = given.set_up === true;
   $("sc-state").textContent = !setUp ? "Slack isn't set up for {{product}} yet. Ask your administrator to set it up."

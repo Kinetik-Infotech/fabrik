@@ -3,23 +3,29 @@
 .rc-filters label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
 .rc-filters select, .rc-filters input { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; min-width: 0; }
 .rc-filters input { width: min(240px, 100%); }
-.rc-list { display: grid; gap: 6px; }
+.rc-list { display: grid; }
 </style>
 <div class="fk">
-  <div class="fk-head"><h2>Records</h2><span class="fk-sub" id="rc-count"></span></div>
+  <div class="fk-head"><h2>Records</h2></div>
+  <p class="fk-sub">The records you can read, newest save first.</p>
   <form class="rc-filters" id="rc-filters">
     <label>Kind <select id="rc-kind"><option value="">Any</option><option value="activity">Activity</option><option value="decision">Decision</option><option value="evidence">Evidence</option><option value="model">Model</option></select></label>
     <label>Scope <select id="rc-scope"><option value="">Any</option></select></label>
     <label>Title <input id="rc-title" type="search" placeholder="Words of the title"></label>
-    <button class="fk-btn" id="rc-find" type="submit">Find</button>
   </form>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <div class="fk-panel" id="fk-panel" hidden></div>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
-  <button class="fk-btn" id="rc-more" hidden>More</button>
+  <div class="fk-acts" id="fk-acts">
+    <button type="submit" form="rc-filters" class="fk-btn main" id="rc-find" data-icon="search">Find</button>
+    <button type="button" class="fk-btn" id="rc-more" hidden>More</button>
+    <button type="button" class="fk-btn" id="fk-close" data-icon="close" hidden>Close</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
 // The records card: the records the person may read, newest save first, 25 at a time, found with card_find_records by
-// kind, scope and words of the title. Each opens its fields and links in the panel, through card_record.
+// kind, scope and words of the title. Each opens its fields and links in the panel, through card_record, and Close
+// closes it. The status line says how many records are shown.
 var count = 0, page = null;
 
 function row(r) {
@@ -45,12 +51,13 @@ function find(more) {
     if (!more) { body.innerHTML = '<div class="rc-list" id="rc-list"></div>'; count = 0; }
     $("rc-list").insertAdjacentHTML("beforeend", d.items.map(row).join(""));
     count += d.items.length;
-    if (!count) body.innerHTML = '<p class="fk-sub" id="rc-list">No record you can read matches.</p>';
-    $("rc-count").textContent = count ? count + (d.next_cursor ? " shown, more to read" : count === 1 ? " record" : " records") : "";
+    if (!count) body.innerHTML = '<p class="fk-empty" id="rc-list">No record you can read matches.</p>';
+    tell(count ? count + (d.next_cursor ? " shown, more to read." : count === 1 ? " record." : " records.") : "");
     $("rc-more").hidden = !d.next_cursor;
   }, function (e) { failed(body, e); }).then(function () { $("rc-find").disabled = false; });
 }
 
+// Find is the filters' submit button, though it is in the grid: a press, or Enter in the title's box, finds.
 $("rc-filters").addEventListener("submit", function (e) { e.preventDefault(); find(false); });
 $("rc-more").addEventListener("click", function () { find(true); });
 wireRecords($("fk-body"), $("fk-panel"));

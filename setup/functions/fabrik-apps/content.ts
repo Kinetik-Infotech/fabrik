@@ -14,7 +14,7 @@ import { UPGRADE_PUBLIC_KEY } from "./upgrade-key.ts";
 
 /** The card tools' version the pages in this function need. A card page that calls a new or changed card tool raises it,
  * and that release needs a deploy of fabrik-apps. The content bundle's needs must be at most this. */
-export const CONTENT_API = 3;
+export const CONTENT_API = 4;
 
 export type Guide = { topic: string; title: string; text: string };
 export type Content = { serial: number; from: "bundle" | "built"; cards: Record<string, string>; guides: Guide[] };

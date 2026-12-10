@@ -1,70 +1,70 @@
 <style>
-/* The help card: what a person can do with fabrik, as a grid of tiles in the home card's look. Text and background are
- * the host's, so the card reads in light and dark mode; fabrik's kit gives the amber, the fonts and the icons. */
-.hp {
-  --hp-surface: var(--soft);
-  container-type: inline-size; min-width: 0; display: grid; gap: 14px; padding: 6px 0 12px;
-}
+/* The help card: what a person can do with fabrik, as outlined tiles under four headings. The kit gives the panel, the
+ * headings, the icons, Dashboard and the status line. */
+.hp { container-type: inline-size; }
 .hp * { box-sizing: border-box; }
-.hp-top { background: var(--hp-surface); border-left: 3px solid var(--fk-accent); border-radius: 0 var(--radius) var(--radius) 0; padding: 14px 18px; display: grid; gap: 6px; }
-.hp-top .fk-head h2 { font-size: clamp(22px, 7cqw, 34px); line-height: 1.1; font-weight: 700; min-width: 0; }
-.hp-lead { margin: 0; font-size: 15px; color: var(--muted); }
 .hp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; }
-.hp-tile { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; align-items: start; align-content: start; width: 100%; text-align: left; color: inherit; font: inherit;
-  background: var(--hp-surface); border: 0; border-radius: 14px; padding: 12px 14px; min-width: 0; cursor: pointer; }
-.hp-tile:hover b, .hp-tile:focus-visible b { text-decoration: underline; }
+.hp-tile { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px 10px; align-items: start; align-content: start; width: 100%; text-align: left; color: inherit; font: inherit;
+  background: transparent; border: 1.5px solid var(--line); border-radius: var(--radius); padding: 10px 12px; min-width: 0; cursor: pointer; transition: transform .1s ease; }
+.hp-tile:hover, .hp-tile.is-asked { background: var(--soft); }
+.hp-tile:active { transform: scale(.98); }
+.hp-tile:disabled { cursor: default; }
 .hp-tile:focus-visible { outline: 2px solid var(--fk-accent); outline-offset: 2px; }
-.hp-tile .fk-ic { grid-row: span 2; }
-.hp-tile b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
+.hp-tile .fk-ic { grid-row: span 2; margin-top: 1px; }
+.hp-tile b { font-weight: 600; overflow-wrap: anywhere; }
 .hp-tile span { font-size: 13px; color: var(--muted); }
-.hp-said { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-.hp-said:empty { display: none; }
-@container (max-width: 420px) {
-  .hp-top { padding: 12px 14px; }
-}
+@media (prefers-reduced-motion: reduce) { .hp-tile { transition: none; } .hp-tile:active { transform: none; } }
 </style>
-<section class="hp" id="fk-body">
-  <div class="hp-top">
-    <div class="fk-head"><h2>What you can do with {{product}}</h2></div>
-    <p class="hp-lead">Press a tile to ask Claude, or type your own request in any words.</p>
-  </div>
-  <div class="hp-tiles" id="hp-tiles"></div>
-  <p class="hp-said" id="hp-said"></p>
+<section class="fk hp" id="hp">
+  <div class="fk-head"><h2>What you can do with {{product}}</h2></div>
+  <p class="fk-sub" id="hp-line">Press a tile to ask Claude, or type your own request in any words.</p>
+  <div class="fk-stack" id="fk-body"><div class="fk-stack" id="hp-tiles"></div></div>
+  <div class="fk-acts" id="fk-acts"></div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </section>
 <script>
-// The help card's code. Each tile is a request the agent's skills answer, as a person would type it. A press sends the
-// tile's text to Claude as the person's own message. Where Claude takes no message from a card, the card says what to type.
-// The Help button above the prompt asks for this card; this list is the only copy of its items.
-var ITEMS = [
-  { icon: "dot", label: "Get started", says: "Set up your business profile and your first routine.", text: "Get started with {{product}}." },
-  { icon: "calendar", label: "My tasks", says: "See what is open, overdue and due this week.", text: "What is outstanding?" },
-  { icon: "note", label: "Save a note", says: "Keep a note, a decision or a fact, with every earlier version.", text: "I want to save a note in {{product}}." },
-  { icon: "place", label: "Find something", says: "Search your records and files by their words and their meaning.", text: "I want to find something in {{product}}." },
-  { icon: "folder", label: "My projects", says: "Plan work with several steps, and see it as a board.", text: "Show my projects." },
-  { icon: "message", label: "Write down a routine", says: "Tell Claude how you do a piece of work, so it can do it your way.", text: "I want to write down how I do a piece of work." },
-  { icon: "people", label: "My contacts", says: "The people and organisations you deal with, and lists of them.", text: "Show my contacts." },
-  { icon: "note", label: "Upload a file", says: "Add a PDF, document or spreadsheet, so search can find it.", text: "I want to upload a file to {{product}}." },
-  { icon: "item", label: "Import an archive", says: "Bring in your LinkedIn, Notion, Obsidian, Substack or X export.", text: "I want to import an archive into {{product}}." },
-  { icon: "bank", label: "Connect a system", says: "Copy what one of your apps holds into {{product}}.", text: "I want to connect one of my systems to {{product}}." },
-  { icon: "note", label: "Print a PDF", says: "Turn a record, plan or report into a PDF.", text: "I want to print something from {{product}} as a PDF." },
-  { icon: "message", label: "What can {{product}} do?", says: "Read {{product}}'s guide, and ask how to do anything.", text: "What can {{product}} do?" },
-  { icon: "dot", label: "Something went wrong", says: "Tell Claude what happened, and it will work out why.", text: "Something went wrong in {{product}}." }
+// The help card's code. Each tile is a request the agent's skills answer, as a person would type it, under the heading
+// of its group. A press puts the tile's text in the person's message box, as their own message. Where Claude takes no
+// message from a card, the status line says what to type. Each tile has an icon no other tile has. The Help button above
+// the prompt asks for this card; this list is the only copy of its items.
+var GROUPS = [
+  { name: "Start", items: [
+    { icon: "dot", label: "Get started", says: "Set up your business profile and your first routine.", text: "Get started with {{product}}." },
+    { icon: "message", label: "Write down a routine", says: "Tell Claude how you do a piece of work, so it can do it your way.", text: "I want to write down how I do a piece of work." }
+  ] },
+  { name: "Your work", items: [
+    { icon: "calendar", label: "My tasks", says: "See what is open, overdue and due this week.", text: "What is outstanding?" },
+    { icon: "dashboard", label: "My projects", says: "Plan work with several steps, and see it as a board.", text: "Show my projects." },
+    { icon: "people", label: "My contacts", says: "The people and organisations you deal with, and lists of them.", text: "Show my contacts." },
+    { icon: "plus", label: "Save a note", says: "Keep a note, a decision or a fact, with every earlier version.", text: "I want to save a note in {{product}}." },
+    { icon: "search", label: "Find something", says: "Search your records and files by their words and their meaning.", text: "I want to find something in {{product}}." },
+    { icon: "note", label: "Print a PDF", says: "Turn a record, plan or report into a PDF.", text: "I want to print something from {{product}} as a PDF." }
+  ] },
+  { name: "Bring things in", items: [
+    { icon: "folder", label: "Upload a file", says: "Add a PDF, document or spreadsheet, so search can find it.", text: "I want to upload a file to {{product}}." },
+    { icon: "item", label: "Import an archive", says: "Bring in your LinkedIn, Notion, Obsidian, Substack or X export.", text: "I want to import an archive into {{product}}." },
+    { icon: "bank", label: "Connect a system", says: "Copy what one of your apps holds into {{product}}.", text: "I want to connect one of my systems to {{product}}." }
+  ] },
+  { name: "Help", items: [
+    { icon: "help", label: "What can {{product}} do?", says: "Read {{product}}'s guide, and ask how to do anything.", text: "What can {{product}} do?" },
+    { icon: "close", label: "Something went wrong", says: "Tell Claude what happened, and it will work out why.", text: "Something went wrong in {{product}}." }
+  ] }
 ];
+var ITEMS = [];
 
-$("hp-tiles").innerHTML = ITEMS.map(function (item, i) {
-  return '<button type="button" class="hp-tile" data-item="' + i + '">' + icon(item.icon) + "<b>" + esc(item.label) + "</b><span>" + esc(item.says) + "</span></button>";
+$("hp-tiles").innerHTML = GROUPS.map(function (group) {
+  return '<h3 class="fk-h">' + esc(group.name) + '</h3><div class="hp-tiles">' + group.items.map(function (item) {
+    ITEMS.push(item);
+    return '<button type="button" class="hp-tile" data-item="' + (ITEMS.length - 1) + '">' + icon(item.icon, true) + "<b>" + esc(item.label) + "</b><span>" + esc(item.says) + "</span></button>";
+  }).join("") + "</div>";
 }).join("");
 
-function said(text) { $("hp-said").textContent = text; }
-function askClaude(text) {
-  var done = function () { said("It's in your message box. Press Enter to send it."); }, typed = function () { said("Type this to Claude: " + text); };
-  if (!card.ask) return typed();
-  card.ask(text).then(done, typed);
-}
-
-$("fk-body").addEventListener("click", function (e) {
+$("hp-tiles").addEventListener("click", function (e) {
   var el = e.target && e.target.closest ? e.target.closest("[data-item]") : null;
   var item = el ? ITEMS[Number(el.dataset.item)] : null;
-  if (item) askClaude(item.text);
+  if (item) sends(el, item.text);
 });
+// The card has no action of its own, so Dashboard, its last button, is the filled one.
+footer({ main: true });
+onResult(function () {});
 </script>

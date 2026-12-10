@@ -1,27 +1,27 @@
 <style>
-.ss-list { display: grid; gap: 8px; }
-.ss-source { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 12px; align-items: start; }
-.ss-source > .fk-ic { grid-row: span 4; }
-.ss-source > :not(.fk-ic) { grid-column: 2; }
-.ss-source form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ss-source input, .ss-source select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; flex: 1 1 200px; }
-.ss-row { display: flex; gap: 8px; flex-wrap: wrap; }
+/* A source's row: its icon, its name and line, its own small buttons at the right, and under them the box for its key. */
+.ss-source form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ss-source input, .ss-source select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; min-height: 32px; box-sizing: border-box; font: inherit; flex: 1 1 200px; }
 .ss-source code { font-size: 12px; word-break: break-all; }
-.fk h3 { margin: 14px 0 4px; font-size: 14px; }
+.ss-about { margin: 0; }
 </style>
 <div class="fk">
   <div class="fk-head"><h2>Sources</h2></div>
-  <p class="fk-sub">{{product}} copies each system while someone's computer works through its jobs. With hosted pulls on, your project copies a system every 15 minutes by itself, with the system's own API key. Type the key here, not in the chat.</p>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
-  <div id="ss-more" hidden>
-    <h3>Calendars</h3>
+  <p class="fk-sub">Type each system's API key here, not in the chat.</p>
+  <h3 class="fk-h">How {{product}} copies a system</h3>
+  <p class="ss-about">{{product}} copies each system while someone's computer works through its jobs. With hosted pulls on, your project copies a system every 15 minutes by itself, with the system's own API key.</p>
+  <div class="fk-stack" id="ss-more" hidden>
+    <h3 class="fk-h">Calendars</h3>
     <p class="fk-sub">Paste a calendar's private address, its secret iCal address in Google Calendar or its published address in Outlook or iCloud. {{product}} copies it every 15 minutes, 30 days back and a year ahead. Anyone who has the address can read the calendar, so paste it here, not in the chat.</p>
-    <div class="ss-list" id="ss-feeds"></div>
-    <h3>Alerts</h3>
+    <div class="fk-list" id="ss-feeds"></div>
+    <h3 class="fk-h">Alerts</h3>
     <p class="fk-sub">GitHub, Linear and Fireflies can tell {{product}} when something changes. Type the signing secret you set in the system's webhook settings, then paste the address shown into them. Claude then fetches only what changed, on your next turn.</p>
-    <div class="ss-list" id="ss-alerts"></div>
+    <div class="fk-list" id="ss-alerts"></div>
   </div>
-  <p id="ss-said" aria-live="polite"></p>
+  <h3 class="fk-h">Systems</h3>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
+  <div class="fk-acts" id="fk-acts"></div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
 // The sources card: each source fabrik copies, and whether its hosted pulls are on. Save calls sources_setup_save with
@@ -29,6 +29,7 @@
 // Both send the pass show_sources_setup gave the card in its result's _meta, which the model never sees. For an
 // administrator it also lists the calendar feeds, kept with sources_feed_save and removed with sources_feed_remove, and
 // the sources that send alerts, kept with sources_alert_save and removed with sources_alert_remove, with the pass too.
+// The systems come last, so with no source yet, one line says so directly above the button that asks Claude to find them.
 var PASS = "", ITEMS = [], FEEDS = [], ALERTS = [], RECEIVER = "";
 var KINDS = { github: "GitHub", linear: "Linear", fireflies: "Fireflies" };
 /** The icons a source may take, each by the words that pick it, tried in turn; the first that fits a source wins. */
@@ -51,29 +52,33 @@ function sourceIcon(words) {
 /** The words a source's icon is picked by: its name, its system's name and its objects' names. */
 function wordsOf(s) { return [s.source, s.system].concat((s.objects || []).map(function (o) { return o.name; })); }
 
-function say(text, refused) { var p = $("ss-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function say(text, refused) { tell(text, refused); }
+/** A row's start: its icon, its name, and its lines under the name. */
+function rowStart(drawing, name, lines) {
+  return '<div class="fk-row ss-source">' + icon(drawing, true) + "<span><b>" + esc(name) + "</b>" + lines.map(function (l) { return "<small>" + l + "</small>"; }).join("") + "</span>";
+}
 function draw() {
-  if (!ITEMS.length) { $("fk-body").innerHTML = '<p class="fk-sub">{{product}} has no source yet. Ask Claude to find your systems.</p>'; return; }
-  $("fk-body").innerHTML = '<div class="ss-list">' + ITEMS.map(function (s, i) {
+  if (!ITEMS.length) { $("fk-body").innerHTML = '<p class="fk-empty">{{product}} has no source yet.</p>'; return; }
+  $("fk-body").innerHTML = '<div class="fk-list">' + ITEMS.map(function (s, i) {
     var objects = (s.objects || []).map(function (o) { return o.name; }).join(", ");
-    return '<div class="ss-source">' + icon(sourceIcon(wordsOf(s))) + '<b>' + esc(s.system || s.source) + '</b><span class="fk-sub">' +
-      esc([s.source, "kept in " + s.scope, objects ? "copies " + objects : "", s.hosted ? "hosted pulls on" : "hosted pulls off"].filter(Boolean).join(" · ")) + "</span>" +
-      (s.hosted ? '<div class="ss-row"><button class="fk-btn" type="button" data-edit="' + i + '">Change key</button><button class="fk-btn" type="button" data-off="' + i + '">Turn off</button></div>' : "") +
+    return rowStart(sourceIcon(wordsOf(s)), s.system || s.source,
+      [esc([s.source, "kept in " + s.scope, objects ? "copies " + objects : "", s.hosted ? "hosted pulls on" : "hosted pulls off"].filter(Boolean).join(" · "))]) +
+      (s.hosted ? '<div class="fk-row-acts"><button class="fk-btn small" type="button" data-edit="' + i + '">Change key</button><button class="fk-btn small" type="button" data-off="' + i + '">Turn off</button></div>' : "<span></span>") +
       '<form data-source="' + i + '" autocomplete="off"' + (s.hosted ? " hidden" : "") + '><input type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
-      esc(s.system || s.source) + ' API key" required><button class="fk-btn" type="submit">' + (s.hosted ? "Save a new key" : "Save and turn on") + "</button></form></div>";
+      esc(s.system || s.source) + ' API key" required><button class="fk-btn small" type="submit">' + (s.hosted ? "Save a new key" : "Save and turn on") + "</button></form></div>";
   }).join("") + "</div>";
 }
 function when(t) { return t ? new Date(t).toLocaleString() : ""; }
 function drawFeeds() {
   $("ss-feeds").innerHTML = FEEDS.map(function (f, i) {
-    return '<div class="ss-source">' + icon("calendar") + '<b>' + esc(f.label) + '</b><span class="fk-sub">' + esc([f.source, "kept in " + f.scope,
-      f.last_copy ? f.events + " events, copied " + when(f.last_copy) : "not copied yet", f.last_error ? "last check: " + f.last_error : ""].filter(Boolean).join(" · ")) +
-      '</span><form><button class="fk-btn" type="button" data-feed-off="' + i + '">Remove</button></form></div>';
-  }).join("") + '<div class="ss-source">' + icon("calendar") + '<b>Add a calendar</b><form id="ss-feed-form" autocomplete="off">' +
+    return rowStart("calendar", f.label, [esc([f.source, "kept in " + f.scope,
+      f.last_copy ? f.events + " events, copied " + when(f.last_copy) : "not copied yet", f.last_error ? "last check: " + f.last_error : ""].filter(Boolean).join(" · "))]) +
+      '<button class="fk-btn small" type="button" data-feed-off="' + i + '">Remove</button></div>';
+  }).join("") + rowStart("calendar", "Add a calendar", []) + '<span></span><form id="ss-feed-form" autocomplete="off">' +
     '<input id="ss-feed-label" placeholder="Label, such as work" autocapitalize="off" spellcheck="false" required pattern="[a-z][a-z0-9_]{0,39}" title="Lower-case letters, digits and _, starting with a letter">' +
     '<input id="ss-feed-address" type="password" autocomplete="new-password" spellcheck="false" placeholder="The calendar\'s private address" required>' +
     '<input id="ss-feed-scope" placeholder="Scope, such as systems_calendar_work" autocapitalize="off" spellcheck="false" title="systems, or a scope of its own that only those you give a grant read">' +
-    '<button class="fk-btn" type="submit">Save</button></form></div>';
+    '<button class="fk-btn small" type="submit">Save</button></form></div>';
   $("ss-feed-label").addEventListener("input", function () {
     var scope = $("ss-feed-scope");
     if (!scope.dataset.typed) scope.value = this.value ? "systems_calendar_" + this.value.toLowerCase() : "";
@@ -82,14 +87,14 @@ function drawFeeds() {
 }
 function drawAlerts() {
   $("ss-alerts").innerHTML = ALERTS.map(function (a, i) {
-    return '<div class="ss-source">' + icon(sourceIcon([a.source, a.kind])) + '<b>' + esc(a.source) + '</b><span class="fk-sub">' + esc([KINDS[a.kind] || a.kind,
-      a.last_alert ? "last alert " + when(a.last_alert) : "no alert yet"].join(" · ")) + '</span><span class="fk-sub">Send its alerts to <code>' +
-      esc(RECEIVER + a.source) + '</code></span><form><button class="fk-btn" type="button" data-alert-off="' + i + '">Remove</button></form></div>';
-  }).join("") + '<div class="ss-source">' + icon("note") + '<b>Add alerts</b><form id="ss-alert-form" autocomplete="off">' +
+    return rowStart(sourceIcon([a.source, a.kind]), a.source, [esc([KINDS[a.kind] || a.kind,
+      a.last_alert ? "last alert " + when(a.last_alert) : "no alert yet"].join(" · ")), "Send its alerts to <code>" + esc(RECEIVER + a.source) + "</code>"]) +
+      '<button class="fk-btn small" type="button" data-alert-off="' + i + '">Remove</button></div>';
+  }).join("") + rowStart("note", "Add alerts", []) + '<span></span><form id="ss-alert-form" autocomplete="off">' +
     '<input id="ss-alert-source" placeholder="Source, such as github" autocapitalize="off" spellcheck="false" required pattern="[a-z][a-z0-9_]{0,62}" title="Lower-case letters, digits and _, starting with a letter">' +
     '<select id="ss-alert-kind">' + Object.keys(KINDS).map(function (k) { return '<option value="' + k + '">' + KINDS[k] + "</option>"; }).join("") + "</select>" +
     '<input id="ss-alert-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Signing secret" required minlength="8">' +
-    '<button class="fk-btn" type="submit">Save</button></form></div>';
+    '<button class="fk-btn small" type="submit">Save</button></form></div>';
   $("ss-alert-kind").addEventListener("change", function () { var src = $("ss-alert-source"); if (!src.value || KINDS[src.value]) src.value = this.value; });
   $("ss-alert-source").value = "github";
 }
@@ -163,6 +168,8 @@ $("fk-body").addEventListener("click", function (e) {
     else saidNot("sources_off", "Not turned off: ", why(r), { source: s.source });
   }, function (err) { saidNot("sources_off", "Not turned off: ", why(null, err), { source: s.source }); });
 });
+// The card's own button asks Claude to find the person's systems, which the sources skill answers.
+actions([{ label: "Find my systems", icon: "search", main: true, ask: "Find the systems I use and connect them to {{product}}." }]);
 onResult(function (given, meta) {
   PASS = meta.pass || ""; ITEMS = given.items || []; FEEDS = given.feeds || []; ALERTS = given.alerts || []; RECEIVER = given.receiver || "";
   draw();

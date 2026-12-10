@@ -2,48 +2,52 @@
 .cs-form { display: grid; gap: 10px; }
 .cs-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
 .cs-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
-.cs-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.cs-about { margin: 0; }
 </style>
 <div class="fk">
   <div class="fk-head"><h2>Connections</h2></div>
-  <div id="fk-body">
-    <p class="fk-sub">{{product}} reads who and what your files name, and how they're linked, so a search can follow those links. Anthropic charges your business's API key for each part it reads. Type the key here, not in the chat.</p>
-    <p id="cs-state"></p>
+  <p class="fk-sub">Type your business's Anthropic API key here, not in the chat.</p>
+  <div class="fk-stack" id="fk-body">
+    <h3 class="fk-h">What connections do</h3>
+    <p class="cs-about">{{product}} reads who and what your files name, and how they're linked, so a search can follow those links. Anthropic charges your business's API key for each part it reads.</p>
     <form class="cs-form" id="cs-form" autocomplete="off">
       <label>Anthropic API key: in the Claude Console at platform.claude.com, start a new API key and choose Somewhere else. It starts sk-ant-
         <input id="cs-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required></label>
-      <div class="cs-buttons">
-        <button class="fk-btn" id="cs-save" type="submit">Save</button>
-      </div>
     </form>
-    <div class="cs-buttons" id="cs-saved" hidden>
-      <button class="fk-btn" id="cs-edit" type="button">Change key</button>
-      <button class="fk-btn" id="cs-off" type="button">Turn off</button>
-    </div>
-    <p id="cs-said" aria-live="polite"></p>
   </div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="submit" form="cs-form" class="fk-btn main" id="cs-save">Save</button>
+    <button type="button" class="fk-btn" id="cs-edit" hidden>Change key</button>
+    <button type="button" class="fk-btn" id="cs-off" hidden>Turn off</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
-// The connections card: it shows whether connections are on, in the words show_connections_setup's result gives. Save
+// The connections card: its status line says whether connections are on, in the words show_connections_setup's result
+// gives, and then what the last press did. Save
 // calls connections_setup_save with the key typed here, which fabrik keeps only once Anthropic takes it, and the card then
 // shows connected or the reason. Connected with no class in the glossary shows the waiting state, since fabrik then
-// reads no part. A saved key shows the state line with Change key and Turn off, and the key form opens on Change key. Turn off calls connections_off, which removes the key. When Anthropic didn't answer, the
+// reads no part. A saved key shows Change key and Turn off, and the key form opens on Change key. Turn off calls
+// connections_off, which removes the key. When Anthropic didn't answer, the
 // card says why and offers both. Both send the pass show_connections_setup gave the card in its result's _meta, which
 // the model never sees.
 var SAID = {}, PASS = "";
 function showState(state, problem) {
-  $("cs-state").textContent = (SAID[state] || "") + (problem ? " " + problem : "");
+  say((SAID[state] || "") + (problem ? " " + problem : ""), false);
   var off = state === "off";
-  $("cs-saved").hidden = off;
-  $("cs-edit").hidden = false;
+  $("cs-off").hidden = off;
+  $("cs-edit").hidden = off;
   $("cs-form").hidden = !off;
+  $("cs-save").hidden = !off;
   $("cs-save").textContent = off ? "Save" : "Save a new key";
 }
-function say(text, refused) { var p = $("cs-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function say(text, refused) { tell(text, refused); }
 function busy(on) { $("cs-save").disabled = on; $("cs-off").disabled = on; }
 
-$("cs-form").addEventListener("submit", function (e) {
-  e.preventDefault();
+// Save is the form's submit button, though it is in the grid: a press, or Enter in the key's box, checks the key and
+// keeps it, and neither does while Save is off.
+$("cs-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
+function save() {
   busy(true);
   say("Checking the key with Anthropic…", false);
   function notKept(why) { say("Not kept: " + why, true); reported("connections_setup_save", false, why, {}); }
@@ -56,8 +60,8 @@ $("cs-form").addEventListener("submit", function (e) {
     }
     else notKept(textOf(r) || "{{product}} gave nothing back.");
   }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
-});
-$("cs-edit").addEventListener("click", function () { $("cs-form").hidden = false; $("cs-edit").hidden = true; $("cs-key").focus(); });
+}
+$("cs-edit").addEventListener("click", function () { $("cs-form").hidden = false; $("cs-save").hidden = false; $("cs-edit").hidden = true; $("cs-key").focus(); });
 $("cs-off").addEventListener("click", function () {
   busy(true);
   function notOff(why) { say("Not turned off: " + why, true); reported("connections_off", false, why, {}); }

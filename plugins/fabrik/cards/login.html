@@ -1,22 +1,15 @@
 <style>
-/* The Login card in the help card's look: a top panel with an amber edge, each login a rounded tile with a lock, the
- * kit's amber for the main button. Text and background are the host's, so it reads in light and dark mode. */
-.lg { container-type: inline-size; min-width: 0; display: grid; gap: 12px; padding: 6px 0 12px; }
+/* The Login card on the kit's frame: each login a row with a lock, Add login the card's filled button in the grid at
+ * its foot, and one status line under it. A vault screen fills its own first button while Add login is hidden. */
 .lg * { box-sizing: border-box; }
-.lg-top { background: var(--soft); border-left: 3px solid var(--fk-accent); border-radius: 0 var(--radius) var(--radius) 0; padding: 14px 18px; display: grid; gap: 6px; }
-.lg-top h2 { margin: 0; font: 700 clamp(22px, 7cqw, 34px)/1.1 var(--fk-serif); letter-spacing: -.01em; }
-.lg-lead { margin: 0; font-size: 15px; color: var(--muted); }
-.lg-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lg-bar { display: flex; }
 .lg-bar input { flex: 1 1 220px; }
 .lg input, .lg select, .lg textarea { padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--fg); min-width: 0; font: inherit; }
 .lg input:focus-visible, .lg select:focus-visible, .lg textarea:focus-visible, .lg button:focus-visible { outline: 2px solid var(--fk-accent); outline-offset: 1px; }
 .lg textarea { min-height: 3em; resize: vertical; }
-.lg .fk-btn { padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--fg); }
-.lg .fk-btn:hover { background: var(--soft); }
-.lg .fk-btn.main, .lg .lg-nav > .fk-btn:first-child[data-save], .lg .lg-nav > .fk-btn:first-child[data-unlock], .lg .lg-nav > .fk-btn:first-child[data-make] { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); font-weight: 600; }
-.lg .fk-btn:disabled { opacity: .5; cursor: default; }
-.lg-login { background: var(--soft); border-radius: 14px; padding: 12px 14px; display: grid; gap: 10px; min-width: 0; }
-.lg-login.open { box-shadow: inset 0 0 0 1.5px var(--fk-accent); }
+.lg .lg-nav > .fk-btn:first-child[data-save], .lg .lg-nav > .fk-btn:first-child[data-unlock], .lg .lg-nav > .fk-btn:first-child[data-make] { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); }
+.lg-login { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 0; min-width: 0; }
+.lg-login.open { border-bottom-color: var(--fk-accent); }
 .lg-name { all: unset; cursor: pointer; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 12px; align-items: center; min-width: 0; }
 .lg-name:focus-visible { outline: 2px solid var(--fk-accent); outline-offset: 2px; border-radius: 8px; }
 .lg-name .fk-ic { grid-row: span 2; }
@@ -38,19 +31,18 @@
 .lg-warn { color: var(--fk-accent-text); }
 .lg-hint { color: var(--due); }
 .lg-about p { margin: 6px 0; }
-@container (max-width: 420px) { .lg-top { padding: 12px 14px; } .lg-login { padding: 10px 12px; } }
 @media print {
   body * { visibility: hidden; }
   .lg-print, .lg-print * { visibility: visible; }
   .lg-print { position: absolute; left: 0; top: 0; right: 0; }
 }
 </style>
-<section class="lg">
-  <div class="lg-top">
-    <div class="fk-head"><h2>Logins</h2></div>
-    <p class="lg-lead">Type a password here, never in the chat. Passwords are locked in this window before {{product}} keeps them.</p>
-  </div>
-  <div id="fk-body"><p class="fk-sub fk-wait">Loading…</p></div>
+<section class="fk lg" id="lg">
+  <div class="fk-head"><h2>Logins</h2></div>
+  <p class="fk-sub">Type a password here, never in the chat: this window locks it before {{product}} keeps it.</p>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Loading…</p></div>
+  <div class="fk-acts" id="fk-acts"></div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </section>
 <script>
 /*VAULT_CRYPTO*/
@@ -61,7 +53,7 @@
 // Secret Key, which never leave this window. The card lists the logins they may open, opens one, and for an
 // administrator adds a login, changes its password and removes it. It shares logins with people waiting for them,
 // gives a new administrator the recovery key, restores a person when an administrator presses Restore, and moves
-// logins kept in Vault into the locked form. The card sends Claude nothing. Each call sends the pass show_logins gave
+// logins kept in Vault into the locked form. The card sends Claude nothing but Dashboard and Help, the kit's two buttons. Each call sends the pass show_logins gave
 // the card in its result's _meta, which Claude never sees, and the card swaps it for a fresh one while it is in use.
 var V = VaultCrypto, P = PasswordTools;
 // Each form's generated password, so a typed one is checked and a generated one isn't, and the line under each password.
@@ -91,6 +83,14 @@ var PASS = "", passAt = 0, lastPress = 0, expired = false, renewing = null;
 function expire() {
   expired = true; privateKey = null; recoveryKey = null; unlockedKey = ""; shown = null; opened = {}; visible = {}; form = null;
   $("fk-body").innerHTML = '<p class="fk-refused" id="lg-expired">' + esc(EXPIRED) + "</p>";
+  ownButtons("");
+  tell("");
+}
+/** Draws the card's own buttons in the grid, before Dashboard and Help, in place of those it drew before. */
+function ownButtons(html) {
+  var grid = $("fk-acts"), foot = grid.querySelector("[data-foot]");
+  [].slice.call(grid.querySelectorAll("[data-own]")).forEach(function (b) { b.remove(); });
+  if (foot) foot.insertAdjacentHTML("beforebegin", html); else grid.insertAdjacentHTML("afterbegin", html);
 }
 /** A fresh pass for the one the card holds, one swap at a time. */
 function renew() {
@@ -275,14 +275,14 @@ function unlockFields(restoring) {
 function secretRow(id, label, value, when) {
   var on = visible[id];
   return '<div><div class="fk-sub">' + esc(label) + (when ? " · " + esc(day(when)) : "") + '</div><div class="lg-secret"><code>' +
-    (on ? esc(value) : "••••••••••••") + '</code><button type="button" class="fk-btn" data-show="' + esc(id) + '">' + (on ? "Hide" : "Show") +
-    '</button><button type="button" class="fk-btn" data-copy="' + esc(id) + '">Copy</button></div></div>';
+    (on ? esc(value) : "••••••••••••") + '</code><button type="button" class="fk-btn small" data-show="' + esc(id) + '">' + (on ? "Hide" : "Show") +
+    '</button><button type="button" class="fk-btn small" data-copy="' + esc(id) + '">Copy</button></div></div>';
 }
 function passwordFields(prefix) {
   var line = strengthLine[prefix] || { text: "", cls: "fk-sub" };
   return '<label class="wide">Password<input id="lg-' + prefix + '-password" type="password" autocomplete="new-password" spellcheck="false"></label>' +
     '<p class="wide ' + line.cls + '" id="lg-' + prefix + '-strength" aria-live="polite">' + esc(line.text) + "</p>" +
-    '<div class="wide lg-gen"><button type="button" class="fk-btn" data-generate="' + prefix + '">Generate</button>' +
+    '<div class="wide lg-gen"><button type="button" class="fk-btn small" data-generate="' + prefix + '">Generate</button>' +
     '<label>Kind <select id="lg-' + prefix + '-kind"><option value="characters">Random characters</option><option value="words">Words</option></select></label>' +
     '<label id="lg-' + prefix + '-length-label">Length <input id="lg-' + prefix + '-length" type="number" min="12" max="64" value="24"></label>' +
     '<label id="lg-' + prefix + '-count-label" hidden>Words <input id="lg-' + prefix + '-count" type="number" min="4" max="8" value="5"></label>' +
@@ -324,7 +324,7 @@ function checkStrength(prefix) {
   if (el) { el.textContent = strengthLine[prefix].text; el.className = "wide " + strengthLine[prefix].cls; }
 }
 function addForm() {
-  return '<div class="lg-login open"><b>Add login</b><div class="lg-fields">' +
+  return '<div class="fk-row lg-login open"><b>Add login</b><div class="lg-fields">' +
     '<label>Scope<select id="lg-add-scope">' +
     list.scopes.map(function (s) { return '<option value="' + esc(s.scope_id) + '">' + (s.private ? "Private: " : "") + esc(s.name) + "</option>"; }).join("") + "</select></label>" +
     '<label>Service<input id="lg-add-service" autocomplete="off"></label>' +
@@ -335,7 +335,7 @@ function addForm() {
     ">Save" + '</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div></div>';
 }
 function loginRow(l) {
-  var o = opened[l.login_id], id = l.login_id, html = '<div class="lg-login' + (o ? " open" : "") + '"><button type="button" class="lg-name" data-open="' + esc(id) + '">' +
+  var o = opened[l.login_id], id = l.login_id, html = '<div class="fk-row lg-login' + (o ? " open" : "") + '"><button type="button" class="lg-name" data-open="' + esc(id) + '">' +
     icon("lock") + "<b>" + esc(l.service) + '</b><span class="fk-sub">' + esc(l.username) + (l.web_address ? " · " + esc(l.web_address) : "") +
     " · " + (l.private ? "Private" : esc(l.scope_name)) + "</span></button>";
   if (l.change_asked_at) html += '<p class="lg-warn">Someone who could open this login has lost access to it. Change its password.</p>';
@@ -343,7 +343,7 @@ function loginRow(l) {
     if (o.error) html += '<p class="fk-refused">' + esc(o.error) + "</p>";
     else if (!o.ready) html += '<p class="fk-sub fk-wait">Opening…</p>';
     else {
-      html += '<div><div class="fk-sub">Username</div><div class="lg-secret"><code>' + esc(l.username) + '</code><button type="button" class="fk-btn" data-copy-user="' + esc(id) + '">Copy</button></div></div>';
+      html += '<div><div class="fk-sub">Username</div><div class="lg-secret"><code>' + esc(l.username) + '</code><button type="button" class="fk-btn small" data-copy-user="' + esc(id) + '">Copy</button></div></div>';
       html += secretRow(id, "Password", o.password, l.password_changed_at);
       if (o.previous_password) html += secretRow(id + ":previous", "Previous password", o.previous_password, l.previous_changed_at);
       if (l.web_address) html += '<div class="fk-sub">' + esc(l.web_address) + "</div>";
@@ -357,7 +357,7 @@ function loginRow(l) {
         html += "<p>Remove the login for " + esc(l.service) + ", " + esc(l.username) + ', with its password and previous password?</p><div class="lg-nav">' +
           '<button type="button" class="fk-btn" data-remove="' + esc(id) + '"' + (busy ? " disabled" : "") + '>Remove</button><button type="button" class="fk-btn" data-cancel="1">Cancel</button></div>';
       } else {
-        html += '<div class="lg-nav"><button type="button" class="fk-btn" data-change="' + esc(id) + '">Change password</button><button type="button" class="fk-btn" data-ask-remove="' + esc(id) + '">Remove</button></div>';
+        html += '<div class="lg-nav"><button type="button" class="fk-btn small" data-change="' + esc(id) + '">Change password</button><button type="button" class="fk-btn small" data-ask-remove="' + esc(id) + '">Remove</button></div>';
       }
     }
   }
@@ -366,7 +366,7 @@ function loginRow(l) {
 // The person's own restore request, once their vault opened without it.
 function ownRestoreRow() {
   if (!vault || !vault.restore) return "";
-  return '<div class="lg-login"><b>You asked to have your vault restored</b><p class="fk-sub">Your vault opened with your passphrase, ' +
+  return '<div class="fk-row lg-login"><b>You asked to have your vault restored</b><p class="fk-sub">Your vault opened with your passphrase, ' +
     "so cancel the request. If you didn't ask, someone who has your {{product}} sign-in did: change your {{product}} password.</p>" +
     '<div class="lg-nav"><button type="button" class="fk-btn" data-cancel-restore="1"' + (busy ? " disabled" : "") + ">Cancel the request</button></div></div>";
 }
@@ -377,36 +377,36 @@ function recoveryRows() {
   var asks = vault.restore_requests || [], waiting = (vault.recovery_waiting || []).filter(function (a) { return a.actor_id !== me; });
   var html = "", none = vault.recovery_holders === 0 && !!vault.recovery;
   if (none) {
-    html += '<div class="lg-login" id="lg-no-holder"><b>No administrator holds the recovery key</b><p class="fk-sub">Nobody can be restored until an administrator makes a new one. ' +
+    html += '<div class="fk-row lg-login" id="lg-no-holder"><b>No administrator holds the recovery key</b><p class="fk-sub">Nobody can be restored until an administrator makes a new one. ' +
       "Each person's card locks their vault to it when they next unlock.</p>" + (askNewRecovery
         ? '<p class="lg-warn">Make a new recovery key? The old one is gone for good. You then hold the new one, and give it to another administrator from here.</p>' +
           '<div class="lg-nav"><button type="button" class="fk-btn" data-new-recovery="1"' + (busy ? " disabled" : "") +
           '>Make it</button><button type="button" class="fk-btn" data-keep-recovery="1">Not now</button></div>'
         : '<div class="lg-nav"><button type="button" class="fk-btn" data-ask-new-recovery="1">Make a new recovery key</button></div>') + "</div>";
   } else if (!recoveryKey && myCode) {
-    html += '<div class="lg-login"><b>You don\'t hold the recovery key yet</b><p class="fk-sub">Ask an administrator who holds it to give it to you. ' +
+    html += '<div class="fk-row lg-login"><b>You don\'t hold the recovery key yet</b><p class="fk-sub">Ask an administrator who holds it to give it to you. ' +
       "Read them your key code, <b>" + esc(myCode) + "</b>, before they press Give.</p></div>";
   }
   if (onlyHolder() && recoveryKey) {
-    html += '<div class="lg-login" id="lg-only-holder"><p class="lg-warn">You are the only administrator who holds the recovery key. If you lose your passphrase or Secret Key, ' +
+    html += '<div class="fk-row lg-login" id="lg-only-holder"><p class="lg-warn">You are the only administrator who holds the recovery key. If you lose your passphrase or Secret Key, ' +
       "nobody can be restored. Ask another administrator to set up their vault, then press Give by their name here.</p></div>";
   }
   if ((vault.unrecoverable || []).length) {
-    html += '<div class="lg-login" id="lg-unrecoverable"><b>Not yet locked to the new recovery key</b><p class="fk-sub">These people can\'t be restored until they next unlock their vault: ' +
+    html += '<div class="fk-row lg-login" id="lg-unrecoverable"><b>Not yet locked to the new recovery key</b><p class="fk-sub">These people can\'t be restored until they next unlock their vault: ' +
       vault.unrecoverable.map(function (x) { return esc(x.name); }).join(", ") + ".</p></div>";
   }
   if (!recoveryKey) return html;
   if (asks.length) {
-    html += '<div class="lg-login"><b>Asking to have their vault restored</b><p class="fk-sub">Call the person, or meet them, and ask them to read you ' +
+    html += '<div class="fk-row lg-login"><b>Asking to have their vault restored</b><p class="fk-sub">Call the person, or meet them, and ask them to read you ' +
       "the restore code on their card. Press Restore only if it matches. Anyone holding their {{product}} sign-in could ask.</p>" + asks.map(function (x) {
-        return '<div class="lg-nav"><span>' + esc(x.name) + " · " + esc(day(x.asked_at)) + (x.fingerprint ? ' · code <code>' + esc(x.fingerprint) + '</code></span><button type="button" class="fk-btn" data-restore="' +
+        return '<div class="lg-nav"><span>' + esc(x.name) + " · " + esc(day(x.asked_at)) + (x.fingerprint ? ' · code <code>' + esc(x.fingerprint) + '</code></span><button type="button" class="fk-btn small" data-restore="' +
           esc(x.actor_id) + '"' + (busy ? " disabled" : "") + ">Restore</button>" : " · its key isn't one the card can read. Ask them to ask again.</span>") + "</div>";
       }).join("") + "</div>";
   }
   if (waiting.length) {
-    html += '<div class="lg-login"><b>Administrators waiting for the recovery key</b><p class="fk-sub">Ask them to read you the key code on their card. ' +
+    html += '<div class="fk-row lg-login"><b>Administrators waiting for the recovery key</b><p class="fk-sub">Ask them to read you the key code on their card. ' +
       "Press Give only if it matches.</p>" + waiting.map(function (a) {
-        return '<div class="lg-nav"><span>' + esc(a.name) + (a.fingerprint ? ' · code <code>' + esc(a.fingerprint) + '</code></span><button type="button" class="fk-btn" data-give="' +
+        return '<div class="lg-nav"><span>' + esc(a.name) + (a.fingerprint ? ' · code <code>' + esc(a.fingerprint) + '</code></span><button type="button" class="fk-btn small" data-give="' +
           esc(a.actor_id) + '"' + (busy ? " disabled" : "") + ">Give</button>" : " · their key isn't one the card can read.</span>") + "</div>";
       }).join("") + "</div>";
   }
@@ -424,19 +424,24 @@ function draw() {
     var q = search.trim().toLowerCase(), rows = list.logins.filter(function (l) {
       return !q || [l.service, l.username, l.web_address].join(" ").toLowerCase().indexOf(q) >= 0;
     });
-    html = '<div class="lg-bar"><input id="lg-search" type="search" placeholder="Find a login" autocomplete="off" value="' + esc(search) + '">' +
-      ((list.scopes || []).length && !(form && form.kind === "add") ? '<button type="button" class="fk-btn" data-add="1">Add login</button>' : "") +
-      (keyKept() ? '<button type="button" class="fk-btn" data-show-key="1">Show my Secret Key</button>' : "") +
-      '<button type="button" class="fk-btn" data-lock="1">Lock</button></div>';
+    html = '<div class="lg-bar"><input id="lg-search" type="search" placeholder="Find a login" autocomplete="off" value="' + esc(search) + '"></div>';
     html += ownRestoreRow() + recoveryRows();
     if (form && form.kind === "add") html += addForm();
-    html += rows.length ? rows.map(loginRow).join("") : '<p class="fk-sub">' + (list.logins.length ? "No login matches." : "There is no login you may open.") + "</p>";
+    html += rows.length ? '<div class="fk-list">' + rows.map(loginRow).join("") + "</div>"
+      : '<p class="fk-empty">' + (list.logins.length ? "No login matches." : "There is no login you may open.") + "</p>";
   }
-  if (note) html = '<p class="lg-done">' + esc(note) + "</p>" + html;
-  if (problem) html = '<p class="fk-refused">' + esc(problem) + "</p>" + html;
+  // The grid has the card's own buttons with the list of logins alone. Add login goes while a form is open, so one
+  // button is filled at a time.
+  var listed = stage === "open" && !(showKey && keyKept());
+  ownButtons(!listed ? "" :
+    ((list.scopes || []).length && !form ? '<button type="button" class="fk-btn main" data-own data-add="1">' + icon("plus", true) + "<span>Add login</span></button>" : "") +
+    (keyKept() ? '<button type="button" class="fk-btn" data-own data-show-key="1">Show my Secret Key</button>' : "") +
+    '<button type="button" class="fk-btn" data-own data-lock="1">Lock</button>');
+  // A problem and a note can come together, when the card kept part of the vault in order: the line says both.
+  tell([problem, note].filter(Boolean).join(" "), !!problem);
   var keep = document.activeElement && document.activeElement.id === "lg-search", typed = [];
   document.querySelectorAll("#fk-body [id^='lg-add-'], #fk-body [id^='lg-change-']").forEach(function (el) { typed.push([el.id, el.type === "checkbox" ? el.checked : el.value]); });
-  $("fk-body").innerHTML = '<div class="fk">' + html + "</div>";
+  $("fk-body").innerHTML = html;
   typed.forEach(function (f) {
     var el = $(f[0]); if (!el) return;
     if (el.type === "checkbox") el.checked = f[1]; else el.value = f[1];
