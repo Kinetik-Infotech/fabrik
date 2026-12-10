@@ -49,8 +49,8 @@
     </form>
   </div>
   <div class="fk-acts" id="fk-acts">
-    <button type="button" class="fk-btn main" id="sl-save">Save</button>
-    <button type="button" class="fk-btn" id="sl-channels-save" hidden>Save the scopes</button>
+    <button type="submit" form="sl-form" class="fk-btn main" id="sl-save">Save</button>
+    <button type="submit" form="sl-channels" class="fk-btn" id="sl-channels-save" hidden>Save the scopes</button>
     <button type="button" class="fk-btn" id="sl-edit" hidden>Edit keys</button>
     <button type="button" class="fk-btn" id="sl-off" hidden>Turn off</button>
   </div>
@@ -87,8 +87,8 @@ function showScopes() {
   });
 }
 function sayChannels(text, refused) { tell(text, refused); }
+// Save the scopes is this form's submit button, though it is in the grid.
 $("sl-channels").addEventListener("submit", function (e) { e.preventDefault(); saveScopes(); });
-$("sl-channels-save").addEventListener("click", saveScopes);
 function saveScopes() {
   $("sl-channels-save").disabled = true;
   var ticked = Array.prototype.map.call(document.querySelectorAll("#sl-scopes input:checked"), function (t) { return t.value; });
@@ -110,9 +110,9 @@ $("sl-copy").addEventListener("click", function () {
   (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(function () { say("The manifest is copied.", false); },
     function () { say("Select the manifest and copy it.", false); });
 });
-// Save, or Enter in a box, checks whichever keys are typed and keeps them.
+// Save is the keys' form's submit button, though it is in the grid: a press, or Enter in a box, checks whichever keys
+// are typed and keeps them, and neither does while Save is off.
 $("sl-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
-$("sl-save").addEventListener("click", save);
 function save() {
   busy(true);
   say("Checking…", false);

@@ -27,7 +27,8 @@ section { display: grid; gap: 8px; }
 <script>
 // The entity card: one customer, supplier or person as each source holds them. A part for each source gives where the
 // source keeps them, the match's confidence and reason as a chip, and the source's latest row as chips under the
-// source's own field names. The key shows once, as the chip of the source's key field. A value that
+// source's own field names. The key shows once: as the chip of the source's key field, or after the source and object
+// where no copied row gives that chip. A value that
 // another source holds differently under the same field name is marked, except a source's key field, whose ids are each
 // source's own. Not the same, on each source's part, splits that
 // key from the others, and a key alone shows no reason. A long value breaks after an @, a full stop or a slash. And
@@ -72,7 +73,8 @@ function column(k, i, by) {
   var copied = k.latest && k.latest.last_copy ? "last copied " + day(k.latest.last_copy) : "";
   // A key alone in its entity is matched to nothing, so it shows no reason and nothing to split.
   var alone = KEYS.length < 2;
-  return '<div class="fk-part en-col">' + icon("people") + '<div class="fk-part-name"><h3>' + esc(k.system || k.source) + '</h3><span class="fk-code">' + esc(k.source + "/" + k.object) + "</span></div>" +
+  var keyChip = fields.some(function (f, n) { return isKey(k, f, n); });
+  return '<div class="fk-part en-col">' + icon("people") + '<div class="fk-part-name"><h3>' + esc(k.system || k.source) + '</h3><span class="fk-code">' + esc(keyChip ? k.source + "/" + k.object : keyOf(k)) + "</span></div>" +
     (copied ? '<span class="fk-why">' + esc(copied) + "</span>" : "") +
     (alone ? "" : '<div class="fk-chips"><span class="fk-chip en-why"><small>Match</small>' + breakable(why(k)) + "</span></div>") + chips +
     (alone ? "" : '<div class="en-actions"><button class="fk-btn small" data-split="' + i + '">Not the same</button></div>') + "</div>";

@@ -31,7 +31,7 @@
     </div>
   </div>
   <div class="fk-acts" id="fk-acts">
-    <button type="button" class="fk-btn main" id="ap-add" data-icon="plus">Add</button>
+    <button type="submit" form="ap-form" class="fk-btn main" id="ap-add" data-icon="plus">Add</button>
   </div>
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
@@ -81,9 +81,9 @@ $("ap-generate").addEventListener("click", function () { $("ap-pw").value = gene
 $("ap-reveal").addEventListener("change", function () { $("ap-pw").type = $("ap-reveal").checked ? "text" : "password"; });
 $("ap-copy-pw").addEventListener("click", function () { $("ap-pw").select(); copyText($("ap-pw").value, null).then(function (how) { if (how !== "copied") say("Press Command-C (Ctrl-C) to copy the password.", false); }); });
 $("ap-copy").addEventListener("click", function () { copyText($("ap-message").textContent, $("ap-message")).then(copied); });
-// Add, or Enter in the password box, adds the person.
+// Add is the form's submit button, though it is in the grid: a press, or Enter in the password box, adds the person,
+// and neither does while Add is off.
 $("ap-form").addEventListener("submit", function (e) { e.preventDefault(); add(); });
-$("ap-add").addEventListener("click", add);
 function add() {
   var pw = $("ap-pw").value;
   if (NEEDS && pw.length < 8) { say("Type or generate a first password of at least 8 characters.", true); return; }

@@ -38,7 +38,7 @@
     </form>
   </div>
   <div class="fk-acts" id="fk-acts">
-    <button type="button" class="fk-btn main" id="ms-save">Save</button>
+    <button type="submit" form="ms-form" class="fk-btn main" id="ms-save">Save</button>
     <button type="button" class="fk-btn" id="ms-edit" hidden>Edit settings</button>
   </div>
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
@@ -82,9 +82,9 @@ $("ms-username").addEventListener("input", provide);
 $("ms-address").addEventListener("input", provide);
 $("ms-host").addEventListener("input", provide);
 
-// Save, or Enter in a box, signs in to the mailbox and saves it.
+// Save is the form's submit button, though it is in the grid: a press, or Enter in a box, signs in to the mailbox and
+// saves it, and neither does while Save is off.
 $("ms-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
-$("ms-save").addEventListener("click", function () { var f = $("ms-form"); if (!f.reportValidity || f.reportValidity()) save(); });
 function save() {
   var port = Number($("ms-port").value.trim());
   var smtpPort = Number($("ms-smtp-port").value.trim() || "465");

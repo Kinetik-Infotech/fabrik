@@ -75,6 +75,24 @@ test("the home card draws each count once", () => {
   assert.doesNotMatch(home.markup + home.script, /hc-stat/);
 });
 
+test("every card's status line announces what it says", () => {
+  assert.deepEqual(failing(c => /<p class="fk-said" id="fk-said" aria-live="polite">/.test(c.markup)), []);
+});
+
+test("a form whose Save is in the grid has that button as its submit button, so Enter saves once and a button that is off stops it", () => {
+  const forms = c => [...c.markup.matchAll(/<form\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/form>/g)].map(m => ({ id: m[1], inside: m[2] }));
+  const submits = (c, f) => /<button\b[^>]*\btype="submit"/.test(f.inside) ||
+    [...c.markup.matchAll(/<button\b[^>]*>/g)].some(b => /\btype="submit"/.test(b[0]) && b[0].includes(`form="${f.id}"`));
+  assert.deepEqual(cards.flatMap(c => forms(c).filter(f => !submits(c, f)).map(f => `${c.name}: ${f.id}`)), []);
+  assert.ok(cards.flatMap(forms).length >= 7, "the check reads the cards' forms");
+});
+
+test("the login card's status line keeps what the card did beside what it couldn't finish", () => {
+  const login = cards.find(c => c.name === "login");
+  assert.doesNotMatch(code(login.script), /tell\(problem \|\| note\b/, "a problem hides the note set with it");
+  assert.match(code(login.script), /tell\(\[problem, note\]\.filter\(Boolean\)\.join\(" "\)/);
+});
+
 function chromium() {
   const check = fileURLToPath(new URL("../pages/board/", import.meta.url));
   const ran = spawnSync("python3", ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(check)}); import page_check; print(page_check.browser() or "")`], { encoding: "utf-8" });
@@ -83,23 +101,26 @@ function chromium() {
 const BROWSER = chromium();
 
 /** A card as Chrome draws it from a tool's result: its title, its line under the title, its visible buttons in the grid
- * as [label, filled], its status line, how many elements announce a change, the id of the last element of its body, and
- * the ids of its visible elements among those asked for, with the text of each one asked for. */
-function drawnInChrome(name, given, ids = []) {
+ * as [label, filled], its status line, how many elements announce a change, its body's text, each code it shows, the id
+ * of the last element of its body, and the ids of its visible elements among those asked for, with the text of each one
+ * asked for. With a refusal, the result is that refusal and holds nothing else. answers gives what each of the card's
+ * own tools returns, by the tool's name. */
+function drawnInChrome(name, given, ids = [], { refusal = null, answers = {} } = {}) {
   const style = html => /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
   const own = readFileSync(new URL(`${name}.html`, CARDS), "utf-8");
   const named = text => text.replaceAll("{{product}}", "fabrik");
   const work = mkdtempSync(join(tmpdir(), "fabrik-frame-"));
   const page = join(work, "page.html");
   const shell = `var heard = {}; window.card = { name: ${JSON.stringify(name)}, on: function (m, f) { heard[m] = f; }, ` +
-    `call: function () { return Promise.resolve({ structuredContent: {} }); }, ask: function () { return Promise.resolve(true); }, report: function () { return Promise.resolve(true); } };`;
+    `call: function (tool) { return Promise.resolve({ structuredContent: ${JSON.stringify(answers)}[tool] || {} }); }, ask: function () { return Promise.resolve(true); }, report: function () { return Promise.resolve(true); } };`;
   const read = `function seen(el) { return !!el && el.getClientRects().length > 0; }
 setTimeout(function () {
-  heard["ui/notifications/tool-result"]({ content: [], structuredContent: ${JSON.stringify(given)}, _meta: { pass: "p" } });
+  heard["ui/notifications/tool-result"](${JSON.stringify(refusal === null ? { content: [], structuredContent: given, _meta: { pass: "p" } } : { content: [{ type: "text", text: refusal }], isError: true })});
   setTimeout(function () {
     var out = { title: document.querySelector(".fk-head h2").textContent, lines: document.querySelectorAll(".fk > .fk-sub").length,
       acts: Array.prototype.filter.call(document.querySelectorAll("#fk-acts button, #fk-acts a"), seen).map(function (b) { return [b.textContent.trim(), b.classList.contains("main")]; }),
-      said: document.getElementById("fk-said").textContent, live: document.querySelectorAll("[aria-live]").length,
+      said: document.getElementById("fk-said").textContent, live: document.querySelectorAll("[aria-live]").length, body: document.getElementById("fk-body").textContent.trim(),
+      codes: Array.prototype.map.call(document.querySelectorAll(".fk-code"), function (e) { return e.textContent; }),
       last: document.getElementById("fk-body").lastElementChild.id,
       shown: ${JSON.stringify(ids)}.filter(function (id) { return seen(document.getElementById(id)); }),
       texts: ${JSON.stringify(ids)}.map(function (id) { return document.getElementById(id).textContent.trim(); }) };
@@ -139,4 +160,24 @@ test("the Slack card's last row says an administrator sets Slack up, above the b
   assert.deepEqual(unset.acts, [["Dashboard", false], ["Help", false]]);
   const ready = drawnInChrome("slack-connect", { set_up: true, connected: false, link: "https://slack.example/connect" });
   assert.deepEqual(ready.acts, [["Connect", true], ["Dashboard", false], ["Help", false]]);
+});
+
+
+// A refusal replaces the card's body, so a button of the card's own would act on boxes that are gone. The login card is
+// left out: its page needs the vault's code, which the build adds.
+test("a card given a refusal shows it, and keeps Dashboard and Help alone in its grid", { skip: !BROWSER }, () => {
+  const REFUSAL = "Only an administrator does this.";
+  const foot = name => name === "home" ? [["Help", false]] : name === "help" ? [["Dashboard", true]]
+    : [["Dashboard", name === "question" || name === "learned"], ["Help", false]];
+  const seen = cards.filter(c => c.name !== "login").map(c => { const d = drawnInChrome(c.name, {}, [], { refusal: REFUSAL }); return { name: c.name, body: d.body, acts: d.acts }; });
+  assert.deepEqual(seen.filter(s => s.body !== REFUSAL || JSON.stringify(s.acts) !== JSON.stringify(foot(s.name))), []);
+});
+
+test("the entity card shows each source's key once: as its key field's chip, or whole where no copied row gives that chip", { skip: !BROWSER }, () => {
+  const keys = [
+    { source: "shop", object: "customers", key: "c-1", label: "Quill Example", latest: { key_field: "id", row: { id: "c-1", name: "Quill Example" } } },
+    { source: "desk", object: "people", key: "p-9", label: "Quill Example", latest: null },
+  ];
+  const drawn = drawnInChrome("entity", { entity: "e-1" }, [], { answers: { card_entity: { keys, records: [] } } });
+  assert.deepEqual(drawn.codes, ["shop/customers", "desk/people/p-9"]);
 });

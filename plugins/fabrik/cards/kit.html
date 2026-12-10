@@ -417,7 +417,8 @@ function footer(options) {
   });
 }
 
-/** Starts the card once Claude gives the tool's result: draws a refusal, or calls begin with the result's data. Before
+/** Starts the card once Claude gives the tool's result: draws a refusal, or calls begin with the result's data. A
+ * refusal replaces the card's body, so the card's own buttons go with it, and Dashboard and Help stay. Before
  * that it ends the card's grid with Dashboard and Help, unless the card's own code did. The result names the business
  * whose {{product}} this is, which the head's chip then shows. */
 function onResult(begin) {
@@ -428,7 +429,11 @@ function onResult(begin) {
     begun = true;
     var named = $("fk-business"), from = (p.structuredContent || {}).fabrik || {};
     if (named) named.textContent = typeof from.business === "string" ? from.business : "";
-    if (p.isError) { failed($("fk-body"), new Error(textOf(p))); return; }
+    if (p.isError) {
+      [].slice.call(document.querySelectorAll("#fk-acts > :not([data-foot])")).forEach(function (b) { b.hidden = true; });
+      failed($("fk-body"), new Error(textOf(p)));
+      return;
+    }
     firstData = (p._meta && p._meta.card_data) || null;
     begin(p.structuredContent || {}, p._meta || {});
   });

@@ -16,7 +16,7 @@
     </form>
   </div>
   <div class="fk-acts" id="fk-acts">
-    <button type="button" class="fk-btn main" id="cs-save">Save</button>
+    <button type="submit" form="cs-form" class="fk-btn main" id="cs-save">Save</button>
     <button type="button" class="fk-btn" id="cs-edit" hidden>Change key</button>
     <button type="button" class="fk-btn" id="cs-off" hidden>Turn off</button>
   </div>
@@ -44,9 +44,9 @@ function showState(state, problem) {
 function say(text, refused) { tell(text, refused); }
 function busy(on) { $("cs-save").disabled = on; $("cs-off").disabled = on; }
 
-// Save, or Enter in the key's box, checks the key and keeps it.
+// Save is the form's submit button, though it is in the grid: a press, or Enter in the key's box, checks the key and
+// keeps it, and neither does while Save is off.
 $("cs-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
-$("cs-save").addEventListener("click", function () { if ($("cs-form").reportValidity()) save(); });
 function save() {
   busy(true);
   say("Checking the key with Anthropic…", false);

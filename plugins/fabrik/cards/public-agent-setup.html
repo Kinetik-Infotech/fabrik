@@ -46,7 +46,7 @@
   </div>
   <div class="fk-acts" id="fk-acts">
     <button type="button" class="fk-btn" id="pa-add" data-icon="plus">Add an agent</button>
-    <button type="button" class="fk-btn main" id="pa-save">Save</button>
+    <button type="submit" form="pa-form" class="fk-btn main" id="pa-save">Save</button>
     <button type="button" class="fk-btn" id="pa-edit" hidden>Edit keys</button>
     <button type="button" class="fk-btn" id="pa-off" hidden>Turn off</button>
   </div>
@@ -87,9 +87,9 @@ function say(text, refused) { tell(text, refused); }
 function busy(on) { $("pa-save").disabled = on; $("pa-off").disabled = on; }
 var KEY = "missing", TURNSTILE = "missing", SITEKEY = "missing";
 
-// Save, or Enter in a box, checks whichever keys are typed and keeps them.
+// Save is the form's submit button, though it is in the grid: a press, or Enter in a box, checks whichever keys are
+// typed and keeps them, and neither does while Save is off.
 $("pa-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
-$("pa-save").addEventListener("click", save);
 $("pa-add").addEventListener("click", function () { sends($("pa-add"), "I want a chat on my website."); });
 function save() {
   busy(true);

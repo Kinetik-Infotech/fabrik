@@ -16,7 +16,7 @@
   <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <div class="fk-panel" id="fk-panel" hidden></div>
   <div class="fk-acts" id="fk-acts">
-    <button type="button" class="fk-btn main" id="rc-find" data-icon="search">Find</button>
+    <button type="submit" form="rc-filters" class="fk-btn main" id="rc-find" data-icon="search">Find</button>
     <button type="button" class="fk-btn" id="rc-more" hidden>More</button>
     <button type="button" class="fk-btn" id="fk-close" data-icon="close" hidden>Close</button>
   </div>
@@ -57,8 +57,8 @@ function find(more) {
   }, function (e) { failed(body, e); }).then(function () { $("rc-find").disabled = false; });
 }
 
+// Find is the filters' submit button, though it is in the grid: a press, or Enter in the title's box, finds.
 $("rc-filters").addEventListener("submit", function (e) { e.preventDefault(); find(false); });
-$("rc-find").addEventListener("click", function () { find(false); });
 $("rc-more").addEventListener("click", function () { find(true); });
 wireRecords($("fk-body"), $("fk-panel"));
 wireRecords($("fk-panel"), $("fk-panel"));

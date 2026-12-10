@@ -437,7 +437,8 @@ function draw() {
     ((list.scopes || []).length && !form ? '<button type="button" class="fk-btn main" data-own data-add="1">' + icon("plus", true) + "<span>Add login</span></button>" : "") +
     (keyKept() ? '<button type="button" class="fk-btn" data-own data-show-key="1">Show my Secret Key</button>' : "") +
     '<button type="button" class="fk-btn" data-own data-lock="1">Lock</button>');
-  tell(problem || note, !!problem);
+  // A problem and a note can come together, when the card kept part of the vault in order: the line says both.
+  tell([problem, note].filter(Boolean).join(" "), !!problem);
   var keep = document.activeElement && document.activeElement.id === "lg-search", typed = [];
   document.querySelectorAll("#fk-body [id^='lg-add-'], #fk-body [id^='lg-change-']").forEach(function (el) { typed.push([el.id, el.type === "checkbox" ? el.checked : el.value]); });
   $("fk-body").innerHTML = html;
