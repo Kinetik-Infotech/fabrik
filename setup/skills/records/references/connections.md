@@ -155,7 +155,7 @@ While a person's computer holds parts for their connections, `connections` gives
 For an administrator, `fabrik_waiting_jobs` also gives `failed`: the 50 newest jobs that failed on their fifth attempt, in the scopes they read. `fabrik_dismiss_jobs` takes failed jobs off that list once their cause is gone, with the administrator's approval, as the `sources` skill's "A hosted pull failed" says.
 
 - **Responsible:** the person who asks.
-- **Person:** asks "How far along is it?", or presses the home card's Work tile. In Claude Code, the work pane shows the same under "In your fabrik project", read once a minute while it is open.
+- **Person:** asks "How far along is it?", or presses the button of the home card's Work row. In Claude Code, the work pane shows the same under "In your fabrik project", read once a minute while it is open.
 - **Agent:**
   1. Asked how far along fabrik's work is, how long until the files are ready, or whether fabrik is reading for connections, calls `fabrik_work_status`, never `fabrik_waiting_jobs` alone.
   2. Answers with one line for each kind that waits: what waits, how many were done in the last hour, and who does it, such as "Connections: 3,248 parts waiting, 410 read in the last hour by your fabrik project." It says "at least" where `at_least` is true. Where a kind waits with nothing done in the last hour and no one doing it, it says so, and names who could: a computer signed in, with `fabrik embed`, or connections, through the `fabrik:connections` skill.

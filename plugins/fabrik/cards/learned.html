@@ -1,21 +1,11 @@
 <style>
-.ln-hero { display: grid; gap: 10px; padding: 18px 18px 16px; border-radius: 18px; }
-.ln-tag { display: flex; gap: 8px; align-items: center; font-size: 13px; color: color-mix(in srgb, var(--fk-cream) 78%, transparent); overflow-wrap: anywhere; }
-.ln-hero h2 { margin: 0; font: 600 24px/1.2 var(--fk-serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
-.ln-hero h2 em { font-style: normal; background: linear-gradient(transparent 62%, color-mix(in srgb, var(--fk-band-key) 45%, transparent) 62%); }
-.ln-asks { display: grid; gap: 8px; }
-.ln-ask { box-sizing: border-box; display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px;
-  background: color-mix(in srgb, var(--fk-cream) 7%, transparent); border: 1px solid color-mix(in srgb, var(--fk-cream) 14%, transparent); color: var(--fk-cream); font-size: 15px; line-height: 1.35; }
-.ln-ask::before { content: "\201C"; font: 600 26px/.9 var(--fk-serif); color: var(--fk-band-key); }
-button.ln-ask { cursor: pointer; }
-button.ln-ask:hover { background: color-mix(in srgb, var(--fk-cream) 14%, transparent); }
+.ln-asks .fk-row { min-height: 0; }
 .ln-groups { display: grid; gap: 14px; }
-.ln-group { border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px 4px; min-width: 0; }
+.ln-group { min-width: 0; }
 .ln-group-head { display: flex; gap: 12px; align-items: center; }
 .ln-group-head h3 { margin: 0; font: 600 19px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
 .ln-group-head span { display: block; color: var(--muted); font-size: 13px; }
-.ln-label { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); min-width: 0; }
-.ln-group-head + .ln-label { border-top: 0; margin-top: 4px; }
+.ln-label { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--line); min-width: 0; }
 .ln-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .ln-top b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
 .ln-field { font: 12px/1.2 ui-monospace, Menlo, monospace; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; overflow-wrap: anywhere; }
@@ -25,34 +15,23 @@ button.ln-ask:hover { background: color-mix(in srgb, var(--fk-cream) 14%, transp
 .ln-foot-row .fk-link b { font-weight: 600; }
 .ln-correct { font-size: 13px; color: var(--muted); }
 .ln-foot { margin: 0; color: var(--muted); font-size: 13px; }
-.ln-choices { display: grid; gap: 8px; }
+.ln-choices { display: grid; }
 .ln-choice { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 12px; align-items: center; text-align: left; }
 .ln-choice .fk-ic { grid-row: span 2; }
-#ln-said { margin: 0; }
-@media (max-width: 480px) {
-  .ln-hero { padding: 16px 14px 14px; }
-  .ln-hero h2 { font-size: 20px; }
-  .ln-group { padding: 12px 12px 2px; }
-}
 </style>
 <div class="fk">
   <div class="fk-head"><h2 id="ln-title">What {{product}} learned</h2></div>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
-  <p id="ln-said" class="fk-sub" aria-live="polite"></p>
+  <p class="fk-sub" id="ln-line">What {{product}} can answer from one of your systems.</p>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
+  <div class="fk-acts" id="fk-acts"></div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
-// Data mapper's page for one system: what fabrik can now answer, then each label Data mapper made, grouped by what it
-// describes, with a real example from the copy, its meaning and a question it lets the person ask. A plain question,
-// pressed, goes to Claude as the person's own message, as the home card's buttons do; so does Correct. The card saves nothing.
+// Data mapper's page for one system: what was read from it, the questions fabrik can now answer, then each label Data
+// mapper made, grouped by what it describes, with a real example from the copy, its meaning and a question it lets the
+// person ask. Each group says once how many labels it holds. A plain question, pressed, goes to Claude as the person's
+// own message, as the home card's buttons do; so does Correct. The card saves nothing, so Dashboard is its filled button.
 // With no system named, it lists the systems that have a page. Every value is escaped.
-
-/** Sends text to Claude as the person's message, or says what to type where the host takes none. */
-function askClaude(text) {
-  var said = $("ln-said");
-  var done = function () { said.textContent = "It's in your message box. Press Enter to send it."; }, typed = function () { said.textContent = "Type this to Claude: " + text; };
-  if (!card.ask) return typed();
-  card.ask(text).then(done, typed);
-}
 
 /** What may go to Claude as the person's words. Data mapper writes the questions and labels from what the systems hold,
  * which is anyone's writing: a system's or label's name goes only when it is a plain name, and a question only when it is
@@ -76,17 +55,21 @@ function example(v) {
 function number(n) { return Number(n || 0).toLocaleString("en-GB"); }
 function joined(list) { return list.length > 1 ? list.slice(0, -1).join(", ") + " and " + list[list.length - 1] : list[0] || ""; }
 
-function heroHtml(system, learned) {
+/** The card's line: the system, how much of each object was read, and when it was last copied. */
+function lineOf(system, learned) {
   var objects = learned.objects || [];
   var copied = objects.map(function (o) { return o.last_copy || ""; }).sort().pop();
   var read = objects.map(function (o) { return number(o.rows) + " " + o.object; }).join(", ");
-  var tag = [system, read ? read + " read" : "", copied ? "copied " + day(copied) : ""].filter(Boolean).join(" · ");
-  var things = joined(objects.map(function (o) { return o.object; })) || "records";
-  return '<div class="fk-band ln-hero"><span class="ln-tag"><i class="fk-dot"></i>' + esc(tag) + "</span>" +
-    "<h2>{{product}} can now <em>answer questions</em> about your " + esc(things) + "</h2>" +
-    ((learned.asks || []).length ? '<div class="ln-asks">' + learned.asks.map(function (q) {
-      return PLAIN_ASK.test(q) ? '<button class="ln-ask" data-ask="' + esc(q) + '">' + esc(q) + "</button>" : '<span class="ln-ask">' + esc(q) + "</span>";
-    }).join("") + "</div>" : "") + "</div>";
+  return [system, read ? read + " read" : "", copied ? "copied " + day(copied) : ""].filter(Boolean).join(" · ");
+}
+/** The questions {{product}} can now answer: a row each, with a button for a plain one. */
+function asksHtml(learned) {
+  var asks = learned.asks || [];
+  if (!asks.length) return "";
+  var things = joined((learned.objects || []).map(function (o) { return o.object; })) || "records";
+  return '<h3 class="fk-h">Questions to ask about your ' + esc(things) + '</h3><div class="fk-list ln-asks">' + asks.map(function (q) {
+    return '<div class="fk-row"><span>' + esc(q) + "</span>" + (PLAIN_ASK.test(q) ? '<button class="fk-btn small" data-ask="' + esc(q) + '">Ask</button>' : "<span></span>") + "</div>";
+  }).join("") + "</div>";
 }
 
 function labelHtml(l, system, many) {
@@ -102,23 +85,24 @@ function labelHtml(l, system, many) {
 
 function groupHtml(g, system, many) {
   var labels = g.labels || [];
-  return '<section class="ln-group"><div class="ln-group-head fk-hand">' + icon(g.icon) + "<div><h3>" + esc(g.name) + "</h3><span>" +
+  return '<section class="ln-group"><div class="ln-group-head">' + icon(g.icon) + "<div><h3>" + esc(g.name) + "</h3><span>" +
     esc(counted(labels.length, "label")) + "</span></div></div>" + labels.map(function (l) { return labelHtml(l, system, many); }).join("") + "</section>";
 }
 
 function draw(d) {
   var learned = d.learned || {}, groups = learned.groups || [], system = d.system || d.source;
   var many = (learned.objects || []).length > 1;
-  var n = groups.reduce(function (sum, g) { return sum + (g.labels || []).length; }, 0);
   $("ln-title").textContent = "What {{product}} learned from " + system;
-  $("fk-body").innerHTML = '<div class="fk">' + heroHtml(system, learned) + '<div class="ln-groups">' +
+  $("ln-line").textContent = lineOf(system, learned);
+  $("fk-body").innerHTML = asksHtml(learned) + '<div class="ln-groups">' +
     groups.map(function (g) { return groupHtml(g, system, many); }).join("") + "</div>" +
-    '<p class="ln-foot">' + esc(counted(n, "label")) + (learned.at ? " · read " + esc(full(learned.at)) : "") + "</p></div>";
+    (learned.at ? '<p class="ln-foot">Read ' + esc(full(learned.at)) + ".</p>" : "");
 }
 
 function drawChoices(choices) {
   $("ln-title").textContent = "What {{product}} learned";
-  $("fk-body").innerHTML = '<p class="fk-sub">Pick a system to see what {{product}} learned from it.</p><div class="ln-choices">' + choices.filter(function (c) {
+  $("ln-line").textContent = "Pick a system to see what {{product}} learned from it.";
+  $("fk-body").innerHTML = '<div class="ln-choices">' + choices.filter(function (c) {
     return PLAIN_NAME.test(c.system);
   }).map(function (c) {
     return '<button class="fk-item ln-choice" data-ask="' + esc("Show what {{product}} learned from my " + c.system + ".") + '">' + icon(c.icon) +
@@ -128,8 +112,9 @@ function drawChoices(choices) {
 
 document.addEventListener("click", function (e) {
   var b = e.target && e.target.closest ? e.target.closest("[data-ask]") : null;
-  if (b) askClaude(b.getAttribute("data-ask"));
+  if (b) sends(b, b.getAttribute("data-ask"));
 });
+footer({ main: true });
 
 onResult(function (d) {
   if (d.choices) drawChoices(d.choices); else draw(d);

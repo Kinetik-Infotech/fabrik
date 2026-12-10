@@ -1,5 +1,5 @@
 <style>
-.gr-scroll { overflow: auto; max-height: 640px; border: 1px solid var(--line); border-radius: var(--radius); }
+.gr-scroll { overflow: auto; max-height: 640px; }
 .gr-scroll svg { display: block; }
 .gr-node { cursor: pointer; }
 .gr-node:focus { outline: none; }
@@ -13,31 +13,38 @@
 .gr-key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); margin: 0; padding: 0; list-style: none; }
 .gr-key li { display: flex; gap: 6px; align-items: center; }
 </style>
-<div class="fk">
-  <div class="fk-head">
-    <h2 id="gr-title">Graph</h2>
-    <button class="fk-btn" id="gr-refresh">Refresh</button>
-  </div>
+<div class="fk wide">
+  <div class="fk-head"><h2 id="gr-title">Graph</h2></div>
   <p class="fk-sub" id="gr-meta"></p>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <ul class="gr-key" id="gr-key"></ul>
   <div class="fk-panel" id="fk-panel" hidden></div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="button" class="fk-btn main" id="gr-refresh" data-icon="refresh">Refresh</button>
+    <button type="button" class="fk-btn" id="gr-open" data-icon="note" hidden>Open record</button>
+    <button type="button" class="fk-btn" id="fk-close" data-icon="close" hidden>Close</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
 // The graph card: a model record's nodes and links, or a plan's activities with a Part of link to each one's parent and a
 // Waits on link to each activity it depends on, as the graph skill draws them. Each group is a column: a node type, or a
 // part of the plan after the plan's own. card_view reads what it draws, and Refresh reads it again. Clicking a node shows
-// its attributes and links, and a plan's activity opens its record through card_record.
+// its attributes and links. Open record then reads a plan's activity through card_record, and Close closes the panel.
 var given = {}, graph = null, selected = null;
 var COL = 200, ROW = 84, R = 17, TOP = 46, DASHES = ["", "6 4", "2 3", "9 3 2 3", "1 4"];
 
-function load() {
+// Reads the view and draws it. again is a press of Refresh, which the status line answers.
+function load(again) {
   $("gr-refresh").disabled = true;
+  if (again) tell("Reading {{product}}…", false, true);
   return readFirst("card_view", { record: given.record_id })
     .then(function (v) {
+      if (again) tell("");
       try { graph = v.view === "plan" ? fromPlan(v) : fromModel(v.record); } catch (e) { failed($("fk-body"), e); return; }
       draw();
-    }, function (e) { failed($("fk-body"), e); })
+      if (again) tell("Read again at " + full(new Date().toISOString()) + ".");
+    }, function (e) { failed($("fk-body"), e); if (again) tell(""); })
     .then(function () { $("gr-refresh").disabled = false; });
 }
 
@@ -132,14 +139,21 @@ function nodePanel(id) {
   var attrs = Object.assign({}, n.attributes);
   delete attrs.description;
   var panel = $("fk-panel");
-  panel.hidden = false;
-  panel.innerHTML = '<div class="fk-head"><h3 id="fk-node-title">' + esc((n.ref ? n.ref + " " : "") + n.label) + "</h3>" +
-    (n.record ? '<button class="fk-btn" data-open="' + esc(n.id) + '">Open record</button>' : "") + '<button class="fk-btn" data-close>Close</button></div>' +
+  panelShown(panel, true);
+  $("gr-open").hidden = !n.record;
+  panel.innerHTML = '<div class="fk-head"><h3 id="fk-node-title">' + esc((n.ref ? n.ref + " " : "") + n.label) + "</h3></div>" +
     '<p class="fk-sub">' + esc(n.type) + "</p>" + (n.description ? '<p style="white-space: pre-wrap">' + esc(n.description) + "</p>" : "") + fieldsTable(attrs) +
     (lines.length ? '<p class="fk-sub">Links</p><ul class="fk-links">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="fk-sub">No links.</p>');
 }
 
-$("gr-refresh").addEventListener("click", load);
+$("gr-refresh").addEventListener("click", function () { load(true); });
+// Open record reads the selected node's record into the panel, and goes until another node is chosen.
+$("gr-open").addEventListener("click", function () { $("gr-open").hidden = true; if (selected) openRecord($("fk-panel"), selected); });
+$("fk-close").addEventListener("click", function () {
+  $("gr-open").hidden = true;
+  selected = null;
+  [].forEach.call(document.querySelectorAll(".gr-node.selected"), function (g) { g.classList.remove("selected"); });
+});
 $("fk-body").addEventListener("click", function (e) {
   var t = e.target && e.target.closest ? e.target.closest("[data-node]") : null;
   if (t) nodePanel(t.getAttribute("data-node"));

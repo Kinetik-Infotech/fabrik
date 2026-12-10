@@ -15,6 +15,8 @@ fabrik draws what it holds as cards in any Claude app, and as pages and PDFs in 
 
 Ask "Show me the board for the kitchen renovation", and Claude opens the card in the chat.
 
+Every card ends with two buttons. Dashboard shows your open tasks, and Help shows what you can do with fabrik.
+
 ## Pages in a Code session
 
 In your `fabrik` folder, Claude draws a board or a graph as an HTML page, which opens in your browser. It also draws a search's graph, and a routine as a state machine: its steps and what moves it from one to the next.

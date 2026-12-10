@@ -5,7 +5,7 @@
 /* The board fits its frame at any width: the columns fill a grid of as many as fit, each at least 136 pixels wide, so a
    narrow frame shows fewer to a line, down to one, and nothing scrolls sideways. Folded, Cancelled is a line under the columns.
    A grid's column is as wide as its widest content unless told otherwise, which would push the card past its frame. */
-.fk, .bd-parts, .bd-part, .bd-rowhead { grid-template-columns: minmax(0, 1fr); }
+.bd-parts, .bd-part, .bd-rowhead { grid-template-columns: minmax(0, 1fr); }
 .bd-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); gap: 6px 8px; align-items: start; }
 .bd-cell.folded { justify-self: start; }
 .bd-colhead { font-size: 13px; font-weight: 600; padding: 4px 2px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: baseline; }
@@ -19,27 +19,33 @@
 .bd-row h3 { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
 .bd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 6px; }
 </style>
-<div class="fk">
-  <div class="fk-head">
-    <h2 id="bd-title">Board</h2>
-    <div class="bd-tools" id="bd-tools"></div>
-    <button class="fk-btn" id="bd-refresh">Refresh</button>
-  </div>
+<div class="fk wide">
+  <div class="fk-head"><h2 id="bd-title">Board</h2></div>
   <p class="fk-sub" id="bd-meta"></p>
+  <div class="bd-tools" id="bd-tools"></div>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <div class="fk-panel" id="fk-panel" hidden></div>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="button" class="fk-btn main" id="bd-refresh" data-icon="refresh">Refresh</button>
+    <button type="button" class="fk-btn" id="fk-close" data-icon="close" hidden>Close</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
 // The board card. With a plan: a block for each part of the plan that is a plan, with its activities as cards in
 // columns by state, and one block for tasks side by side, from the plan's progress, as the board skill draws it. With a model: its nodes as cards, in rows by type or by an attribute.
 // With no record: the person's newest records as cards, in columns by kind. card_view reads what it draws, Refresh reads
-// it again, and each record's card opens its fields through card_record.
+// it again, and each record's card opens its fields through card_record. Each column and row says once how many cards it
+// holds, and no line adds them up. Close closes the open record or node.
 var given = {}, view = null, part = null, cancelledOpen = false, groupBy = "type";
 
-function load() {
+// Reads the view and draws it. again is a press of Refresh, which the status line answers.
+function load(again) {
   $("bd-refresh").disabled = true;
+  if (again) tell("Reading {{product}}…", false, true);
   return readFirst("card_view", given.record_id ? { record: given.record_id } : {})
-    .then(function (v) { view = v; draw(); }, function (e) { failed($("fk-body"), e); })
+    .then(function (v) { view = v; draw(); if (again) tell("Read again at " + full(new Date().toISOString()) + "."); },
+      function (e) { failed($("fk-body"), e); if (again) tell(""); })
     .then(function () { $("bd-refresh").disabled = false; });
 }
 function draw() {
@@ -54,7 +60,7 @@ function column(head, count, cards, id) {
 
 function drawRecent() {
   $("bd-title").textContent = "Newest records";
-  $("bd-meta").textContent = "The " + counted(view.items.length, "record") + " you can read that were saved most recently, newest first, read at save number " + view.cutoff + ".";
+  $("bd-meta").textContent = "The records you can read that were saved most recently, newest first, read at save number " + view.cutoff + ".";
   var kinds = Object.keys(KINDS);
   $("fk-body").innerHTML = '<div class="bd-cols">' +
     kinds.map(function (k) {
@@ -173,13 +179,13 @@ function nodePanel(id) {
   var lines = edges.filter(function (e) { return e.source === id; }).map(function (e) { return words(e.type) + " " + label[e.target]; })
     .concat(edges.filter(function (e) { return e.target === id; }).map(function (e) { return label[e.source] + " " + String(e.type).replace(/_/g, " ") + " this"; }));
   var panel = $("fk-panel");
-  panel.hidden = false;
-  panel.innerHTML = '<div class="fk-head"><h3 id="fk-node-title">' + esc(n.label || n.id) + '</h3><button class="fk-btn" data-close>Close</button></div>' +
+  panelShown(panel, true);
+  panel.innerHTML = '<div class="fk-head"><h3 id="fk-node-title">' + esc(n.label || n.id) + "</h3></div>" +
     '<p class="fk-sub">' + esc(words(n.type || "node")) + (isGap(n) ? " · a gap" : "") + "</p>" + fieldsTable(n.attributes) +
     (lines.length ? '<p class="fk-sub">Lines</p><ul class="fk-links">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="fk-sub">No lines to other nodes.</p>');
 }
 
-$("bd-refresh").addEventListener("click", load);
+$("bd-refresh").addEventListener("click", function () { load(true); });
 $("fk-body").addEventListener("click", function (e) {
   var t = e.target && e.target.closest ? e.target.closest("[data-node],[data-cancelled]") : null;
   if (!t) return;

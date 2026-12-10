@@ -349,7 +349,8 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   // deno-lint-ignore no-explicit-any
   const listed = ((await mcp(token, "tools/list")).body?.result?.tools ?? []) as any[];
   const uri = listed.find((t) => t.name === show)?._meta?.ui?.resourceUri;
-  const shown = (await mcp(token, "tools/call", { name: show, arguments: args })).body?.result;
+  // The card gets the result as Claude gives it, with the business and project the connector adds.
+  const shown = (await mcp(token, "tools/call", { name: show, arguments: args })).raw?.result;
   // A test may change the result the card is given, such as its pass.
   const result = given ? given(shown) : shown;
   const resource = (await mcp(token, "resources/read", { uri })).body?.result?.contents?.[0];
@@ -1682,6 +1683,12 @@ try {
   };
   const within = (c: Awaited<ReturnType<typeof openCard>>, selector: string) => (c.doc.querySelector(selector)?.textContent ?? "").replace(/\s+/g, " ").trim();
   const panel = (c: Awaited<ReturnType<typeof openCard>>) => within(c, "#fk-panel");
+  /** The buttons a card shows in its grid, in order: each one's label and whether it is the filled one. */
+  // deno-lint-ignore no-explicit-any
+  const actsOf = (c: { doc: any }): [string, boolean][] => [...c.doc.querySelectorAll("#fk-acts button, #fk-acts a")].filter((b: any) => !b.hidden).map((b: any) => [b.textContent.trim(), b.classList.contains("main")]);
+  /** The labels of a card's small buttons, those a row or a line of tools has. */
+  // deno-lint-ignore no-explicit-any
+  const smallOf = (c: { doc: any }): string[] => [...c.doc.querySelectorAll(".fk-btn.small")].map((b: any) => b.textContent.trim());
   // deno-lint-ignore no-explicit-any
   const listedTools = ((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[];
   const metaOf = (name: string) => listedTools.find((t) => t.name === name)?._meta?.ui;
@@ -1698,7 +1705,10 @@ try {
   const srcCard = await openCard(ownerToken, "show_sources_setup", {});
   await until(() => !/Reading fabrik/.test(srcCard.doc.getElementById("fk-body")?.textContent ?? "Reading fabrik"), "the sources card's list", srcCard);
   const sourcesDrawn = { body: (srcCard.doc.getElementById("fk-body")?.textContent ?? "").slice(0, 120), asked: srcCard.pageAsked(), called: srcCard.called.join(", "),
-    admin: srcCard.doc.getElementById("ss-more")?.hidden === false };
+    admin: srcCard.doc.getElementById("ss-more")?.hidden === false, empty: within(srcCard, "#fk-body .fk-empty"),
+    above: srcCard.doc.getElementById("fk-acts")?.previousElementSibling?.id, acts: actsOf(srcCard), small: smallOf(srcCard), rows: srcCard.doc.querySelectorAll("#ss-more .fk-row").length };
+  srcCard.press(srcCard.doc.querySelector("#fk-acts button"));
+  await until(() => srcCard.asked.length === 1, "the request to find the systems", srcCard);
   // A calendar feed saved to a scope that isn't a systems scope: the card shows the refusal and reports it, with the
   // label and the scope, never the feed's address.
   const feedAddress = "https://calendar.example.org/private-standin-token/basic.ics";
@@ -1713,6 +1723,9 @@ try {
     feedTold.reports[0]?.action === "sources_feed_save" && feedTold.reports[0]?.outcome === "refused"
       && feedTold.ids?.refusal === "A calendar's copies go to the systems scope or a systems_<name> scope." && feedTold.ids?.label === "team" && feedTold.ids?.scope === "general"
       && feedTold.clean && String(feedTold.shown).includes('"Tell me when the sources are set up." and one button, Done.'), feedTold);
+  check("with no source yet, the sources card's last row says so, directly above a filled button that asks Claude to find the systems, and each calendar and alert is a row with small buttons",
+    sourcesDrawn.empty === "fabrik has no source yet." && sourcesDrawn.above === "fk-body" && JSON.stringify(sourcesDrawn.acts) === JSON.stringify([["Find my systems", true], ["Dashboard", false], ["Help", false]])
+      && JSON.stringify(srcCard.asked) === JSON.stringify(["Find the systems I use and connect them to fabrik."]) && sourcesDrawn.rows >= 2 && sourcesDrawn.small.includes("Save"), { ...sourcesDrawn, asked: srcCard.asked });
   check("the sources card asks card_page once and draws show_sources_setup's result, an administrator's feeds and alerts among it, with no call of its own",
     sourcesDrawn.asked === 1 && sourcesDrawn.called === "" && sourcesDrawn.body.length > 0 && sourcesDrawn.admin, sourcesDrawn);
   shows(records, "show_records quayside");
@@ -1724,6 +1737,7 @@ try {
   await until(() => records.called.filter((x) => x === "card_call records/card_find_records").length === 1 && !(records.doc.getElementById("rc-find") as { disabled: boolean }).disabled
     && rows().length > 0, "the list for evidence alone", records);
   const evidenceRows = rows();
+  const recordsFrame = { acts: actsOf(records), said: within(records, "#fk-said") };
   shows(records, "show_records quayside, kind evidence");
   await records.close();
 
@@ -1751,7 +1765,10 @@ try {
   const planLate = within(plan, '[data-state="in_progress"] .fk-badge.late');
   plan.press(plan.doc.getElementById("bd-refresh"));
   await until(() => plan.called.filter((x) => x === "card_call board/card_view").length === 1 && inState("in_progress") !== "", "the board read again", plan);
+  await until(() => within(plan, "#fk-said").startsWith("Read again at"), "the board's status line after Refresh", plan);
   const planCalled = plan.called.join(", ");
+  // deno-lint-ignore no-explicit-any
+  const planFrame = { wide: plan.doc.querySelector("#fk-acts")?.parentElement?.className, said: within(plan, "#fk-said"), acts: [...plan.doc.querySelectorAll("#fk-acts button")].filter((b: any) => !b.hidden).map((b: any) => [b.textContent.trim(), b.classList.contains("main")]) };
   await plan.close();
 
   // The model's board: a row for each node type.
@@ -1793,8 +1810,10 @@ try {
   const planGraphNodes = [...planGraph.doc.querySelectorAll("[data-node]")].map((g) => g.getAttribute("aria-label")).sort();
   const planGraphKey = within(planGraph, "#gr-key");
   planGraph.press(planGraph.doc.querySelector(`[data-node="${taskId}"]`));
-  await until(() => planGraph.doc.querySelector(`#fk-panel [data-open="${taskId}"]`) !== null, "the task's Open record", planGraph);
-  planGraph.press(planGraph.doc.querySelector(`#fk-panel [data-open="${taskId}"]`));
+  await until(() => planGraph.doc.getElementById("gr-open")?.hidden === false, "the task's Open record", planGraph);
+  // deno-lint-ignore no-explicit-any
+  const graphFrame = { wide: planGraph.doc.querySelector("#fk-acts")?.parentElement?.className, acts: [...planGraph.doc.querySelectorAll("#fk-acts button")].filter((b: any) => !b.hidden).map((b: any) => [b.textContent.trim(), b.classList.contains("main")]) };
+  planGraph.press(planGraph.doc.getElementById("gr-open"));
   await until(() => panel(planGraph).includes("Fit new cables to both cranes."), "the task's record in the panel", planGraph);
   const planGraphPanel = panel(planGraph), planGraphCalled = planGraph.called.join(", ");
   await planGraph.close();
@@ -1842,8 +1861,10 @@ try {
   const vaultKey = async () => (await sql`select secret from vault.secrets where name = 'anthropic_api_key'`)[0]?.secret ?? null;
   const conn: Record<string, unknown> = {};
   const connCard = await openCard(ownerToken, "show_connections_setup", {});
-  await until(() => connCard.doc.getElementById("cs-state")?.textContent === "Connections are off.", "connections shown as off", connCard);
-  conn.offShown = { text: connCard.text(), offHidden: connCard.doc.getElementById("cs-saved")?.hidden, uri: connCard.uri, result: connCard.result };
+  await until(() => connCard.doc.getElementById("fk-said")?.textContent === "Connections are off.", "connections shown as off", connCard);
+  conn.offShown = { text: connCard.text(), offHidden: connCard.doc.getElementById("cs-off")?.hidden, lines: connCard.doc.querySelectorAll("[aria-live]").length,
+    // deno-lint-ignore no-explicit-any
+    acts: [...connCard.doc.querySelectorAll("#fk-acts button")].filter((b: any) => !b.hidden).map((b: any) => [b.textContent.trim(), b.classList.contains("main")]), uri: connCard.uri, result: connCard.result };
   const ownerPass = connCard.result?._meta?.pass;
   // The glossary's classes are made plain terms while the key is saved, as a project whose glossary setup left empty: the card
   // then says connections wait for a class, and so do show_connections_setup and a search. They are made classes again after.
@@ -1854,13 +1875,13 @@ try {
   // A text that isn't a key, saved on the card: the card shows the refusal and reports it to the agent.
   connCard.doc.getElementById("cs-key").value = "my key";
   connCard.doc.getElementById("cs-form").dispatchEvent(new connCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
-  await until(() => (connCard.doc.getElementById("cs-said")?.textContent ?? "").startsWith("Not kept"), "the text that isn't a key refused", connCard);
+  await until(() => (connCard.doc.getElementById("fk-said")?.textContent ?? "").startsWith("Not kept"), "the text that isn't a key refused", connCard);
   connCard.doc.getElementById("cs-key").value = ANTHROPIC_KEY;
   const callsBefore = readerCalls.length;
   connCard.doc.getElementById("cs-form").dispatchEvent(new connCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
-  await until(() => (connCard.doc.getElementById("cs-said")?.textContent ?? "").startsWith("Connected"), "the key saved", connCard);
-  conn.saved = { said: connCard.doc.getElementById("cs-said")?.textContent, state: connCard.doc.getElementById("cs-state")?.textContent,
-    formHidden: connCard.doc.getElementById("cs-form")?.hidden, keyField: connCard.doc.getElementById("cs-key")?.value, offHidden: connCard.doc.getElementById("cs-saved")?.hidden,
+  await until(() => (connCard.doc.getElementById("fk-said")?.textContent ?? "").startsWith("Connected") && connCard.told.length === 2, "the key saved", connCard);
+  conn.saved = { said: connCard.doc.getElementById("fk-said")?.textContent, state: connCard.told[1]?.structuredContent?.state,
+    formHidden: connCard.doc.getElementById("cs-form")?.hidden, keyField: connCard.doc.getElementById("cs-key")?.value, offHidden: connCard.doc.getElementById("cs-off")?.hidden,
     calls: readerCalls.slice(callsBefore), called: [...connCard.called], vault: await vaultKey(), anthropic: anthropicKeys.at(-1) === ANTHROPIC_KEY };
   const waitingShow = await tool(ownerToken, "show_connections_setup", {});
   const waitingSearch = await tool(ownerToken, "search", { query: "quayside" });
@@ -1874,8 +1895,8 @@ try {
   let downCard;
   try {
     downCard = await openCard(ownerToken, "show_connections_setup", {});
-    await until(() => (downCard!.doc.getElementById("cs-state")?.textContent ?? "").startsWith("fabrik couldn't ask Anthropic"), "the card open with Anthropic down", downCard);
-    conn.down = { state: downCard.doc.getElementById("cs-state")?.textContent, offHidden: downCard.doc.getElementById("cs-saved")?.hidden,
+    await until(() => (downCard!.doc.getElementById("fk-said")?.textContent ?? "").startsWith("fabrik couldn't ask Anthropic"), "the card open with Anthropic down", downCard);
+    conn.down = { state: downCard.doc.getElementById("fk-said")?.textContent, offHidden: downCard.doc.getElementById("cs-off")?.hidden,
       save: downCard.doc.getElementById("cs-save")?.textContent, result: downCard.result?.structuredContent?.state };
   } finally { anthropicDown = false; await downCard?.close(); }
   // An administrator who hasn't given their second factor is told so, and a sign-in Auth can't confirm is told to sign in again.
@@ -1918,8 +1939,8 @@ try {
   conn.afterNoPass = await vaultKey();
   const offCalls = readerCalls.length;
   connCard.press(connCard.doc.getElementById("cs-off"));
-  await until(() => connCard.doc.getElementById("cs-state")?.textContent === "Connections are off.", "connections turned off", connCard);
-  conn.off = { said: connCard.doc.getElementById("cs-said")?.textContent, calls: readerCalls.slice(offCalls), vault: await vaultKey() };
+  await until(() => (connCard.doc.getElementById("fk-said")?.textContent ?? "").startsWith("Connections are off. The"), "connections turned off", connCard);
+  conn.off = { said: connCard.doc.getElementById("fk-said")?.textContent, calls: readerCalls.slice(offCalls), vault: await vaultKey() };
   await until(() => connCard.told.length === 3, "the card's three reports", connCard);
   conn.reports = reportsOf(connCard);
   conn.reportsKeyless = noSecretIn(connCard, ANTHROPIC_KEY);
@@ -1945,9 +1966,12 @@ try {
   check("show_connections_setup, opened as Claude opens it, draws the connections card at its own address, saying connections are off, with no Turn off",
     conn.offShown && cardAt((conn.offShown as any).uri, "connections-setup") && (conn.offShown as any).offHidden === true
       && (conn.offShown as any).result?.structuredContent?.state === "off", conn.offShown);
+  check("the connections card has one status line, and its buttons are Save, the filled one, then Dashboard and Help",
+    (conn.offShown as any).lines === 1 && JSON.stringify((conn.offShown as any).acts.map((a: [string, boolean]) => a[1])) === JSON.stringify([true, false, false])
+      && JSON.stringify((conn.offShown as any).acts.slice(1).map((a: [string, boolean]) => a[0])) === JSON.stringify(["Dashboard", "Help"]), { lines: (conn.offShown as any).lines, acts: (conn.offShown as any).acts });
   check("the card's Save sends the typed key to graph-reader's set_key as the owner, through card_call, and graph-reader keeps it in the Vault once Anthropic takes it; with no class in the glossary, the card says connections wait for one",
     (conn.saved as any).said === "Connected, but fabrik reads no part until the glossary has a class."
-      && (conn.saved as any).state === connections.SAID.waiting && (conn.saved as any).keyField === ""
+      && (conn.saved as any).state === "waiting" && (conn.saved as any).keyField === ""
       && (conn.saved as any).offHidden === false && (conn.saved as any).formHidden === true && JSON.stringify((conn.saved as any).calls) === JSON.stringify([{ action: "set_key", user: owner }])
       && (conn.saved as any).called.includes("card_call connections-setup/connections_setup_save") && (conn.saved as any).vault === ANTHROPIC_KEY && (conn.saved as any).anthropic === true,
     conn.saved);
@@ -2029,7 +2053,7 @@ try {
   const lockedRows = async () => (await sql`select login_id::text as id, coalesce(locked_fields, '') as f, secret_id is null as no_secret from fabrik_private.shared_login`);
   const lg: Record<string, unknown> = {};
   /** What the card shows, without its script. */
-  const shownOn = (c: { doc: any }) => String(c.doc.getElementById("fk-body")?.textContent ?? "").replace(/\s+/g, " ");
+  const shownOn = (c: { doc: any }) => `${c.doc.getElementById("fk-body")?.textContent ?? ""} ${c.doc.getElementById("fk-said")?.textContent ?? ""}`.replace(/\s+/g, " ");
   // deno-lint-ignore no-explicit-any
   const setValue = (c: { doc: any }, id: string, value: string) => { c.doc.getElementById(id).value = value; };
   /** A screen's passphrase boxes: whether it has the Show tick box, whether it's ticked, and each box's type. */
@@ -2152,6 +2176,8 @@ try {
   ownerStore.setItem(ownerKept, ownerKey);
   lg.showKey = showKey;
   const lgPass = lgCard.result?._meta?.pass;
+  lg.frame = { root: lgCard.doc.getElementById("fk-acts")?.parentElement?.className, acts: actsOf(lgCard), last: lgCard.doc.getElementById("fk-body")?.lastElementChild?.className,
+    said: lgCard.doc.getElementById("fk-acts")?.nextElementSibling?.id };
   lg.empty = { uri: lgCard.uri, add: !!lgCard.doc.querySelector("[data-add]"), result: { content: lgCard.result?.content, data: lgCard.result?.structuredContent },
     secretKey: /^A3-[A-Z2-9]{6}(-[A-Z2-9]{5}){4}$/.test(ownerKey) };
   lgCard.press(lgCard.doc.querySelector("[data-add]"));
@@ -2184,6 +2210,10 @@ try {
   lg.weakLine = String(lgCard.doc.getElementById("lg-change-strength")?.textContent);
   lgCard.press(lgCard.doc.querySelector('[data-save="change"]'));
   await until(() => shownOn(lgCard).includes("The new password for Stand-in portal is saved."), "the password changed", lgCard);
+  // deno-lint-ignore no-explicit-any
+  (lg.frame as any).rows = [...lgCard.doc.querySelectorAll("#fk-body .fk-list > .fk-row.lg-login")].map((r: any) => r.querySelector("b")?.textContent);
+  // deno-lint-ignore no-explicit-any
+  (lg.frame as any).savedLine = within(lgCard, "#fk-said");
   lg.changed = { secrets: await loginSecrets(), rows: await lockedRows() };
   lgCard.press(lgCard.doc.querySelector("[data-add]"));
   await until(() => !!lgCard.doc.getElementById("lg-add-kind"), "the add form again", lgCard);
@@ -2527,6 +2557,10 @@ try {
   const noPassword = (rows: { f: string }[]) => rows.every((r) => ![firstPassword, secondPassword, legacyPassword].some((p) => r.f.includes(p)));
   check("show_logins, opened as Claude opens it, draws the Login card at its own address; the owner sets up their vault with a Secret Key, which makes the recovery key, and has Add login",
     cardAt((lg.empty as any).uri, "login") && (lg.empty as any).add === true && (lg.empty as any).secretKey === true && lg.recovery === 1, { empty: lg.empty, recovery: lg.recovery });
+  check("the Login card is on the frame: its root is the panel, the line that no login can be opened is its last row above the buttons, Add login is the filled button in the grid, each login is a row, and the status line is at the bottom",
+    /\bfk\b/.test(String((lg.frame as any).root)) && (lg.frame as any).last === "fk-empty" && (lg.frame as any).said === "fk-said"
+      && JSON.stringify((lg.frame as any).acts) === JSON.stringify([["Add login", true], ["Lock", false], ["Dashboard", false], ["Help", false]])
+      && JSON.stringify((lg.frame as any).rows) === JSON.stringify(["Stand-in portal"]) && String((lg.frame as any).savedLine).startsWith("The new password for Stand-in portal is saved."), lg.frame);
   check("the card offers General among the scopes, and the owner's Save keeps the generated password, 24 characters, locked, with nothing in Vault",
     (lg.scopes as string[]).includes("General") && (lg.added as any).length === 24 && (lg.added as any).secrets.length === 0
       && (lg.added as any).rows.length === 1 && (lg.added as any).rows[0].f.startsWith("v1.") && (lg.added as any).rows[0].no_secret === true
@@ -2671,6 +2705,7 @@ try {
     reasons: [...ent.doc.querySelectorAll(".en-col .fk-chip.en-why")].map((e: any) => e.textContent), differs: [...ent.doc.querySelectorAll(".en-differs")].map((e: any) => e.textContent),
     called: [...ent.called], splits: [...ent.doc.querySelectorAll("[data-split]")].map((b: any) => b.getAttribute("data-split")),
     keyChips: [...ent.doc.querySelectorAll(".en-col .fk-chip.key")].map((c: any) => c.textContent.replace(/^id/, "")),
+    codes: [...ent.doc.querySelectorAll(".en-col .fk-code")].map((c: any) => c.textContent).sort(), splitSmall: [...ent.doc.querySelectorAll("[data-split]")].every((b: any) => b.classList.contains("small")),
     breaks: [...ent.doc.querySelectorAll(".en-col .fk-chip:not(.en-why)")].filter((c: any) => c.textContent.includes("quill@example.com")).map((c: any) => c.querySelectorAll("wbr").length) };
   await ent.close();
   check("show_entity, opened as Claude opens it, shows a column for each source with its latest row from the copies, its system's name and the match's reason as a chip, and marks the values the sources hold differently",
@@ -2679,6 +2714,8 @@ try {
       && entShown.called.includes("card_call entity/card_entity") && entShown.called.includes("card_call entity/card_entity_activity"), entShown);
   check("the entity card marks no source's key field as differing, since each source's ids are its own",
     !entShown.differs.includes("c-1") && !entShown.differs.includes("a-9") && entShown.keyChips.join(",") === "c-1,a-9", entShown);
+  check("a source's key shows once, as its key field's chip: the line under the source's name gives the source and object alone, and Not the same is a small button",
+    JSON.stringify(entShown.codes) === JSON.stringify(["accounts/contacts", "shop/customers"]) && entShown.splitSmall, { codes: entShown.codes, small: entShown.splitSmall });
   check("the entity card puts Not the same on every source's part, and lets an email address break after its @ and full stops",
     JSON.stringify(entShown.splits) === JSON.stringify(["0", "1"]) && entShown.breaks.length === 2 && entShown.breaks.every((n: number) => n >= 2), entShown);
   check("a name, a system and a value holding markup show as text on the entity card, with no element made from them and no script run",
@@ -2829,11 +2866,14 @@ try {
   const ln = await openCard(ownerToken, "show_learned", { source: "shop" });
   await until(() => ln.doc.querySelectorAll(".ln-label").length === 2, "the learned card's labels", ln);
   shows(ln, "show_learned shop");
-  const lnShown = { title: within(ln, "#ln-title"), hero: within(ln, ".ln-hero"), labels: [...ln.doc.querySelectorAll(".ln-top b")].map((b: any) => b.textContent),
+  const lnShown = { title: within(ln, "#ln-title"), hero: `${within(ln, "#ln-line")} ${within(ln, "#fk-body")}`, labels: [...ln.doc.querySelectorAll(".ln-top b")].map((b: any) => b.textContent),
     made: ln.doc.querySelectorAll(".ln-top b b").length, example: [...ln.doc.querySelectorAll(".fk-chip")].map((c: any) => c.textContent),
-    icons: ln.doc.querySelectorAll("svg.fk-ic").length, asks: [...ln.doc.querySelectorAll("[data-ask]")].map((b: any) => b.getAttribute("data-ask")) };
+    icons: ln.doc.querySelectorAll("#fk-body svg.fk-ic").length, counts: (within(ln, "#fk-body").match(/\d+ labels?\b/g) ?? []).length, groups: ln.doc.querySelectorAll(".ln-group").length,
+    bands: ln.doc.querySelectorAll(".fk-band").length, asks: [...ln.doc.querySelectorAll("[data-ask]")].map((b: any) => b.getAttribute("data-ask")) };
   await ln.close();
-  check("the learned card draws the hero, each label as text, a date example in UK time and an icon for the group",
+  check("the learned card has no band that repeats its title, and says once for each group how many labels it holds",
+    lnShown.bands === 0 && lnShown.groups >= 1 && lnShown.counts === lnShown.groups, { bands: lnShown.bands, groups: lnShown.groups, counts: lnShown.counts });
+  check("the learned card draws what was read under its title, each label as text, a date example in UK time and an icon for the group",
     lnShown.title === "What fabrik learned from Shop <b>One</b>" && lnShown.hero.includes("250 customers read") && lnShown.hero.includes("Which customers are in Leeds?")
       && lnShown.labels.includes("<b>x</b>") && lnShown.made === 0 && lnShown.example.some((e: string) => e.includes("Wed 18 Nov, 10:00")) && lnShown.icons === 1, lnShown);
   check("only plain questions and names go to Claude from the learned card: a question over two lines, a label holding markup and a system's name holding markup get no button",
@@ -2908,6 +2948,10 @@ try {
   calCard.press(calCard.doc.querySelector('[data-cal] [data-feed="on"]'));
   await until(() => calCard.doc.querySelector(".cc-address") !== null, "the feed's address", calCard);
   const calFeedAddress = calCard.doc.querySelector(".cc-address")?.value ?? "";
+  const calFrame = { root: calCard.doc.getElementById("fk-acts")?.parentElement?.className, acts: actsOf(calCard), small: smallOf(calCard), said: within(calCard, "#fk-said") };
+  check("the calendar card takes the full width in the kit's panel, fills Add an event, keeps Day, Week and Month small, and says in its status line what Turn feed on did",
+    /\bfk wide\b/.test(String(calFrame.root)) && JSON.stringify(calFrame.acts) === JSON.stringify([["Add an event", true], ["Dashboard", false], ["Help", false]])
+      && ["Day", "Week", "Month"].every((l) => calFrame.small.includes(l)) && calFrame.said.startsWith("Copy this address into"), calFrame);
   check("the calendar card draws the week from My calendar, and Turn feed on shows the feed's address on the card, which no report to the agent holds",
     ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}$/.test(calFeedAddress)
       && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!)
@@ -2949,7 +2993,7 @@ try {
   const apCard = await openCard(ownerToken, "show_add_person", asked);
   await until(() => (apCard.doc.getElementById("ap-steps")?.textContent ?? "").length > 0, "the Add person card shown", apCard);
   const apPass = apCard.result?._meta?.pass;
-  ap.shown = { uri: apCard.uri, text: shownOn(apCard), said: apCard.result?.content?.[0]?.text, data: apCard.result?.structuredContent, passwordShown: !apCard.doc.getElementById("ap-password")?.hidden };
+  ap.shown = { uri: apCard.uri, text: shownOn(apCard), said: apCard.result?.content?.[0]?.text, data: apCard.result?.structuredContent, passwordShown: !apCard.doc.getElementById("ap-password")?.hidden, acts: actsOf(apCard), small: smallOf(apCard) };
   apCard.press(apCard.doc.getElementById("ap-generate"));
   const danaFirst = apCard.doc.getElementById("ap-pw").value as string;
   apCard.doc.getElementById("ap-form").dispatchEvent(new apCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
@@ -3029,6 +3073,9 @@ try {
   ap.holding = answersSeen.filter((t) => [danaFirst, danaSecond, "Stand-in first password"].some((p) => t.includes(p))).length;
   if (OBSERVE) console.log("== add person", JSON.stringify({ ...ap, notAdmin: said(ap.notAdmin as Answer), noTemplate: said(ap.noTemplate as Answer), notEmail: said(ap.notEmail as Answer),
     admin: (ap.admin as Answer)?.content, noPass: said(ap.noPass as Answer), otherPass: said(ap.otherPass as Answer), direct: (ap.direct as Answer)?.content }, null, 1));
+  check("the Add person card fills Add, in the grid, and Generate and Copy are small buttons",
+    JSON.stringify((ap.shown as any).acts) === JSON.stringify([["Add", true], ["Dashboard", false], ["Help", false]])
+      && ["Generate", "Copy"].every((l) => (ap.shown as any).small.includes(l)), { acts: (ap.shown as any).acts, small: (ap.shown as any).small });
   const shownAp = ap.shown as any, addedAp = ap.added as any, againAp = ap.again as any, signedAp = ap.signed as any;
   const COMMAND = `--email dana@example.com --url ${Deno.env.get("SUPABASE_URL")} --key publishable-key`;
   const PROMPT = people.joinPrompt(`${COMMAND} --new-password`);
@@ -3057,7 +3104,7 @@ try {
       && addedAp.message.includes(`\n\n${PROMPT}\n\n`)
       && !PROMPT.includes("CLAUDE_CODE_EXECPATH") && !PROMPT.includes("SKILL.md") && !PROMPT.includes("`") && PROMPT.includes(`the ${people.MARKETPLACE} marketplace`) && PROMPT.length < 400 && !/\$env:|USERPROFILE|PowerShell|node /.test(addedAp.message)
       && people.INSTALL[0].endsWith(people.MARKETPLACE) && addedAp.message.endsWith("I'll give you your first password separately.")
-      && people.JOINING.endsWith("/docs/guides/20-joining-fabrik.md") && addedAp.text.includes("Add Dana Example is added to fabrik. The stand_in_staff access template gave them 1 grant. Send Dana Example this message")
+      && people.JOINING.endsWith("/docs/guides/20-joining-fabrik.md") && addedAp.text.includes("Send Dana Example this message") && addedAp.text.trim().endsWith("Dana Example is added to fabrik. The stand_in_staff access template gave them 1 grant.")
       && shownAp.said.includes("the one message to send"), { message: addedAp.message, text: addedAp.text });
   check("the card hides what it marks hidden, even where its own style gives a display, so the form goes once the person is added",
     /\[hidden\] \{ display: none !important; \}/.test(Deno.readTextFileSync(new URL("../../plugins/fabrik/cards/add-person.html", import.meta.url))), null);
@@ -3098,18 +3145,20 @@ try {
   const secretOf = async (name: string) => (await sql`select secret from vault.secrets where name = ${name}`)[0]?.secret ?? null;
   const paCard = await openCard(ownerToken, "show_public_agent_setup", { page: "https://fabrik-chat-standin.pages.dev" });
   await until(() => paCard.doc.getElementById("pa-state")?.textContent === "The public agent has no Anthropic API key.", "the public agent card shown", paCard);
-  const paShown = { agents: paCard.doc.getElementById("pa-agents")?.textContent, host: paCard.doc.getElementById("pa-host")?.textContent, text: paCard.text(), offHidden: paCard.doc.getElementById("pa-saved")?.hidden, uri: paCard.uri, data: paCard.result?.structuredContent };
+  const paShown = { agents: paCard.doc.getElementById("pa-agents")?.textContent, host: paCard.doc.getElementById("pa-host")?.textContent, text: paCard.text(), offHidden: paCard.doc.getElementById("pa-off")?.hidden, uri: paCard.uri,
+    // The empty row is the last thing above the card's buttons, the first of which asks Claude to add an agent.
+    above: paCard.doc.getElementById("fk-acts")?.previousElementSibling?.lastElementChild?.id, firstAct: paCard.doc.querySelector("#fk-acts button")?.textContent?.trim(), data: paCard.result?.structuredContent };
   const paPass = paCard.result?._meta?.pass;
   paCard.doc.getElementById("pa-key").value = ANTHROPIC_KEY;
   paCard.doc.getElementById("pa-secret").value = TURNSTILE;
   paCard.doc.getElementById("pa-sitekey-in").value = SITEKEY;
   const paBefore = agentCalls.length;
   paCard.doc.getElementById("pa-form").dispatchEvent(new paCard.w.Event("submit", { bubbles: true, cancelable: true }) as never);
-  await until(() => (paCard.doc.getElementById("pa-said")?.textContent ?? "").startsWith("Saved"), "the public agent's keys saved", paCard);
+  await until(() => (paCard.doc.getElementById("fk-said")?.textContent ?? "").startsWith("Saved"), "the public agent's keys saved", paCard);
   const paSaved = { state: paCard.doc.getElementById("pa-state")?.textContent, turnstile: paCard.doc.getElementById("pa-turnstile")?.textContent,
     sitekeyText: paCard.doc.getElementById("pa-sitekey")?.textContent,
     sitekey: (await sql`select turnstile_sitekey from fabrik_private.public_agent_setting`)[0]?.turnstile_sitekey,
-    fields: [paCard.doc.getElementById("pa-key")?.value, paCard.doc.getElementById("pa-secret")?.value, paCard.doc.getElementById("pa-sitekey-in")?.value], formHidden: paCard.doc.getElementById("pa-form")?.hidden, offHidden: paCard.doc.getElementById("pa-saved")?.hidden,
+    fields: [paCard.doc.getElementById("pa-key")?.value, paCard.doc.getElementById("pa-secret")?.value, paCard.doc.getElementById("pa-sitekey-in")?.value], formHidden: paCard.doc.getElementById("pa-form")?.hidden, offHidden: paCard.doc.getElementById("pa-off")?.hidden,
     calls: agentCalls.slice(paBefore), key: await secretOf("public_agent_anthropic_key"), secret: await secretOf("turnstile_secret"), connectionsKey: await secretOf("anthropic_api_key") };
   await until(() => paCard.told.length === 1, "the saved keys reported", paCard);
   const paTold = { reports: reportsOf(paCard), clean: noSecretIn(paCard, ANTHROPIC_KEY, TURNSTILE), shown: paCard.result?.content?.[0]?.text };
@@ -3148,18 +3197,21 @@ try {
     await tool(readerToken, "public_conversations_delete", { id: paOne })];
   paCard.press(paCard.doc.getElementById("pa-off"));
   await until(() => paCard.doc.getElementById("pa-state")?.textContent === "The public agent has no Anthropic API key.", "the public agent turned off", paCard);
-  const paOff = { said: paCard.doc.getElementById("pa-said")?.textContent, key: await secretOf("public_agent_anthropic_key"), secret: await secretOf("turnstile_secret") };
+  const paOff = { said: paCard.doc.getElementById("fk-said")?.textContent, key: await secretOf("public_agent_anthropic_key"), secret: await secretOf("turnstile_secret") };
   await paCard.close();
   // deno-lint-ignore no-explicit-any
   const paListed = ((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []).filter((t: any) => ["public_agent_setup_save", "public_agent_off"].includes(t.name));
   const paAgain = await openCard(ownerToken, "show_public_agent_setup", {});
   await until(() => (paAgain.doc.getElementById("pa-agents")?.textContent ?? "").includes("Chat"), "the public agent card shown again", paAgain);
-  const paAgents = { first: paShown.agents, again: paAgain.doc.getElementById("pa-agents")?.textContent, said: paAgain.result?.content?.[0]?.text };
+  paAgain.press(paAgain.doc.getElementById("pa-add"));
+  await until(() => paAgain.asked.length === 1, "the request to add an agent", paAgain);
+  const paAgents = { first: paShown.agents, again: paAgain.doc.getElementById("pa-agents")?.textContent, said: paAgain.result?.content?.[0]?.text, asked: [...paAgain.asked] };
   await paAgain.close();
   if (OBSERVE) console.log("== public agent", JSON.stringify({ paAgents, paCreate, paStarting, paInstructionsSave, paInstructionsGet, paSecond, paChange, paPage, paList, paAgentsMd, paRemove, paShown, paSaved, paWrong, paNoPass, paOtherCard, paSave, paGet, paSettings, paReader, paOff }, null, 1));
   check("show_public_agent_setup draws the public agent card at its own address, saying there's no key, no Turnstile secret key and no agent, with no Turn off",
     cardAt(paShown.uri, "public-agent-setup") && paShown.offHidden === true && paShown.text.includes("The Turnstile secret key isn't saved yet.")
-      && paShown.agents === "No public agent yet. Ask Claude to add one." && paShown.text.includes("The Turnstile site key isn't saved yet.")
+      && paShown.agents === "No public agent yet." && paShown.above === "pa-agents" && paShown.firstAct === "Add an agent" && JSON.stringify(paAgents.asked) === JSON.stringify(["I want a chat on my website."])
+      && paShown.text.includes("The Turnstile site key isn't saved yet.")
       && paShown.host === "fabrik-chat-standin.pages.dev" && paShown.data?.address === `http://127.0.0.1:${api.addr.port}/functions/v1/public-agent`, paShown);
   check("the public agent card reports the saved keys to the agent by which were kept, never a key or secret, and show_public_agent_setup ends the turn with the Done box",
     paTold.reports[0]?.action === "public_agent_setup_save" && paTold.reports[0]?.outcome === "done" && /key/.test(String(paTold.reports[0]?.text)) && paTold.clean
@@ -3208,8 +3260,8 @@ try {
   const plainPage = await tool(ownerToken, "card_page", { card: "records", shell: 2 });
   const { pageOf, brandedPage } = await import(new URL("../../setup/functions/fabrik-apps/cards.ts", import.meta.url).href);
   const { FABRIK_MARK } = await import(new URL("../../setup/functions/fabrik-apps/brand-core.mjs", import.meta.url).href);
-  // The kit's page with fabrik's mark at the start of its first header.
-  const marked = (card: string) => { const p = pageOf(card); return { ...p, body: p.body.replace('<div class="fk-head">', `<div class="fk-head"><img class="fk-logo" alt="fabrik" src="${FABRIK_MARK}">`) }; };
+  // The kit's page with fabrik's mark, its name and the chip for the business's name at the start of its first header.
+  const marked = (card: string) => { const p = pageOf(card); return { ...p, body: p.body.replace('<div class="fk-head">', `<div class="fk-head"><img class="fk-logo" alt="fabrik" src="${FABRIK_MARK}"><span class="fk-product">fabrik</span><span class="fk-biz" id="fk-business"></span>`) }; };
   const BRAND_ATTRIBUTES = JSON.parse(Deno.readTextFileSync(new URL("../../plugins/fabrik/__tests__/widgets/brand-record.json", import.meta.url))).payload.graph.nodes[0].attributes;
   // deno-lint-ignore no-explicit-any
   const brandFields = (attributes: any) => ({ model_kind: "observed_current", source_version: "https://smith-joinery.example", source_status: "approved by Sam Smith",
@@ -3267,7 +3319,7 @@ try {
     { toBeagle, beagleAgain, brandTasks });
   check("with the brand Beagle, every card takes Beagle's look and the paw, and says Beagle, never fabrik, where a person reads it",
     beaglePages.every(({ card, page }) => page?.script.startsWith('"use strict";\ndocument.documentElement.setAttribute("data-brand", "beagle");')
-      && (card === "home" || card === "help" || !pageOf(card).body.includes('<div class="fk-head">') || page?.body.includes(`<img class="fk-logo" alt="Beagle" src="${BEAGLE_MARK}">`)))
+      && page?.body.includes(`<div class="fk-head"><img class="fk-logo" alt="Beagle" src="${BEAGLE_MARK}"><span class="fk-product">Beagle</span><span class="fk-biz" id="fk-business"></span>`))
       && fabrikSaid.length === 0 && readText(beaglePages.find((p) => p.card === "help")!.page).includes("What you can do with Beagle"),
     { fabrikSaid, heads: beaglePages.map(({ card, page }) => [card, page?.body.slice(0, 120)]) });
   check("with the brand Beagle, the connector names itself Beagle to Claude, with the paw, and its instructions say Beagle",
@@ -3318,7 +3370,14 @@ try {
     recentEvidence.includes(NOTE) && recentActivity.includes("Harbour works") && recentActivity.includes("Replace the crane cables"), { recentEvidence, recentActivity });
   check("pressing the note on the board opens its fields through card_record",
     recentPanel.startsWith(NOTE) && recentPanel.includes(SUMMARY) && recentCalled === "card_call board/card_record", { recentPanel, recentCalled });
-  check("a person with no grant sees no records on the board", /^Activity 0, Decision 0, Evidence 0, Model 0 \| The 0 records/.test(outsiderSees), outsiderSees);
+  check("the records card fills Find, has Close in the grid while a record is open, and says in its status line how many records it shows",
+    JSON.stringify(recordsFrame.acts) === JSON.stringify([["Find", true], ["Close", false], ["Dashboard", false], ["Help", false]]) && recordsFrame.said === "1 record.", recordsFrame);
+  check("the board and the graph take the full width, their Refresh, Open record and Close are in the grid of buttons, and Refresh writes the status line",
+    /\bfk wide\b/.test(String(planFrame.wide)) && planFrame.said.startsWith("Read again at")
+      && JSON.stringify(planFrame.acts) === JSON.stringify([["Refresh", true], ["Dashboard", false], ["Help", false]])
+      && /\bfk wide\b/.test(String(graphFrame.wide))
+      && JSON.stringify(graphFrame.acts) === JSON.stringify([["Refresh", true], ["Open record", false], ["Close", false], ["Dashboard", false], ["Help", false]]), { planFrame, graphFrame });
+  check("a person with no grant sees no records on the board", /^Activity 0, Decision 0, Evidence 0, Model 0 \| The records you can read/.test(outsiderSees) && !/\d+ records/.test(outsiderSees), outsiderSees);
   check("the plan's board holds its task in the In progress column, and no other column",
     ok(planSaved) && ok(taskStarted) && planColumns.in_progress === "1.1 Replace the crane cables" && ["pending", "paused", "completed", "cancelled"].every((st) => planColumns[st] === "")
       && planHeads === "In progress 1 | Pending 0", { planColumns, planHeads });
@@ -3397,8 +3456,12 @@ try {
   const rowButton = (title: string) => [...homeCard.doc.querySelectorAll("#hc-rows [data-open]")].find((b: any) => b.querySelector("b")?.textContent === title);
   await until(() => within(homeCard, "#hc-rows").includes("Home: mine, nobody assigned"), "the home card's rows", homeCard);
   const homeSeen = {
-    rows: within(homeCard, "#hc-rows"), title: within(homeCard, "#hc-title"), stats: within(homeCard, "#hc-stats"),
-    logo: homeCard.doc.querySelector(".hc-top .fk-head img.fk-logo")?.getAttribute("alt") ?? null,
+    rows: within(homeCard, "#hc-rows"), title: within(homeCard, "#hc-title"), line: within(homeCard, "#hc-line"), tabs: within(homeCard, "#hc-tabs"),
+    logo: homeCard.doc.querySelector(".fk > .fk-head > img.fk-logo")?.getAttribute("alt") ?? null, product: within(homeCard, ".fk > .fk-head > .fk-product"),
+    chip: within(homeCard, "#fk-business"), business: homeCard.result?.structuredContent?.fabrik?.business ?? null,
+    // deno-lint-ignore no-explicit-any
+    acts: [...homeCard.doc.querySelectorAll("#fk-acts button")].map((b: any) => [b.textContent.trim(), b.classList.contains("main")]),
+
     tags: [...homeCard.doc.querySelectorAll(".hc-row")].map((r: { querySelector: (s: string) => { className: string; textContent: string } | null }) => r.querySelector(".hc-tag")?.textContent),
   };
   // Open "Home: mine, nobody assigned", press Start, then Yes.
@@ -3409,8 +3472,8 @@ try {
   const startAsked = within(homeCard, "#hc-box .hc-confirm");
   const savedBeforeYes = (await tool(ownerToken, "task_get", { task: v(home.mine)?.record_id }) as Answer);
   homeCard.press(homeCard.doc.querySelector("#hc-box [data-yes]"));
-  await until(() => within(homeCard, "#hc-box .hc-said").startsWith("Saved"), "the saved start", homeCard);
-  const startSaid = within(homeCard, "#hc-box .hc-said");
+  await until(() => within(homeCard, "#fk-said").startsWith("Saved"), "the saved start", homeCard);
+  const startSaid = within(homeCard, "#fk-said");
   home.started = await tool(ownerToken, "task_get", { task: v(home.mine)?.record_id });
   // Open the assigned task, change it elsewhere, then press Pause and Yes on the card's old read.
   homeCard.press(rowButton("Home: theirs, assigned to me"));
@@ -3420,8 +3483,8 @@ try {
   await until(() => homeCard.doc.querySelector("#hc-box [data-yes]") !== null, "Pause's question", homeCard);
   homeCard.press(homeCard.doc.querySelector("#hc-box [data-yes]"));
   // A card that saves the stale pause shows no refusal; the check below then names what it shows.
-  await until(() => homeCard.doc.querySelector("#hc-box .hc-said.fk-refused") !== null, "the refused pause", homeCard).catch(() => {});
-  const staleSaid = within(homeCard, "#hc-box .hc-said");
+  await until(() => homeCard.doc.querySelector("#fk-said.fk-refused") !== null, "the refused pause", homeCard).catch(() => {});
+  const staleSaid = within(homeCard, "#fk-said");
   home.notPaused = await tool(ownerToken, "task_get", { task: v(home.assignedHere)?.record_id });
   await until(() => homeCard.told.length === 2, "the start and the refused pause reported", homeCard).catch(() => {});
   home.reports = { reports: reportsOf(homeCard), ids: homeCard.told.map((t: any) => t?.structuredContent) };
@@ -3454,12 +3517,19 @@ try {
       && tagOf(rowOf({ state: "paused", due: "2026-12-02T17:00:00Z" }), at).tag === "Paused"
       && [rowOf({ title: "b" }), rowOf({ title: "a", priority: "high" }), rowOf({ title: "c", due: "2026-12-09T17:00:00Z" })].sort(byDue).map((x) => x.title).join() === "c,a,b"
       && weekEnd(at) === "2026-12-06", "tagOf, byDue or weekEnd");
-  check("the home card draws the person's name, the counts, each row with its tag, and no logo in its greeting panel, whatever the brand",
-    homeSeen.title === "Connector test owner" && homeSeen.stats.includes("Overdue") && homeSeen.stats.includes("Due this week")
+  check("home_state says whether the person is an administrator: true for the owner, false for a person who is not one",
+    v(home.state)?.administrator === true && v(home.outsider)?.administrator !== true && (said(home.outsider) !== null || v(home.outsider)?.administrator === false),
+    { owner: v(home.state)?.administrator, outsider: v(home.outsider)?.administrator ?? said(home.outsider) });
+  check("the home card is the dashboard: its title, a line saying the person is an administrator, of fabrik while no business profile names the business, each row with its tag, and each count once, on its tab",
+    homeSeen.title === "Dashboard" && homeSeen.business === null && homeSeen.line === "You are an administrator of fabrik." && homeSeen.chip === ""
+      && /^Yours\d+Overdue\d+This week\d+$/.test(homeSeen.tabs) && homeSeen.tabs.startsWith(`Yours${v(home.state)?.counts?.open}Overdue${v(home.state)?.counts?.overdue}This week`)
+      && homeCard.doc.getElementById("hc-stats") === null
       && homeSeen.rows.includes("Home: theirs, assigned to me") && !homeSeen.rows.includes("Home: theirs, nobody assigned")
-      && homeSeen.tags.includes("Overdue") && homeSeen.tags.includes("In progress") && homeSeen.logo === null, homeSeen);
-  check("the home card's page has no logo and no fabrik mark",
-    !brandedPage(pageOf("home"), "home").body.includes("<img"), brandedPage(pageOf("home"), "home").body.slice(0, 300));
+      && homeSeen.tags.includes("Overdue") && homeSeen.tags.includes("In progress"), homeSeen);
+  check("the home card's head starts with fabrik's mark and name, and its buttons are New task, the filled one, then Projects, Logins and Help, with no Dashboard",
+    homeSeen.logo === "fabrik" && homeSeen.product === "fabrik"
+      && JSON.stringify(homeSeen.acts) === JSON.stringify([["New task", true], ["Projects", false], ["Logins", false], ["Help", false]])
+      && brandedPage(pageOf("home"), "home").body.includes('<div class="fk-head"><img class="fk-logo" alt="fabrik"'), { acts: homeSeen.acts, logo: homeSeen.logo });
   check("Start asks first, saves nothing before Yes, and on Yes saves the task as in progress, as the person",
     startAsked.startsWith("Start “Home: mine, nobody assigned”?") && v(savedBeforeYes)?.task?.payload?.state === "pending"
       && startSaid === 'Saved "Home: mine, nobody assigned" as In progress.' && v(home.started)?.task?.payload?.state === "in_progress"
@@ -3476,7 +3546,7 @@ try {
       && !JSON.stringify(v(home.outsider) ?? said(home.outsider)).includes("Home: ") && said(home.crossed) === "home_state is not a tool the records card calls.",
     { created: home.created, outsider: home.outsider, crossed: home.crossed });
 
-  // ---- The home card's New tile: hidden while nothing waits for the owner, then counting what triage read, by class,
+  // ---- The home card's New row: hidden while nothing waits for the owner, then counting what triage read, by class,
   // with the noise; its button asks Claude "Show what's new.", and once the items are marked shown it is gone again ----
   await sql`insert into fabrik_private.item_notice(item_id, actor_id) select item_id, ${actor} from fabrik_private.new_item on conflict do nothing`;
   home.noNews = await tool(ownerToken, "card_call", { card: "home", name: "home_state", arguments: {} });
@@ -3487,22 +3557,22 @@ try {
       newsItem("n-know-2", "know"), newsItem("n-noise", "noise")])}) x where s.code = 'general'`;
   home.news = await tool(ownerToken, "card_call", { card: "home", name: "home_state", arguments: {} });
   const newsCard = await openCard(ownerToken, "show_home", {});
-  await until(() => newsCard.doc.querySelector("#hc-new [data-act=news]") !== null, "the New tile", newsCard);
+  await until(() => newsCard.doc.querySelector("#hc-new [data-act=news]") !== null, "the New row", newsCard);
   const newsTile = within(newsCard, "#hc-new");
   newsCard.press(newsCard.doc.querySelector("#hc-new [data-act=news]"));
-  await until(() => within(newsCard, "#hc-box .hc-said").startsWith("It's in your message box"), "the New tile's question to Claude", newsCard);
-  const newsAsked = within(newsCard, "#hc-box .hc-said");
+  await until(() => within(newsCard, "#fk-said").startsWith("It's in your message box"), "the New row's question to Claude", newsCard);
+  const newsAsked = within(newsCard, "#fk-said");
   await newsCard.close();
   await sql`insert into fabrik_private.item_notice(item_id, actor_id) select item_id, ${actor} from fabrik_private.new_item where source = 'mail_home' on conflict do nothing`;
   home.newsShown = await tool(ownerToken, "card_call", { card: "home", name: "home_state", arguments: {} });
-  check("the home card's New tile is hidden while nothing waits, counts what waits by class with the noise, asks Claude \"Show what's new.\", and is gone once the items are shown",
+  check("the home card's New row is hidden while nothing waits, counts what waits by class with the noise, asks Claude \"Show what's new.\", and is gone once the items are shown",
     v(home.noNews)?.news === null && JSON.stringify(v(home.news)?.news) === JSON.stringify({ suspect: 0, action: 1, promise: 1, know: 2, noise: 1, total: 4, more: false })
       && newsTile.startsWith("4 new items") && newsTile.includes("1 to act on, 1 promise, 2 to know and 1 noise")
       && newsAsked === "It's in your message box. Press Enter to send it." && newsCard.asked.at(-1) === "Show what's new." && v(home.newsShown)?.news === null,
     { noNews: v(home.noNews)?.news, news: v(home.news)?.news, newsTile, newsAsked, shown: v(home.newsShown)?.news });
 
-  // ---- The home card's Work tile: a file added to General waits for its text; run_function reads fabrik_work_status
-  // as the owner, and the Work tile gives the same counts for each kind still waiting, never a file's name. Its button
+  // ---- The home card's Work row: a file added to General waits for its text; run_function reads fabrik_work_status
+  // as the owner, and the Work row gives the same counts for each kind still waiting, never a file's name. Its button
   // asks Claude "How far along is fabrik's work?" ----
   const workFile = `notes/work-tile-${Date.now()}.md`;
   await sql`insert into storage.objects(bucket_id, name, metadata) values ('general', ${workFile}, ${sql.json({ eTag: "wt1" })})`;
@@ -3513,14 +3583,14 @@ try {
   // deno-lint-ignore no-explicit-any
   const workLines = (v(home.work)?.work ?? []) as any[];
   const workCard = await openCard(ownerToken, "show_home", {});
-  await until(() => workCard.doc.querySelector("#hc-work [data-act=work]") !== null, "the Work tile", workCard);
+  await until(() => workCard.doc.querySelector("#hc-work [data-act=work]") !== null, "the Work row", workCard);
   const workTileText = within(workCard, "#hc-work");
   workCard.press(workCard.doc.querySelector("#hc-work [data-act=work]"));
-  await until(() => within(workCard, "#hc-box .hc-said").startsWith("It's in your message box"), "the Work tile's question to Claude", workCard);
+  await until(() => within(workCard, "#fk-said").startsWith("It's in your message box"), "the Work row's question to Claude", workCard);
   await workCard.close();
   console.log(`  fabrik_work_status's waiting kinds: ${JSON.stringify(waitingKinds.map((w) => [w.kind, w.waiting, w.done_last_hour, w.now]))}`);
-  console.log(`  the home card's Work tile: ${workTileText}`);
-  check("run_function reads fabrik_work_status, and the home card's Work tile gives each kind still waiting with the same counts, names no file, and asks Claude \"How far along is fabrik's work?\"",
+  console.log(`  the home card's Work row: ${workTileText}`);
+  check("run_function reads fabrik_work_status, and the home card's Work row gives each kind still waiting with the same counts, names no file, and asks Claude \"How far along is fabrik's work?\"",
     ok(home.workStatus) && waitingKinds.some((w) => w.kind === "text" && w.waiting >= 1)
       && JSON.stringify(workLines.map((w) => [w.kind, w.waiting, w.done_last_hour])) === JSON.stringify(waitingKinds.map((w) => [w.kind, w.waiting, w.done_last_hour]))
       && /Reading files' text: [0-9,]+ files? waiting, [0-9,]+ done in the last hour/.test(workTileText)
@@ -3534,33 +3604,54 @@ try {
   await until(() => helpCard.doc.querySelectorAll("#hp-tiles [data-item]").length > 0, "the help card's tiles", helpCard);
   // deno-lint-ignore no-explicit-any
   const helpTiles = [...helpCard.doc.querySelectorAll("#hp-tiles [data-item]")] as any[];
-  for (const t of helpTiles) helpCard.press(t);
-  await until(() => helpCard.asked.length === helpTiles.length && within(helpCard, "#hp-said") === "It's in your message box. Press Enter to send it.", "every tile's request asked", helpCard);
-  const helpAsked = [...helpCard.asked];
-  const helpAskedSaid = within(helpCard, "#hp-said");
+  // One press sends one request, and every button then rests: a press on a second tile straight after sends nothing.
+  helpCard.press(helpTiles[0]);
+  helpCard.press(helpTiles[1]);
+  await until(() => within(helpCard, "#fk-said") === "It's in your message box. Press Enter to send it.", "the first tile's request asked", helpCard);
+  const helpRested = { asked: [...helpCard.asked], off: helpTiles.filter((t) => t.disabled).length };
+  const helpAskedSaid = within(helpCard, "#fk-said");
+  await until(() => helpTiles.every((t) => !t.disabled), "the buttons on again after their rest", helpCard);
   helpCard.host.refuse = true;
   helpCard.press(helpTiles[1]);
-  await until(() => within(helpCard, "#hp-said").startsWith("Type this to Claude: "), "the card's line when Claude takes no message", helpCard);
+  await until(() => within(helpCard, "#fk-said").startsWith("Type this to Claude: "), "the card's line when Claude takes no message", helpCard);
+  // Every other tile is pressed on a card of its own, so none waits for another's rest.
+  const helpAsked = await Promise.all(helpTiles.map(async (_t, i) => {
+    if (i === 0) return helpRested.asked[0];
+    const c = await openCard(ownerToken, "show_help", {});
+    await until(() => c.doc.querySelectorAll("#hp-tiles [data-item]").length === helpTiles.length, "a help card's tiles", c);
+    c.press(c.doc.querySelectorAll("#hp-tiles [data-item]")[i]);
+    await until(() => c.asked.length === 1, "the tile's request asked", c);
+    const text = c.asked[0];
+    await c.close();
+    return text;
+  }));
   const helpSeen = {
-    uri: helpCard.uri, result: helpCard.result?.content?.[0]?.text, title: within(helpCard, ".hp-top h2"), lead: within(helpCard, ".hp-lead"),
+    uri: helpCard.uri, result: helpCard.result?.content?.[0]?.text, title: within(helpCard, ".fk-head h2"), lead: within(helpCard, "#hp-line"),
+    // deno-lint-ignore no-explicit-any
+    groups: [...helpCard.doc.querySelectorAll("#hp-tiles .fk-h")].map((h: any) => h.textContent),
     tiles: helpTiles.map((t) => [t.querySelector("b")?.textContent, t.querySelector("span")?.textContent, t.querySelector("svg.fk-ic") !== null]),
-    asked: helpAsked, askedSaid: helpAskedSaid, typed: within(helpCard, "#hp-said"), called: [...helpCard.called],
-    logo: helpCard.doc.querySelector(".hp-top img, .hp-top .fk-logo") !== null,
+    // deno-lint-ignore no-explicit-any
+    icons: helpTiles.map((t) => t.querySelector("svg.fk-ic")?.innerHTML), acts: [...helpCard.doc.querySelectorAll("#fk-acts button")].map((b: any) => [b.textContent.trim(), b.classList.contains("main")]),
+    asked: helpAsked, askedSaid: helpAskedSaid, rested: helpRested, typed: within(helpCard, "#fk-said"), called: [...helpCard.called],
+    logo: helpCard.doc.querySelector(".fk > .fk-head > img.fk-logo")?.getAttribute("alt") ?? null,
   };
   if (OBSERVE) console.log(`== helpCard\n${JSON.stringify(helpSeen, null, 1)}`);
   await helpCard.close();
   const helpScript = pageOf("help").script as string;
-  check("show_help draws the help card: its header, and a tile with an icon, a label and a line for each thing the person can do",
+  check("show_help draws the help card: its header, and under four headings a tile with an icon of its own, a label and a line for each thing the person can do",
     cardAt(helpSeen.uri, "help") && helpSeen.title === "What you can do with fabrik" && helpSeen.lead.length > 0
-      && helpSeen.tiles.length === 13 && helpSeen.tiles.every(([label, says, drawn]) => label && says && drawn) && !helpSeen.logo, helpSeen);
+      && JSON.stringify(helpSeen.groups) === JSON.stringify(["Start", "Your work", "Bring things in", "Help"])
+      && helpSeen.tiles.length === 13 && helpSeen.tiles.every(([label, says, drawn]) => label && says && drawn) && new Set(helpSeen.icons).size === 13, helpSeen);
   check("a press on each tile sends that tile's request to Claude as the person, and the page holds every request",
     helpSeen.asked.length === 13 && new Set(helpSeen.asked).size === 13 && helpSeen.asked.includes("What is outstanding?")
       && helpSeen.asked.includes("Something went wrong in fabrik.") && helpSeen.asked.every((t) => helpScript.includes(JSON.stringify(t)))
       && helpSeen.askedSaid === "It's in your message box. Press Enter to send it." && helpScript.includes("card.ask("), helpSeen.asked);
+  check("after a press every button rests, so a second press straight after sends nothing",
+    helpSeen.rested.asked.length === 1 && helpSeen.rested.off === 13, helpSeen.rested);
   check("where Claude takes no message from the card, the card says what to type",
     helpSeen.typed === `Type this to Claude: ${helpSeen.asked[1]}`, helpSeen.typed);
-  check("the help card calls no tool of its own, and its page has no fabrik mark",
-    JSON.stringify(helpSeen.called) === JSON.stringify([]) && !brandedPage(pageOf("help"), "help").body.includes("<img"), helpSeen.called);
+  check("the help card calls no tool of its own, its head starts with fabrik's mark, and Dashboard is its one button, filled",
+    JSON.stringify(helpSeen.called) === JSON.stringify([]) && helpSeen.logo === "fabrik" && JSON.stringify(helpSeen.acts) === JSON.stringify([["Dashboard", true]]), { called: helpSeen.called, acts: helpSeen.acts });
 
   // ---- show_card: the question, list and new-items cards, drawn in one step. The tool checks the data, gives it to the
   // card in _meta.card_data, and the card draws it with no call of its own. ----
@@ -3587,30 +3678,36 @@ try {
     attachments: [{ filename: "www.pay-check.example.net invoice.pdf", size: 4096, path: "sources/example_mail/attachments/15/www.pay-check.example.net invoice.pdf" }, { filename: "Remittance.docx", size: 4096, skipped: "suspect" }] };
 
   const qCard = await openCard(ownerToken, "show_card", QUESTION);
-  await until(() => qCard.doc.querySelector("#qc-body .qc-title") !== null, "the question card", qCard);
+  await until(() => qCard.doc.querySelector("#qc-body .fk-parts") !== null, "the question card", qCard);
   const lCard = await openCard(ownerToken, "show_card", LIST);
-  await until(() => lCard.doc.querySelector("#qc-body .qc-title") !== null, "the list card", lCard);
+  await until(() => lCard.doc.querySelector("#qc-body .fk-parts") !== null, "the list card", lCard);
   const nCard = await openCard(ownerToken, "show_card", { ...NEW_ITEMS, items: [NEW_ITEMS.items[0], PHISHING, NEW_ITEMS.items[1]] });
-  await until(() => nCard.doc.querySelector("#qc-body .qc-title") !== null, "the new-items card", nCard);
+  await until(() => nCard.doc.querySelector("#qc-body .fk-parts") !== null, "the new-items card", nCard);
   const shownCard = {
-    q: { uri: qCard.uri, said: qCard.result?.content?.[0]?.text, struct: qCard.result?.structuredContent, data: qCard.result?.["_meta"]?.card_data, title: within(qCard, ".qc-title"),
-      band: within(qCard, ".qc-q"), lead: within(qCard, ".qc-lead"), first: within(qCard, ".qc-part .qc-name"), foot: within(qCard, ".qc-foot"),
-      todo: qCard.doc.querySelectorAll(".qc-chip").length, injected: qCard.doc.querySelector("#qc-body img") !== null, called: [...qCard.called], mark: qCard.doc.querySelector(".fk-head img") !== null },
-    l: { band: lCard.doc.querySelector(".qc-q") !== null, slim: lCard.doc.querySelectorAll(".qc-part.slim").length, count: within(lCard, ".qc-count"), why: within(lCard, ".qc-part.slim:nth-child(2) .qc-why"),
+    q: { uri: qCard.uri, said: qCard.result?.content?.[0]?.text, struct: qCard.result?.structuredContent, data: qCard.result?.["_meta"]?.card_data, title: within(qCard, "#qc-title"),
+      band: within(qCard, ".qc-q"), lead: within(qCard, "#qc-lead"), first: within(qCard, ".fk-part .fk-part-name"), foot: within(qCard, ".qc-foot"),
+      todo: qCard.doc.querySelectorAll(".fk-chip").length, own: qCard.doc.querySelectorAll("[class*='qc-card'], [class*='qc-chip'], [class*='qc-part']").length,
+      // deno-lint-ignore no-explicit-any
+      acts: [...qCard.doc.querySelectorAll("#fk-acts button")].map((b: any) => [b.textContent.trim(), b.classList.contains("main")]), injected: qCard.doc.querySelector("#qc-body img") !== null, called: [...qCard.called], mark: qCard.doc.querySelector(".fk-head img") !== null },
+    l: { band: lCard.doc.querySelector(".qc-q") !== null, slim: lCard.doc.querySelectorAll(".fk-part.slim").length, count: within(lCard, ".qc-count"), why: within(lCard, ".fk-part.slim:nth-child(2) .fk-why"),
       struct: lCard.result?.structuredContent },
     n: { text: nCard.text(), items: [...nCard.doc.querySelectorAll(".qc-class")].map((e: { textContent: string }) => e.textContent), phish: within(nCard, ".qc-phish-head"),
       links: nCard.doc.querySelectorAll("a, [href]").length, noise: within(nCard, ".qc-noise"), subs: nCard.doc.querySelectorAll(".qc-sub").length,
       link: [...nCard.doc.querySelectorAll(".qc-sub")].map((e: { textContent: string }) => e.textContent).find((t: string) => t.startsWith("Meeting notes")), data: nCard.result?.["_meta"]?.card_data },
   };
   // Each of an item's buttons puts its request in the message box once; the suspect item has the card's own Delete email.
-  const acts = [...nCard.doc.querySelectorAll(".qc-act")];
+  // deno-lint-ignore no-explicit-any
+  const acts = [...nCard.doc.querySelectorAll(".qc-acts .fk-btn")] as any[];
   nCard.press(acts.find((b: { textContent: string }) => b.textContent === "Draft reply"));
   await until(() => nCard.asked.length === 1, "the Draft reply request in the message box", nCard);
+  // The other buttons rest for a moment after a press. Draft reply stays off for good.
+  await until(() => !acts.find((b: { textContent: string }) => b.textContent === "Delete email").disabled, "the other buttons on again after their rest", nCard);
   nCard.press(acts.find((b: { textContent: string }) => b.textContent === "Draft reply"));
   nCard.press(acts.find((b: { textContent: string }) => b.textContent === "Delete email"));
   await until(() => nCard.asked.length === 2, "the Delete email request in the message box", nCard);
+  await until(() => !acts.find((b: { textContent: string }) => b.textContent === "Make a task").disabled, "the unpressed button on again after its rest", nCard);
   const pressed = { labels: acts.map((b: { textContent: string }) => b.textContent), asked: [...nCard.asked], called: [...nCard.called],
-    said: within(nCard, ".qc-said"), disabled: acts.filter((b: { disabled: boolean }) => b.disabled).length,
+    said: within(nCard, "#fk-said"), disabled: acts.filter((b: { disabled: boolean }) => b.disabled).length,
     shown: acts.map((b: { getAttribute(n: string): string | null }) => nCard.doc.getElementById(b.getAttribute("aria-describedby") ?? "")?.textContent ?? null) };
   if (OBSERVE) console.log(`== showCard\n${JSON.stringify({ shownCard, pressed }, null, 1)}`);
   await qCard.close(); await lCard.close(); await nCard.close();
@@ -3618,6 +3715,8 @@ try {
     cardAt(shownCard.q.uri, "question") && JSON.stringify(shownCard.q.data) === JSON.stringify(QUESTION) && shownCard.q.struct?.question === QUESTION.question && shownCard.q.struct?.count === 3
       && shownCard.q.title === QUESTION.title && shownCard.q.band === `?${QUESTION.question}` && shownCard.q.first === "Clients3f9c2a1e" && shownCard.q.foot === `Read from fabrik at ${QUESTION.drawn_at} for Test Person`
       && shownCard.q.called.length === 0 && shownCard.q.mark && /Ask its question in the next-step box/.test(shownCard.q.said), shownCard.q);
+  check("the question card is drawn with the kit's classes alone, in the kit's panel, and ends with Dashboard, filled, and Help",
+    shownCard.q.own === 0 && shownCard.q.todo > 0 && JSON.stringify(shownCard.q.acts) === JSON.stringify([["Dashboard", true], ["Help", false]]), { own: shownCard.q.own, chips: shownCard.q.todo, acts: shownCard.q.acts });
   check("a value from the data that holds markup is shown as text on the question card, never as a tag",
     shownCard.q.lead === QUESTION.lead && !shownCard.q.injected, shownCard.q.lead);
   check("show_card draws a list card of three scopes with no question band, one line a row, the first number on the right and the other fields as the why line, and returns no question",
@@ -3891,6 +3990,19 @@ try {
   x.profile = await tool(ownerToken, "save_record", { scope: "General", kind: "model", title: "Business profile: Stand-in Joinery", reason: "Connector test",
     fields: { model_kind: "observed_current", description: "The business.", graph: { format_version: 1, nodes: [{ id: "b", type: "business", label: "Stand-in Joinery", attributes: {} }], edges: [] } } });
   const named = await mcp(ownerToken, "initialize", INIT);
+  // The home card, once the business has a name: its chip and its line say whose fabrik this is, and a person who is
+  // not an administrator is told they are signed in to it.
+  const namedHome = await openCard(ownerToken, "show_home", {});
+  await until(() => within(namedHome, "#hc-line") !== "", "the named home card's line", namedHome);
+  const namedHomeSeen = { chip: within(namedHome, "#fk-business"), line: within(namedHome, "#hc-line") };
+  await namedHome.close();
+  const secondHome = await openCard(secondToken, "show_home", {});
+  await until(() => within(secondHome, "#hc-line") !== "", "the second person's home card's line", secondHome);
+  const secondHomeSeen = { chip: within(secondHome, "#fk-business"), line: within(secondHome, "#hc-line") };
+  await secondHome.close();
+  check("the home card's chip names the business, and its line says the person is an administrator of it, or signed in to it",
+    namedHomeSeen.chip === "Stand-in Joinery" && namedHomeSeen.line === "You are an administrator of Stand-in Joinery."
+      && secondHomeSeen.line === `You are signed in to ${secondHomeSeen.chip || "fabrik"}.`, { namedHomeSeen, secondHomeSeen });
   const namedList = await mcp(ownerToken, "tools/list");
   const namedRead = await mcp(ownerToken, "tools/call", { name: "get_record", arguments: { record: "Business profile: Stand-in Joinery" } });
   const namedRefusal = await mcp(ownerToken, "tools/call", { name: "get_record", arguments: { record: "No such record anywhere" } });

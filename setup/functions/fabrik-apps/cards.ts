@@ -212,10 +212,11 @@ async function pagesNow(brand: Brand): Promise<Record<Card, Page>> {
   return made[brand] ??= Object.fromEntries(CARD_NAMES.map((c) => [c, pageOf(c, cards, brand)])) as Record<Card, Page>;
 }
 
-/** A card's page with the brand's mark at the start of its first header. The home and help cards show no mark. */
-export function brandedPage(page: Page, card?: Card, brand: Brand = "fabrik"): Page {
-  if (card === "home" || card === "help") return page;
-  return { ...page, body: page.body.replace('<div class="fk-head">', () => `<div class="fk-head">${markHtml(brand)}`) };
+/** A card's page with what every card's head starts with, in its first header: the brand's mark, the product's name, and
+ * the chip the kit fills with the business's name once the tool's result gives it. */
+export function brandedPage(page: Page, _card?: Card, brand: Brand = "fabrik"): Page {
+  const start = `${markHtml(brand)}<span class="fk-product">${productName(brand)}</span><span class="fk-biz" id="fk-business"></span>`;
+  return { ...page, body: page.body.replace('<div class="fk-head">', () => `<div class="fk-head">${start}`) };
 }
 
 const cardPage = tool({

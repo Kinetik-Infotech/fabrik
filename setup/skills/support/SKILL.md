@@ -11,9 +11,11 @@ This skill sets the order, the wording and the checks. It uses the `fabrik:recor
 
 ## Help
 
-"Help" and "What can I do with fabrik?" are one request. The Help button above the message box sends "Help". The agent calls the connector's `show_help` with no arguments, then ends the turn with no question. It adds no lead-in and says nothing about what the card holds.
+"Help" and "What can I do with fabrik?" are one request. The Help button above the message box sends "Help", and so does the Help button at the end of each card. The agent calls the connector's `show_help` with no arguments, then ends the turn with no question. It adds no lead-in and says nothing about what the card holds.
 
-The card shows a tile for each thing the person can do with fabrik. A press on a tile sends that tile's request as the person's own message, such as "Show my projects." or "What can fabrik do?". The agent answers it with the skill for that request, never with the help card again. "What can fabrik do?" is a how-to question, answered as section 1 says.
+The card shows a tile for each thing the person can do with fabrik, under four headings: Start, Your work, Bring things in and Help. A press on a tile sends that tile's request as the person's own message, such as "Show my projects." or "What can fabrik do?". The agent answers it with the skill for that request, never with the help card again. "What can fabrik do?" is a how-to question, answered as section 1 says.
+
+The card's last button, Dashboard, sends "Dashboard", which the `outstanding` skill answers.
 
 When `show_help` is refused, the agent's whole reply is fabrik's own message, as it came. When the session has no `show_help`, the fabrik connector isn't connected. The agent says so in one line, and gives the steps in section 2 of the `outstanding` skill, ending with pressing Help again.
 

@@ -31,7 +31,9 @@ While Keep my systems current is on, Claude fetches it again during your turns, 
 
 From the copies, fabrik works out what each field means, which glossary term it is, and which records in two systems are the same thing. It saves these on its own, under the name Data mapper, and tells you what it saved. Anything it's less sure of waits for you on one card per system. Ask Claude to correct anything that's wrong. Each correction is a new version, so the earlier one is kept.
 
-Each system Data mapper reads gets a page of its own, which you can open again at any time. It starts with the questions you can now ask about that system, such as which meetings you had with someone last month. Then it shows each label it made, grouped by what it describes. Each label has a real example from your data, what it means and a question it lets you ask. Press a question to ask it, or Correct to change a label. The home card has a tile for each system that opens its page, or ask Claude to show what fabrik learned from your calendar.
+Each system Data mapper reads gets a page of its own, which you can open again at any time. It starts with the questions you can now ask about that system, such as which meetings you had with someone last month. Then it shows each label it made, grouped by what it describes. Each label has a real example from your data, what it means and a question it lets you ask. Press a question to ask it, or Correct to change a label.
+
+The home card has a row for each system under Waiting, with a button that opens its page. You can also ask Claude to show what fabrik learned from your calendar.
 
 ## Jobs, and your computer's help
 

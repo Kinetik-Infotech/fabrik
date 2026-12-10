@@ -10,6 +10,8 @@ When the person says Help or asks what they can do with fabrik, call the connect
 
 A Help, Dashboard or records request is one connector card and nothing else: `show_help`, `show_home` or `show_records` is the whole answer. The agent draws no question card or list card beside it, and asks no question before it.
 
+Every connector card ends with two buttons, Dashboard and Help. The home card has Help alone, and the help card has Dashboard alone. A press sends "Dashboard" or "Help" as the person's own message, and the agent answers it with `show_home` or `show_help`.
+
 ## The list card
 
 The list card shows rows the person asked to see that are not records, with no question. The person's scopes and their grants are examples. Records go on `show_records`, and any other rows go on the list card.

@@ -23,7 +23,7 @@ plugins/fabrik/skills/print/*          plugins/fabrik/__tests__/standalone.test.
 plugins/fabrik/skills/code/*           plugins/fabrik/__tests__/standalone.test.mjs
 plugins/fabrik/skills/check/samples/*  plugins/fabrik/__tests__/standalone.test.mjs
 plugins/fabrik/skills/*                plugins/fabrik/__tests__/skills.test.mjs
-plugins/fabrik/cards/*                 plugins/fabrik/__tests__/card-motion.test.mjs plugins/fabrik/__tests__/brand.test.mjs
+plugins/fabrik/cards/*                 plugins/fabrik/__tests__/card-motion.test.mjs plugins/fabrik/__tests__/brand.test.mjs plugins/fabrik/__tests__/card-frame.test.mjs
 plugins/fabrik/pages/*                 plugins/fabrik/__tests__/cli.test.mjs plugins/fabrik/__tests__/page-check.test.mjs plugins/fabrik/__tests__/brand.test.mjs
 plugins/fabrik/__tests__/*             plugins/fabrik/__tests__/cli.test.mjs
 plugins/fabrik/cli/sql/*               plugins/fabrik/__tests__/duckdb.test.mjs

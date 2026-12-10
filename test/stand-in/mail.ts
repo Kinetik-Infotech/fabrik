@@ -671,12 +671,12 @@ try {
   const prefilled = { name: setup.value("ms-name"), host: setup.value("ms-host"), port: setup.value("ms-port"), username: setup.value("ms-username"),
     smtp_host: setup.value("ms-smtp-host") };
   setup.save({ "ms-host": "localhost", "ms-port": String(fake.port), "ms-password": "not the password" });
-  await until(() => setup.doc.getElementById("ms-said").textContent.startsWith("Not saved"), "the wrong password refused", setup);
-  const wrongSaid = setup.doc.getElementById("ms-said").textContent;
+  await until(() => setup.doc.getElementById("fk-said").textContent.startsWith("Not saved"), "the wrong password refused", setup);
+  const wrongSaid = setup.doc.getElementById("fk-said").textContent;
   const afterCardWrong = await quay();
   setup.save({ "ms-password": PASSWORD });
-  await until(() => setup.doc.getElementById("ms-said").textContent.startsWith("Connected"), "connected", setup);
-  const rightSaid = setup.doc.getElementById("ms-said").textContent;
+  await until(() => setup.doc.getElementById("fk-said").textContent.startsWith("Connected"), "connected", setup);
+  const rightSaid = setup.doc.getElementById("fk-said").textContent;
   const afterCardRight = await quay();
   const passwordLeft = setup.value("ms-password");
   const setupCalled = setup.called.join(", ");

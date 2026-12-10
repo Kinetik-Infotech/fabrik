@@ -1,14 +1,13 @@
 <style>
-.en-names { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.en-names { overflow-wrap: anywhere; }
 .en-col > .fk-ic { grid-row: span 4; }
 .en-col h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
 .en-col .fk-chip.differs { box-shadow: inset 0 0 0 1.5px var(--fk-key); }
 .en-col .fk-chip.differs small::after { content: " · differs"; color: var(--fg); font-weight: 600; }
 .en-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .en-actions input { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; flex: 1 1 160px; }
-.en-list { display: grid; gap: 6px; }
-section { display: grid; gap: 8px; margin-top: 14px; }
-section h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); }
+.en-list { display: grid; }
+section { display: grid; gap: 8px; }
 .en-act { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
 .en-act:first-of-type { border-top: 0; }
 .en-act span { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
@@ -16,22 +15,28 @@ section h3 { margin: 0; font: 600 17px/1.2 var(--fk-serif); }
 
 <div class="fk">
   <div class="fk-head"><h2 id="en-title">Customer, supplier or person</h2></div>
-  <p class="en-names" id="en-names"></p>
+  <p class="fk-sub en-names" id="en-names">One customer, supplier or person, as each of your systems holds them.</p>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
   <div class="fk-panel" id="fk-panel" hidden></div>
-  <div id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
-  <p id="en-said" aria-live="polite"></p>
+  <div class="fk-acts" id="fk-acts">
+    <button type="button" class="fk-btn main" id="en-same-save" hidden>Same as…</button>
+    <button type="button" class="fk-btn" id="fk-close" data-icon="close" hidden>Close</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
-// The entity card: one customer, supplier or person as each source holds them. A part for each source gives its key,
-// the match's confidence and reason as a chip, and the source's latest row as chips under the source's own field names. A value that
+// The entity card: one customer, supplier or person as each source holds them. A part for each source gives where the
+// source keeps them, the match's confidence and reason as a chip, and the source's latest row as chips under the
+// source's own field names. The key shows once, as the chip of the source's key field. A value that
 // another source holds differently under the same field name is marked, except a source's key field, whose ids are each
 // source's own. Not the same, on each source's part, splits that
 // key from the others, and a key alone shows no reason. A long value breaks after an @, a full stop or a slash. And
 // Same as… joins a key typed as source/object/key, each through card_confirm_match. The records about the entity open
-// in the panel, and the latest activity from the copies follows, read with card_entity_activity. Every value is escaped.
+// in the panel, which Close closes, and the latest activity from the copies follows, read with card_entity_activity.
+// Every value is escaped.
 var ENTITY = null, KEYS = [];
 
-function say(text, refused) { var p = $("en-said"); p.className = refused ? "fk-refused" : ""; p.textContent = text; }
+function say(text, refused) { tell(text, refused); }
 function keyOf(k) { return k.source + "/" + k.object + "/" + k.key; }
 function shownValue(v) { return v !== null && typeof v === "object" ? JSON.stringify(v) : v; }
 /** A value escaped, that may break after an @, a full stop or a slash before it breaks inside a word. */
@@ -67,32 +72,27 @@ function column(k, i, by) {
   var copied = k.latest && k.latest.last_copy ? "last copied " + day(k.latest.last_copy) : "";
   // A key alone in its entity is matched to nothing, so it shows no reason and nothing to split.
   var alone = KEYS.length < 2;
-  return '<div class="fk-part en-col">' + icon("people") + '<div class="fk-part-name"><h3>' + esc(k.system || k.source) + '</h3><span class="fk-code">' + esc(keyOf(k)) + "</span></div>" +
+  return '<div class="fk-part en-col">' + icon("people") + '<div class="fk-part-name"><h3>' + esc(k.system || k.source) + '</h3><span class="fk-code">' + esc(k.source + "/" + k.object) + "</span></div>" +
     (copied ? '<span class="fk-why">' + esc(copied) + "</span>" : "") +
     (alone ? "" : '<div class="fk-chips"><span class="fk-chip en-why"><small>Match</small>' + breakable(why(k)) + "</span></div>") + chips +
-    (alone ? "" : '<div class="en-actions"><button class="fk-btn" data-split="' + i + '">Not the same</button></div>') + "</div>";
+    (alone ? "" : '<div class="en-actions"><button class="fk-btn small" data-split="' + i + '">Not the same</button></div>') + "</div>";
 }
 function draw(d) {
   KEYS = d.keys || [];
   var names = KEYS.map(function (k) { return k.label; }).filter(function (n, i, all) { return n && all.indexOf(n) === i; });
   $("en-title").textContent = names[0] || keyOf(KEYS[0] || {});
-  $("en-names").textContent = names.length > 1 ? "Also known as " + names.slice(1).join("; ") : "";
+  $("en-names").textContent = names.length > 1 ? "Also known as " + names.slice(1).join("; ") + "." : "One customer, supplier or person, as each of your systems holds them.";
+  $("en-same-save").hidden = false;
   var by = valuesByField(KEYS);
   var records = (d.records || []).map(function (r) {
     return '<button class="fk-item" data-open="' + esc(r.record_id) + '"><b>' + esc(r.title) + '</b><span class="fk-sub">' +
       esc([KINDS[r.kind] || r.kind, r.scope_name, r.recorded_at ? "saved " + full(r.recorded_at) : ""].filter(Boolean).join(" · ")) + "</span></button>";
   }).join("");
   $("fk-body").innerHTML = '<div class="fk-parts en-cols">' + KEYS.map(function (k, i) { return column(k, i, by); }).join("") + "</div>" +
-    '<form class="en-actions" id="en-same"><input id="en-same-key" placeholder="Another record, as source/object/key" autocomplete="off" spellcheck="false">' +
-    '<button class="fk-btn" type="submit">Same as…</button></form>' +
-    "<section><h3 class=\"fk-hand\">Records about them</h3>" + (records ? '<div class="en-list">' + records + "</div>" : '<p class="fk-sub">No record names them yet.</p>') + "</section>" +
-    '<section><h3 class="fk-hand">Latest activity</h3><div id="en-activity"><p class="fk-sub fk-wait">Reading the copies…</p></div></section>';
-  $("en-same").addEventListener("submit", function (e) {
-    e.preventDefault();
-    var typed = $("en-same-key").value.trim(), m = /^([a-z][a-z0-9_]*)\/([^\/\s]+)\/(.+)$/.exec(typed);
-    if (!m) { say("Give the other record as source/object/key, such as shop/customers/c-1.", true); return; }
-    confirm(KEYS[0], { source: m[1], object: m[2], key: m[3] }, true, "Joined on the entity card");
-  });
+    '<form class="en-actions" id="en-same"><input id="en-same-key" placeholder="Another record, as source/object/key" autocomplete="off" spellcheck="false"></form>' +
+    '<section><h3 class="fk-h">Records about them</h3>' + (records ? '<div class="en-list">' + records + "</div>" : '<p class="fk-empty">No record names them yet.</p>') + "</section>" +
+    '<section><h3 class="fk-h">Latest activity</h3><div id="en-activity"><p class="fk-sub fk-wait">Reading the copies…</p></div></section>';
+  $("en-same").addEventListener("submit", function (e) { e.preventDefault(); same(); });
   read("card_entity_activity", { entity: ENTITY }).then(function (a) {
     var html = (a.activity || []).map(function (s) {
       return s.rows.map(function (r) {
@@ -104,6 +104,13 @@ function draw(d) {
     $("en-activity").innerHTML = html || '<p class="fk-sub">No activity in the copies yet.</p>';
   }, function (e) { failed($("en-activity"), e); });
 }
+// Same as…, or Enter in its box, joins the key typed to this entity.
+function same() {
+  var typed = $("en-same-key") ? $("en-same-key").value.trim() : "", m = /^([a-z][a-z0-9_]*)\/([^\/\s]+)\/(.+)$/.exec(typed);
+  if (!m) { say("Give the other record as source/object/key, such as shop/customers/c-1.", true); return; }
+  confirm(KEYS[0], { source: m[1], object: m[2], key: m[3] }, true, "Joined on the entity card");
+}
+$("en-same-save").addEventListener("click", same);
 function side(k) { return { source: k.source, object: k.object, key: k.key }; }
 function confirm(a, b, same, reason) {
   say(same ? "Joining them…" : "Splitting them…", false);

@@ -93,7 +93,7 @@ A hosted pull copies one page every 15 minutes in the business's own Supabase pr
 - **Person:** an administrator types the system's API key on the sources card, never in the chat.
 - **Agent:**
   1. Saves each object's `api` in the source record: `{"url", "items", "next", "cursor_param", "auth"}`. `url` starts `https://`, `items` and `next` are paths into the page's JSON such as `data.items`, and `auth` is `bearer`, `header:<name>` or `query:<name>`.
-  2. Calls `show_sources_setup` and ends the turn. The card keeps the key and turns hosted pulls on, or off.
+  2. Calls `show_sources_setup` and ends the turn. The card keeps the key and turns hosted pulls on, or off. With no source yet, the card says so above its Find my systems button. That button sends "Find the systems I use and connect them to fabrik.", which section 1 answers.
 
 Turning hosted pulls on keeps each object's `api` as the source record holds it then, and fabrik calls only those addresses. After a change to an `api`, the administrator saves the key on the card again. Two sources with one name stop both, until one is renamed.
 - **Evidence:** `fabrik_list_sources` shows `hosted` true for the source.
@@ -135,7 +135,7 @@ A ringfenced system's terms, fields and relations stay in its own `systems_<name
 
 Nothing is invented. The dictionary holds only the fields the systems have. fabrik keeps each field's name in snake case, such as `html_link` for `htmlLink`, and the system's own name in the column's `sources[].field`. A field's meaning comes from its values and its name, never from what is usual for that kind of system.
 
-The home card shows a tile for each system Data mapper has read, the latest first, and how many items wait for a person, such as "12 matches need you". A tile's button opens that system's page with `show_learned`. The agent reads the counts with `fabrik_source_report`.
+Under its heading Waiting, the home card shows a row for each system Data mapper has read, the latest first. It also shows how many items wait for a person, such as "12 matches need you". A row's button opens that system's page with `show_learned`. The agent reads the counts with `fabrik_source_report`.
 
 A system mapped before `learned` existed has none until its next profile. Its next pull queues one, so its page fills in by itself.
 

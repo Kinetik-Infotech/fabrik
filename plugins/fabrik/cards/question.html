@@ -1,34 +1,16 @@
 <style>
 /* The question, list and new-items card: the rows a question is about, a list the person asked for, or the new items
- * the changes hook gave. It takes its data from show_card's result and draws it with the kit's styles. */
-.qc-card { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; min-width: 0; }
-.qc-head { display: flex; gap: 8px; align-items: center; color: var(--muted); font: 500 12px/1 var(--fk-body-font); }
-.qc-hand { display: block; width: 100%; height: 6px; margin-top: 6px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; opacity: .55; }
-.qc-card > .fk-head { padding: 14px 16px 0; }
-.qc-top { padding: 10px 16px 0; }
-.qc-title { font: 600 20px/1.2 var(--fk-serif); letter-spacing: -.01em; margin: 10px 0 0; overflow-wrap: anywhere; }
-.qc-lead { margin: 8px 0 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-.qc-q { margin: 14px 0 0; padding: 12px 16px; background: var(--fk-navy); color: var(--fk-cream); font: 600 17px/1.3 var(--fk-serif); display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
+ * the changes hook gave. It takes its data from show_card's result and draws it with the kit's classes: the panel, the
+ * band, the parts and their chips, the small buttons and the status line. What follows is this card's alone. */
+.qc-q { margin: 0; font: 600 17px/1.3 var(--fk-serif); display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
 .qc-qmark { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--fk-key); color: var(--fk-key-ink); font: 700 13px/1 var(--fk-body-font); transform: translateY(-2px); }
-.qc-parts { padding: 4px 16px 6px; }
-.qc-part { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; }
-.qc-part:first-child { border-top: 0; }
-.qc-part > .fk-ic { grid-row: span 3; }
-.qc-part > :not(.fk-ic) { grid-column: 2; min-width: 0; }
-.qc-part.slim { grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; padding: 10px 0; }
-.qc-part.slim > .fk-ic { grid-row: auto; }
-.qc-part.slim > .qc-count { grid-column: 3; }
-.qc-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
-.qc-name b { font: 600 17px/1.2 var(--fk-serif); overflow-wrap: anywhere; }
-.qc-code { font: 12px/1.2 ui-monospace, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
-.qc-new { font: 600 11px/1 var(--fk-body-font); letter-spacing: .06em; text-transform: uppercase; background: var(--fk-key); color: var(--fk-key-ink); border-radius: 999px; padding: 3px 7px; }
-.qc-why { display: block; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-.qc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.qc-chip { display: inline-grid; gap: 1px; padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--fk-blue) 18%, transparent); font-size: 14px; line-height: 1.25; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.qc-chip small { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
-.qc-chip.key { background: color-mix(in srgb, var(--fk-key) 18%, transparent); }
-.qc-chip.todo { background: transparent; border: 1.5px dashed var(--line); color: var(--muted); }
-.qc-chip.wide { flex-basis: 100%; }
+.fk-part > :not(.fk-ic) { min-width: 0; }
+.fk-part.slim { grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; padding: 10px 0; }
+.fk-part.slim > .fk-ic { grid-row: auto; }
+.fk-part.slim > .qc-count { grid-column: 3; }
+.fk-why { display: block; overflow-wrap: anywhere; }
+.fk-chip { min-width: 0; }
+.fk-chip.wide { flex-basis: 100%; }
 .qc-value { white-space: pre-wrap; }
 .qc-old { color: var(--muted); }
 .qc details summary { cursor: pointer; color: var(--fk-accent-text); }
@@ -39,35 +21,32 @@
 .qc-class.action { background: var(--fk-key); color: var(--fk-key-ink); }
 .qc-class.promise { background: color-mix(in srgb, var(--fk-blue) 28%, transparent); }
 .qc-class.suspect { background: color-mix(in srgb, var(--late) 30%, transparent); }
-.qc-phish { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--late) 7%, transparent); }
-.qc-phish-head { margin: 0; padding: 12px 16px 0; font: 600 15px/1.3 var(--fk-serif); }
-.qc-phish-lead { margin: 0; padding: 4px 16px 0; font-size: 13px; color: var(--muted); }
+.qc-phish { border-bottom: 1px solid var(--line); }
+.qc-phish-head { margin: 0; font: 600 15px/1.3 var(--fk-serif); color: var(--late); }
 .qc-subs { list-style: none; margin: 4px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); display: grid; gap: 4px; }
 .qc-sub { min-width: 0; overflow-wrap: anywhere; }
 .qc-subname { font-weight: 600; }
 .qc-acts { display: grid; gap: 6px; margin-top: 4px; }
 .qc-act-row { display: grid; gap: 2px; justify-items: start; min-width: 0; }
 .qc-ask { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.qc-act { font: 600 13px/1 var(--fk-body-font); padding: 7px 12px; border-radius: 999px; border: 1.5px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
-.qc-act:hover:not(:disabled) { background: var(--soft); }
-.qc-act:disabled { cursor: default; color: var(--muted); border-style: dashed; }
-.qc-said { display: block; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.qc-noise { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.qc-foot { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-@media (max-width: 420px) { .qc-title { font-size: 18px; } .qc-q { font-size: 16px; } .qc-card > .fk-head, .qc-top, .qc-parts { padding-left: 12px; padding-right: 12px; } }
+.qc-acts .fk-btn:disabled { border-style: dashed; }
+@media (max-width: 420px) { .qc-q { font-size: 16px; } }
 </style>
-<div class="fk" id="fk-body"><div class="qc-card"><div class="fk-head"><span class="qc-head">{{product}}</span></div>
-<div id="qc-body"></div></div></div>
+<div class="fk qc">
+  <div class="fk-head"><h2 id="qc-title"></h2></div>
+  <p class="fk-sub" id="qc-lead"></p>
+  <div class="fk-stack" id="fk-body"><div class="fk-stack" id="qc-body"></div></div>
+  <div class="fk-acts" id="fk-acts"></div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
 <script>
 // The question card shows the rows a question is about: a record in fabrik, a row the person is adding, marked new,
 // or a choice in a list. Its question sits in the navy band, and the agent also asks it in the desktop app's next-step
 // box. The list card is the same card with no question, one line a row. The new-items card shows the new items the
 // changes hook gave. Each has the files it updates and its attachments under it, and the noise is counted. Items that
 // look like phishing come first, in their own group, each with its reasons and no link. An item's buttons put its
-// request in the person's message box, and each is pressed once.
-
-/** The hand-drawn rule under a title, in the text colour. */
-var HAND = '<svg class="qc-hand" viewBox="0 0 240 6" preserveAspectRatio="none" aria-hidden="true"><path d="M0 3.2C30 2.1 52 4.3 84 3.1S140 2.2 170 3.6 220 2.6 240 3.1"/></svg>';
+// request in the person's message box, and each is pressed once. The card has no action of its own, so Dashboard is
+// its filled button.
 
 /** A field's value as a chip shows it: a long one in a block that opens and closes. In a row being added, a value
  *  still to be given shows as such. */
@@ -81,21 +60,21 @@ function isLong(v) { var t = v == null ? "" : typeof v === "string" ? v : JSON.s
 
 /** A field's chip: its label above its value. The first is amber, a value still to be given is dashed. */
 function chipHtml(f, i, adding) {
-  if (adding && (f.value == null || f.value === "")) return '<span class="qc-chip todo"><small>' + esc(f.label) + "</small>To be given</span>";
-  return '<span class="qc-chip' + (i === 0 ? " key" : "") + (isLong(f.value) ? " wide" : "") + '"><small>' + esc(f.label) + "</small>" + valueHtml(f.value) + "</span>";
+  if (adding && (f.value == null || f.value === "")) return '<span class="fk-chip todo"><small>' + esc(f.label) + "</small>To be given</span>";
+  return '<span class="fk-chip' + (i === 0 ? " key" : "") + (isLong(f.value) ? " wide" : "") + '"><small>' + esc(f.label) + "</small>" + valueHtml(f.value) + "</span>";
 }
 
 /** A row's name line: its name in the heading font, its code, and New for a row being added. */
 function nameHtml(r) {
-  return '<div class="qc-name"><b>' + esc(r.name) + "</b>" + (r.code ? '<span class="qc-code">' + esc(r.code) + "</span>" : "") +
-    (r["new"] === true ? '<span class="qc-new">New</span>' : "") + "</div>";
+  return '<div class="fk-part-name"><b>' + esc(r.name) + "</b>" + (r.code ? '<span class="fk-code">' + esc(r.code) + "</span>" : "") +
+    (r["new"] === true ? '<span class="fk-new">New</span>' : "") + "</div>";
 }
 
 /** A question card's row: icon, name, why, and its fields as chips. */
 function rowHtml(r) {
   var fields = r.fields || [];
-  return '<div class="qc-part">' + icon(r.icon) + nameHtml(r) + (r.why ? '<span class="qc-why">' + esc(r.why) + "</span>" : "") +
-    (fields.length ? '<div class="qc-chips">' + fields.map(function (f, i) { return chipHtml(f, i, r["new"] === true); }).join("") + "</div>" : "") + "</div>";
+  return '<div class="fk-part">' + icon(r.icon) + nameHtml(r) + (r.why ? '<span class="fk-why">' + esc(r.why) + "</span>" : "") +
+    (fields.length ? '<div class="fk-chips">' + fields.map(function (f, i) { return chipHtml(f, i, r["new"] === true); }).join("") + "</div>" : "") + "</div>";
 }
 
 /** A number a list row shows on its right: a field's value that is a finite number, or text that is one written
@@ -113,7 +92,7 @@ function lineHtml(r) {
   var rest = fields.filter(function (f, i) { return i !== at && f.value != null && f.value !== ""; })
     .map(function (f) { return f.label + ": " + (typeof f.value === "string" ? f.value : JSON.stringify(f.value)); }).join(" · ");
   var why = r.why || rest;
-  return '<div class="qc-part slim">' + icon(r.icon) + "<div>" + nameHtml(r) + (why ? '<span class="qc-why">' + esc(why) + "</span>" : "") + "</div>" +
+  return '<div class="fk-part slim">' + icon(r.icon) + "<div>" + nameHtml(r) + (why ? '<span class="fk-why">' + esc(why) + "</span>" : "") + "</div>" +
     (at >= 0 ? '<span class="qc-count">' + esc(numberOf(fields[at].value)) + "<small>" + esc(fields[at].label) + "</small></span>" : "") + "</div>";
 }
 
@@ -133,9 +112,9 @@ var SKIPPED_TEXT = { type: "not saved: {{product}} doesn't read this type of fil
  *  saved. */
 function attachmentHtml(a) {
   return '<li class="qc-sub"><span class="qc-subname">' + esc(a.filename) + "</span>" +
-    (a.skipped === "link" || !(a.size >= 0) ? "" : ' <span class="qc-code">' + esc(sizeText(a.size)) + "</span>") +
-    (a.path ? '<span class="qc-why">Saved as ' + esc(a.path) + "</span>"
-      : '<span class="qc-why' + (a.skipped === "reading" ? "" : " qc-old") + '">' + esc(SKIPPED_TEXT[a.skipped] || "not saved") + "</span>") + "</li>";
+    (a.skipped === "link" || !(a.size >= 0) ? "" : ' <span class="fk-code">' + esc(sizeText(a.size)) + "</span>") +
+    (a.path ? '<span class="fk-why">Saved as ' + esc(a.path) + "</span>"
+      : '<span class="fk-why' + (a.skipped === "reading" ? "" : " qc-old") + '">' + esc(SKIPPED_TEXT[a.skipped] || "not saved") + "</span>") + "</li>";
 }
 
 /** Each button's request, by the number its button carries. */
@@ -149,9 +128,9 @@ function actionsHtml(it) {
   return '<div class="qc-acts">' + acts.map(function (a) {
     ASKS.push(a.text);
     var n = ASKS.length - 1;
-    return '<div class="qc-act-row"><button type="button" class="qc-act" data-ask="' + n + '" aria-describedby="qc-ask-' + n + '">' + esc(a.label) +
+    return '<div class="qc-act-row"><button type="button" class="fk-btn small" data-ask="' + n + '" aria-describedby="qc-ask-' + n + '">' + esc(a.label) +
       '</button><span class="qc-ask" id="qc-ask-' + n + '">' + esc(a.text) + "</span></div>";
-  }).join("") + '</div><span class="qc-said" aria-live="polite"></span>';
+  }).join("") + "</div>";
 }
 
 /** A new item's row: its class, sender or title and source, its summary, its date, why and due as chips, then each
@@ -161,57 +140,54 @@ function itemHtml(it) {
   if (it.scope) chips.push({ label: "Scope", value: it.scope });
   if (it.why) chips.push({ label: "Why", value: it.why });
   if (it.due) chips.push({ label: "Due", value: it.due });
-  var subs = (it.reasons || []).map(function (r) { return '<li class="qc-sub"><span class="qc-why">' + esc(r) + "</span></li>"; })
-    .concat((it.related || []).map(function (r) { return '<li class="qc-sub"><span class="qc-why">New version of ' + esc(r.name) + "</span></li>"; }))
+  var subs = (it.reasons || []).map(function (r) { return '<li class="qc-sub"><span class="fk-why">' + esc(r) + "</span></li>"; })
+    .concat((it.related || []).map(function (r) { return '<li class="qc-sub"><span class="fk-why">New version of ' + esc(r.name) + "</span></li>"; }))
     .concat((it.attachments || []).map(attachmentHtml));
-  return '<div class="qc-part">' + icon(CLASS_ICONS[it["class"]]) +
-    '<div class="qc-name"><span class="qc-class ' + esc(it["class"]) + '">' + esc(CLASS_NAMES[it["class"]] || it["class"]) + "</span><b>" + esc(it.from_or_title) + '</b><span class="qc-code">' + esc(it.source) + "</span></div>" +
-    '<span class="qc-why">' + esc(it.summary) + "</span>" +
-    '<div class="qc-chips">' + chips.map(function (f, i) { return chipHtml(f, i, false); }).join("") + "</div>" +
+  return '<div class="fk-part">' + icon(CLASS_ICONS[it["class"]]) +
+    '<div class="fk-part-name"><span class="qc-class ' + esc(it["class"]) + '">' + esc(CLASS_NAMES[it["class"]] || it["class"]) + "</span><b>" + esc(it.from_or_title) + '</b><span class="fk-code">' + esc(it.source) + "</span></div>" +
+    '<span class="fk-why">' + esc(it.summary) + "</span>" +
+    '<div class="fk-chips">' + chips.map(function (f, i) { return chipHtml(f, i, false); }).join("") + "</div>" +
     (subs.length ? '<ul class="qc-subs">' + subs.join("") + "</ul>" : "") + actionsHtml(it) + "</div>";
 }
 
 /** The group of items that look like phishing, at the top of the new-items card, or nothing when there are none. */
 function phishingHtml(items) {
   if (!items.length) return "";
-  return '<div class="qc-phish"><h3 class="qc-phish-head">Looks like phishing</h3><p class="qc-phish-lead">Don\u2019t open links or attachments from ' +
+  return '<div class="qc-phish"><h3 class="qc-phish-head">Looks like phishing</h3><p class="fk-sub">Don\u2019t open links or attachments from ' +
     (items.length === 1 ? "this email" : "these emails") + ", or answer " + (items.length === 1 ? "it" : "them") + ".</p>" +
-    '<div class="qc-parts">' + items.map(itemHtml).join("") + "</div></div>";
+    '<div class="fk-parts">' + items.map(itemHtml).join("") + "</div></div>";
 }
 
+/** The card's body: a new-items card's groups and its count of noise, or a question's band and its rows, and under
+ *  either when it was read and for whom. The title and the lead go in the card's head. */
 function drawData(data) {
+  var foot = '<p class="fk-sub qc-foot">Read from {{product}} at ' + esc(data.drawn_at) + " for " + esc(data.person) + "</p>";
   if (data.kind === "new") {
-    return '<div class="qc-top"><h2 class="qc-title">' + esc(data.title) + "</h2>" + HAND +
-      (data.lead ? '<p class="qc-lead">' + esc(data.lead) + "</p>" : "") + "</div>" +
-      phishingHtml(data.items.filter(function (it) { return it["class"] === "suspect"; })) +
-      '<div class="qc-parts">' + data.items.filter(function (it) { return it["class"] !== "suspect"; }).map(itemHtml).join("") + "</div>" +
-      (data.noise > 0 ? '<p class="qc-noise">' + esc(data.noise) + (data.noise === 1 ? " item was" : " items were") + " noise, counted and not listed.</p>" : "") +
-      '<p class="qc-foot">Read from {{product}} at ' + esc(data.drawn_at) + " for " + esc(data.person) + "</p>";
+    return phishingHtml(data.items.filter(function (it) { return it["class"] === "suspect"; })) +
+      '<div class="fk-parts">' + data.items.filter(function (it) { return it["class"] !== "suspect"; }).map(itemHtml).join("") + "</div>" +
+      (data.noise > 0 ? '<p class="fk-sub qc-noise">' + esc(data.noise) + (data.noise === 1 ? " item was" : " items were") + " noise, counted and not listed.</p>" : "") + foot;
   }
   var list = data.kind === "list";
-  return '<div class="qc-top"><h2 class="qc-title">' + esc(data.title) + "</h2>" + HAND +
-    (data.lead ? '<p class="qc-lead">' + esc(data.lead) + "</p>" : "") + "</div>" +
-    (!list && data.question ? '<p class="qc-q"><span class="qc-qmark" aria-hidden="true">?</span>' + esc(data.question) + "</p>" : "") +
-    '<div class="qc-parts">' + data.rows.map(list ? lineHtml : rowHtml).join("") + "</div>" +
-    '<p class="qc-foot">Read from {{product}} at ' + esc(data.drawn_at) + " for " + esc(data.person) + "</p>";
+  return (!list && data.question ? '<p class="fk-band qc-q"><span class="qc-qmark" aria-hidden="true">?</span>' + esc(data.question) + "</p>" : "") +
+    '<div class="fk-parts">' + data.rows.map(list ? lineHtml : rowHtml).join("") + "</div>" + foot;
 }
 
-
+footer({ main: true });
 onResult(function (given, meta) {
   var data = meta.card_data || given.card_data || null;
   if (!data) { failed($("qc-body"), new Error("{{product}} gave this card no data.")); return; }
   ASKS = [];
+  $("qc-title").textContent = data.title || "";
+  $("qc-lead").textContent = data.lead || "";
+  $("qc-lead").hidden = !data.lead;
   $("qc-body").innerHTML = drawData(data);
 });
 
+// A press puts the button's request in the message box, and the button then stays off, so each is pressed once.
 $("qc-body").addEventListener("click", function (e) {
   var el = e.target && e.target.closest ? e.target.closest("[data-ask]") : null;
   if (!el || el.disabled) return;
-  var text = ASKS[Number(el.dataset.ask)], said = el.closest(".qc-acts").nextElementSibling;
-  el.disabled = true;
-  var done = function () { said.textContent = "It's in your message box. Press Enter to send it."; },
-    typed = function () { said.textContent = "Type this to Claude: " + text; };
-  if (!card.ask) return typed();
-  card.ask(text).then(done, typed);
+  sends(el, ASKS[Number(el.dataset.ask)]);
+  el.setAttribute("data-sent", "");
 });
 </script>
