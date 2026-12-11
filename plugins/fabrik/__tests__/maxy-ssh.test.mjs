@@ -122,8 +122,18 @@ test("ssh that cannot connect is named as such", { skip: !unix }, async () => {
   assert.ok(!existsSync(join(dir, "out")));
 });
 
+test("ssh that stops before reading what is sent never leaves the import waiting", { skip: !unix, timeout: 20000 }, async () => {
+  // A stand-in tar whose archive is larger than any pipe holds, with ssh that exits without reading it.
+  const dir = tmp(), ssh = join(dir, "ssh"), tar = join(dir, "tar");
+  writeFileSync(ssh, "#!/bin/sh\nexit 255\n");
+  writeFileSync(tar, `#!/bin/sh\nif [ "$1" = "-cf" ]; then head -c 2000000 /dev/zero; exit 0; fi\nexec tar "$@"\n`);
+  chmodSync(ssh, 0o755); chmodSync(tar, 0o755);
+  const got = await fetchExport({ host: "pi", folder: join(dir, "out"), ssh, tar });
+  assert.match(got.problem, /ssh could not reach pi/);
+});
+
 test("a host that would be read as an ssh option, and a brand or account with other characters, are refused", () => {
-  for (const host of ["-oProxyCommand=touch x", "", "pi; rm -rf ~", "a b"]) assert.ok(checkSshOptions({ host }), host);
+  for (const host of ["-oProxyCommand=touch x", "pi@-oProxyCommand", "", "pi; rm -rf ~", "a b"]) assert.ok(checkSshOptions({ host }), host);
   assert.equal(checkSshOptions({ host: "pi@10.0.0.5" }), null);
   assert.equal(checkSshOptions({ host: "my-pi" }), null);
   assert.ok(checkSshOptions({ host: "pi", brand: "../x" }));

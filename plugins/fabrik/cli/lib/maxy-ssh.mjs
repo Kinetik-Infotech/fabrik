@@ -14,7 +14,7 @@ export const IMPORT_FOLDER = fileURLToPath(new URL("../../import/", import.meta.
 export const SENT = ["maxy-remote.mjs", "maxy-export.mjs", "maxy-labels.json"];
 const NAME = /^[A-Za-z0-9_-]+$/;
 // A host as ssh takes it: an alias from ~/.ssh/config, a name or an address, with a user before an @. Never an option.
-const HOST = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._:[\]-]+$/;
+const HOST = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9[][A-Za-z0-9._:[\]-]*$/;
 
 /** The command run there, through sh whatever the account's own shell. Node is looked for where installers put it. */
 export function remoteCommand(brand = "", account = "") {
@@ -66,11 +66,15 @@ export async function fetchExport({ host, brand, account, folder, ssh = "ssh", t
   for (const s of [remote.stdin, unpack.stdin]) s.on("error", () => {});
   pack.stdout.pipe(remote.stdin);
   remote.stdout.pipe(unpack.stdin);
+  // A reader that ends early, such as ssh that cannot connect, leaves its writer blocked on a full pipe: drain it.
+  const drain = (reader, writer) => { const go = () => { writer.stdout.unpipe(); writer.stdout.resume(); }; reader.on("close", go); reader.on("error", go); };
+  drain(remote, pack);
+  drain(unpack, remote);
   const [packed, ran, unpacked] = await Promise.all([ended(pack), ended(remote), ended(unpack)]);
   if (packed.error) return fail(`tar could not run on this computer: ${packed.error.message}`);
   if (ran.error) return fail(`ssh could not run on this computer: ${ran.error.message}. Install OpenSSH's client.`);
   if (ran.code === 255) return fail(`ssh could not reach ${host}, or the sign-in there failed. Its own message is above.`);
-  if (ran.code === 4) return fail(`More than one choice on ${host}, named above. Run again with --brand or --account.`);
+  if (ran.code === 4) return fail(`Choose the install or account on ${host} from those named above, with --brand or --account.`);
   if (ran.code !== 0) return fail(`The export on ${host} stopped (exit ${ran.code}). Its own message is above.`);
   if (unpacked.error || unpacked.code !== 0) return fail(`The export could not be unpacked into ${folder}.`);
   if (!existsSync(join(folder, "manifest.json"))) return fail(`The export from ${host} holds no manifest.json: ${readdirSync(folder).join(", ") || "nothing"}.`);
