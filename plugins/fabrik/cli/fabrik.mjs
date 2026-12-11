@@ -12,6 +12,7 @@
 //   node fabrik.mjs update --check | --apply
 //   node fabrik.mjs chat-page [--domain <address>] [--project <ref> --email <email>]
 //   node fabrik.mjs import maxy <export folder> [--project <ref> --email <email>] [--labels <label map>]
+//   node fabrik.mjs import maxy --ssh <user@computer> [--brand <install>] [--account <id>] [--project <ref> --email <email>]
 //   node fabrik.mjs embed [--project <ref> --email <email>]
 //   node fabrik.mjs work [--project <ref> --email <email>]
 //   node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
@@ -49,6 +50,7 @@ import { setup, SETUP_USAGE } from "./setup.mjs";
 import { update, UPDATE_USAGE } from "./update.mjs";
 import { connectorSettings, CONNECTOR_SETTINGS_USAGE } from "./connector-settings.mjs";
 import { importMaxy, reportLines, LABEL_MAP, REPORT_FILE } from "./lib/import-maxy.mjs";
+import { exportFolder, fetchExport } from "./lib/maxy-ssh.mjs";
 import { chatPage } from "./chat-page.mjs";
 import { checkEmbedding, EMBED_USAGE, runEmbed } from "./embed.mjs";
 import { connectionsHandler, driftHandler, embedHandler, extractHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
@@ -66,6 +68,7 @@ export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <
        node fabrik.mjs connector-settings --url <project URL> --site <sign-in page address>
        node fabrik.mjs upgrade <signed upgrade file> [--project <ref> --email <email>]
        node fabrik.mjs import maxy <export folder> [--project <ref> --email <email>] [--labels <label map>]
+       node fabrik.mjs import maxy --ssh <user@computer> [--brand <install>] [--account <id>] [--project <ref> --email <email>]
        node fabrik.mjs chat-page [--domain <address>] [--project <ref> --email <email>]
        node fabrik.mjs embed [--project <ref> --email <email>]
        node fabrik.mjs work [--project <ref> --email <email>]
@@ -92,8 +95,11 @@ authenticator app: it prints the secret and the otpauth:// address to add to the
 "connector": "local", and the fabrik plugin's own local connector serves fabrik's tools in a Code session opened on it.
 --folder with no --email signs in again as the person that folder was signed in as.
 
-import maxy loads a maxy-code account, as scripts/maxy-export.mjs wrote it to a folder, into your fabrik, signed in as
-its owner: each node a record in General, each relationship a link, each file into General's bucket, and a draft of a
+import maxy loads a Maxy account into your fabrik, signed in as its owner. --ssh reaches the computer Maxy runs on,
+such as a Raspberry Pi, with ssh, which asks for its password there. It exports the account there and brings the export
+to a new folder here, then loads it. That computer needs Node, which Maxy's install has. With more than one install or
+account there, it names each one, and --brand and --account choose. An export folder, as the plugin's
+import/maxy-export.mjs wrote it, loads without --ssh. The import loads each node a record in General, each relationship a link, each file into General's bucket, and a draft of a
 public agent's KNOWLEDGE.md in the folder, to save with public_knowledge_save. It writes import-report.json in the folder, and exits 1 when something was left out for a
 reason other than a label the import skips or a link with a missing end. Run again, it loads nothing twice.
 
@@ -509,25 +515,34 @@ export async function exportCommand(argv, cwd = process.cwd(), home = homedir(),
   return exportMarkdown({ call, folder, now, say });
 }
 
-/** fabrik import maxy <folder>: the import, as the signed-in owner. Returns { ok, report } or { ok: false, problem }. */
-export async function importCommand(argv, cwd = process.cwd(), home = homedir(), log = () => {}) {
+/** fabrik import maxy <folder>, or --ssh <host>: the import, as the signed-in owner. Returns { ok, report } or
+ * { ok: false, problem }. ssh names the ssh program, for tests. */
+export async function importCommand(argv, cwd = process.cwd(), home = homedir(), log = () => {}, { ssh = "ssh", now = new Date() } = {}) {
   const options = {}, words = [];
   for (let i = 0; i < argv.length; i++) {
-    if (["--project", "--email", "--labels"].includes(argv[i])) {
+    if (["--project", "--email", "--labels", "--ssh", "--brand", "--account"].includes(argv[i])) {
       if (argv[i + 1] === undefined) return { ok: false, problem: `${argv[i]} needs a value.` };
       options[argv[i].slice(2)] = argv[++i];
     } else if (argv[i].startsWith("--")) return { ok: false, problem: `${argv[i]} is not an option. ${USAGE}` };
     else words.push(argv[i]);
   }
-  if (words[0] !== "maxy" || words.length !== 2) return { ok: false, problem: `Give the source and the export folder: import maxy <folder>. ${USAGE}` };
+  const remote = options.ssh !== undefined;
+  if (words[0] !== "maxy" || words.length !== (remote ? 1 : 2)) return { ok: false, problem: `Give the source and either the export folder or the computer: import maxy <folder>, or import maxy --ssh <user@computer>. ${USAGE}` };
+  if (!remote && (options.brand !== undefined || options.account !== undefined)) return { ok: false, problem: "--brand and --account go with --ssh." };
   if ((options.project === undefined) !== (options.email === undefined)) return { ok: false, problem: "--project and --email go together." };
-  const folder = resolve(cwd, words[1]);
-  if (!existsSync(folder)) return { ok: false, problem: `No such folder: ${folder}` };
+  const folder = remote ? exportFolder(cwd, options.ssh, now) : resolve(cwd, words[1]);
+  if (!remote && !existsSync(folder)) return { ok: false, problem: `No such folder: ${folder}` };
   let map;
   const mapFile = options.labels ? resolve(cwd, options.labels) : LABEL_MAP;
   try { map = JSON.parse(readFileSync(mapFile, "utf-8")); }
   catch (err) { return { ok: false, problem: `The label map ${mapFile} could not be read: ${err instanceof Error ? err.message : err}. Name one with --labels.` }; }
   const who = account(options.project, options.email, home, cwd);
+  if (remote) {
+    // Checked first: the export runs only for a person signed in here, so it is never left unloaded.
+    const fetched = await fetchExport({ host: options.ssh, brand: options.brand, account: options.account, folder, ssh, log });
+    if (!fetched.ok) return fetched;
+    log(`The export is in ${folder}. Loading it into fabrik.`);
+  }
   const database = databaseTools({ ref: who.ref, email: who.email, agentFolder: folder, defaultSchema: SCHEMA });
   const answer = content => JSON.parse(content.content[0].text);
   const call = async (fn, args) => answer(await database.callTool("rpc", { function: fn, schema: SCHEMA, args }));

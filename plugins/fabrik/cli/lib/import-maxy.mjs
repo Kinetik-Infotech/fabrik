@@ -1,4 +1,4 @@
-// fabrik import maxy <folder>: loads one maxy-code account, as scripts/maxy-export.mjs wrote it, into the signed-in
+// fabrik import maxy <folder>: loads one maxy-code account, as the fabrik plugin's import/maxy-export.mjs wrote it, into the signed-in
 // owner's fabrik. The export's sha256 values are checked first, and an export holding a label the label map does not
 // name is refused before anything is saved. Each node becomes a record in General, saved with fabrik_save_version;
 // each relationship a link, a record's links saved together with fabrik_link_many; each file a Storage object in General's bucket, sent with
