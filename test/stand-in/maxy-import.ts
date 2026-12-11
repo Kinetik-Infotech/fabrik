@@ -156,7 +156,7 @@ await Deno.writeTextFile(`${HOME}/.config/supabase-auth/${REF}/${EMAIL}.json`,
 // ---- The export, written by maxy-export.mjs's own exportAccount from a stand-in for Neo4j ----
 // Values as the Neo4j driver gives them: an Integer, a temporal or a point carries its marker, as encodeValue reads it.
 // deno-lint-ignore no-explicit-any
-const { exportAccount } = await import(`${REPO}/scripts/maxy-export.mjs`) as any;
+const { exportAccount } = await import(`${REPO}/plugins/fabrik/import/maxy-export.mjs`) as any;
 const int = (v: number) => ({ __isInteger__: true, toString: () => String(v) });
 const temporal = (marker: string, text: string) => ({ [marker]: true, toString: () => text });
 const id = (n: number | string) => `4:acct-test:${n}`;

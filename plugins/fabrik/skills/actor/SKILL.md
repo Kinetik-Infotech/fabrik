@@ -109,6 +109,13 @@ function fabrik { node "$env:USERPROFILE\.claude\plugins\marketplaces\fabrik\plu
   fabrik sign-in --folder <folder> --email <email>
   ```
 
+  An account kept in Maxy moves into fabrik with `fabrik import maxy --ssh <user@computer>`, run by
+  the business's owner in their signed-in folder. It reaches the computer Maxy runs on, such as a
+  Raspberry Pi, over SSH, and exports the account there. It copies the export into a new
+  `maxy-export-` folder and loads it. SSH asks for that computer's password in the terminal, so the person runs the command
+  themselves. With more than one install or account there, it names each one, and `--brand` and
+  `--account` choose. An export folder loads with `fabrik import maxy <folder>`.
+
   The folder is never inside a git repository, where its JSON and its uploads could be committed
   and pushed. Claude Code reads its settings when a session starts, so the person then starts a new
   session, opened on the folder.

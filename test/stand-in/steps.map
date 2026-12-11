@@ -136,7 +136,6 @@ test/tests.map                                      none
 scripts/graph-reader-prompt.ts                      file-search
 scripts/make-reader.mjs                             file-search
 scripts/reader/*                                    file-search
-scripts/maxy-export.mjs                             maxy-import
 scripts/deploy-check.mjs                            none
 scripts/deploy-worker.sh                            none
 scripts/compare-embeddings.mjs                      none

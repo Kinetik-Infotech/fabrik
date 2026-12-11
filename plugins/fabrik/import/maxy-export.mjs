@@ -30,8 +30,8 @@ export function checkAccountId(id) {
 export const USAGE = `usage: node maxy-export.mjs <uri> <user> <password-file> <account-id> <out-folder> [--labels <maxy-labels.json>]
 
 Exports one maxy-code account, its graph read-only and its files, to <out-folder> for fabrik import maxy.
-The label map is --labels, else maxy-labels.json beside this script, else the fabrik plugin's import/maxy-labels.json
-in a fabrik checkout. Run on its own, copy plugins/fabrik/import/maxy-labels.json beside maxy-export.mjs first.
+The label map is --labels, else maxy-labels.json beside this script, as the fabrik plugin's import folder holds it.
+fabrik import maxy --ssh runs this script on the computer Maxy runs on, with the map beside it.
 The Neo4j driver is NEO4J_DRIVER, else ~/maxy-code/platform/node_modules/neo4j-driver.
 The accounts folder is MAXY_ACCOUNTS_DIR, else $MAXY_PLATFORM_ROOT/../data/accounts, else ~/maxy-code/data/accounts.
 
@@ -40,11 +40,11 @@ links past 200 the import leaves out, with this query in cypher-shell:
   MATCH (a {accountId: $id})-[r]->(b {accountId: $id}) WITH a, type(r) AS t, b WITH a, count(*) AS n WHERE n > 200 RETURN count(a), max(n)`;
 
 /** The places the label map is looked for, in order. */
-export const labelMapPlaces = (given) => [given, path.join(here, 'maxy-labels.json'), path.join(here, '../plugins/fabrik/import/maxy-labels.json')].filter(Boolean);
+export const labelMapPlaces = (given) => [given, path.join(here, 'maxy-labels.json')].filter(Boolean);
 
 export function loadLabelMap(given) {
   const file = labelMapPlaces(given).find((f) => fs.existsSync(f));
-  if (!file) throw new Error(`No label map: ${given ? `${given} does not exist` : 'none beside this script or in a fabrik checkout'}. Copy plugins/fabrik/import/maxy-labels.json beside maxy-export.mjs, or name it with --labels.`);
+  if (!file) throw new Error(`No label map: ${given ? `${given} does not exist` : 'none beside this script'}. Copy maxy-labels.json from the fabrik plugin's import folder beside maxy-export.mjs, or name it with --labels.`);
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 

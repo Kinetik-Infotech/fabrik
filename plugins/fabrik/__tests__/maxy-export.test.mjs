@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { encodeValue, encodeProps, neo4jSource, exportAccount, loadLabelMap, BATCH, resolveAccountsDir, USAGE } from '../../../scripts/maxy-export.mjs';
+import { encodeValue, encodeProps, neo4jSource, exportAccount, loadLabelMap, BATCH, resolveAccountsDir, USAGE } from '../import/maxy-export.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath as toPath } from 'node:url';
 const here = path.dirname(toPath(import.meta.url));
@@ -211,15 +211,15 @@ test('accounts folder: MAXY_ACCOUNTS_DIR wins, else platform root sibling', () =
 test('run on its own, the exporter names where its label map goes rather than stopping on a missing file', () => {
   const alone = tmp();
   const script = path.join(alone, 'maxy-export.mjs');
-  fs.copyFileSync(path.join(here, '../../../scripts/maxy-export.mjs'), script);
+  fs.copyFileSync(path.join(here, '../import/maxy-export.mjs'), script);
   assert.throws(() => execFileSync(process.execPath, [script, 'bolt://x', 'u', 'p', 'A', path.join(alone, 'out')], { stdio: 'pipe' }),
-    (e) => /Copy plugins\/fabrik\/import\/maxy-labels.json beside maxy-export.mjs, or name it with --labels/.test(e.stderr.toString()));
+    (e) => /Copy maxy-labels.json from the fabrik plugin's import folder beside maxy-export.mjs, or name it with --labels/.test(e.stderr.toString()));
   assert.throws(() => execFileSync(process.execPath, [script, 'bolt://x', 'u', 'p', 'A', path.join(alone, 'out'), '--labels', path.join(alone, 'none.json')], { stdio: 'pipe' }),
     (e) => /none.json does not exist/.test(e.stderr.toString()));
   fs.copyFileSync(path.join(here, '../import/maxy-labels.json'), path.join(alone, 'maxy-labels.json'));
   // With the map beside it, it gets past the map and stops only on the Neo4j driver this machine lacks.
   assert.throws(() => execFileSync(process.execPath, [script, 'bolt://x', 'u', 'p', 'A', path.join(alone, 'out')], { stdio: 'pipe', env: { ...process.env, NEO4J_DRIVER: path.join(alone, 'no-driver') } }),
     (e) => !/label map/.test(e.stderr.toString()) && /no-driver/.test(e.stderr.toString()));
-  assert.match(execFileSync(process.execPath, [script, '--help']).toString(), /copy plugins\/fabrik\/import\/maxy-labels.json beside maxy-export.mjs/);
+  assert.match(execFileSync(process.execPath, [script, '--help']).toString(), /with the map beside it/);
   assert.match(USAGE, /WHERE n > 200 RETURN count\(a\), max\(n\)/);
 });
