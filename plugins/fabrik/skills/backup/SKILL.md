@@ -28,7 +28,7 @@ With `due` false, say nothing about backups.
 
 ## 2. Offer it once
 
-Offer a backup once in a session, after answering the person's message. Offer it when section 1 finds one due. Also offer it after setup finishes in this session, and after an import ends, whether `fabrik import`, a connected system's copy or an importer skill. Ask in the next-step box "Back up fabrik now?", with Back up and Not now. On Not now, carry on with their request.
+Offer a backup once in a session, after answering the person's message. Offer it when section 1 finds one due. Also offer it after setup finishes in this session, and after an import ends, whether `fabrik import`, a connected system's copy or an importer skill. A session that offered fabrik's update makes no backup offer. Ask in the next-step box "Back up fabrik now?", with Back up and Not now. On Not now, carry on with their request.
 
 Before the question, tell them in two or three sentences:
 

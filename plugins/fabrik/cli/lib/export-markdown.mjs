@@ -156,7 +156,7 @@ function placeRecords(folder, scopeDir, records, { taken = new Set(), keep = new
 }
 
 /** README.md's text: each scope, and each of its records by kind, linked, then what was left out and what is gone. */
-function readmeText(readme, { title, said, scopeList, records, shown, files, failed, gone = [] }) {
+function readmeText(readme, { title, said, scopeList, records, shown, files, failed, gone = [], leftOut = "Not exported" }) {
   const lines = [`# ${title}`, "", said, ""];
   for (const s of scopeList) {
     const mine = records.filter((r, i) => r.scope_id === s.scope_id && shown[i]);
@@ -170,7 +170,7 @@ function readmeText(readme, { title, said, scopeList, records, shown, files, fai
       lines.push("");
     }
   }
-  if (failed.length) lines.push("## Not exported", "", ...failed.map(f => `- ${f.title} (${f.record_id}): ${f.problem}`), "");
+  if (failed.length) lines.push(`## ${leftOut}`, "", ...failed.map(f => `- ${f.title} (${f.record_id}): ${f.problem}`), "");
   if (gone.length) lines.push("## No longer in fabrik", "", "Deleted in fabrik, or no longer yours to read, since the backup kept them.", "",
     ...gone.map(g => `- [${String(g.title || "Untitled").replaceAll("]", "\\]")}](<${linkPath(readme, g.path)}>), gone since ${g.gone_since}`), "");
   return lines.join("\n");
@@ -259,7 +259,7 @@ export async function backupRecords({ call, folder, kept: given = {}, now = new 
   });
   const readme = join(folder, "README.md");
   writeChanged(readme, readmeText(readme, { title: "fabrik records",
-    said: `Backed up ${at}: ${records.length - failed.length} records from ${scopeList.length} scopes.`, scopeList, records, shown, files, failed, gone }));
+    said: `Backed up ${at}: ${records.length - failed.length} records from ${scopeList.length} scopes.`, scopeList, records, shown, files, failed, gone, leftOut: "Not backed up" }));
 
   const index = {};
   records.forEach(r => { if (files.has(r.record_id)) index[r.record_id] = { path: rel(files.get(r.record_id)), title: r.title }; });

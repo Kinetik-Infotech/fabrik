@@ -219,3 +219,16 @@ test("two files whose names differ only in case each keep their own bytes, or th
     assert.equal(runs[1].checked, 6);
   }
 });
+
+test("a record the backup could not read is listed in records/README.md under Not backed up", async () => {
+  const folder = join(mkdtempSync(join(tmpdir(), "backup-unread-")), "records");
+  const scope = { scope_id: "s1", code: "general", display_name: "General" };
+  const call = async (fn, args) => {
+    if (fn === "fabrik_get_scopes") return { items: [scope], next_cursor: null };
+    if (fn === "fabrik_find_records") return { items: [{ record_id: "aaaaaaaa-1", scope_id: "s1", kind: "evidence", title: "Locked" }], next_cursor: null, cutoff: 1 };
+    throw new Error("You may not read this record.");
+  };
+  const out = await backupRecords({ call, folder });
+  assert.equal(out.failed.length, 1);
+  assert.match(readFileSync(join(folder, "README.md"), "utf8"), /## Not backed up\n\n- Locked \(aaaaaaaa-1\): You may not read this record\./);
+});
