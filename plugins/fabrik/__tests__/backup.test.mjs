@@ -1,13 +1,15 @@
 // fabrik backup's parts the stand-in's backup step doesn't reach: how the project's own Supabase backups are read on each
 // plan, with Point-in-Time Recovery, through the Supabase CLI and when Supabase refuses; the command's words; the names
-// a file can't take; and a records backup that keeps two records of one title on their own files from run to run. The
+// a file can't take, and two whose names differ only in case; and a records backup that keeps two records of one title
+// on their own files from run to run, and a record that takes a retitled record's old name. The
 // whole command, against the stand-in database and Storage, is test/stand-in/backup.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { backupArgs, checkBackup, copyPath, EVERY_DAYS, supabaseBackups } from "../cli/backup.mjs";
+import { backupArgs, backupFiles, checkBackup, copyPath, EVERY_DAYS, supabaseBackups } from "../cli/backup.mjs";
 import { backupRecords } from "../cli/lib/export-markdown.mjs";
 import { Refused } from "../cli/management.mjs";
 
@@ -167,4 +169,53 @@ test("an index entry edited to point outside the records folder is dropped, and 
   assert.equal(out.gone, 0);
   assert.deepEqual(Object.keys(out.index), ["aaaaaaaa-1"]);
   assert.doesNotMatch(out.index["aaaaaaaa-1"].path, /\.\./);
+});
+
+test("a record that takes a retitled record's old name keeps its file, whichever is listed first", async () => {
+  const scope = { scope_id: "s1", code: "general", display_name: "General" };
+  for (const newFirst of [true, false]) {
+    const folder = join(mkdtempSync(join(tmpdir(), "backup-retitle-")), "records");
+    let titles = { "aaaaaaaa-1": "Rota", "bbbbbbbb-2": "Old plan" };
+    const call = async (fn, args) => {
+      if (fn === "fabrik_get_scopes") return { items: [scope], next_cursor: null };
+      if (fn === "fabrik_find_records") {
+        const ids = Object.keys(titles);
+        return { items: (newFirst ? ids.reverse() : ids).map(id => ({ record_id: id, scope_id: "s1", kind: "evidence", title: titles[id] })), next_cursor: null, cutoff: 1 };
+      }
+      return { record_id: args.p_record, kind: "evidence", title: titles[args.p_record], payload: { summary: `Text of ${titles[args.p_record]}` }, links: [] };
+    };
+    const first = await backupRecords({ call, folder });
+    // The rota is retitled, and the other record takes the rota's old title, so its old file name.
+    titles = { "aaaaaaaa-1": "Weekend rota", "bbbbbbbb-2": "Rota" };
+    const second = await backupRecords({ call, folder, kept: first.index });
+    assert.equal(second.index["bbbbbbbb-2"].path, "general/evidence/rota.md");
+    assert.equal(second.index["aaaaaaaa-1"].path, "general/evidence/weekend-rota.md");
+    for (const [id, k] of Object.entries(second.index)) assert.match(readFileSync(join(folder, k.path), "utf8"), new RegExp(`Text of ${titles[id]}`), `${id}, ${newFirst ? "new name listed first" : "old listed first"}`);
+    assert.deepEqual(readdirSync(join(folder, "general", "evidence")).sort(), ["rota.md", "weekend-rota.md"]);
+  }
+});
+
+test("two files whose names differ only in case each keep their own bytes, or the second is named as not backed up where the drive takes them as one", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "backup-case-"));
+  const files = { "Report.pdf": "the upper case report", "a.txt": "a", "b.txt": "b", "c.txt": "c", "d.txt": "d", "report.pdf": "the lower case report, another file" };
+  const md5 = t => createHash("md5").update(t).digest("hex"), sha = t => createHash("sha256").update(t).digest("hex");
+  const store = {
+    async list() { return Object.entries(files).map(([path, t]) => ({ path, size: t.length, etag: `"${md5(t)}"`, updated: "2026-12-01T00:00:00Z" })); },
+    async download(bucket, path, to) { writeFileSync(to, files[path]); return { ok: true, size: files[path].length, sha256: sha(files[path]), md5: md5(files[path]) }; },
+  };
+  let kept = {};
+  const runs = [];
+  for (let i = 0; i < 2; i++) { const out = await backupFiles({ buckets: ["general"], store, folder, kept }); kept = out.index; runs.push(out); }
+  const copy = p => readFileSync(join(folder, "files", "general", p), "utf8");
+  assert.equal(copy("Report.pdf"), files["Report.pdf"]);
+  if (existsSync(join(folder, "FILES"))) {
+    for (const out of runs) assert.deepEqual(out.failed.map(f => f.file), ["general/report.pdf"]);
+    assert.match(runs[1].failed[0].problem, /general\/Report\.pdf, whose name differs only in upper and lower case/);
+    assert.equal(runs[1].repaired, 0);
+    assert.equal(kept["general/report.pdf"], undefined);
+  } else {
+    assert.equal(copy("report.pdf"), files["report.pdf"]);
+    assert.deepEqual(runs.map(r => r.failed.length), [0, 0]);
+    assert.equal(runs[1].checked, 6);
+  }
 });

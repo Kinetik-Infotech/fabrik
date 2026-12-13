@@ -6,7 +6,8 @@
 // backups and no Point-in-Time Recovery; the first backup copies every file byte for byte and every record; a second run
 // copies nothing and checks every copy; a changed file is copied again, a damaged copy is repaired, a deleted file and a
 // deleted record keep their copies and a retitled record moves to its new name; a copy that doesn't match Storage is
-// refused and the old copy kept; the member's backup holds General alone; and --check after a backup says none is due.
+// refused and the old copy kept; the member's backup holds General alone; --check after a backup says none is due; a record
+// that takes a retitled record's old name keeps its file; and two files whose names differ only in case are not mixed up.
 // run.sh runs it.
 import postgres from "npm:postgres@3.4.9";
 import { createHash } from "node:crypto";
@@ -305,7 +306,27 @@ try {
   check("one person's backup folder takes no other person's run: Mia's run in Olive's folder is refused as made by another",
     ran.status === 1 && ran.err.includes(OWNER_EMAIL), ran.err);
 
-  // ---- 7. No token and no CLI ----
+  // ---- 7. A record that takes a retitled record's old name, and two files whose names differ only in case ----
+  const [{ lv }] = await sql`select version_id as lv from fabrik.record_version where record_id = ${lease} order by change_no desc limit 1`;
+  await save("general", "evidence", "Lease, corner unit", evidence("Ten years from March."), lease, lv);
+  const sublet = await save("general", "evidence", "Lease for the corner unit", evidence("Sublet of the back room."));
+  await putFile("reference", "Minutes.md", encoder.encode("# Minutes\nThe board met.\n"));
+  await putFile("reference", "minutes.md", encoder.encode("# minutes\nA draft, another file.\n"));
+  const folds = await Deno.stat(`${BACKUP}/FILES`).then(() => true, () => false);
+  ran = await fabrik(AGENT);
+  quote(ran.out + ran.err);
+  const moved = JSON.parse(await Deno.readTextFile(`${BACKUP}/backup.json`)).records;
+  check("a record that takes a retitled record's old name keeps its file, and the retitled record has its new one",
+    moved[sublet]?.path === "general/evidence/lease-for-the-corner-unit.md" && (await Deno.readTextFile(leaseFile).catch(() => "")).includes("Sublet of the back room.")
+      && moved[lease]?.path === "general/evidence/lease-corner-unit.md" && (await Deno.readTextFile(`${BACKUP}/records/general/evidence/lease-corner-unit.md`).catch(() => "")).includes("Ten years from March."), { out: ran.out, sublet: moved[sublet], lease: moved[lease] });
+  check(folds
+    ? "on a drive that takes Minutes.md and minutes.md as one name, the first keeps its own bytes and the second is named as not backed up"
+    : "on a drive that tells Minutes.md from minutes.md, each keeps its own bytes",
+    same(await read(copy("reference", "Minutes.md")), stored.get("reference/Minutes.md")) && (folds
+      ? ran.status === 1 && ran.out.includes("reference/minutes.md: the backup folder can't hold it beside reference/Minutes.md") && !ran.out.includes("copied again")
+      : ran.status === 0 && same(await read(copy("reference", "minutes.md")), stored.get("reference/minutes.md"))), ran.out);
+
+  // ---- 8. No token and no CLI ----
   await Deno.writeTextFile(`${WORK}/keychain.json`, "{}");
   ran = await fabrik(AGENT, "--check");
   checked = parse(ran.out);

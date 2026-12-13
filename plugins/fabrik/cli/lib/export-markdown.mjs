@@ -247,13 +247,15 @@ export async function backupRecords({ call, folder, kept: given = {}, now = new 
   for (const [id, path] of held) files.set(id, path);
 
   mkdirSync(folder, PRIVATE_DIR);
+  // A moved record's old file is removed only when no record has its name now: another record may have taken it this run.
+  const placed = new Set(files.values());
   let written = 0, moved = 0, unchanged = 0;
   records.forEach((r, i) => {
     if (!shown[i]) return;
     const file = files.get(r.record_id);
     if (writeChanged(file, renderRecord(shown[i], { file, files, savedBy: r.saved_by }))) written++; else unchanged++;
     const was = kept[r.record_id] && abs(kept[r.record_id].path);
-    if (was && was !== file && existsSync(was)) { rmSync(was); moved++; }
+    if (was && was !== file && !placed.has(was) && existsSync(was)) { rmSync(was); moved++; }
   });
   const readme = join(folder, "README.md");
   writeChanged(readme, readmeText(readme, { title: "fabrik records",

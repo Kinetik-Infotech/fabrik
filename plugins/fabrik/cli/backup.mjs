@@ -177,6 +177,17 @@ export async function backupFiles({ buckets, store, folder, kept = {}, now = new
     catch (err) { failed.push({ file: `${bucket}/`, problem: err instanceof Error ? err.message : String(err) }); }
   }
   const unlisted = new Set(failed.map(f => f.file.slice(0, -1)));
+  // A drive that takes Report.pdf and report.pdf as one name, as a Mac's and Windows' drives do, holds only one of two
+  // files whose names differ only so: the first listed is copied, and the other is named as not backed up.
+  mkdirSync(join(folder, "files"), { recursive: true, mode: 0o700 });
+  const folds = existsSync(join(folder, "FILES"));
+  const claimed = new Map(), clash = new Map();
+  for (const f of listed) {
+    const to = copyPath(folder, f.bucket, f.path);
+    if (!to || !folds) continue;
+    const name = to.normalize("NFC").toLowerCase(), key = `${f.bucket}/${f.path}`;
+    if (claimed.has(name)) clash.set(key, claimed.get(name)); else claimed.set(name, key);
+  }
   const index = {};
   let copied = 0, checked = 0, repaired = 0, bytes = 0, done = 0;
   say(`Backing up ${listed.length} files from ${buckets.length - unlisted.size} buckets.`);
@@ -185,6 +196,11 @@ export async function backupFiles({ buckets, store, folder, kept = {}, now = new
     const to = copyPath(folder, f.bucket, f.path);
     try {
       if (!to) { failed.push({ file: key, problem: "its name can't be a file name on this computer" }); if (was) index[key] = was; return; }
+      if (clash.has(key)) {
+        failed.push({ file: key, problem: `the backup folder can't hold it beside ${clash.get(key)}, whose name differs only in upper and lower case. Rename one of them in fabrik.` });
+        if (was) index[key] = was;
+        return;
+      }
       const same = was && !was.gone_since && was.size === f.size && was.etag === f.etag && was.updated === f.updated;
       if (same && existsSync(to) && statSync(to).size === was.size && fileSha256(to) === was.sha256) { checked++; index[key] = was; return; }
       const out = await copyOne(store, f, to);
