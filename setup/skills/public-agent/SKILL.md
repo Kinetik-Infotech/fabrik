@@ -99,6 +99,7 @@ Every build of the pages meets these rules, and a change to the pages keeps them
 - At that width, the chat box's Send button shows a send icon, a paper plane pointing right, in place of the word. It keeps the name Send for screen readers, a touch target of at least 44 pixels, the outline it shows with the keyboard's focus, and the faded look it has while an answer is coming.
 - Wider than 640 pixels, and without JavaScript, the links show in a row with no menu button.
 - Wider than 640 pixels, the agent's name sits beside the logo and the Send button shows its word.
+- At every width, the header's logo and links start and end where the list or the chat box below them does. The line under the header runs the window's full width.
 - Each answer shows the brand's logo beside it, or fabrik's mark where the Brand record has no logo.
 - An agent with a greeting opens a new conversation with it, as its first answer with the logo, without calling Claude. A conversation the tab kept shows the greeting once, where it was, and no greeting is added over it. The greeting is never sent to Claude or kept with the conversations. An agent with no greeting opens with an empty chat.
 
