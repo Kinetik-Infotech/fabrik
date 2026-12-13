@@ -31,6 +31,8 @@ Once they're added, the card gives one message to send them, by email or chat. P
 
 Give them the first password yourself, apart from the message, by phone or in person. Setup has them choose their own.
 
+An administrator you add can also update fabrik, from the folder joining made. [Running setup again, and upgrades](13-setup-and-upgrades.md) says what their first update needs.
+
 ## Adding someone again
 
 Adding the same email again makes no second person. fabrik gives them any of the template's grants they lack. If they have never signed in, the password you type replaces the first one, for someone who lost it. Once they have signed in, their password stays.

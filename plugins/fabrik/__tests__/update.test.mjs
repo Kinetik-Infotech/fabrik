@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { aboutOf, update } from "../cli/update.mjs";
+import { writeActorFile } from "../cli/lib/actor-file.mjs";
 import { functionHash, PROJECT_FILE, SETUP_FOLDER } from "../cli/owner-setup.mjs";
 import { startManagementApi } from "./stand-in-management-api.mjs";
 import { COMPUTE_STOP } from "../cli/management.mjs";
@@ -253,6 +254,95 @@ test("update in a folder with no project file refuses, naming the file", async t
   const out = await update(["--check"], folder, async () => ({}));
   assert.equal(out.ok, false);
   assert.match(out.problem, /\.fabrik-setup-project\.json is missing or unreadable/);
+});
+
+/** A folder signed in to the project, as joining makes one, with no project file. */
+function signedIn(t) {
+  const folder = mkdtempSync(join(tmpdir(), "fabrik-update-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeActorFile(folder, { projectRef: REF, email: "ada@example.test" });
+  return folder;
+}
+
+test("update --check in a signed-in folder with no project file answers as a first update: every function, first true, and writes nothing", async t => {
+  const folder = signedIn(t);
+  const out = await update(["--check"], folder, upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] }).call);
+  assert.equal(out.ok, true, out.problem);
+  assert.equal(out.first, true);
+  assert.deepEqual([...out.functions].sort(), FUNCTIONS.map(f => f.name).filter(n => n !== "fabrik-setup").sort());
+  assert.equal(existsSync(join(folder, PROJECT_FILE)), false);
+});
+
+test("a first update is refused when the project holds an upgrade this plugin doesn't ship, and nothing is deployed or written", async t => {
+  const folder = signedIn(t);
+  const api = await startManagementApi({ ref: REF, token: TOKEN });
+  t.after(() => api.stop());
+  const { call, sent } = upgrader({ fabrik: [...fabrikUpTo(), "9999-from-a-newer-release"], file_search: [...SEARCH] });
+  for (const flag of ["--check", "--apply"]) {
+    const out = await update([flag], folder, call, { askHidden: noToken, base: api.url, cli: noCli, keys: noKeychain() });
+    assert.equal(out.ok, false, flag);
+    assert.match(out.problem, /newer than the fabrik plugin on this computer: it holds 9999-from-a-newer-release/);
+  }
+  assert.equal(sent.filter(b => !b.list).length, 0);
+  assert.equal(api.calls.length, 0);
+  assert.equal(existsSync(join(folder, PROJECT_FILE)), false);
+});
+
+test("a first update is refused when the project's card pages and guides are newer than the plugin's", async t => {
+  const folder = signedIn(t);
+  const out = await update(["--apply"], folder, upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] }, { content: SERIAL + 1 }).call, { askHidden: noToken });
+  assert.equal(out.ok, false);
+  assert.match(out.problem, /newer than the fabrik plugin on this computer\. Update the plugin first/);
+  assert.equal(existsSync(join(folder, PROJECT_FILE)), false);
+});
+
+test("a folder that has updated before is refused too when the project holds a later upgrade, and nothing is sent or deployed", async t => {
+  const folder = project(t, ["fabrik-apps"]);
+  const { call, sent } = upgrader({ fabrik: [...fabrikUpTo(), "9999-from-a-newer-release"], file_search: [...SEARCH] });
+  for (const flag of ["--check", "--apply"]) {
+    const out = await update([flag], folder, call, { askHidden: noToken });
+    assert.equal(out.ok, false, flag);
+    assert.match(out.problem, /newer than the fabrik plugin on this computer: it holds 9999-from-a-newer-release/);
+  }
+  assert.equal(sent.filter(b => !b.list).length, 0);
+});
+
+test("an upgrade the plugin doesn't ship, numbered no later than its own, is no sign of a newer project", async t => {
+  const out = await update(["--check"], project(t), upgrader({ fabrik: [...fabrikUpTo(), "0048-an-old-name"], file_search: [...SEARCH] }).call);
+  assert.equal(out.ok, true, out.problem);
+  assert.equal(out.behind, false);
+});
+
+test("a first update stopped before any deploy stays a first update: the next run still refuses a newer project", async t => {
+  const folder = signedIn(t);
+  const stopped = await update(["--apply"], folder, upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] }).call,
+    { askHidden: async () => "", cli: noCli, keys: noKeychain() });
+  assert.equal(stopped.ok, false);
+  assert.match(stopped.problem, /No token was pasted/);
+  const again = await update(["--check"], folder, upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] }).call);
+  assert.equal(again.first, true);
+});
+
+test("update --check in a signed-in folder with no project file, on an up-to-date project, answers behind false", async t => {
+  const out = await update(["--check"], signedIn(t), upgrader({ fabrik: fabrikUpTo(), file_search: [...SEARCH] }).call);
+  assert.equal(out.ok, true, out.problem);
+  assert.equal(out.first, true);
+  assert.equal(out.behind, false);
+});
+
+test("update --check in a signed-in folder with no project file, on a project that lacks an upgrade, answers behind true", async t => {
+  const out = await update(["--check"], signedIn(t), upgrader({ fabrik: fabrikUpTo(8), file_search: [...SEARCH] }).call);
+  assert.equal(out.first, true);
+  assert.equal(out.behind, true);
+});
+
+test("update in a folder whose sign-in file is broken names that file's problem", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "fabrik-update-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, ".fabrik-actor.json"), "not json");
+  const out = await update(["--check"], folder, async () => { throw new Error("called fabrik-upgrade"); });
+  assert.equal(out.ok, false);
+  assert.match(out.problem, /\.fabrik-actor\.json is not JSON/);
 });
 
 test("aboutOf takes an upgrade's own sentences from its header", () => {

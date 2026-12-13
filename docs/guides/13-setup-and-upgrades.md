@@ -21,9 +21,17 @@ To remove the kept token, run `fabrik update --forget` in your `fabrik` folder, 
 
 fabrik deploys a hosted function only when its files are the ones the release signed. Claude can't deploy a function any other way: fabrik's guard refuses its own deploy commands.
 
-The update runs only for an administrator, in the folder fabrik was set up from. fabrik applies a database upgrade only when fabrik's upgrade key signed it, and only in order. Each update is one approval, and nothing updates without it.
+The update runs only for an administrator. It runs in the folder fabrik was set up from, and in another administrator's own `fabrik` folder, as "A second administrator" says. fabrik applies a database upgrade only when fabrik's upgrade key signed it, and only in order. Each update is one approval, and nothing updates without it.
 
 When the update adds a new connector tool, reconnect fabrik in Claude, in Settings, then Connectors. Claude keeps the connector's tools from when it was last connected, so a new session alone doesn't show the new tool. Then open a new session to use it. A folder signed in with `--local`, which uses fabrik without the connector, gets the new tool in its next session, with nothing to reconnect.
+
+## A second administrator
+
+Any administrator can update fabrik from their own `fabrik` folder. Add them as an administrator on the Add person card, as [Adding a person](19-adding-a-person.md) says. They then join, as [Joining fabrik](20-joining-fabrik.md) says, and update from the folder joining made. They don't run setup.
+
+Their first update deploys each of fabrik's hosted functions once, since nothing was deployed from that folder before. fabrik offers it only when your project lacks a database upgrade or the newest card pages and guides. Until then, they can ask for it. It needs a Supabase token, or a Supabase CLI login, from an account with access to your project, as "What the update needs" says. Invite them to your Supabase organization first. Later updates deploy only what changed.
+
+When the fabrik plugin on a computer is older than your project, an update there stops and asks for the plugin to be updated first. An older plugin's functions would replace the newer ones your project runs. This holds in every administrator's folder, yours too.
 
 ## Updates when Claude starts
 
@@ -36,7 +44,7 @@ claude plugin update fabrik@fabrik
 
 ## Running setup again
 
-Running setup again is safe. It deploys each hosted function whose files changed, and puts your sign-in page up again when its files changed. Bring fabrik's code up to date, then run setup in a Terminal tab:
+Running setup again is safe in the folder setup was first run in. Run it nowhere else. In another folder it puts your sign-in page up again, on the Cloudflare account signed in there. Everyone's sign-in then moves to that page. It deploys each hosted function whose files changed, and puts your sign-in page up again when its files changed. Bring fabrik's code up to date, then run setup in a Terminal tab:
 
 ```sh
 cd ~/fabrik-code && git pull --ff-only
