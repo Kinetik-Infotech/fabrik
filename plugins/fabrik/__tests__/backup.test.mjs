@@ -4,7 +4,7 @@
 // whole command, against the stand-in database and Storage, is test/stand-in/backup.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backupArgs, checkBackup, copyPath, EVERY_DAYS, supabaseBackups } from "../cli/backup.mjs";
@@ -141,4 +141,30 @@ test("two records of one title keep their own files from one backup to the next,
   assert.deepEqual(second.index, first.index);
   assert.equal(second.written, 0);
   assert.equal(second.moved, 0);
+});
+
+test("an index entry edited to point outside the records folder is dropped, and the file it names is never removed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-index-"));
+  const folder = join(root, "records");
+  mkdirSync(folder);
+  const outside = join(root, "notes.md");
+  writeFileSync(outside, "kept");
+  const scope = { scope_id: "s1", code: "general", display_name: "General" };
+  const one = { record_id: "aaaaaaaa-1", scope_id: "s1", kind: "evidence", title: "Lease" };
+  const call = async (fn, args) => {
+    if (fn === "fabrik_get_scopes") return { items: [scope], next_cursor: null };
+    if (fn === "fabrik_find_records") return { items: [one], next_cursor: null, cutoff: 1 };
+    return { record_id: args.p_record, kind: "evidence", title: "Lease", payload: { summary: "Text" }, links: [] };
+  };
+  const kept = {
+    "aaaaaaaa-1": { path: "../notes.md", title: "Lease" },
+    "cccccccc-3": { path: `..${"/"}..${"/"}etc.md`, title: "Gone" },
+    "dddddddd-4": { path: "general\\..\\..\\x.md", title: "Gone" },
+  };
+  const out = await backupRecords({ call, folder, kept });
+  assert.equal(existsSync(outside), true);
+  assert.equal(out.moved, 0);
+  assert.equal(out.gone, 0);
+  assert.deepEqual(Object.keys(out.index), ["aaaaaaaa-1"]);
+  assert.doesNotMatch(out.index["aaaaaaaa-1"].path, /\.\./);
 });

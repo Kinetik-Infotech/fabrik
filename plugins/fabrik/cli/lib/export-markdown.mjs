@@ -211,6 +211,17 @@ function writeChanged(file, text) {
 }
 
 /**
+ * The entries of a backup's records index whose path is a Markdown file inside the records folder: each part of the
+ * path neither empty, . nor .., with no backslash or NUL. backup.json can be edited by hand, and a later run removes a
+ * moved record's old file, so an entry pointing anywhere else is dropped and its file never touched.
+ */
+export function keptRecords(kept) {
+  const safe = path => typeof path === "string" && path.endsWith(".md")
+    && path.split("/").every(p => p && p !== "." && p !== ".." && !p.includes("\\") && !p.includes("\0"));
+  return Object.fromEntries(Object.entries(kept && typeof kept === "object" ? kept : {}).filter(([, k]) => safe(k?.path)));
+}
+
+/**
  * The records part of fabrik backup: the same files as the export, in folder, brought up to date. Every record is read
  * again, and a file is written only when its text changed. A record whose title moved it has its old file removed. A
  * record an earlier backup holds that the person can no longer read keeps its file, listed in README.md under "No longer
@@ -218,7 +229,8 @@ function writeChanged(file, text) {
  * { [record_id]: { path, title, gone_since? } }, path relative to folder. Returns { ok, records, written, moved,
  * unchanged, gone, failed, index }, index being the new kept.
  */
-export async function backupRecords({ call, folder, kept = {}, now = new Date(), say = () => {} }) {
+export async function backupRecords({ call, folder, kept: given = {}, now = new Date(), say = () => {} }) {
+  const kept = keptRecords(given);
   const { scopeList, records, shown, failed } = await readAll(call, say);
   const abs = rel => join(folder, ...String(rel).split("/"));
   const rel = file => relative(folder, file).split(sep).join("/");
