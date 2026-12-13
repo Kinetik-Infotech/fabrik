@@ -113,7 +113,7 @@ const FUNCTION_LIST = [...read(CONNECTOR, "functions.ts").matchAll(/^\s+(fabrik_
 const LEFT_OUT = ["fabrik_private", "fabrik_save" + "_login", "fabrik_open" + "_login", "fabrik_claim_extraction", "fabrik_record_extractions"];
 
 test("no skill is both served by the connector and kept in the plugin", () => {
-  assert.ok(SERVED_NAMES.length === 25 && PLUGIN_NAMES.length === 12, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
+  assert.ok(SERVED_NAMES.length === 25 && PLUGIN_NAMES.length === 13, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
   assert.deepEqual(SERVED_NAMES.filter((name) => PLUGIN_NAMES.includes(name)), []);
   for (const name of SERVED_NAMES) assert.match(read(SERVED_SKILLS, name, "SKILL.md"), new RegExp(`^---\nname: ${name}\n`), name);
 });

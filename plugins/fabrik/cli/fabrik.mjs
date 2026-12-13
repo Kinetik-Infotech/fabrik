@@ -17,6 +17,7 @@
 //   node fabrik.mjs work [--project <ref> --email <email>]
 //   node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
 //   node fabrik.mjs export [--to <folder>] [--project <ref> --email <email>]
+//   node fabrik.mjs backup [--to <folder>] [--every <days>] [--project <ref> --email <email>] | backup --check
 //   node fabrik.mjs to-parquet --source <source> --object <object> <file.jsonl> ... [--date <field>] [--key <field>] [--project <ref> --email <email>]
 //   node fabrik.mjs [--project <ref> --email <email>] <name> [<argument>=<value> ...]
 //   node fabrik.mjs watch_folders action=add|remove|list [label=<label>] [path=<folder>]
@@ -58,8 +59,11 @@ import { connectionCalls } from "./connections.mjs";
 import { keepCurrent, watchFolders } from "./watch.mjs";
 import { QUERY_USAGE, runQuery, toParquet, TO_PARQUET_USAGE } from "./query.mjs";
 import { embeddingReady, loadModel } from "./lib/embedding.mjs";
-import { askLine } from "./management.mjs";
 import { exportMarkdown, EXPORT_USAGE } from "./lib/export-markdown.mjs";
+import { BACKUP_USAGE, backupArgs, checkBackup, runBackup, storageStore, supabaseBackups } from "./backup.mjs";
+import { API, apiBase, askLine, managementClient } from "./management.mjs";
+import { keeper, keptToken } from "./lib/keychain.mjs";
+import { cliFor } from "./lib/supabase-cli.mjs";
 
 export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <email> [--url <project URL> --key <publishable key>] [--agent <plugin>:<agent>] [--new-password]
        node fabrik.mjs setup --owner [--folder <folder>]
@@ -74,6 +78,8 @@ export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <
        node fabrik.mjs work [--project <ref> --email <email>]
        node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
        node fabrik.mjs export [--to <folder>] [--project <ref> --email <email>]
+       node fabrik.mjs backup [--to <folder>] [--every <days>] [--project <ref> --email <email>]
+       node fabrik.mjs backup --check [--every <days>]
        node fabrik.mjs to-parquet --source <source> --object <object> <file.jsonl> ... [--date <field>] [--key <field>] [--project <ref> --email <email>]
        node fabrik.mjs [--project <ref> --email <email>] <name> [<argument>=<value> ...]
        node fabrik.mjs watch_folders action=add|remove|list [label=<label>] [path=<folder>]
@@ -128,6 +134,10 @@ as Parquet in a source's folder. The first run downloads DuckDB once. node fabri
 
 export writes every record you may read to a folder on this computer as Markdown, a folder for each scope.
 node fabrik.mjs export --help says more.
+
+backup copies what Supabase's own backups leave out to a folder on this computer or a drive: every file you may read,
+checked against Storage, and every record, as Markdown. Later runs copy only what changed. backup --check says when the
+last backup was made, and what Supabase's own backups keep. node fabrik.mjs backup --help says more.
 
 upgrade applies one signed upgrade to your fabrik, as you, when you are an administrator. The file is the request
 scripts/sign-upgrade.mjs writes. fabrik-upgrade applies it only when fabrik's upgrade key signed it, in order.
@@ -515,6 +525,35 @@ export async function exportCommand(argv, cwd = process.cwd(), home = homedir(),
   return exportMarkdown({ call, folder, now, say });
 }
 
+/** The project's own Supabase backups, read with the token fabrik update keeps in the login Keychain, or else through the
+ * person's Supabase CLI login when it reaches the project. Beside a stand-in for the Management API, FABRIK_TEST_SUPABASE
+ * names a stand-in CLI. */
+export async function readSupabaseBackups(ref, { base = apiBase(), env = process.env } = {}) {
+  const token = await keptToken(ref, { cmd: keeper({ base, env }) }).catch(() => null);
+  if (token) {
+    const fromToken = await supabaseBackups(ref, { client: managementClient(token, base) });
+    if (fromToken.read) return fromToken;
+  }
+  const cli = base === API ? ["supabase"] : env.FABRIK_TEST_SUPABASE ? [process.execPath, env.FABRIK_TEST_SUPABASE] : null;
+  if (cli && await cliFor(ref, { cmd: cli })) return supabaseBackups(ref, { cli });
+  return supabaseBackups(ref, {});
+}
+
+/** fabrik backup: what Supabase's backups leave out, copied to a folder on this computer or a drive, as the signed-in
+ * person; or, with --check, the backup's state and the project's own Supabase backups. Returns the answer, or
+ * { ok: false, problem }. */
+export async function backupCommand(argv, cwd = process.cwd(), home = homedir(), say = () => {}, now = new Date()) {
+  const args = backupArgs(argv);
+  if (args.problem) return { ok: false, problem: args.problem };
+  if (args.check) {
+    const who = account(undefined, undefined, home, cwd);
+    return checkBackup({ agentFolder: cwd, ref: who.ref, every: args.every, now, readSupabase: ref => readSupabaseBackups(ref) });
+  }
+  const { call, who } = signedInTools(args.sign, BACKUP_USAGE, cwd, home);
+  const store = storageStore(() => sessionAccess(who.ref, who.email));
+  return runBackup({ call, store, who, agentFolder: cwd, folder: args.to, every: args.every, now, say });
+}
+
 /** fabrik import maxy <folder>, or --ssh <host>: the import, as the signed-in owner. Returns { ok, report } or
  * { ok: false, problem }. ssh names the ssh program, for tests. */
 export async function importCommand(argv, cwd = process.cwd(), home = homedir(), log = () => {}, { ssh = "ssh", now = new Date() } = {}) {
@@ -598,6 +637,26 @@ if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(resolve(pro
     else {
       process.stdout.write(`Exported ${out.records} records from ${out.scopes} scopes to ${out.folder}.\n`);
       if (out.failed.length) { process.stdout.write(`${out.failed.length} could not be read. README.md lists them.\n`); process.exitCode = 1; }
+    }
+  } else if (process.argv[2] === "backup") {
+    const words = process.argv.slice(3);
+    if (words.includes("--help") || words.includes("-h")) { process.stdout.write(`${BACKUP_USAGE}\n`); process.exit(0); }
+    let out;
+    try { out = await backupCommand(words, process.cwd(), homedir(), line => process.stderr.write(`${line}\n`)); }
+    catch (err) { out = { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
+    if (out.ok === false) { process.stderr.write(`${out.problem}\n`); process.exitCode = 1; }
+    else if (words.includes("--check")) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+    else {
+      const mb = (out.bytes / 1024 / 1024).toFixed(1);
+      process.stdout.write(`Backed up to ${out.folder}.\n`
+        + `Files: ${out.files} in fabrik. ${out.copied} copied (${mb} MB), ${out.checked} already here and checked`
+        + `${out.repaired ? `, ${out.repaired} copied again because the copy here no longer matched` : ""}.\n`
+        + `Records: ${out.records}. ${out.records_written} written, the rest unchanged.\n`
+        + `${out.files_gone || out.records_gone ? `No longer in fabrik, kept here: ${out.files_gone} files, ${out.records_gone} records.\n` : ""}`);
+      if (out.failed.length) {
+        process.stdout.write(`${out.failed.length} could not be backed up:\n${out.failed.map(f => `- ${f.file ?? f.record}: ${f.problem}`).join("\n")}\n`);
+        process.exitCode = 1;
+      }
     }
   } else if (process.argv[2] === "import") {
     let out;

@@ -2,7 +2,7 @@
 
 # Connected systems
 
-<!-- Also called: living memory; your systems; my systems; connect my apps; connect my systems; copy my apps; copy my data; sync; sync my apps; keep my systems current; keep current; real time; up to date; watch a folder; watched folders; notes folder; cloud drive folder; whatsapp check; keep this mailbox current; new mail; ical feed; webhook; change alert; github; linear; fireflies; back up my apps; backup; keep a copy; mirror; data warehouse; data lake; everything my apps hold; remember everything; never forget; outlives my apps; shopify orders; xero; quickbooks; stripe; hubspot; crm; data dictionary; data mapper; pull data -->
+<!-- Also called: living memory; your systems; my systems; connect my apps; connect my systems; copy my apps; copy my data; sync; sync my apps; keep my systems current; keep current; real time; up to date; watch a folder; watched folders; notes folder; cloud drive folder; whatsapp check; keep this mailbox current; new mail; ical feed; webhook; change alert; github; linear; fireflies; back up my apps; keep a copy; mirror; data warehouse; data lake; everything my apps hold; remember everything; never forget; outlives my apps; shopify orders; xero; quickbooks; stripe; hubspot; crm; data dictionary; data mapper; pull data -->
 
 
 Many apps keep only part of what you put in them, such as a chat app whose free plan shows only the last 90 days. fabrik copies everything the apps you connect hold into your own Supabase project, and keeps it, in an open format any tool can read.

@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once claim-backlog connections-device database-summary jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import fabrik-apps relay routines mail keep-current public-agent slack calendar"
+STEPS="versions claim-once claim-backlog connections-device database-summary jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -716,6 +716,14 @@ step_maxy_import() {
   echo "== fabrik import maxy"
   STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
     --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys --allow-import "$HERE/maxy-import.ts" || exit 1
+}
+
+# fabrik backup copies every file and record the person may read to a folder, checks each copy, copies only what changed,
+# keeps what fabrik deleted, and --check reads the project's own Supabase backups.
+step_backup() {
+  echo "== fabrik backup"
+  STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys --allow-import "$HERE/backup.ts" || exit 1
 }
 
 # Each upgrade brings a project built before it to the same schema as a new build. On a cluster of its own.

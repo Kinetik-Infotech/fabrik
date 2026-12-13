@@ -1,8 +1,8 @@
 // fabrik export: every record the signed-in person may read, written to a folder on this computer as Markdown, one file
 // per record, with a folder for each scope and one inside it for each kind. The person's own read grants decide what is
 // written, since every read runs as them.
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 export const EXPORT_USAGE = `Usage: node fabrik.mjs export [--to <folder>] [--project <ref> --email <email>]
 
@@ -93,20 +93,27 @@ async function eachAtOnce(items, work) {
   return out;
 }
 
-/**
- * The export. call(fn, args) runs one fabrik function as the person and throws on a refusal. Returns { ok, folder,
- * records, scopes, failed }, where failed lists each record that could not be read, or { ok: false, problem }.
- */
-export async function exportMarkdown({ call, folder, now = new Date(), say = () => {} }) {
-  if (existsSync(folder) && readdirSync(folder).length) return { ok: false, problem: `${folder} is not empty. Name an empty or new folder with --to.` };
+/** Every scope and every record the person may read, each record read whole with fabrik_show_record: { scopeList,
+ * records, shown, failed }, shown in records' order, null for a record that could not be read, which failed lists. */
+async function readAll(call, say) {
   const scopeList = (await allPages(cursor => call("fabrik_get_scopes", { p_limit: PAGE, ...(cursor ? { p_cursor: cursor } : {}) }))).items;
-  // The first page's cutoff holds every later page to the same moment, so a save during the export can't skip or repeat a record.
+  // The first page's cutoff holds every later page to the same moment, so a save during the read can't skip or repeat a record.
   const listed = await allPages((cursor, first) => call("fabrik_find_records", {
     p_limit: PAGE, ...(cursor !== null ? { p_cursor: cursor } : {}), ...(first?.cutoff != null ? { p_cutoff: first.cutoff } : {}) }));
   const records = listed.items;
   say(`Reading ${records.length} records from ${scopeList.length} scopes.`);
+  const failed = [];
+  let done = 0;
+  const shown = await eachAtOnce(records, async r => {
+    try { return await call("fabrik_show_record", { p_record: r.record_id }); }
+    catch (err) { failed.push({ record_id: r.record_id, title: r.title, problem: err instanceof Error ? err.message : String(err) }); return null; }
+    finally { if (++done % 100 === 0) say(`Read ${done} of ${records.length}.`); }
+  });
+  return { scopeList, records, shown, failed };
+}
 
-  // A folder for each scope, by its name, made unique by its code where two names meet.
+/** A folder name for each scope, by its name, made unique by its code where two names meet. */
+function scopeFolders(scopeList) {
   const scopeDir = new Map(), used = new Set();
   for (const s of scopeList) {
     const base = slug(s.display_name || s.code);
@@ -115,10 +122,29 @@ export async function exportMarkdown({ call, folder, now = new Date(), say = () 
     used.add(name);
     scopeDir.set(s.scope_id, name);
   }
-  const files = new Map(), taken = new Set();
+  return scopeDir;
+}
+
+/** The folder a record's file goes in, and the file name its title gives. */
+const placeOf = (folder, scopeDir, r) => ({ dir: join(folder, scopeDir.get(r.scope_id) ?? "other", slug(r.kind)), base: slug(r.title), id: String(r.record_id).slice(0, 8) });
+
+/**
+ * Each record's file: Map of record_id to path. taken holds paths no record may take, and keep, a Map of record_id to
+ * the path an earlier backup gave it, keeps that path while the record's scope, kind and title still give it, so two
+ * records of one title keep their own names from one backup to the next.
+ */
+function placeRecords(folder, scopeDir, records, { taken = new Set(), keep = new Map() } = {}) {
+  const files = new Map();
   for (const r of records) {
-    const dir = join(folder, scopeDir.get(r.scope_id) ?? "other", slug(r.kind));
-    const base = slug(r.title), id = String(r.record_id).slice(0, 8);
+    const was = keep.get(r.record_id);
+    if (!was) continue;
+    const { dir, base, id } = placeOf(folder, scopeDir, r);
+    const name = basename(was);
+    if (dirname(was) === dir && (name === `${base}.md` || name.startsWith(`${base}-${id}`)) && !taken.has(was)) { taken.add(was); files.set(r.record_id, was); }
+  }
+  for (const r of records) {
+    if (files.has(r.record_id)) continue;
+    const { dir, base, id } = placeOf(folder, scopeDir, r);
     let file = join(dir, `${base}.md`);
     if (taken.has(file)) file = join(dir, `${base}-${id}.md`);
     // A title can itself read like another record's numbered name, so count on until the name is free.
@@ -126,28 +152,12 @@ export async function exportMarkdown({ call, folder, now = new Date(), say = () 
     taken.add(file);
     files.set(r.record_id, file);
   }
+  return files;
+}
 
-  const failed = [];
-  let done = 0;
-  const shown = await eachAtOnce(records, async r => {
-    try { return await call("fabrik_show_record", { p_record: r.record_id }); }
-    catch (err) { failed.push({ record_id: r.record_id, title: r.title, problem: err instanceof Error ? err.message : String(err) }); return null; }
-    finally { if (++done % 100 === 0) say(`Read ${done} of ${records.length}.`); }
-  });
-
-  if (existsSync(folder) && readdirSync(folder).length) return { ok: false, problem: `${folder} is not empty. Name an empty or new folder with --to.` };
-  mkdirSync(folder, PRIVATE_DIR);
-  chmodSync(folder, 0o700);
-  records.forEach((r, i) => {
-    if (!shown[i]) return;
-    const file = files.get(r.record_id);
-    mkdirSync(dirname(file), PRIVATE_DIR);
-    writeFileSync(file, renderRecord(shown[i], { file, files, savedBy: r.saved_by }), PRIVATE_FILE);
-  });
-
-  // README.md: each scope, and each of its records by kind, linked.
-  const readme = join(folder, "README.md");
-  const lines = [`# fabrik export`, "", `Exported ${now.toISOString()}: ${records.length - failed.length} records from ${scopeList.length} scopes.`, ""];
+/** README.md's text: each scope, and each of its records by kind, linked, then what was left out and what is gone. */
+function readmeText(readme, { title, said, scopeList, records, shown, files, failed, gone = [] }) {
+  const lines = [`# ${title}`, "", said, ""];
   for (const s of scopeList) {
     const mine = records.filter((r, i) => r.scope_id === s.scope_id && shown[i]);
     lines.push(`## ${s.display_name || s.code}${s.is_private ? " (private)" : ""}`, "");
@@ -161,6 +171,84 @@ export async function exportMarkdown({ call, folder, now = new Date(), say = () 
     }
   }
   if (failed.length) lines.push("## Not exported", "", ...failed.map(f => `- ${f.title} (${f.record_id}): ${f.problem}`), "");
-  writeFileSync(readme, lines.join("\n"), PRIVATE_FILE);
+  if (gone.length) lines.push("## No longer in fabrik", "", "Deleted in fabrik, or no longer yours to read, since the backup kept them.", "",
+    ...gone.map(g => `- [${String(g.title || "Untitled").replaceAll("]", "\\]")}](<${linkPath(readme, g.path)}>), gone since ${g.gone_since}`), "");
+  return lines.join("\n");
+}
+
+/**
+ * The export. call(fn, args) runs one fabrik function as the person and throws on a refusal. Returns { ok, folder,
+ * records, scopes, failed }, where failed lists each record that could not be read, or { ok: false, problem }.
+ */
+export async function exportMarkdown({ call, folder, now = new Date(), say = () => {} }) {
+  if (existsSync(folder) && readdirSync(folder).length) return { ok: false, problem: `${folder} is not empty. Name an empty or new folder with --to.` };
+  const { scopeList, records, shown, failed } = await readAll(call, say);
+  const files = placeRecords(folder, scopeFolders(scopeList), records);
+
+  if (existsSync(folder) && readdirSync(folder).length) return { ok: false, problem: `${folder} is not empty. Name an empty or new folder with --to.` };
+  mkdirSync(folder, PRIVATE_DIR);
+  chmodSync(folder, 0o700);
+  records.forEach((r, i) => {
+    if (!shown[i]) return;
+    const file = files.get(r.record_id);
+    mkdirSync(dirname(file), PRIVATE_DIR);
+    writeFileSync(file, renderRecord(shown[i], { file, files, savedBy: r.saved_by }), PRIVATE_FILE);
+  });
+
+  const readme = join(folder, "README.md");
+  writeFileSync(readme, readmeText(readme, { title: "fabrik export", said: `Exported ${now.toISOString()}: ${records.length - failed.length} records from ${scopeList.length} scopes.`,
+    scopeList, records, shown, files, failed }), PRIVATE_FILE);
   return { ok: true, folder, records: records.length - failed.length, scopes: scopeList.length, failed };
+}
+
+/** Writes text to file unless the file already holds it: true when it wrote. Private where the drive keeps modes. */
+function writeChanged(file, text) {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return false;
+  mkdirSync(dirname(file), PRIVATE_DIR);
+  writeFileSync(file, text, { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* a drive that keeps no modes */ }
+  return true;
+}
+
+/**
+ * The records part of fabrik backup: the same files as the export, in folder, brought up to date. Every record is read
+ * again, and a file is written only when its text changed. A record whose title moved it has its old file removed. A
+ * record an earlier backup holds that the person can no longer read keeps its file, listed in README.md under "No longer
+ * in fabrik", and a record that could not be read this time keeps the file it had. kept is the last backup's index,
+ * { [record_id]: { path, title, gone_since? } }, path relative to folder. Returns { ok, records, written, moved,
+ * unchanged, gone, failed, index }, index being the new kept.
+ */
+export async function backupRecords({ call, folder, kept = {}, now = new Date(), say = () => {} }) {
+  const { scopeList, records, shown, failed } = await readAll(call, say);
+  const abs = rel => join(folder, ...String(rel).split("/"));
+  const rel = file => relative(folder, file).split(sep).join("/");
+  const listed = new Set(records.map(r => r.record_id));
+  const unread = new Set(failed.map(f => f.record_id));
+  const at = now.toISOString();
+  const gone = Object.entries(kept).filter(([id]) => !listed.has(id)).map(([id, k]) => ({ record_id: id, title: k.title, path: abs(k.path), gone_since: k.gone_since ?? at }));
+  // A gone record's file, and the file of a record that could not be read, keep their names.
+  const taken = new Set(gone.map(g => g.path));
+  const held = new Map();
+  for (const id of unread) if (kept[id]) { taken.add(abs(kept[id].path)); held.set(id, abs(kept[id].path)); }
+  const keep = new Map(Object.entries(kept).filter(([id]) => listed.has(id) && !unread.has(id)).map(([id, k]) => [id, abs(k.path)]));
+  const files = placeRecords(folder, scopeFolders(scopeList), records.filter(r => !unread.has(r.record_id)), { taken, keep });
+  for (const [id, path] of held) files.set(id, path);
+
+  mkdirSync(folder, PRIVATE_DIR);
+  let written = 0, moved = 0, unchanged = 0;
+  records.forEach((r, i) => {
+    if (!shown[i]) return;
+    const file = files.get(r.record_id);
+    if (writeChanged(file, renderRecord(shown[i], { file, files, savedBy: r.saved_by }))) written++; else unchanged++;
+    const was = kept[r.record_id] && abs(kept[r.record_id].path);
+    if (was && was !== file && existsSync(was)) { rmSync(was); moved++; }
+  });
+  const readme = join(folder, "README.md");
+  writeChanged(readme, readmeText(readme, { title: "fabrik records",
+    said: `Backed up ${at}: ${records.length - failed.length} records from ${scopeList.length} scopes.`, scopeList, records, shown, files, failed, gone }));
+
+  const index = {};
+  records.forEach(r => { if (files.has(r.record_id)) index[r.record_id] = { path: rel(files.get(r.record_id)), title: r.title }; });
+  for (const g of gone) index[g.record_id] = { path: rel(g.path), title: g.title, gone_since: g.gone_since };
+  return { ok: true, records: records.length - failed.length, written, moved, unchanged, gone: gone.length, failed, index };
 }

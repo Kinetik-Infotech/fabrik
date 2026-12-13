@@ -2,7 +2,7 @@
 
 # Records and scopes
 
-<!-- Also called: memory; remember this; remember a person; remember a meeting; remember a decision; make a note; save a note; notes; version history; who can see; permissions; access; export my records; export to markdown; markdown export; take my data out; download my records; back up my records; obsidian -->
+<!-- Also called: memory; remember this; remember a person; remember a meeting; remember a decision; make a note; save a note; notes; version history; who can see; permissions; access; export my records; export to markdown; markdown export; take my data out; download my records; obsidian -->
 
 
 A record is one thing fabrik holds, such as a note, a decision or a task. A scope is a part of fabrik that holds records and files, such as General.
@@ -47,6 +47,8 @@ Ask Claude in a Code session to export your records. It writes every record you 
 Each scope gets a folder, with a folder inside it for each kind and one file for each record. A file holds the record's text, its fields and links to the records it links to. `README.md` lists them all. The folder is `fabrik-export-<today>` in your agent folder. Your files stay in your scopes, and your records stay in fabrik.
 
 The export holds your private records too, as plain files. Keep the folder somewhere only you can open.
+
+The export is a copy of your records alone, made once. fabrik's backup also copies your files, and brings the copy up to date each time it runs. The Backups guide says how.
 
 You can also run the export yourself in Terminal, in your agent folder:
 
