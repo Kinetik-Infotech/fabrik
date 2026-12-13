@@ -52,9 +52,9 @@ In `dark`, `paper` is the dark surface and `ink` the light text. A chat page in 
 
 **`logo.animated`** is a moving logo, for the chat pages' header only. It holds `path`, `brand/logo-animated.svg` in General, and `data_address`, the SVG's bytes as `data:image/svg+xml;base64,...`, at most 64,000 characters. A page shows it through an image, where a browser runs none of its code. fabrik still refuses one that holds a script, an event handler, a foreign object, an embedded image, an entity, an `@import`, or a link or `url()` to anything outside the file itself. Where it moves, it must stand still under `@media (prefers-reduced-motion: reduce)`. It turns its own dark text light under `prefers-color-scheme: dark`.
 
-The tab's icon and the mark beside each answer show the icon, or the still logo where the brand has no icon. Printed pages and decks keep the still logo. A chat page shows the moving logo only once the pages are put up again.
+The mark beside each answer shows the icon, or the still logo where the brand has no icon. The tab's icon is the icon too. Without one, the tab shows a still logo about as tall as it is wide. In place of a wider logo, it shows fabrik's or Beagle's mark. Printed pages and decks keep the still logo. A chat page shows the moving logo only once the pages are put up again.
 
-**`logo.icon`** is a square icon, for where the logo shows small: the chat pages' tab and the mark beside each answer. A wide logo shrinks to a thin sliver there. It holds `path`, `brand/icon.png` in General, and `data_address`, a copy at most 200 pixels across. It follows the same rules as the logo: a PNG, JPEG, GIF or WebP picture. It shows in light and dark mode alike, so its colours must read on both. Without a logo, a page leaves `logo.icon` out.
+**`logo.icon`** is a square icon, for where the logo shows small: the chat pages' tab and the mark beside each answer. A wide logo shrinks to a thin sliver beside an answer, and a tab squeezes it into a square. It holds `path`, `brand/icon.png` in General, and `data_address`, a copy at most 200 pixels across. It follows the same rules as the logo: a PNG, JPEG, GIF or WebP picture. It shows in light and dark mode alike, so its colours must read on both. Without a logo, a page leaves `logo.icon` out.
 
 The record's other fields:
 

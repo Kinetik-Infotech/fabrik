@@ -77,7 +77,7 @@ Each agent has a look. `business`, the default, is the Brand record's. `fabrik` 
 
 Cloudflare hosts them, on the Cloudflare account fabrik's sign-in page uses, at an address on the owner's own domain, such as chat.example.com. fabrik's Cloudflare sign-in is its own, in `~/.config/fabrik/wrangler/.wrangler`, and never the computer's other Wrangler sign-in in `~/.wrangler` or a Cloudflare token in the environment. fabrik saves the Cloudflare account it puts a project's pages on, the first time it puts them up from 0.38.1 on. For chat pages that already have a Worker, it saves the Worker's account instead. Every later run checks its sign-in holds that account before it puts anything up. They stay at the `fabrik-chat-<ref>.pages.dev` address too.
 
-Each answer in the chat shows the brand's square icon beside it, where the Brand record has one. The browser's tab shows the icon too, and the header keeps the full logo. With no icon, the answers and the tab show the logo. In dark mode the answers show the logo's dark-mode copy, where the Brand record has one. With no logo, they show the look's mark: fabrik's ink tile with its white f, or Beagle's paw.
+Each answer in the chat shows the brand's square icon beside it, where the Brand record has one. The browser's tab shows the icon too, and the header keeps the full logo. With no icon, the answers show the logo. So does the tab, where the logo is about as tall as it is wide, and otherwise it shows the look's mark. In dark mode the answers show the logo's dark-mode copy, where the Brand record has one. With no logo, they show the look's mark: fabrik's ink tile with its white f, or Beagle's paw.
 
 The list has a heading for each topic, in alphabetical order, with each topic's agents by name. Topics that differ only in capitals are one topic, and its heading takes the spelling most of its agents have. With no topics, it lists every agent by name.
 
@@ -101,7 +101,7 @@ Every build of the pages meets these rules, and a change to the pages keeps them
 - Wider than 640 pixels, the agent's name sits beside the logo and the Send button shows its word.
 - At every width, the header's logo and links start and end where the list or the chat box below them does. The line under the header runs the window's full width.
 - Each answer shows the brand's square icon beside it, in light and dark mode. With no icon, it shows the logo, and with no logo, fabrik's mark.
-- The tab's icon is the brand's icon, or its logo where it has no icon. The header always shows the logo.
+- The tab's icon is the brand's icon. With no icon, it is a logo about as tall as it is wide. In place of a wider logo, it is the look's mark. The header always shows the logo.
 - An agent with a greeting opens a new conversation with it, as its first answer with the logo, without calling Claude. A conversation the tab kept shows the greeting once, where it was, and no greeting is added over it. The greeting is never sent to Claude or kept with the conversations. An agent with no greeting opens with an empty chat.
 
 These steps need a computer with the fabrik plugin. Without the plugin there is no step: the owner puts the pages up from a Code session on their computer.
