@@ -7,7 +7,7 @@ description: Use at the start of a session for an administrator, and when the pe
 
 A new fabrik release reaches the computer when Claude starts. The person's project catches up only when an administrator approves the update. This skill finds what is behind, offers the update, and applies it.
 
-This skill runs only as fabrik's assistant, `fabrik:assistant`, in the folder setup was run in, which holds `.fabrik-setup-project.json`. Run the fabrik command as the assistant's "The connector's tools" says:
+This skill runs only as fabrik's assistant, `fabrik:assistant`, in a folder signed in as an administrator. That is the folder setup was run in, which holds `.fabrik-setup-project.json`, or the folder another administrator made by joining. Never run setup in a joined folder: it would put the sign-in page up on that computer's Cloudflare account and move everyone's sign-in there. Run the fabrik command as the assistant's "The connector's tools" says:
 
 ```sh
 node ~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/cli/fabrik.mjs update --check
@@ -20,10 +20,11 @@ At the start of a session, once `fabrik_get_actor` gives `authority_class` `admi
 - `behind`: whether there is anything to update.
 - `upgrades`: each database upgrade the project doesn't hold, with `about`, its own sentence about what it changes. `null` when the project's upgrade function is too old to say. The update finds out as it goes.
 - `functions`: the name of each hosted function whose files changed.
+- `first`: true when this folder has never updated fabrik. Its update then deploys every hosted function once from this computer, and needs a Supabase token or CLI login with access to the project.
 - `content`: the number of the new card pages and guides, when the project's are older, else `null`. They need no deploy.
 - `unsigned`: upgrades that came with no signature. Name them to the person as a problem with the release, and leave them out.
 
-With `behind` false, say nothing about updates. With no `.fabrik-setup-project.json` in the folder, say nothing either: this folder isn't the one fabrik was set up from. When `update --check` refuses, tell the person what it said, and make no offer.
+With `behind` false, say nothing about updates. With `first` true, say the update deploys each of fabrik's hosted functions once, since this folder hasn't updated fabrik before. When `update --check` refuses, tell the person what it said, and make no offer.
 
 ## 2. Offer it once
 

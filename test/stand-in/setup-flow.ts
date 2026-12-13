@@ -964,6 +964,70 @@ else if (args[0] === "functions" && args[1] === "list") process.stdout.write(JSO
   check("fabrik update --forget deletes the login Keychain's item, and names Supabase's tokens page",
     forgot.status === 0 && !(`fabrik/${ownerRef}` in JSON.parse(await Deno.readTextFile(keychainFile))) && forgot.out.includes("supabase.com/dashboard/account/tokens"), forgot.out);
 
+  // L. A second administrator, added as the Add person card adds one, joins in a folder of their own on their own
+  // computer, and updates fabrik from there with fabrik update, never running setup. The folder has no project file:
+  // update takes the project from its sign-in, deploys each function once, writes the file, and leaves the sign-in page,
+  // its address and Cloudflare alone. A member of staff, joined the same way, is refused, and nothing is written.
+  const [{ auth_user_id: oliveAuth }] = await sql`select auth_user_id from fabrik.actor where authority_class = 'administrator' and display_name = 'Olive Owner'`;
+  const joinAs = async (name: string, access: string) => {
+    const person = { id: crypto.randomUUID(), email: `${name.toLowerCase()}@owner.example`, password: `${name}'s chosen password` };
+    await sql`insert into auth.users(id, email, created_at) values (${person.id}, ${person.email}, now())`;
+    users.set(person.email, person);
+    const [{ add_person: added }] = await sql`select fabrik_private.add_person(${oliveAuth}, 'aal1', ${person.id}, ${name}, ${access})`;
+    const home = `${WORK}/${name.toLowerCase()}`, folder = `${home}/fabrik`, bin = `${WORK}/${name.toLowerCase()}-bin`;
+    await Deno.mkdir(bin, { recursive: true });
+    await Deno.mkdir(home, { recursive: true });
+    for (const f of ["claude", "wrangler.mjs"]) await Deno.writeTextFile(`${bin}/${f}`, (await Deno.readTextFile(`${ownerBin}/${f}`)).replaceAll(ownerBin, bin), { mode: 0o755 });
+    await Deno.writeTextFile(`${bin}/added`, "");
+    const env = { ...ownerEnvironment, HOME: home, USERPROFILE: home, PATH: `${bin}:${Deno.env.get("PATH")}`, FABRIK_TEST_WRANGLER: `${bin}/wrangler.mjs` };
+    const fabrik = async (args: string[], answers: string[], cwd: string) => {
+      const out = await new Deno.Command("python3", { args: [`${REPO}/test/stand-in/pty-answer.py`, JSON.stringify(answers), "node", FABRIK, ...args],
+        cwd, env, stdout: "piped", stderr: "piped" }).output();
+      const shown = decoder.decode(out.stdout) + decoder.decode(out.stderr);
+      ownerOutputs.push(shown);
+      return { status: out.code, out: shown };
+    };
+    const joined = await fabrik(["setup", "--folder", folder, "--email", person.email, "--url", PROJECT_URL, "--key", KEY], [OWNER_REF, person.password], home);
+    return { added, joined, folder, bin, update: (flag: string, answers: string[] = []) => fabrik(["update", flag], answers, folder) };
+  };
+  const ada = await joinAs("Ada", "administrator");
+  quote(ada.joined.out.split("\n").slice(-3).join("\n"));
+  must("Ada is added as an administrator and joins in a folder of her own", ada.added.access === "administrator" && ada.joined.status === 0
+    && JSON.parse(await Deno.readTextFile(`${ada.folder}/.fabrik-actor.json`)).auth_email === "ada@owner.example", { added: ada.added, out: ada.joined.out });
+  const adaFile = `${ada.folder}/.fabrik-setup-project.json`;
+  const siteBefore = mgmt.config.site_url;
+  const callsBeforeL = mgmt.calls.length;
+  const adaChecked = json((await ada.update("--check")).out);
+  const everyFunction = (await import(`file://${BUILD}`)).functions(SETUP).map((f: { name: string }) => f.name).filter((n: string) => n !== "fabrik-setup");
+  check("update --check in a second administrator's joined folder, with no project file, answers as for a first update: every function but fabrik-setup listed, first true, and no file written",
+    adaChecked?.ok === true && adaChecked.first === true && adaChecked.behind === true && adaChecked.upgrades?.length === 0
+      && JSON.stringify([...adaChecked.functions].sort()) === JSON.stringify([...everyFunction].sort())
+      && !await Deno.stat(adaFile).then(() => true, () => false), adaChecked);
+  const adaApplied = await ada.update("--apply", [MGMT_TOKEN]);
+  quote(adaApplied.out);
+  const adaCalls = mgmt.calls.slice(callsBeforeL).map(c => `${c.method} ${c.path}`);
+  const adaDeployed = adaCalls.filter(c => c.includes("/functions/deploy")).map(c => new URL(`http://x${c.split(" ")[1]}`).searchParams.get("slug"));
+  const adaKept = JSON.parse(await Deno.readTextFile(adaFile).catch(() => "null"));
+  check("update --apply there asks for a token naming the project, deploys each function once, fabrik-upgrade first, and writes the project file with each one's hash",
+    adaApplied.status === 0 && adaApplied.out.includes(`in the account that holds the project ${OWNER_REF}:`) && adaApplied.out.includes("fabrik is up to date.")
+      && adaDeployed[0] === "fabrik-upgrade" && JSON.stringify([...adaDeployed].sort()) === JSON.stringify([...everyFunction].sort())
+      && adaKept?.ref === OWNER_REF && JSON.stringify(Object.keys(adaKept.functions).sort()) === JSON.stringify([...everyFunction].sort())
+      && (Deno.statSync(adaFile).mode! & 0o777) === 0o600, { out: adaApplied.out, adaDeployed, adaKept });
+  check("the second administrator's update leaves the sign-in page, its address and Cloudflare alone: no Wrangler call, the Site URL unchanged, and no Auth setting changed",
+    !await Deno.stat(`${ada.bin}/wrangler.log`).then(() => true, () => false) && mgmt.config.site_url === siteBefore
+      && !adaCalls.some(c => c.includes("/config/auth") || c.includes("/postgrest")), { adaCalls, site: mgmt.config.site_url });
+  const adaAfter = json((await ada.update("--check")).out);
+  check("the next update --check in that folder finds nothing behind, and first false", adaAfter?.behind === false && adaAfter.first === false, adaAfter);
+
+  const sid = await joinAs("Sid", "restricted");
+  must("Sid is added as staff and joins in a folder of his own", sid.added.access === "restricted" && sid.joined.status === 0, { added: sid.added, out: sid.joined.out });
+  const callsBeforeSid = mgmt.calls.length;
+  const sidApplied = await sid.update("--apply", [MGMT_TOKEN]);
+  quote(sidApplied.out);
+  check("update --apply in a member of staff's joined folder is refused by fabrik-upgrade: no token asked, nothing deployed, and no project file written",
+    sidApplied.status !== 0 && sidApplied.out.includes("Only an administrator") && !sidApplied.out.includes("Supabase access token:")
+      && mgmt.calls.length === callsBeforeSid && !await Deno.stat(`${sid.folder}/.fabrik-setup-project.json`).then(() => true, () => false), sidApplied.out);
+
   // The token and the database password the command made, in no output, file, argument or environment.
   const filesWith: string[] = [];
   const walk = async (dir: string) => {
@@ -976,6 +1040,8 @@ else if (args[0] === "functions" && args[1] === "list") process.stdout.write(JSO
   };
   await walk(ownerHome);
   await walk(ownerBin);
+  await walk(`${WORK}/ada`);
+  await walk(`${WORK}/sid`);
   const everyOutput = ownerOutputs.join("\n");
   check("the token and the database password are in no output, no file, no argument and no environment, and reached the Management API only in its Authorization header",
     filesWith.length === 0 && ![MGMT_TOKEN, ...mgmt.dbPasses].some(x => everyOutput.includes(x) || OWNER_COMMAND.join(" ").includes(x) || JSON.stringify(ownerEnvironment).includes(x))

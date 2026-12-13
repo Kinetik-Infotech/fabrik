@@ -1,5 +1,10 @@
 // fabrik update: brings a person's fabrik project up to the installed plugin, as the signed-in administrator, from the
-// folder that holds the project file setup wrote, .fabrik-setup-project.json.
+// folder that holds the project file setup wrote, .fabrik-setup-project.json, or from any folder signed in as an
+// administrator. A signed-in folder with no project file takes its project from the folder's sign-in. It has deployed
+// nothing yet, so --check lists every function, with first true, and --apply deploys each once and writes the project
+// file as it goes. --apply writes it only once fabrik-upgrade has answered the person as an administrator. Before that
+// first update, a project whose ledgers hold an upgrade this plugin doesn't ship, or whose card pages and guides are
+// newer than its own, is refused: this computer's fabrik is older, and its functions would replace newer ones.
 //
 //   node fabrik.mjs update --check
 //   node fabrik.mjs update --apply
@@ -41,6 +46,7 @@ import process from "node:process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { functionHash, PROJECT_FILE, readProject, SETUP_FOLDER } from "./owner-setup.mjs";
+import { readActor } from "./lib/actor-file.mjs";
 import { API, apiBase, askHidden as terminalHidden, COMPUTE_STOP, computeCheck, deployFunction, functionsList, managementClient, Refused } from "./management.mjs";
 import { cliDeploy, cliFor, cliList } from "./lib/supabase-cli.mjs";
 import { forgetToken, keepToken, keptToken, keeper } from "./lib/keychain.mjs";
@@ -149,14 +155,42 @@ export async function update(argv, folder, call, { setup = SETUP_FOLDER, askHidd
   const [flag, ...rest] = argv;
   if (rest.length || !["--check", "--apply", "--forget"].includes(flag)) return { ok: false, problem: UPDATE_USAGE };
   const where = resolve(folder);
-  if (!readProject(where)) return { ok: false, problem: `${join(where, PROJECT_FILE)} is missing or unreadable. Run fabrik update in the folder setup was run in.` };
+  const project = projectOf(where);
+  if (!project) return { ok: false, problem: `${join(where, PROJECT_FILE)} is missing or unreadable, and this folder is signed in to no fabrik. Run fabrik update in a folder signed in as one of your fabrik's administrators.` };
   keys ??= keysFor(keeper({ base, env }));
   cli ??= cliFor_(base === API ? ["supabase"] : env.FABRIK_TEST_SUPABASE ? [process.execPath, env.FABRIK_TEST_SUPABASE] : null);
   try {
-    if (flag === "--forget") return await forget(where, keys);
-    return await (flag === "--check" ? check(where, call, setup) : apply(where, call, setup, { askHidden, say, base, cli, keys }));
+    if (flag === "--forget") return await forget(project, keys);
+    return await (flag === "--check" ? check(where, project, call, setup) : apply(where, project, call, setup, { askHidden, say, base, cli, keys }));
   }
   catch (err) { return { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
+}
+
+/** The folder's project: its project file, or, in a folder signed in with none, the project its sign-in names, with
+ * first true. null when the folder has neither. */
+export function projectOf(where) {
+  const kept = readProject(where);
+  if (kept) return { ...kept, first: false };
+  const actor = readActor(where);
+  return actor?.ok ? { ref: actor.value.project_ref, name: `the project ${actor.value.project_ref}`, first: true } : null;
+}
+
+/** Writes the project file of a folder's first update: the project its sign-in names, with nothing deployed yet. */
+function writeFirst(where, project) {
+  const file = join(where, PROJECT_FILE);
+  writeFileSync(file, `${JSON.stringify({ ref: project.ref, name: project.name, functions: {} }, null, 2)}\n`, { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch {}
+}
+
+/** Why a first update from this computer is refused, or null: the project holds an upgrade this plugin doesn't ship, or
+ * newer card pages and guides, so this computer's fabrik is older than the project. */
+export function olderThanProject(ledgers, stored, setup = SETUP_FOLDER) {
+  const shipped = new Set(SERIES.flatMap(({ series }) => upgradesOf(series, setup).signed.map(u => u.id)));
+  const ahead = SERIES.flatMap(({ series }) => (ledgers?.[series] ?? []).filter(id => !shipped.has(id)));
+  const bundle = contentOf(setup);
+  if (!ahead.length && !(stored !== null && bundle && stored > bundle.serial)) return null;
+  return `Your fabrik project is newer than the fabrik plugin on this computer${ahead.length ? `: it holds ${ahead.join(", ")}, which this plugin doesn't` : ""}. `
+    + "Update the plugin first, with claude plugin update fabrik@fabrik, then run this again.";
 }
 
 /** The Keychain's functions for one keeper, the program that keeps tokens, or none. can is true when tokens are kept. */
@@ -178,15 +212,17 @@ export const COMPUTE_UNREAD = "fabrik could not read the project's compute size,
   + "under Project Settings, Compute and Disk, and run this again.";
 
 /** update --check. */
-async function check(where, call, setup) {
+async function check(where, project, call, setup) {
   const { ledgers, content: stored } = await listOf(call);
+  const older = project.first ? olderThanProject(ledgers, stored, setup) : null;
+  if (older) return { ok: false, problem: older };
   const functions = await changedFunctions(where, setup);
   const upgrades = ledgers ? missing(ledgers, setup) : null;
   const bundle = contentOf(setup);
   const unsigned = [...SERIES.flatMap(({ series }) => upgradesOf(series, setup).unsigned), ...(bundle && !bundle.signature ? ["content.json"] : [])];
   const content = newerContent(bundle, stored);
   return {
-    ok: true, behind: functions.length > 0 || (upgrades?.length ?? 1) > 0 || content !== null, ledgers,
+    ok: true, behind: functions.length > 0 || (upgrades?.length ?? 1) > 0 || content !== null, first: project.first, ledgers,
     upgrades: upgrades?.map(u => ({ series: u.series, id: u.id, about: u.about })) ?? null, unsigned,
     functions: functions.map(f => f.name), content,
   };
@@ -254,8 +290,14 @@ export function checkFunctions(functions, setup = SETUP_FOLDER) {
 /** update --apply: fabrik-upgrade, the upgrades, the content bundle, then the other functions that changed. A function
  * is deployed through the person's Supabase CLI login when it reaches the project, else with the token kept in the
  * login Keychain, else with a token asked at the hidden prompt, which a Mac keeps once a deploy with it succeeds. */
-async function apply(where, call, setup, { askHidden, say, base, cli, keys }) {
-  const project = readProject(where);
+async function apply(where, project, call, setup, { askHidden, say, base, cli, keys }) {
+  if (project.first) {
+    // fabrik-upgrade answers an administrator alone, so the project file is written only for one.
+    const { ledgers, content: stored } = await listOf(call);
+    const older = olderThanProject(ledgers, stored, setup);
+    if (older) return { ok: false, deployed: [], problem: older };
+    writeFirst(where, project);
+  }
   const functions = await changedFunctions(where, setup);
   if (functions.length) checkFunctions(functions, setup);
   const deployed = [];
@@ -338,8 +380,8 @@ async function apply(where, call, setup, { askHidden, say, base, cli, keys }) {
 class Problem extends Error {}
 
 /** update --forget: deletes the token kept in the login Keychain for the project. */
-async function forget(where, keys) {
-  const { ref } = readProject(where);
+async function forget(project, keys) {
+  const { ref } = project;
   const gone = await keys.forget(ref);
   return { ok: true, forgotten: gone, said: `${gone ? "fabrik deleted the token it kept in your login Keychain." : "fabrik keeps no token in your login Keychain for this project."} Delete the token on Supabase's account tokens page too: ${TOKEN_PAGE}` };
 }
