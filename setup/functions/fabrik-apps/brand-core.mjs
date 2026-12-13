@@ -1,8 +1,8 @@
 // Made by plugins/fabrik/cards/make-card.ts from plugins/fabrik/cli/lib/brand.mjs. Run make-card.ts again; do not edit.
 // The business's brand, as fabrik keeps it: one model record in General titled Brand. Its brand node's attributes hold
 // the palette, six tokens each with a light and a dark value, the heading and body fonts, and the logo, a small copy as
-// a data address, with a second copy for dark mode where the logo's own has dark text, and a moving copy, an SVG, for a
-// page's header. readBrand reads it as the signed-in person; brandOf keeps only the values that are a colour, a font's
+// a data address, with a second copy for dark mode where the logo's own has dark text, a moving copy, an SVG, for a
+// page's header, and a square icon for where the logo shows small. readBrand reads it as the signed-in person; brandOf keeps only the values that are a colour, a font's
 // name or a picture's data address, so no value can carry markup or a style of its own into a page.
 // printStyle dresses the printed pages and decks, and the chat page takes the palette, fonts and logo. No card takes the
 // Brand record: every card keeps its project's own look, fabrik's or Beagle's, as BRANDS gives them. Where there is no
@@ -76,6 +76,8 @@ export function brandOf(record) {
   if (logo && pictureOf(l.dark?.data_address)) logo.dark = l.dark.data_address;
   // The moving copy goes with the logo only too. It turns itself light in dark mode, as the dark copy does.
   if (logo && movingOf(l.animated?.data_address)) logo.moving = l.animated.data_address;
+  // The square icon goes with the logo only too. A chat page shows it as the tab's icon and beside each answer.
+  if (logo && pictureOf(l.icon?.data_address)) logo.icon = l.icon.data_address;
   if (!Object.keys(palette.light).length && !Object.keys(palette.dark).length && !Object.keys(fonts).length && !logo) return null;
   return { name: String(node.label ?? ""), palette, fonts, logo };
 }

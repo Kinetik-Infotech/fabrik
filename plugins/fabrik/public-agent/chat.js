@@ -3,7 +3,8 @@
 //
 //   <script src="../chat.js" data-address="https://<project>.supabase.co/functions/v1/public-agent" data-agent="chat" data-business="Northfield Bakery"></script>
 //
-// Where the business has a logo, data-mark gives it, and data-mark-dark its dark-mode copy, to show beside each answer.
+// Where the business has a logo, data-mark gives its square icon or the logo, to show beside each answer. data-mark-dark
+// gives the logo's dark-mode copy, where the business has one and no icon.
 //
 // Where the agent has a greeting, data-greeting gives it. A new conversation opens with it, drawn at once as the agent's
 // first answer, without asking the function anything. It is kept with the messages drawn, so it is drawn again with a
@@ -73,7 +74,7 @@
   if (!box) { box = document.createElement("div"); box.id = "fabrik-chat"; script.parentNode.insertBefore(box, script.nextSibling); }
   box.className = (box.className + " fabrik-chat").trim();
 
-  // The mark beside each answer: the business's logo that data-mark gives, and in dark mode the one data-mark-dark gives,
+  // The mark beside each answer: the business's icon or logo that data-mark gives, and in dark mode the one data-mark-dark gives,
   // or fabrik's mark, the ink tile with its white f, where data-mark gives none. A mark that isn't a base64 picture's data address is
   // passed over, as the Brand record's own logos are such addresses.
   var PICTURE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+\/]+={0,2}$/;

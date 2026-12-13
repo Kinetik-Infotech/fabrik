@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brandOf, BRANDS, defaultPrintStyle, FABRIK_MARK, fontImport, headLogoHtml, LOGO_CSS, logoHtml, MAX_LOGO, MAX_MOVING, movingLogoHtml, movingOf, printStyle, readBrand } from "../cli/lib/brand.mjs";
-import { buildChatPage, pageStyle } from "../cli/chat-page.mjs";
+import { buildChatPage, pageStyle, pictureSize, squarish } from "../cli/chat-page.mjs";
 import { createTools, pageLook } from "../cli/lib/pages.mjs";
 
 const RECORD = JSON.parse(readFileSync(new URL("./widgets/brand-record.json", import.meta.url), "utf-8"));
@@ -102,6 +102,69 @@ test("brandOf takes a dark-mode logo by the logo's own rules, and only beside a 
   }
   const alone = brandOf(withLogo({ dark: { path: "brand/logo-dark.png", data_address: DARK } }));
   assert.equal(alone.logo, null, "with no logo, the dark-mode copy is left out");
+});
+
+// ---- The square icon ----
+
+const ICON = "data:image/png;base64,aWNvbg==";
+const ICON_RECORD = withLogo({ ...ATTRIBUTES.logo, icon: { path: "brand/icon.png", data_address: ICON } });
+const ICON_DARK_RECORD = withLogo({ ...ATTRIBUTES.logo, icon: { path: "brand/icon.png", data_address: ICON }, dark: { path: "brand/logo-dark.png", data_address: DARK } });
+
+test("brandOf takes a square icon by the logo's own rules, and only beside a logo", () => {
+  assert.equal(brandOf(ICON_RECORD).logo.icon, ICON);
+  assert.equal(brandOf(RECORD).logo.icon, undefined, "a brand with no icon has none");
+  for (const data_address of ["data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", "javascript:alert(1)", `data:image/png;base64,${"A".repeat(MAX_LOGO)}`, 7]) {
+    const brand = brandOf(withLogo({ ...ATTRIBUTES.logo, icon: { path: "brand/icon.png", data_address } }));
+    assert.equal(brand.logo.icon, undefined, `${String(data_address).slice(0, 30)} is no icon`);
+    assert.ok(brand.logo.src, "the logo stays");
+  }
+  assert.equal(brandOf(withLogo({ icon: { path: "brand/icon.png", data_address: ICON } })).logo, null, "with no logo, the icon is left out");
+});
+
+/** A PNG's data address of the size given, its pixels left out: a page's checks read only its header. */
+const png = (width, height) => {
+  const head = Buffer.alloc(24);
+  head.writeUInt32BE(0x89504e47, 0); head.writeUInt32BE(0x0d0a1a0a, 4); head.writeUInt32BE(13, 8); head.write("IHDR", 12, "latin1");
+  head.writeUInt32BE(width, 16); head.writeUInt32BE(height, 20);
+  return `data:image/png;base64,${head.toString("base64")}`;
+};
+const WIDE = png(200, 48);
+
+test("a chat page's tab shows the icon, or a logo about as tall as it is wide, and the look's mark in place of a wide logo", t => {
+  const work = mkdtempSync(join(tmpdir(), "fabrik-chat-icon-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const agents = [{ slug: "help", name: "Help", purpose: "" }, { slug: "sales", name: "Sales", purpose: "" }];
+  const wide = { ...ATTRIBUTES.logo, data_address: WIDE }, icon = { path: "brand/icon.png", data_address: ICON };
+  for (const [name, logo, tab] of [["square logo", ATTRIBUTES.logo, ATTRIBUTES.logo.data_address], ["nearly square logo", { ...ATTRIBUTES.logo, data_address: png(120, 100) }, png(120, 100)],
+    ["wide logo", wide, FABRIK_MARK], ["wide logo and icon", { ...wide, icon }, ICON]]) {
+    const brand = brandOf(withLogo(logo));
+    buildChatPage({ brand, address: "https://x.example/functions/v1/public-agent", folder: join(work, name), agents });
+    for (const file of ["index.html", "help/index.html"]) {
+      const html = readFileSync(join(work, name, file), "utf-8");
+      assert.ok(html.includes(`<link rel="icon" href="${tab}">`), `${name} ${file}`);
+      assert.ok(html.includes(`<img class="logo" alt="Smith Joinery" src="${brand.logo.src}">`), `${name} ${file}: the header shows the logo`);
+    }
+  }
+  // Beagle's look puts its own paw in place of a wide logo.
+  buildChatPage({ brand: brandOf(withLogo(wide)), project: "beagle", address: "https://x.example/functions/v1/public-agent", folder: join(work, "beagle"), agents });
+  assert.ok(readFileSync(join(work, "beagle", "index.html"), "utf-8").includes(`<link rel="icon" href="${BRANDS.beagle.mark}">`));
+});
+
+test("pictureSize reads a PNG's, GIF's, JPEG's and WebP's width and height from its header, and none from anything else", () => {
+  assert.deepEqual(pictureSize(WIDE), { width: 200, height: 48 });
+  const gif = Buffer.from("GIF89a\xc8\x00\x30\x00", "latin1");
+  assert.deepEqual(pictureSize(`data:image/gif;base64,${gif.toString("base64")}`), { width: 200, height: 48 });
+  // A JPEG: its start, a comment segment, then its frame, 48 tall and 200 wide.
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xfe, 0x00, 0x04, 0x61, 0x62, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x30, 0x00, 0xc8, 0x03]);
+  assert.deepEqual(pictureSize(`data:image/jpeg;base64,${jpeg.toString("base64")}`), { width: 200, height: 48 });
+  const webp = Buffer.alloc(30);
+  webp.write("RIFF", 0, "latin1"); webp.write("WEBPVP8X", 8, "latin1"); webp.writeUIntLE(199, 24, 3); webp.writeUIntLE(47, 27, 3);
+  assert.deepEqual(pictureSize(`data:image/webp;base64,${webp.toString("base64")}`), { width: 200, height: 48 });
+  for (const v of [ICON, "data:image/png;base64,", "", undefined]) assert.equal(pictureSize(v), null, String(v));
+  assert.equal(squarish(WIDE), false);
+  assert.equal(squarish(png(100, 125)), true);
+  assert.equal(squarish(png(100, 126)), false);
+  assert.equal(squarish(ICON), false, "a picture whose size can't be read is not square");
 });
 
 test("a card's header takes both logos, the dark one hidden, while paper takes the light logo only", () => {
@@ -224,13 +287,15 @@ test("a chat page hides a heading that is the business's own name beside its log
 });
 
 /** The mark an agent page's chat box shows beside an answer, with the computer in light or dark mode: "light" or "dark"
- * for the brand's logo of that name, "one" for the logo of a brand with no dark-mode copy, or "fabrik" for fabrik's mark. */
+ * for the brand's logo of that name, "one" for the logo of a brand with no dark-mode copy, "icon" for the brand's square
+ * icon, or "fabrik" for fabrik's mark. */
 function answerMark(brand, mode) {
   const work = realpathSync(mkdtempSync(join(tmpdir(), "fabrik-mark-")));
   try {
     buildChatPage({ brand, address: "http://127.0.0.1:9/functions/v1/public-agent", folder: join(work, "site"), agents: [{ slug: "help", name: "Help", purpose: "" }] });
     const page = join(work, "site", "help", "check.html");
-    const marks = JSON.stringify({ light: brand?.logo?.dark ? brand.logo.src : null, dark: brand?.logo?.dark ?? null, one: brand?.logo?.dark ? null : brand?.logo?.src ?? null, fabrik: FABRIK_MARK });
+    const marks = JSON.stringify({ light: brand?.logo?.dark ? brand.logo.src : null, dark: brand?.logo?.dark ?? null, one: brand?.logo?.dark ? null : brand?.logo?.src ?? null,
+      icon: brand?.logo?.icon ?? null, fabrik: FABRIK_MARK });
     writeFileSync(page, readFileSync(join(work, "site", "help", "index.html"), "utf-8").replace("</body>", `<p id="out"></p><script>(function () {
   var li = document.createElement("li"); li.className = "a"; document.querySelector(".fabrik-chat ol").appendChild(li);
   var shown = getComputedStyle(li, "::before").backgroundImage, marks = ${marks};
@@ -259,6 +324,8 @@ test("an agent page's script tag gives the brand's logo and its dark-mode copy a
   assert.ok(tag(one, "one").endsWith(` data-mark="${one.logo.src}">`));
   assert.ok(!/data-mark/.test(tag({ ...one, logo: null }, "plain")));
   assert.ok(!/data-mark/.test(tag(null, "none")));
+  // A brand's icon is the mark in both modes, so the dark-mode logo is no mark.
+  assert.ok(tag(brandOf(ICON_DARK_RECORD), "icon").endsWith(` data-mark="${ICON}">`));
 });
 
 test("each answer shows the brand's logo, its dark-mode copy in dark mode, and fabrik's mark only where the brand has no logo", { skip: !BROWSER }, () => {
@@ -267,6 +334,11 @@ test("each answer shows the brand's logo, its dark-mode copy in dark mode, and f
   assert.deepEqual(["light", "dark"].map(mode => answerMark(one, mode)), ["one", "one"]);
   assert.deepEqual(["light", "dark"].map(mode => answerMark(null, mode)), ["fabrik", "fabrik"]);
   assert.equal(answerMark({ ...one, logo: null }, "light"), "fabrik");
+});
+
+test("with a square icon, each answer shows it in light and dark mode, in place of the logo and its dark-mode copy", { skip: !BROWSER }, () => {
+  assert.deepEqual(["light", "dark"].map(mode => answerMark(brandOf(ICON_RECORD), mode)), ["icon", "icon"]);
+  assert.deepEqual(["light", "dark"].map(mode => answerMark(brandOf(ICON_DARK_RECORD), mode)), ["icon", "icon"]);
 });
 
 /** What an agent page's header does in the browser at the window width given: whether the menu button and the nav show,

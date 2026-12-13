@@ -24,7 +24,7 @@ With many agents, give each one a topic too, such as Masks or Bookings, and Clau
 
 An agent's page links to the list and to the other agents on its topic. The list's Close link takes a visitor back to the agent they came from, or to your main agent. Every other agent's page links home to your main agent, from its Home link and from your logo at the top left. The list's logo links there too. Ask Claude to set or change an agent's topic, then to put the chat pages up again.
 
-An agent can also greet visitors. Its greeting is the first message of a new conversation, shown at once beside your logo, before the visitor types anything. It says where they are and what they can ask, in two or three short sentences of plain text, at most 600 characters.
+An agent can also greet visitors. Its greeting is the first message of a new conversation, shown at once beside your icon or logo, before the visitor types anything. It says where they are and what they can ask, in two or three short sentences of plain text, at most 600 characters.
 
 Claude doesn't write the greeting each time, so it costs nothing, and it isn't sent to Claude or kept with the conversations. Claude offers one for your main agent, and for any agent visitors open first. Ask Claude to add, change or remove an agent's greeting, then to put the chat pages up again. An agent with no greeting opens with an empty chat.
 
@@ -47,6 +47,8 @@ Claude asks what visitors ask this agent about, such as opening hours, services,
 Claude builds a page for each agent in your brand, with your logo, colours and fonts, and Cloudflare hosts them for you. Claude asks which of your domains they go on, and puts them at chat on that domain, such as chat.example.com, unless you name another. Your website stays as it is. If Cloudflare runs your domain's DNS, Cloudflare makes the record and certificate the address needs, and you add nothing. If the address already has a DNS record, Claude asks you to delete it on Cloudflare's DNS page first. If your domain's DNS is somewhere other than Cloudflare, Claude gives you one record to add there.
 
 fabrik keeps them on the Cloudflare account they were first put on. For pages on your own domain put up before fabrik 0.38.1, that is the account their Worker is on. If fabrik's Cloudflare sign-in is for another account, fabrik puts nothing up and names both accounts.
+
+Your logo sits at the top of each page. Beside each answer, and in the browser's tab, the page shows your brand's square icon. A wide logo shrinks to a thin sliver there, so ask Claude to add an icon to your brand if it has none. Without one, the answers show your logo. The tab shows it only if it's about as tall as it is wide, and fabrik's mark otherwise.
 
 The root page lists your agents, and each agent's page adds its slug, such as /bookings/. If you haven't given fabrik your brand, the pages take fabrik's own look until you do. Any agent can take fabrik's or Beagle's own look instead of your brand's. Ask Claude to change its look. When your brand changes, or you add or remove an agent, Claude puts the pages up again.
 

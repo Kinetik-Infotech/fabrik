@@ -77,6 +77,41 @@ export function onColour(hex) {
 /** The brand's value of a token in light and dark, or the project's own where the brand gives neither. */
 const token = (brand, name, project) => pairOf(brand, name) ?? defaultsOf(project).tokens[name];
 
+/** A picture's width and height from its data address's bytes, for PNG, GIF, JPEG and WebP, or null where its header
+ * gives none. */
+export function pictureSize(dataAddress) {
+  let b;
+  try { b = Buffer.from(String(dataAddress).slice(String(dataAddress).indexOf(",") + 1), "base64"); } catch { return null; }
+  const at = (i, n) => i + n <= b.length;
+  if (at(0, 24) && b.readUInt32BE(0) === 0x89504e47) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  if (at(0, 10) && b.toString("latin1", 0, 3) === "GIF") return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
+  if (at(0, 30) && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") {
+    const kind = b.toString("latin1", 12, 16);
+    if (kind === "VP8X") return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+    if (kind === "VP8 ") return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+    if (kind === "VP8L") { const v = b.readUInt32LE(21); return { width: 1 + (v & 0x3fff), height: 1 + ((v >> 14) & 0x3fff) }; }
+    return null;
+  }
+  if (at(0, 4) && b[0] === 0xff && b[1] === 0xd8) {
+    // A JPEG's size is in its first start-of-frame segment, SOF0 to SOF15 but for DHT, JPG and DAC.
+    for (let i = 2; at(i, 9);) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1];
+      if (marker === 0xff) { i += 1; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) };
+      i += 2 + b.readUInt16BE(i + 2);
+    }
+  }
+  return null;
+}
+
+/** Whether a picture is roughly square, no more than a quarter wider than tall or taller than wide, so a browser's tab
+ * shows it whole. A picture whose size can't be read is taken as not square. */
+export function squarish(dataAddress) {
+  const s = pictureSize(dataAddress);
+  return !!s && s.width > 0 && s.height > 0 && Math.max(s.width, s.height) <= 1.25 * Math.min(s.width, s.height);
+}
+
 /** The page's style: the fonts' @import, then its tokens in light and dark, and the switch to a dark logo where the
  * brand has one. project is the project's brand, fabrik or beagle, whose look fills what the Brand record leaves out. */
 export function pageStyle(brand, project = "fabrik") {
@@ -165,15 +200,17 @@ export function buildChatPage({ brand, address, folder, agents, project = "fabri
     // A page's heading beside a logo that already shows it, the business's own name or the logo's alt text, is kept for
     // screen readers and hidden from view.
     const shown = new Set([b?.name?.trim() || "", b?.logo?.alt ?? ""].map(n => n.trim().toLowerCase()).filter(Boolean));
-    // The mark beside each answer: the brand's logo, and its dark-mode copy, where it has them. chat.js shows fabrik's
-    // mark where it has none, so Beagle's look with no logo gives Beagle's paw.
-    const mark = b?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
+    // The mark beside each answer: the brand's square icon where it has one, since a wide logo shrinks to a sliver
+    // there. Otherwise it is the brand's logo, with its dark-mode copy. chat.js shows fabrik's mark where the brand has
+    // neither, so Beagle's look with no logo gives Beagle's paw.
+    const icon = b?.logo?.icon, mark = icon || b?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
     return {
       style: pageStyle(b, p), logo: movingLogoHtml(b, "logo", p),
       heading: name => `<h1${b?.logo && shown.has(name.trim().toLowerCase()) ? ' class="in-logo"' : ""}>${esc(name)}</h1>`,
-      // The tab's icon: the brand's logo where it has one, and the look's mark otherwise.
-      icon: esc(b?.logo?.src || look.mark),
-      marks: `${mark ? ` data-mark="${esc(mark)}"` : ""}${b?.logo?.dark ? ` data-mark-dark="${esc(b.logo.dark)}"` : ""}`,
+      // The tab's icon: the brand's icon, or its logo where that is roughly square, and the look's mark otherwise. A tab
+      // squeezes a wide logo into a square, where its words can't be read.
+      icon: esc(icon || (squarish(b?.logo?.src) ? b.logo.src : look.mark)),
+      marks: `${mark ? ` data-mark="${esc(mark)}"` : ""}${b?.logo?.dark && !icon ? ` data-mark-dark="${esc(b.logo.dark)}"` : ""}`,
       // The logo's name starts with its alt text, the label a visitor sees, so a speech-control user can say it.
       seen: (b?.logo?.src ? b.logo.alt?.trim() || b?.name?.trim() : look.product) || "Logo",
     };
