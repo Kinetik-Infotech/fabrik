@@ -20,11 +20,11 @@ At the start of a session, once `fabrik_get_actor` gives `authority_class` `admi
 - `behind`: whether there is anything to update.
 - `upgrades`: each database upgrade the project doesn't hold, with `about`, its own sentence about what it changes. `null` when the project's upgrade function is too old to say. The update finds out as it goes.
 - `functions`: the name of each hosted function whose files changed.
-- `first`: true when this folder has never updated fabrik. Its update then deploys every hosted function once from this computer, and needs a Supabase token or CLI login with access to the project.
+- `first`: true while this folder has deployed no hosted function. Its update then deploys every one once from this computer, and needs a Supabase token or CLI login with access to the project. In such a folder, `functions` alone doesn't make `behind` true.
 - `content`: the number of the new card pages and guides, when the project's are older, else `null`. They need no deploy.
 - `unsigned`: upgrades that came with no signature. Name them to the person as a problem with the release, and leave them out.
 
-With `behind` false, say nothing about updates. With `first` true, say the update deploys each of fabrik's hosted functions once, since this folder hasn't updated fabrik before. When `update --check` refuses, tell the person what it said, and make no offer.
+With `behind` false, say nothing about updates. With `first` true, say the update deploys each of fabrik's hosted functions once, since this folder hasn't updated fabrik before. When `update --check` refuses, tell the person what it said, and make no offer. It refuses when the fabrik plugin on this computer is older than the project.
 
 ## 2. Offer it once
 

@@ -2,9 +2,11 @@
 // folder that holds the project file setup wrote, .fabrik-setup-project.json, or from any folder signed in as an
 // administrator. A signed-in folder with no project file takes its project from the folder's sign-in. It has deployed
 // nothing yet, so --check lists every function, with first true, and --apply deploys each once and writes the project
-// file as it goes. --apply writes it only once fabrik-upgrade has answered the person as an administrator. Before that
-// first update, a project whose ledgers hold an upgrade this plugin doesn't ship, or whose card pages and guides are
-// newer than its own, is refused: this computer's fabrik is older, and its functions would replace newer ones.
+// file as it goes. --apply writes it only once fabrik-upgrade has answered the person as an administrator. A folder
+// stays first until a function is recorded there, and a first folder is behind only when the project lacks an upgrade
+// or the card pages and guides. In every folder, a project whose ledgers hold an upgrade numbered later than any this
+// plugin ships, or whose card pages and guides are newer than its own, is refused: this computer's fabrik is older,
+// and its functions would replace newer ones.
 //
 //   node fabrik.mjs update --check
 //   node fabrik.mjs update --apply
@@ -157,6 +159,7 @@ export async function update(argv, folder, call, { setup = SETUP_FOLDER, askHidd
   const where = resolve(folder);
   const project = projectOf(where);
   if (!project) return { ok: false, problem: `${join(where, PROJECT_FILE)} is missing or unreadable, and this folder is signed in to no fabrik. Run fabrik update in a folder signed in as one of your fabrik's administrators.` };
+  if (project.problem) return { ok: false, problem: project.problem };
   keys ??= keysFor(keeper({ base, env }));
   cli ??= cliFor_(base === API ? ["supabase"] : env.FABRIK_TEST_SUPABASE ? [process.execPath, env.FABRIK_TEST_SUPABASE] : null);
   try {
@@ -166,27 +169,34 @@ export async function update(argv, folder, call, { setup = SETUP_FOLDER, askHidd
   catch (err) { return { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
 }
 
-/** The folder's project: its project file, or, in a folder signed in with none, the project its sign-in names, with
- * first true. null when the folder has neither. */
+/** The folder's project: its project file, or, in a folder signed in with none, the project its sign-in names. first
+ * is true while the folder has recorded no deployed function. null when the folder has neither, and { problem } when
+ * its sign-in file can't be used. */
 export function projectOf(where) {
   const kept = readProject(where);
-  if (kept) return { ...kept, first: false };
+  if (kept) return { ...kept, first: !Object.keys(kept.functions ?? {}).length };
   const actor = readActor(where);
+  if (actor && !actor.ok) return { problem: actor.problem };
   return actor?.ok ? { ref: actor.value.project_ref, name: `the project ${actor.value.project_ref}`, first: true } : null;
 }
 
-/** Writes the project file of a folder's first update: the project its sign-in names, with nothing deployed yet. */
+/** Writes the project file of a folder's first update, when it has none: the project its sign-in names, with nothing
+ * deployed yet. A project file already there is kept as it is. */
 function writeFirst(where, project) {
+  if (readProject(where)) return;
   const file = join(where, PROJECT_FILE);
   writeFileSync(file, `${JSON.stringify({ ref: project.ref, name: project.name, functions: {} }, null, 2)}\n`, { mode: 0o600 });
   try { chmodSync(file, 0o600); } catch {}
 }
 
-/** Why a first update from this computer is refused, or null: the project holds an upgrade this plugin doesn't ship, or
- * newer card pages and guides, so this computer's fabrik is older than the project. */
+/** Why an update from this computer is refused, or null: the project holds an upgrade numbered later than any this
+ * plugin ships, or newer card pages and guides, so this computer's fabrik is older than the project. An upgrade the
+ * plugin doesn't ship with a number no later than its own, such as one renamed since, is no sign of that. */
 export function olderThanProject(ledgers, stored, setup = SETUP_FOLDER) {
-  const shipped = new Set(SERIES.flatMap(({ series }) => upgradesOf(series, setup).signed.map(u => u.id)));
-  const ahead = SERIES.flatMap(({ series }) => (ledgers?.[series] ?? []).filter(id => !shipped.has(id)));
+  const ahead = SERIES.flatMap(({ series }) => {
+    const last = Math.max(0, ...upgradesOf(series, setup).signed.map(u => Number(u.number)));
+    return (ledgers?.[series] ?? []).filter(id => Number(String(id).slice(0, 4)) > last);
+  });
   const bundle = contentOf(setup);
   if (!ahead.length && !(stored !== null && bundle && stored > bundle.serial)) return null;
   return `Your fabrik project is newer than the fabrik plugin on this computer${ahead.length ? `: it holds ${ahead.join(", ")}, which this plugin doesn't` : ""}. `
@@ -214,7 +224,7 @@ export const COMPUTE_UNREAD = "fabrik could not read the project's compute size,
 /** update --check. */
 async function check(where, project, call, setup) {
   const { ledgers, content: stored } = await listOf(call);
-  const older = project.first ? olderThanProject(ledgers, stored, setup) : null;
+  const older = olderThanProject(ledgers, stored, setup);
   if (older) return { ok: false, problem: older };
   const functions = await changedFunctions(where, setup);
   const upgrades = ledgers ? missing(ledgers, setup) : null;
@@ -222,7 +232,8 @@ async function check(where, project, call, setup) {
   const unsigned = [...SERIES.flatMap(({ series }) => upgradesOf(series, setup).unsigned), ...(bundle && !bundle.signature ? ["content.json"] : [])];
   const content = newerContent(bundle, stored);
   return {
-    ok: true, behind: functions.length > 0 || (upgrades?.length ?? 1) > 0 || content !== null, first: project.first, ledgers,
+    // A first folder deploys every function, so its functions alone don't make the project behind.
+    ok: true, behind: (!project.first && functions.length > 0) || (upgrades?.length ?? 1) > 0 || content !== null, first: project.first, ledgers,
     upgrades: upgrades?.map(u => ({ series: u.series, id: u.id, about: u.about })) ?? null, unsigned,
     functions: functions.map(f => f.name), content,
   };
@@ -291,13 +302,14 @@ export function checkFunctions(functions, setup = SETUP_FOLDER) {
  * is deployed through the person's Supabase CLI login when it reaches the project, else with the token kept in the
  * login Keychain, else with a token asked at the hidden prompt, which a Mac keeps once a deploy with it succeeds. */
 async function apply(where, project, call, setup, { askHidden, say, base, cli, keys }) {
-  if (project.first) {
-    // fabrik-upgrade answers an administrator alone, so the project file is written only for one.
-    const { ledgers, content: stored } = await listOf(call);
-    const older = olderThanProject(ledgers, stored, setup);
-    if (older) return { ok: false, deployed: [], problem: older };
-    writeFirst(where, project);
-  }
+  // fabrik-upgrade answers an administrator alone, so a first folder's project file is written only for one. In a folder
+  // that has updated before, a fabrik-upgrade that can't list is deployed again first, as it always was.
+  let listed = null;
+  try { listed = await listOf(call); }
+  catch (err) { if (project.first) throw err; }
+  const older = listed && olderThanProject(listed.ledgers, listed.content, setup);
+  if (older) return { ok: false, deployed: [], problem: older };
+  if (project.first) writeFirst(where, project);
   const functions = await changedFunctions(where, setup);
   if (functions.length) checkFunctions(functions, setup);
   const deployed = [];

@@ -29,9 +29,9 @@ When the update adds a new connector tool, reconnect fabrik in Claude, in Settin
 
 Any administrator can update fabrik from their own `fabrik` folder. Add them as an administrator on the Add person card, as [Adding a person](19-adding-a-person.md) says. They then join, as [Joining fabrik](20-joining-fabrik.md) says, and update from the folder joining made. They don't run setup.
 
-Their first update deploys each of fabrik's hosted functions once, since nothing was deployed from that folder before. So it needs a Supabase token, or a Supabase CLI login, from an account with access to your project, as "What the update needs" says. Invite them to your Supabase organization first. Later updates deploy only what changed.
+Their first update deploys each of fabrik's hosted functions once, since nothing was deployed from that folder before. fabrik offers it only when your project lacks a database upgrade or the newest card pages and guides. Until then, they can ask for it. It needs a Supabase token, or a Supabase CLI login, from an account with access to your project, as "What the update needs" says. Invite them to your Supabase organization first. Later updates deploy only what changed.
 
-When the fabrik plugin on their computer is older than your project, their first update stops and asks them to update the plugin. An older plugin's functions would replace the newer ones your project runs.
+When the fabrik plugin on a computer is older than your project, an update there stops and asks for the plugin to be updated first. An older plugin's functions would replace the newer ones your project runs. This holds in every administrator's folder, yours too.
 
 ## Updates when Claude starts
 

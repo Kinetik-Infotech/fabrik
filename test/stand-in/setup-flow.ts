@@ -999,8 +999,8 @@ else if (args[0] === "functions" && args[1] === "list") process.stdout.write(JSO
   const callsBeforeL = mgmt.calls.length;
   const adaChecked = json((await ada.update("--check")).out);
   const everyFunction = (await import(`file://${BUILD}`)).functions(SETUP).map((f: { name: string }) => f.name).filter((n: string) => n !== "fabrik-setup");
-  check("update --check in a second administrator's joined folder, with no project file, answers as for a first update: every function but fabrik-setup listed, first true, and no file written",
-    adaChecked?.ok === true && adaChecked.first === true && adaChecked.behind === true && adaChecked.upgrades?.length === 0
+  check("update --check in a second administrator's joined folder, with no project file, answers as for a first update: every function but fabrik-setup listed, first true, behind false while the project is up to date, and no file written",
+    adaChecked?.ok === true && adaChecked.first === true && adaChecked.behind === false && adaChecked.upgrades?.length === 0
       && JSON.stringify([...adaChecked.functions].sort()) === JSON.stringify([...everyFunction].sort())
       && !await Deno.stat(adaFile).then(() => true, () => false), adaChecked);
   const adaApplied = await ada.update("--apply", [MGMT_TOKEN]);
