@@ -165,15 +165,16 @@ export function buildChatPage({ brand, address, folder, agents, project = "fabri
     // A page's heading beside a logo that already shows it, the business's own name or the logo's alt text, is kept for
     // screen readers and hidden from view.
     const shown = new Set([b?.name?.trim() || "", b?.logo?.alt ?? ""].map(n => n.trim().toLowerCase()).filter(Boolean));
-    // The mark beside each answer: the brand's logo, and its dark-mode copy, where it has them. chat.js shows fabrik's
-    // mark where it has none, so Beagle's look with no logo gives Beagle's paw.
-    const mark = b?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
+    // The mark beside each answer: the brand's square icon where it has one, since a wide logo shrinks to a sliver
+    // there. Otherwise it is the brand's logo, with its dark-mode copy. chat.js shows fabrik's mark where the brand has
+    // neither, so Beagle's look with no logo gives Beagle's paw.
+    const icon = b?.logo?.icon, mark = icon || b?.logo?.src || (look.brand === "fabrik" ? "" : look.mark);
     return {
       style: pageStyle(b, p), logo: movingLogoHtml(b, "logo", p),
       heading: name => `<h1${b?.logo && shown.has(name.trim().toLowerCase()) ? ' class="in-logo"' : ""}>${esc(name)}</h1>`,
-      // The tab's icon: the brand's logo where it has one, and the look's mark otherwise.
-      icon: esc(b?.logo?.src || look.mark),
-      marks: `${mark ? ` data-mark="${esc(mark)}"` : ""}${b?.logo?.dark ? ` data-mark-dark="${esc(b.logo.dark)}"` : ""}`,
+      // The tab's icon: the brand's icon, or its logo, where it has one, and the look's mark otherwise.
+      icon: esc(icon || b?.logo?.src || look.mark),
+      marks: `${mark ? ` data-mark="${esc(mark)}"` : ""}${b?.logo?.dark && !icon ? ` data-mark-dark="${esc(b.logo.dark)}"` : ""}`,
       // The logo's name starts with its alt text, the label a visitor sees, so a speech-control user can say it.
       seen: (b?.logo?.src ? b.logo.alt?.trim() || b?.name?.trim() : look.product) || "Logo",
     };

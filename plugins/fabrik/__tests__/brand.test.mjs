@@ -104,6 +104,37 @@ test("brandOf takes a dark-mode logo by the logo's own rules, and only beside a 
   assert.equal(alone.logo, null, "with no logo, the dark-mode copy is left out");
 });
 
+// ---- The square icon ----
+
+const ICON = "data:image/png;base64,aWNvbg==";
+const ICON_RECORD = withLogo({ ...ATTRIBUTES.logo, icon: { path: "brand/icon.png", data_address: ICON } });
+const ICON_DARK_RECORD = withLogo({ ...ATTRIBUTES.logo, icon: { path: "brand/icon.png", data_address: ICON }, dark: { path: "brand/logo-dark.png", data_address: DARK } });
+
+test("brandOf takes a square icon by the logo's own rules, and only beside a logo", () => {
+  assert.equal(brandOf(ICON_RECORD).logo.icon, ICON);
+  assert.equal(brandOf(RECORD).logo.icon, undefined, "a brand with no icon has none");
+  for (const data_address of ["data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", "javascript:alert(1)", `data:image/png;base64,${"A".repeat(MAX_LOGO)}`, 7]) {
+    const brand = brandOf(withLogo({ ...ATTRIBUTES.logo, icon: { path: "brand/icon.png", data_address } }));
+    assert.equal(brand.logo.icon, undefined, `${String(data_address).slice(0, 30)} is no icon`);
+    assert.ok(brand.logo.src, "the logo stays");
+  }
+  assert.equal(brandOf(withLogo({ icon: { path: "brand/icon.png", data_address: ICON } })).logo, null, "with no logo, the icon is left out");
+});
+
+test("with an icon, a chat page's tab shows it and its header keeps the logo, and without one the tab shows the logo", t => {
+  const work = mkdtempSync(join(tmpdir(), "fabrik-chat-icon-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const agents = [{ slug: "help", name: "Help", purpose: "" }, { slug: "sales", name: "Sales", purpose: "" }];
+  for (const [name, record, tab] of [["icon", ICON_RECORD, ICON], ["logo", RECORD, brandOf(RECORD).logo.src]]) {
+    buildChatPage({ brand: brandOf(record), address: "https://x.example/functions/v1/public-agent", folder: join(work, name), agents });
+    for (const file of ["index.html", "help/index.html"]) {
+      const html = readFileSync(join(work, name, file), "utf-8");
+      assert.ok(html.includes(`<link rel="icon" href="${tab}">`), `${name} ${file}`);
+      assert.ok(html.includes(`src="${brandOf(RECORD).logo.src}"`), `${name} ${file}: the header shows the logo`);
+    }
+  }
+});
+
 test("a card's header takes both logos, the dark one hidden, while paper takes the light logo only", () => {
   const brand = brandOf(DARK_RECORD);
   const head = headLogoHtml(brand, "fk-logo");
@@ -224,13 +255,15 @@ test("a chat page hides a heading that is the business's own name beside its log
 });
 
 /** The mark an agent page's chat box shows beside an answer, with the computer in light or dark mode: "light" or "dark"
- * for the brand's logo of that name, "one" for the logo of a brand with no dark-mode copy, or "fabrik" for fabrik's mark. */
+ * for the brand's logo of that name, "one" for the logo of a brand with no dark-mode copy, "icon" for the brand's square
+ * icon, or "fabrik" for fabrik's mark. */
 function answerMark(brand, mode) {
   const work = realpathSync(mkdtempSync(join(tmpdir(), "fabrik-mark-")));
   try {
     buildChatPage({ brand, address: "http://127.0.0.1:9/functions/v1/public-agent", folder: join(work, "site"), agents: [{ slug: "help", name: "Help", purpose: "" }] });
     const page = join(work, "site", "help", "check.html");
-    const marks = JSON.stringify({ light: brand?.logo?.dark ? brand.logo.src : null, dark: brand?.logo?.dark ?? null, one: brand?.logo?.dark ? null : brand?.logo?.src ?? null, fabrik: FABRIK_MARK });
+    const marks = JSON.stringify({ light: brand?.logo?.dark ? brand.logo.src : null, dark: brand?.logo?.dark ?? null, one: brand?.logo?.dark ? null : brand?.logo?.src ?? null,
+      icon: brand?.logo?.icon ?? null, fabrik: FABRIK_MARK });
     writeFileSync(page, readFileSync(join(work, "site", "help", "index.html"), "utf-8").replace("</body>", `<p id="out"></p><script>(function () {
   var li = document.createElement("li"); li.className = "a"; document.querySelector(".fabrik-chat ol").appendChild(li);
   var shown = getComputedStyle(li, "::before").backgroundImage, marks = ${marks};
@@ -259,6 +292,8 @@ test("an agent page's script tag gives the brand's logo and its dark-mode copy a
   assert.ok(tag(one, "one").endsWith(` data-mark="${one.logo.src}">`));
   assert.ok(!/data-mark/.test(tag({ ...one, logo: null }, "plain")));
   assert.ok(!/data-mark/.test(tag(null, "none")));
+  // A brand's icon is the mark in both modes, so the dark-mode logo is no mark.
+  assert.ok(tag(brandOf(ICON_DARK_RECORD), "icon").endsWith(` data-mark="${ICON}">`));
 });
 
 test("each answer shows the brand's logo, its dark-mode copy in dark mode, and fabrik's mark only where the brand has no logo", { skip: !BROWSER }, () => {
@@ -267,6 +302,11 @@ test("each answer shows the brand's logo, its dark-mode copy in dark mode, and f
   assert.deepEqual(["light", "dark"].map(mode => answerMark(one, mode)), ["one", "one"]);
   assert.deepEqual(["light", "dark"].map(mode => answerMark(null, mode)), ["fabrik", "fabrik"]);
   assert.equal(answerMark({ ...one, logo: null }, "light"), "fabrik");
+});
+
+test("with a square icon, each answer shows it in light and dark mode, in place of the logo and its dark-mode copy", { skip: !BROWSER }, () => {
+  assert.deepEqual(["light", "dark"].map(mode => answerMark(brandOf(ICON_RECORD), mode)), ["icon", "icon"]);
+  assert.deepEqual(["light", "dark"].map(mode => answerMark(brandOf(ICON_DARK_RECORD), mode)), ["icon", "icon"]);
 });
 
 /** What an agent page's header does in the browser at the window width given: whether the menu button and the nav show,
