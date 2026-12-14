@@ -708,7 +708,7 @@ try {
     isDomain: (host: string) => Promise.resolve(host === "outside.example"),
     onCloudflare: (domain: string) => Promise.resolve(domain === "elsewhere.example") };
   reachAnswers.set("chat.joinery.example", [false, false, true]);
-  const domainAnswers = ["3", "1", ""], asked: string[] = [];
+  const domainAnswers = ["yes", "3", "1", ""], asked: string[] = [];
   const options = { ask: () => Promise.reject(new Error("This command needs an interactive terminal.")), wrangler: [node!, `${tools}/wrangler.mjs`], home, env: Deno.env.toObject(), domains };
   // Bookings greets a visitor, in two lines that need escaping in the page. Chat has no greeting.
   const GREETING = 'Hello & welcome to "Bookings".\nAsk me <anything> about tables.';
@@ -721,9 +721,10 @@ try {
   const widgetJs = await Deno.readTextFile(`${built.folder}/widget.js`);
   const pagesHost = `${chatProject("abcdefghijklmnopqrst")}.pages.dev`;
   const site = "https://chat.joinery.example";
-  check("fabrik chat-page lists the Cloudflare account's domains, asks which one again after an answer off the list, and asks for the subdomain, chat on Return",
+  check("fabrik chat-page names the sign-in's one Cloudflare account and asks before the first deploy, lists the account's domains, asks which one again after an answer off the list, and asks for the subdomain, chat on Return",
     said.includes("1. joinery.example") && said.includes("2. smithjoinery.example") && said.includes("3 is not one of the numbers or a domain such as example.com.")
       && JSON.stringify(asked) === JSON.stringify([
+        "Type 'yes' to put this fabrik's chat page on Smith Joinery (acc-1). Every later run puts its pages there too: ",
         `Which domain is the chat for? Type its number, or another domain. Press Return to keep ${pagesHost}: `,
         `Which domain is the chat for? Type its number, or another domain. Press Return to keep ${pagesHost}: `,
         "Which subdomain of joinery.example? Press Return for chat: "]), { said, asked });
@@ -760,9 +761,11 @@ try {
       `POST /accounts/acc-1/workers/scripts/${worker}/domains/changeset`]), cfCalls);
 
   // A domain whose DNS is elsewhere, a domain itself, and a domain Cloudflare doesn't finish, each on a project of its own.
+  // Each is the project's first deploy, so the owner agrees to the sign-in's one account first; every other question goes to ask.
   const quiet = (page: string) => { void page; return Promise.resolve(); };
+  const agreeing = (ask: (q: string) => Promise<string>) => (q: string) => q.startsWith("Type 'yes' to put this fabrik's chat page on Smith Joinery (acc-1).") ? Promise.resolve("yes") : ask(q);
   const putUpFor = (ref: string, domain: string | undefined, lines: string[] = [], ask: (q: string) => Promise<string> = options.ask) => chatPage({ ref, url: `https://${ref}.supabase.co`, readBrand: () => Promise.resolve(null), readAgents, savePage: quiet, domain },
-    { ...options, ask, say: (l: string) => lines.push(l) }).then((r: { site: string }) => r.site, (err: Error) => `stopped: ${err.message}`);
+    { ...options, ask: agreeing(ask), say: (l: string) => lines.push(l) }).then((r: { site: string }) => r.site, (err: Error) => `stopped: ${err.message}`);
   const kept = (ref: string) => existsSync(`${home}/.config/fabrik/chat/${ref}.json`);
   const cnameSaid: string[] = [];
   dnsAnswers.set("chat.outside.example", [false, true]);

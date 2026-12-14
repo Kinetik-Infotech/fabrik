@@ -46,7 +46,7 @@ Claude asks what visitors ask this agent about, such as opening hours, services,
 
 Claude builds a page for each agent in your brand, with your logo, colours and fonts, and Cloudflare hosts them for you. Claude asks which of your domains they go on, and puts them at chat on that domain, such as chat.example.com, unless you name another. Your website stays as it is. If Cloudflare runs your domain's DNS, Cloudflare makes the record and certificate the address needs, and you add nothing. If the address already has a DNS record, Claude asks you to delete it on Cloudflare's DNS page first. If your domain's DNS is somewhere other than Cloudflare, Claude gives you one record to add there.
 
-fabrik keeps them on the Cloudflare account they were first put on. For pages on your own domain put up before fabrik 0.38.1, that is the account their Worker is on. If fabrik's Cloudflare sign-in is for another account, fabrik puts nothing up and names both accounts.
+The first time fabrik puts them up, it names the Cloudflare account and puts nothing up until you agree to it. fabrik keeps them on the Cloudflare account they were first put on. For pages on your own domain put up before fabrik 0.38.1, that is the account their Worker is on. If fabrik's Cloudflare sign-in is for another account, fabrik puts nothing up and names both accounts.
 
 Your logo sits at the top of each page. Beside each answer, and in the browser's tab, the page shows your brand's square icon. A wide logo shrinks to a thin sliver there, so ask Claude to add an icon to your brand if it has none. Without one, the answers show your logo. The tab shows it only if it's about as tall as it is wide, and fabrik's mark otherwise.
 
