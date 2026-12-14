@@ -767,18 +767,20 @@ else { console.error("unexpected: " + cmd); process.exit(9); }
       && (await state()).fabrik_built === true, owned.out);
 
   // D. Run again: state.sql finds the unfinished build, the owner agrees to clear it, and setup runs to the end, with
-  // the sign-in page put up through the browser sign-in to Cloudflare.
+  // the sign-in page put up through the browser sign-in to Cloudflare, on its one account once the owner agrees to it by name.
   // The email is left empty, so the one Supabase's profile gives is taken. The owner's folder holds a sign-in folder of
   // their own, which setup leaves alone.
   await Deno.mkdir(`${ownerFolder}/sign-in`, { recursive: true });
   await Deno.writeTextFile(`${ownerFolder}/sign-in/notes.md`, "Olive's own notes.\n");
   const pageDir = `${ownerHome}/.config/fabrik/sign-in/${OWNER_REF}`;
-  owned = await ownerSetup([MGMT_TOKEN, "yes", "Olive Owner", "", PASSWORD, PASSWORD, "no"]);
+  owned = await ownerSetup([MGMT_TOKEN, "yes", "Olive Owner", "", PASSWORD, PASSWORD, "yes", "no"]);
   quote(owned.out);
   check("killed after a refused step and run again: it asks to clear the earlier attempt, then one progress line per stage, in order, ending with the summary, exit 0",
     owned.status === 0 && owned.out.includes("An earlier setup in Olive's fabrik stopped part way. Type 'yes' to clear it and set fabrik up again: yes\n")
       && inOrder(owned.out, ["Waiting for your project to be ready: done.", "Building fabrik: done.", "Deploying fabrik's hosted functions: done.", "Turning on the Data API: done.",
-        "Signed in as olive@owner.example.", "Making you the administrator: done.", "Checking everything works: done.", "Saving the setup record: done.", "Signed in to Cloudflare as olive@owner.example.", `Your sign-in page: done, at ${PAGES}.`,
+        "Signed in as olive@owner.example.", "Making you the administrator: done.", "Checking everything works: done.", "Saving the setup record: done.", "fabrik's Cloudflare sign-in, olive@owner.example, has one Cloudflare account: Olive's Account (acc-1).",
+        "Type 'yes' to put this fabrik's sign-in page on Olive's Account (acc-1). Every later run puts its pages there too: yes",
+        "Signed in to Cloudflare as olive@owner.example.", `Your sign-in page: done, at ${PAGES}.`,
         "Asymmetric signing key: already done.", "OAuth server, with dynamic OAuth apps: done.", "Authorization path /oauth/consent: done.", `Site URL ${PAGES}/prod: done.`, "Public sign-up off: done.",
         "fabrik is set up in Olive's fabrik, and you are its administrator.", "Your Supabase plan is Free, which pauses a project nobody uses for a week. A paid plan keeps it running.",
         "Can you add a custom connector in Claude's Settings? Some Claude teams don't allow it. Type 'no' if you can't, or press Enter if you can: no",
