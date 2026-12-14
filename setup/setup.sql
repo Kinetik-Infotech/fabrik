@@ -10845,14 +10845,14 @@ language sql stable security definer set search_path=pg_catalog as $$
 $$;
 revoke all on function fabrik_private.job_json(fabrik_private.job) from public, anon, authenticated;
 
--- How many jobs wait, by lane and kind: those the person may claim as waiting, and those in the scopes they read that
--- wait for someone else, or for a hosted function, as waiting_for_others. An administrator also gets the 50 newest failed
--- jobs in the scopes they read that no one dismissed.
+-- How many jobs wait, by lane and kind: those the person may claim as waiting, an embed job in the hosted lane among
+-- them, and those in the scopes they read that wait for someone else, or for a hosted function, as waiting_for_others.
+-- An administrator also gets the 50 newest failed jobs in the scopes they read that no one dismissed.
 create or replace function fabrik_private.jobs_waiting(p_actor fabrik.actor) returns jsonb
 language sql stable security definer set search_path=pg_catalog as $$
  with b as (select fabrik_private.embedding_buckets() as mine, array(select fabrik_storage.usable_buckets('read')) as readable),
  open as (
-  select j.lane, j.kind, j.lane in ('device','session') and s.code=any(b.mine)
+  select j.lane, j.kind, (j.lane in ('device','session') or (j.kind='embed' and j.lane='hosted')) and s.code=any(b.mine)
     and (not j.admin_only or p_actor.authority_class='administrator') as claimable
   from fabrik_private.job j join fabrik.scope s on s.scope_id=j.scope_id cross join b
   where j.state in ('waiting','claimed') and j.attempts<5 and s.code=any(b.readable)),
@@ -10872,7 +10872,10 @@ revoke all on function fabrik_private.jobs_waiting(fabrik.actor) from public, an
 -- Claims one job of the lane p_lane, device or session, of the kinds p_kinds names, or of any kind when it is null, for
 -- 10 minutes: the highest priority first, then the oldest. A job is claimed only in a scope where the person may open
 -- files and add or change them, an admin_only job only by an administrator, and a job whose claim is over 10 minutes old
--- may be claimed again. Each claim counts an attempt. job is null when none waits for the person.
+-- may be claimed again. Each claim counts an attempt. job is null when none waits for the person. A computer also claims
+-- an embed job that fell back to the hosted lane: no hosted function runs one, since file search's worker claims the
+-- file's parts and sentences itself, so a computer and the worker share them through those claims. Upgrade
+-- 0064-jobs-back-to-computers.
 create or replace function fabrik.fabrik_claim_job(p_lane text, p_kinds text[] default null) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; b text[]; j fabrik_private.job;
@@ -10883,7 +10886,8 @@ begin
  b:=fabrik_private.embedding_buckets();
  with picked as materialized (
   select w.job_id from fabrik_private.job w join fabrik.scope s on s.scope_id=w.scope_id
-  where w.lane=p_lane and (p_kinds is null or w.kind=any(p_kinds)) and s.code=any(b)
+  where (w.lane=p_lane or (p_lane='device' and w.kind='embed' and w.lane='hosted'))
+   and (p_kinds is null or w.kind=any(p_kinds)) and s.code=any(b)
    and (not w.admin_only or a.authority_class='administrator') and w.attempts<5
    and (w.state='waiting' or (w.state='claimed' and not fabrik_private.job_claim_holds(w.claimed_at)))
   order by w.priority, w.created_at limit 1 for update of w skip locked)
@@ -11221,22 +11225,31 @@ end $$;
 revoke all on function fabrik_private.close_embed_jobs() from public, anon, authenticated;
 
 -- Closes each connections job no one holds once no part of its file waits to be read, in any lane. While connections
--- are on, it also closes each connections job in the hosted or session lane, since the graph reader reads what waits
--- once worker_wait() has passed; a device job stays, so the computers keep reading its file beside the graph reader
--- until no part of it waits. While connections are off, a connections job in the hosted lane moves to the session lane.
--- Checks at most 500 jobs a call for files with nothing left. Returns how many it closed. Upgrade
--- 0059-connections-on-the-device.
+-- are on, each connections job no one holds in the hosted or session lane goes back to the device lane, so the
+-- computers keep reading its file beside the graph reader until no part of it waits: a job that left the device lane
+-- while connections were off would otherwise leave the computers nothing to read once they are on. It keeps
+-- worker_wait() as its fallback, so it goes to a session again if connections are turned off. While connections are
+-- off, a connections job in the hosted lane moves to the session lane. Checks at most 500 jobs a call for files with
+-- nothing left. Returns how many it closed. Upgrades 0059-connections-on-the-device and 0064-jobs-back-to-computers.
 create or replace function fabrik_private.close_connections_jobs() returns integer
 language plpgsql volatile security definer set search_path=pg_catalog set enable_seqscan to off as $$
 declare n integer:=0; m integer;
 begin
  if to_regclass('file_search.chunk_extraction') is null or to_regclass('file_search.chunk_extraction_attempt') is null then return 0; end if;
  if fabrik_private.graph_reader_on() then
-  update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
-   result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so the graph reader reads the file''s parts that wait')
-  where j.kind='connections' and j.lane in ('hosted','session')
-   and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
-  get diagnostics n=row_count;
+  if to_regprocedure('file_search.claim_graph_for_device(uuid,text[],uuid,integer)') is not null then
+   update fabrik_private.job j set lane='device', fallback_after=file_search.worker_wait(), state='waiting',
+    claimed_by=null, claimed_at=null
+   where j.kind='connections' and j.lane in ('hosted','session')
+    and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
+  else
+   -- Before file search's 0026-connections-on-the-device no computer reads connections, so the graph reader reads all.
+   update fabrik_private.job j set state='done', finished_at=clock_timestamp(),
+    result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so the graph reader reads the file''s parts that wait')
+   where j.kind='connections' and j.lane in ('hosted','session')
+    and (j.state='waiting' or (j.state='claimed' and not fabrik_private.job_claim_holds(j.claimed_at)));
+   get diagnostics n=row_count;
+  end if;
  else
   update fabrik_private.job j set lane='session', fallback_after=null, state='waiting'
   where j.kind='connections' and j.lane='hosted'
@@ -15273,7 +15286,7 @@ revoke create on schema fabrik from fabrik_reader;
 notify pgrst, 'reload schema';
 
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

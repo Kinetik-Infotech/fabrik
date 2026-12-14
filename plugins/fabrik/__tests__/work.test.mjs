@@ -191,6 +191,21 @@ test("the lock names the jobs waiting of each kind and those done so far, for th
   assert.deepEqual(seen, [[2, { embed: 2 }, 0], [1, { embed: 1 }, 1]]);
 });
 
+test("the lock counts an embed job that fell back to the hosted lane, which a computer claims, and no other hosted job", async () => {
+  const dir = folder();
+  const waiting = [job(1), job(2), job(3)], seen = [];
+  const call = async fn => {
+    if (fn === "fabrik_claim_job") return { job: waiting.shift() ?? null };
+    if (fn === "fabrik_waiting_jobs") return { waiting: [{ lane: "device", kind: "embed", jobs: 1 },
+      { lane: "hosted", kind: "embed", jobs: waiting.length }, { lane: "hosted", kind: "triage", jobs: 4 }] };
+    if (fn === "fabrik_finish_job") return { job: {} };
+    throw new Error(`unexpected ${fn}`);
+  };
+  const handlers = { embed: async () => { const l = lockOf(dir); seen.push([l.jobs, l.kinds]); return {}; } };
+  assert.equal(await runWork({ folder: dir, call, handlers, env: {}, battery: () => false }), 0);
+  assert.deepEqual(seen, [[3, { embed: 3 }], [2, { embed: 2 }], [1, { embed: 1 }]]);
+});
+
 test("the lock names the job held, its file and the step it is on, and the jobs ended last, for the dashboard's pane", async () => {
   const dir = folder();
   const named = n => ({ ...job(n), payload: { ...job(n).payload, name: `files/notes/file ${n}.pdf` } });

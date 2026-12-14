@@ -395,13 +395,15 @@ export function jobName(job) {
 }
 
 /** The device jobs of the given kinds that wait for the person, the one they hold included: { total, kinds }, where
- * kinds maps each kind to its count. */
+ * kinds maps each kind to its count. An embed job that fell back to the hosted lane counts too, since a computer claims
+ * it, from fabrik's upgrade 0064-jobs-back-to-computers. */
 async function waiting(call, kinds) {
   const byKind = {};
   try {
     const w = await call("fabrik_waiting_jobs", {});
     for (const x of w?.waiting ?? []) {
-      if (x.lane !== "device" || !kinds.includes(x.kind)) continue;
+      const claimed = x.lane === "device" || (x.lane === "hosted" && x.kind === "embed");
+      if (!claimed || !kinds.includes(x.kind)) continue;
       byKind[x.kind] = (byKind[x.kind] ?? 0) + (Number(x.jobs) || 0);
     }
   } catch {}
