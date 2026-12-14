@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { embedHandler, extractHandler, LOCK_FILE, noteJobs, STOP_FILE, stopAsked, onBattery, readLock, releaseLock, RUN_LIMIT_MS, runWork, takeLock, watchOn, work, workOff } from "../cli/work.mjs";
+import { embedHandler, extractHandler, LOCK_FILE, noteJobs, STOP_FILE, stopAsked, onBattery, readLock, releaseLock, RUN_LIMIT_MS, runLines, runWork, takeLock, watchOn, work, workOff } from "../cli/work.mjs";
 import { run, shouldWork } from "../hooks/session-history.mjs";
 
 const folder = () => realpathSync(mkdtempSync(join(tmpdir(), "fabrik-work-")));
@@ -96,6 +96,29 @@ test("a run that reaches its time limit partway through a file hands the job bac
   const second = await work({ call: q.call, handlers, battery: () => false, timeLimitMs: 100 });
   assert.equal(q.released.length, 2, "the next run did not take up the job handed back");
   assert.equal(second.released, 1);
+});
+
+test("a run cut short in a long file says the vectors it made and that the next run carries on, not that nothing was done", async () => {
+  const q = longFile([job(1)]);
+  const dir = folder();
+  const said = [];
+  assert.equal(await runWork({ folder: dir, call: q.call, handlers: { embed: embedHandler(slowModel) }, env: {}, say: l => said.push(l), battery: () => false, timeLimitMs: 100 }), 0);
+  const parts = q.recorded.length;
+  assert.ok(parts > 0);
+  assert.deepEqual(said, [`Made ${parts} parts' vectors in 0 s.`, "1 job isn't finished yet: the next run carries on where this one stopped.",
+    "Stopped after 5 minutes, as each run does."]);
+});
+
+test("the run's lines count every kind it made, the jobs finished and left part done, and say when nothing waits", () => {
+  const base = { done: 0, failed: 0, released: 0, problems: [], progress: [], skipped: [], seconds: 0, stopped: "nothing waits" };
+  assert.deepEqual(runLines(base), ["Nothing waits for this computer."]);
+  assert.deepEqual(runLines({ ...base, done: 4, released: 1, progress: [{}], seconds: 301, stopped: "time limit",
+    made: { sentences: 26400, parts: 1, files_read: 2, connections: 40 } }), [
+    "Made 26,400 sentences' vectors and 1 part's vector, and read 2 files' text and 40 parts for connections in 301 s.",
+    "4 jobs finished. 1 job isn't finished yet: the next run carries on where this one stopped.",
+    "Stopped after 5 minutes, as each run does."]);
+  assert.deepEqual(runLines({ ...base, done: 1, failed: 1, problems: ["The file was not read on this computer."], made: { files_read: 1 } }), [
+    "Read 1 file's text in 0 s.", "1 job finished.", "Nothing more waits for this computer.", "A job failed: The file was not read on this computer."]);
 });
 
 test("a run that goes onto battery between claims of parts hands the job back at once", async () => {

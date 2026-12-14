@@ -7,7 +7,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeReady, connectionCalls, connectionsOff, PARTS_PER_CALL, readConnections, runClaude } from "../cli/connections.mjs";
-import { connectionsHandler, work } from "../cli/work.mjs";
+import { connectionsHandler, runLines, work } from "../cli/work.mjs";
 
 /** A stand-in claude: it keeps its arguments and its standard input, then answers as STAND_IN_CLAUDE says. "parts"
  * answers the first part well, the second with more entities than a part takes, and leaves out the third; "limit"
@@ -104,7 +104,8 @@ test("at claude's usage limit the parts go back unread, the job goes back unused
   assert.equal(result.done, 0);
   assert.equal(result.failed, 0);
   assert.equal(result.released, 1);
-  assert.match(result.problems[0], /usage limit/);
+  assert.deepEqual(result.problems, [], "a usage limit is no failed job");
+  assert.match(result.skipped[0].reason, /usage limit/);
   assert.deepEqual(s.recorded[0], ["p1", "p2", "p3"].map(part_id => ({ part_id, release: true })));
   assert.deepEqual(s.released.map(r => r.p_job), ["job-1"]);
   assert.equal(s.jobs.length, 1, "the second connections job is left for another run");
@@ -120,7 +121,10 @@ test("a computer whose claude is not signed in, or missing, claims no part, and 
   const result = await work({ call, handlers: { connections: connectionsHandler({ ready: () => ready }) }, battery: () => false, timeLimitMs: 60_000 });
   assert.equal(s.claims, 0);
   assert.equal(result.released, 1);
-  assert.deepEqual(result.problems, ["Claude Code is not signed in on this computer"]);
+  assert.deepEqual(result.problems, [], "claude not signed in is no failed job");
+  assert.deepEqual(result.skipped, [{ kind: "connections", reason: "Claude Code is not signed in on this computer" }]);
+  assert.deepEqual(runLines(result).slice(-2), ["Nothing more waits that this computer can do.",
+    "Connections weren't read on this computer: Claude Code is not signed in on this computer. Sign in with claude auth login in a terminal, and the next run reads them."]);
   assert.equal(connectionsOff({ CLAUDE_PLUGIN_OPTION_CONNECTIONS: "Off" }), true);
   assert.equal(connectionsOff({}), false);
 });
