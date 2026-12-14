@@ -287,7 +287,7 @@ step_claim_backlog() {
 # reads a bounded number of pages. It ends in a PASS notice, and a failure stops psql.
 step_connections_device() {
   echo "== connections-device.sql"
-  psql -U supabase_admin -q -f "$HERE/connections-device.sql" >"$WORK/out" 2>&1
+  psql -U supabase_admin -q -v jobs_upgrade="$ROOT/setup/upgrades/0064-jobs-back-to-computers.sql" -f "$HERE/connections-device.sql" >"$WORK/out" 2>&1
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: connections on the device" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }

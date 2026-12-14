@@ -36,7 +36,7 @@ The handler runs the fabrik plugin's `connections` setting's number of calls sid
 
 File search's upgrade `0026-connections-on-the-device` adds the claim to each chunk. `file_search.graph_waiting` then skips a part a computer claimed in the last 10 minutes. It also skips every part of a file whose text was taken less than `worker_wait()` ago. fabrik's upgrade `0059-connections-on-the-device` adds the two functions and keeps each file's `connections` job in the device lane.
 
-While connections are on, `jobs_dispatch` leaves it there until no part of the file waits, and the graph reader reads what no computer holds. While they're off, the job moves to the session lane after `worker_wait()`. `sh test/stand-in/run.sh connections-device` and `plugins/fabrik/__tests__/connections.test.mjs` test it.
+While connections are on, `jobs_dispatch` leaves it there until no part of the file waits, and the graph reader reads what no computer holds. While they're off, the job moves to the session lane after `worker_wait()`. Once they're on again, `close_connections_jobs` moves each such job back to the device lane, from upgrade `0064-jobs-back-to-computers`, which also gives each file whose parts still wait a device job again. A computer also claims an `embed` job that fell back to the hosted lane, since no hosted function runs one. `sh test/stand-in/run.sh connections-device` and `plugins/fabrik/__tests__/connections.test.mjs` test it.
 
 ## Permission checks
 

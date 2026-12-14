@@ -196,9 +196,12 @@ begin
   perform pg_temp.fail('with the graph reader on, a job past its wait left the computers while its parts wait', to_jsonb(j)); end if;
  select * into j from fabrik_private.job where kind='connections' and payload->>'file'=young::text;
  if j.lane<>'device' or j.state<>'waiting' then perform pg_temp.fail('with the graph reader on, a device job within its wait was closed or moved', to_jsonb(j)); end if;
- if (select state from fabrik_private.job where kind='connections' and payload->>'file'=off_file::text)<>'done' then
-  perform pg_temp.fail('with the graph reader on, the session''s connections job still waits', (select to_jsonb(x) from fabrik_private.job x where x.payload->>'file'=off_file::text and x.kind='connections')); end if;
- raise notice 'ok - with the graph reader on, a job past its wait stays with the computers, a device job within its wait stays, and the session''s closes';
+ select * into j from fabrik_private.job where kind='connections' and payload->>'file'=off_file::text;
+ if j.lane<>'device' or j.state<>'waiting' or j.fallback_after is distinct from file_search.worker_wait() then
+  perform pg_temp.fail('with the graph reader on, the session''s connections job did not go back to the computers while its parts wait', to_jsonb(j)); end if;
+ if not (pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_jobs()')->'waiting') @> '[{"lane":"device","kind":"connections","jobs":3}]' then
+  perform pg_temp.fail('with the graph reader on, Pat''s computer does not count the 3 files'' connections jobs', pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_jobs()')); end if;
+ raise notice 'ok - with the graph reader on, a job past its wait stays with the computers, a device job within its wait stays, and the session''s goes back to them';
 end $t$;
 
 -- With the graph reader on and a file past its wait, a computer still claims its parts, and the graph reader reads only
@@ -240,6 +243,58 @@ begin
  if (select state from fabrik_private.job where kind='connections' and payload->>'file'=young::text)<>'done' then
   perform pg_temp.fail('a device connections job still waits once every part of its file is read', young); end if;
  raise notice 'ok - once every part of its file is read, a device connections job closes';
+end $t$;
+
+-- Upgrade 0064-jobs-back-to-computers, once: a file whose parts still wait for connections, and whose job was closed when
+-- the graph reader was turned on before the upgrade, gets a device connections job again. A file with no part waiting,
+-- and a file whose job is still open, get none.
+create table conn_check.restore (k text primary key, file uuid);
+do $t$
+declare lost uuid:=pg_temp.upload('conn_a', 'files/lost.md', 3); read_all uuid:=pg_temp.upload('conn_a', 'files/read.md', 2);
+ open_file uuid:=pg_temp.upload('conn_a', 'files/open.md', 2);
+begin
+ update fabrik_private.job set lane='session', fallback_after=null, state='done', finished_at=clock_timestamp(),
+  result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so the graph reader reads the file''s parts that wait')
+ where kind='connections' and payload->>'file' in (lost::text, read_all::text);
+ insert into file_search.chunk_extraction(chunk_id, object_id, entities, relations, saved_by)
+  select c.chunk_id, c.object_id, 0, 0, (select actor from conn_check.who where k='pat') from file_search.chunk c where c.object_id=read_all;
+ insert into conn_check.restore values ('lost', lost), ('read', read_all), ('open', open_file);
+end $t$;
+\i :jobs_upgrade
+\i :jobs_upgrade
+do $t$
+declare lost uuid:=(select file from conn_check.restore where k='lost'); read_all uuid:=(select file from conn_check.restore where k='read');
+ open_file uuid:=(select file from conn_check.restore where k='open'); j fabrik_private.job;
+begin
+ select * into j from fabrik_private.job where kind='connections' and payload->>'file'=lost::text and state='waiting';
+ if j.job_id is null or j.lane<>'device' or j.priority<>6 or j.fallback_after is distinct from file_search.worker_wait() then
+  perform pg_temp.fail('the upgrade gave the file whose parts wait no device connections job', to_jsonb(j)); end if;
+ if exists (select 1 from fabrik_private.job where kind='connections' and payload->>'file'=read_all::text and state='waiting') then
+  perform pg_temp.fail('the upgrade gave a job to a file whose parts are all read', read_all); end if;
+ if (select count(*) from fabrik_private.job where kind='connections' and payload->>'file'=open_file::text)<>1 then
+  perform pg_temp.fail('the upgrade gave a second job to a file whose job is still open', open_file); end if;
+ raise notice 'ok - upgrade 0064, run twice, gives a device connections job back to a file whose parts wait, and none to a file read or with an open job';
+end $t$;
+
+-- A computer claims an embed job that fell back to the hosted lane, and counts it among the jobs it may claim: no hosted
+-- function runs one, and file search's worker makes every part's vector before any sentence's.
+do $t$
+declare fe uuid:=pg_temp.upload('conn_a', 'files/embed.md', 2); j fabrik_private.job; got jsonb; waiting jsonb;
+begin
+ update fabrik_private.job set state='done' where state in ('waiting','claimed') and not (kind='embed' and payload->>'file'=fe::text);
+ update fabrik_private.job set created_at=clock_timestamp()-interval '2 hours' where kind='embed' and payload->>'file'=fe::text;
+ perform fabrik_private.jobs_dispatch();
+ select * into j from fabrik_private.job where kind='embed' and payload->>'file'=fe::text;
+ if j.lane<>'hosted' or j.state<>'waiting' then perform pg_temp.fail('the embed job did not fall back to the hosted lane', to_jsonb(j)); end if;
+ waiting:=pg_temp.as_person('pat', 'select fabrik.fabrik_waiting_jobs()');
+ if not (waiting->'waiting') @> '[{"lane":"hosted","kind":"embed","jobs":1}]' then
+  perform pg_temp.fail('Pat''s waiting jobs do not count the embed job in the hosted lane', waiting); end if;
+ if (pg_temp.as_person('rory', 'select fabrik.fabrik_claim_job(''device'', array[''embed''])')->'job') <> 'null'::jsonb then
+  perform pg_temp.fail('Rory, who only reads conn_a, claimed an embed job there', j.job_id); end if;
+ got:=pg_temp.as_person('pat', 'select fabrik.fabrik_claim_job(''device'', array[''embed''])');
+ if (got->'job'->>'job_id')::uuid is distinct from j.job_id then
+  perform pg_temp.fail('Pat''s computer did not claim the embed job in the hosted lane', got); end if;
+ raise notice 'ok - a computer claims, and counts, an embed job in the hosted lane, and a person who only reads the scope claims none';
 end $t$;
 
 -- fabrik_work_status names Pat's computer while it holds parts for their connections, and another's for Quinn.
