@@ -11,8 +11,9 @@
 // environment variables that would give Wrangler a Cloudflare token or account other than that sign-in's.
 //
 // When no one is signed in there, `wrangler login` opens the browser for the owner's Cloudflare sign-in or a new free
-// account, asking for SCOPES. The Cloudflare account a fabrik project's pages go on is saved in ACCOUNTS the first time
-// they are put up, and every later run checks fabrik's sign-in holds it before putting anything up. The Pages project
+// account, asking for SCOPES. The first time a fabrik project's pages are put up, the person chooses the Cloudflare
+// account they go on, or agrees to the sign-in's one account by name. It is saved in ACCOUNTS, and every later run puts
+// the pages there without asking, and checks fabrik's sign-in holds it before putting anything up. The Pages project
 // is fabrik-sign-in-<ref>, created when it is missing, and the address is read from `wrangler pages project list --json`.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -134,14 +135,21 @@ export async function publishPage({ ref, name, folder, what }, { ask, say, wrang
     accountId = target.id;
     if (!saved[ref]) writeFileSync(accountsFile(home), `${JSON.stringify({ ...saved, [ref]: { id: target.id, name: target.name } }, null, 2)}\n`, { mode: 0o600 });
   } else {
+    // The first time a project's pages go up, the person chooses the account, even when the sign-in holds one alone:
+    // a sign-in left from another business would otherwise take this business's pages without a word.
     if (accounts.length > 1) {
       accounts.forEach((a, i) => say(`${i + 1}. ${a.name}`));
       while (!accountId) {
         const n = Number((await ask(`Which Cloudflare account is for fabrik's ${what}? Type its number: `)).trim());
         if (Number.isInteger(n) && n >= 1 && n <= accounts.length) accountId = accounts[n - 1].id;
       }
-    } else if (accounts.length === 1) accountId = accounts[0].id;
-    else throw new PageStopped(`fabrik's Cloudflare sign-in, ${me.email ?? "someone"}, has no Cloudflare account to put your ${what} on.`);
+    } else if (accounts.length === 1) {
+      say(`fabrik's Cloudflare sign-in, ${me.email ?? "someone"}, has one Cloudflare account: ${named(accounts[0])}.`);
+      const answer = (await ask(`Type 'yes' to put this fabrik's ${what} on ${named(accounts[0])}. Every later run puts its pages there too: `)).trim().toLowerCase();
+      if (answer !== "yes") throw new PageStopped(`fabrik put nothing up. To put this fabrik's pages on another Cloudflare account, delete the folder ${join(wranglerHome(home), ".wrangler")}, `
+        + "then run this command again in a terminal, and sign in in the browser as a person on that account.");
+      accountId = accounts[0].id;
+    } else throw new PageStopped(`fabrik's Cloudflare sign-in, ${me.email ?? "someone"}, has no Cloudflare account to put your ${what} on.`);
     const chosen = accounts.find(a => a.id === accountId);
     writeFileSync(accountsFile(home), `${JSON.stringify({ ...saved, [ref]: { id: chosen.id, name: chosen.name } }, null, 2)}\n`, { mode: 0o600 });
   }

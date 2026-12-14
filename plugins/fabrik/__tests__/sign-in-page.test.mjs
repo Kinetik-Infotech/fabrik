@@ -12,6 +12,8 @@ import { workerFolder } from "../cli/chat-domain.mjs";
 
 const REF = "abcdefghijklmnopqrst";
 const NAME = pagesProject(REF);
+/** The question the first deploy of a project asks when fabrik's Cloudflare sign-in holds Olive's Account alone. */
+const CONFIRM = "Type 'yes' to put this fabrik's sign-in page on Olive's Account (acc-1). Every later run puts its pages there too: ";
 
 const WRANGLER = `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -61,6 +63,7 @@ function stage(t, state, env = process.env) {
 
 test("no one signed in: the browser sign-in runs, the project is made, the page deployed and its address read, all under fabrik's own Wrangler sign-in", async t => {
   const s = stage(t, { signedIn: false });
+  s.answers.push("yes");
   assert.equal(await s.go(), `https://${NAME}-3x7.pages.dev`);
   assert.deepEqual(s.log().map(x => x.args.join(" ")), ["whoami --json", "login --scopes account:read user:read pages:write zone:read workers:write workers_scripts:write", "whoami --json", "pages project list --json",
     `pages project create ${NAME} --production-branch main`, `pages deploy ${s.page} --project-name ${NAME} --branch main`, "pages project list --json"]);
@@ -72,11 +75,12 @@ test("no one signed in: the browser sign-in runs, the project is made, the page 
   assert.equal(s.st().deployed, s.page);
   assert.ok(s.said.includes("A browser window opens for Cloudflare. Sign in, or make a free account, and allow Wrangler. Then come back here."), s.said.join("\n"));
   assert.ok(s.said.includes("Signed in to Cloudflare as olive@owner.example."), s.said.join("\n"));
-  assert.deepEqual(s.asked, []);
+  assert.deepEqual(s.asked, [CONFIRM]);
 });
 
 test("signed in, with the project there: no sign-in, no second project, the page deployed again", async t => {
   const s = stage(t, { projects: [NAME] });
+  s.answers.push("yes");
   assert.equal(await s.go(), `https://${NAME}-3x7.pages.dev`);
   assert.ok(!s.log().some(x => x.args[0] === "login" || x.args.includes("create")), JSON.stringify(s.log()));
   assert.ok(s.log().every(x => x.account === "acc-1" || x.args[0] === "whoami"), "the one account is named on each call after whoami");
@@ -84,6 +88,7 @@ test("signed in, with the project there: no sign-in, no second project, the page
 
 test("a sign-in from before fabrik put the chat pages on a Worker signs in again once, asking for the Worker scopes, and a full one doesn't", async t => {
   const s = stage(t, { scopes: ["user:read", "offline_access", "account:read", "pages:write", "zone:read"] });
+  s.answers.push("yes");
   await s.go();
   assert.deepEqual(s.log().filter(x => x.args[0] === "login").map(x => x.args.join(" ")), ["login --scopes account:read user:read pages:write zone:read workers:write workers_scripts:write"]);
   assert.ok(s.said.includes("fabrik needs Cloudflare's permission to read your domains and put your chat pages on them. A browser window opens for Cloudflare. Allow Wrangler, then come back here."), s.said.join("\n"));
@@ -95,6 +100,39 @@ test("a sign-in that still lacks the Worker scopes stops and says so, rather tha
   const s = stage(t, { scopes: ["user:read", "offline_access", "account:read", "pages:write", "zone:read"], grants: ["account:read", "user:read", "pages:write", "zone:read"] });
   await assert.rejects(s.go(), { message: "Cloudflare's sign-in didn't give fabrik workers:write and workers_scripts:write. Run the command again, and allow Wrangler everything it asks for in the browser." });
   assert.ok(!s.log().some(x => x.args[0] === "pages"), "nothing is put up");
+});
+
+test("a sign-in with one account names it and asks before the first deploy, saves it once agreed, and a later run asks nothing", async t => {
+  const s = stage(t, { projects: [NAME] });
+  s.answers.push(" Yes ");
+  await s.go();
+  assert.deepEqual(s.asked, [CONFIRM]);
+  assert.ok(s.said.includes("fabrik's Cloudflare sign-in, olive@owner.example, has one Cloudflare account: Olive's Account (acc-1)."), s.said.join("\n"));
+  assert.deepEqual(JSON.parse(readFileSync(accountsFile(s.home), "utf8")), { [REF]: { id: "acc-1", name: "Olive's Account" } });
+  assert.ok(s.log().filter(x => x.args[0] === "pages").every(x => x.account === "acc-1"), JSON.stringify(s.log()));
+  await s.go();
+  assert.deepEqual(s.asked, [CONFIRM], "the second run asks nothing");
+});
+
+for (const answer of ["", "no", "y"]) {
+  test(`a sign-in with one account, answered ${JSON.stringify(answer)}: nothing is put up or saved, and it says how to sign in to another account`, async t => {
+    const s = stage(t, { projects: [NAME] });
+    s.answers.push(answer);
+    await assert.rejects(s.go(), { message: `fabrik put nothing up. To put this fabrik's pages on another Cloudflare account, delete the folder ${join(wranglerHome(s.home), ".wrangler")}, `
+      + "then run this command again in a terminal, and sign in in the browser as a person on that account." });
+    assert.deepEqual(s.asked, [CONFIRM]);
+    assert.ok(!s.log().some(x => x.args[0] === "pages"), "nothing is put up");
+    assert.ok(!existsSync(accountsFile(s.home)), "no account is saved");
+  });
+}
+
+test("with no terminal to answer on, a sign-in with one account puts nothing up and saves nothing", async t => {
+  const s = stage(t, { projects: [NAME] });
+  const run = putUpSignInPage({ ref: REF, folder: s.page }, { say: () => {}, ask: () => Promise.reject(new Error("This command needs an interactive terminal.")),
+    wrangler: [process.execPath, join(s.dir, "wrangler.mjs")], home: s.home, env: process.env });
+  await assert.rejects(run, { message: "This command needs an interactive terminal." });
+  assert.ok(!s.log().some(x => x.args[0] === "pages"), "nothing is put up");
+  assert.ok(!existsSync(accountsFile(s.home)), "no account is saved");
 });
 
 test("a sign-in that sees two accounts: the owner picks one by number, asked again off the list, and every call after names it", async t => {
@@ -114,6 +152,7 @@ test("a browser sign-in that does not finish: one plain line, and nothing create
 
 test("a deploy Cloudflare refuses: Wrangler's own words, without its colour codes", async t => {
   const s = stage(t, { refuseDeploy: true });
+  s.answers.push("yes");
   await assert.rejects(s.go(), e => e.message === "Putting your sign-in page up failed. Cloudflare's Wrangler said:\n✘ [ERROR] A request to the Cloudflare API failed. Project not found. [code: 8000007]");
 });
 
@@ -124,6 +163,7 @@ test("a ~/.wrangler holding another person's Cloudflare sign-in, and a Cloudflar
   const legacy = join(dir, ".wrangler");
   const s = stage(t, { signedIn: false }, { ...process.env, HOME: dir, USERPROFILE: dir, CLOUDFLARE_API_TOKEN: "someone-else's", CF_API_TOKEN: "someone-else's", CLOUDFLARE_ACCOUNT_ID: "acc-other" });
   s.otherSignIn(legacy, { email: "other@else.example", accounts: [{ id: "acc-other", name: "Someone Else's Account" }] });
+  s.answers.push("yes");
   const before = readFileSync(join(legacy, "config", "other.json"), "utf8");
   assert.equal(await s.go(), `https://${NAME}-3x7.pages.dev`);
   assert.ok(s.log().every(x => x.dir === join(wranglerHome(s.home), ".wrangler")), JSON.stringify(s.log().map(x => x.dir)));
@@ -137,6 +177,7 @@ test("a ~/.wrangler holding another person's Cloudflare sign-in, and a Cloudflar
 
 test("the account a project's pages go on is saved the first time, and a later sign-in without it stops, naming both, and puts nothing up", async t => {
   const s = stage(t, { projects: [NAME] });
+  s.answers.push("yes");
   await s.go();
   assert.deepEqual(JSON.parse(readFileSync(accountsFile(s.home), "utf8")), { [REF]: { id: "acc-1", name: "Olive's Account" } });
   // fabrik's sign-in is now someone else's, on another account.
