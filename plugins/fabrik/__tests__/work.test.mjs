@@ -106,7 +106,7 @@ test("a run cut short in a long file says the vectors it made and that the next 
   const parts = q.recorded.length;
   assert.ok(parts > 0);
   assert.deepEqual(said, [`Made ${parts} parts' vectors in 0 s.`, "1 job isn't finished yet: the next run carries on where this one stopped.",
-    "Stopped after 5 minutes, as each run does."]);
+    "Stopped after 100 milliseconds, as each run does."]);
 });
 
 test("the run's lines count every kind it made, the jobs finished and left part done, and say when nothing waits", () => {
@@ -118,7 +118,22 @@ test("the run's lines count every kind it made, the jobs finished and left part 
     "4 jobs finished. 1 job isn't finished yet: the next run carries on where this one stopped.",
     "Stopped after 5 minutes, as each run does."]);
   assert.deepEqual(runLines({ ...base, done: 1, failed: 1, problems: ["The file was not read on this computer."], made: { files_read: 1 } }), [
-    "Read 1 file's text in 0 s.", "1 job finished.", "Nothing more waits for this computer.", "A job failed: The file was not read on this computer."]);
+    "Read 1 file's text in 0 s.", "1 job finished. 1 job failed.", "Nothing more waits for this computer.", "A job failed: The file was not read on this computer."]);
+});
+
+test("a run of jobs that make no vectors, text or connections says the jobs it finished and its time, and a run of failures counts each", async () => {
+  const queue = jobs => async (fn, args) => {
+    if (fn === "fabrik_claim_job") return { job: jobs.shift() ?? null };
+    if (fn === "fabrik_waiting_jobs") return { waiting: [] };
+    return {};
+  };
+  const two = [{ job_id: "j1", kind: "profile", payload: {} }, { job_id: "j2", kind: "profile", payload: {} }];
+  const profiled = await work({ call: queue(two), handlers: { profile: async () => ({ rows: 10, fields: 3 }) }, battery: () => false });
+  assert.deepEqual(runLines({ ...profiled, seconds: 3 }), ["2 jobs finished in 3 s.", "Nothing more waits for this computer."]);
+  const three = ["j1", "j2", "j3"].map(job_id => ({ job_id, kind: "embed", payload: { file: "f" } }));
+  const failing = await work({ call: queue(three), handlers: { embed: async () => { throw new Error("The model did not load."); } }, battery: () => false });
+  assert.deepEqual(runLines({ ...failing, seconds: 0 }), ["Made nothing in 0 s.", "3 jobs failed.", "Nothing more waits for this computer.",
+    "A job failed: The model did not load."]);
 });
 
 test("a run that goes onto battery between claims of parts hands the job back at once", async () => {

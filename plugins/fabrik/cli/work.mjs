@@ -419,7 +419,7 @@ async function waiting(call, kinds) {
  * first, each { kind, name, ok, made, seconds }. A handler is also given step(detail), which says where it is in its job. stop()
  * is true once the person asks the run to stop: the job it holds is handed back. Returns the jobs done, failed and handed back, the
  * results of those done, the progress of those handed back, the reasons of those failed, the reasons a kind was left
- * for others as skipped, what the run made as made, and why it stopped. made counts, over the jobs done and those handed
+ * for others as skipped, what the run made as made, why it stopped, and its time limit. made counts, over the jobs done and those handed
  * back, the parts' and sentences' vectors, the files whose text was read and the parts read for connections.
  */
 export async function work({ call, handlers, note = () => {}, battery = () => onBattery(), stop = () => false, clock = Date.now, timeLimitMs = RUN_LIMIT_MS }) {
@@ -471,6 +471,7 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
         // The job goes back with none of its attempts used, and the run takes no more of its kind.
         // It is no failure: the job waits for another computer or the graph reader.
         try { await call("fabrik_release_job", { p_job: job.job_id, p_progress: {} }); released++; } catch {}
+        tally(job.kind, err.made);
         if (!skipped.some(x => x.kind === job.kind && x.reason === err.reason)) skipped.push({ kind: job.kind, reason: err.reason });
         kinds = kinds.filter(k => k !== job.kind);
         current = null;
@@ -503,22 +504,27 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
   current = null;
   w = { total: 0, kinds: {} };
   tell();
-  return { done, failed, released, stopped, problems, results, progress, skipped, made, seconds: Math.round((clock() - started) / 1000) };
+  return { done, failed, released, stopped, problems, results, progress, skipped, made, time_limit_ms: timeLimitMs,
+    seconds: Math.round((clock() - started) / 1000) };
 }
 
 const n = x => x.toLocaleString("en-GB");
 const plural = (x, one, many) => `${n(x)} ${x === 1 ? one : many}`;
 
+const span = ms => ms >= 60_000 ? plural(Math.round(ms / 60_000), "minute", "minutes")
+  : ms >= 1000 ? plural(Math.round(ms / 1000), "second", "seconds") : plural(ms, "millisecond", "milliseconds");
+
 /** Why a run stopped, in words. */
 const STOPPED = {
-  "nothing waits": "Nothing more waits for this computer.",
-  "time limit": "Stopped after 5 minutes, as each run does.",
-  battery: "Stopped because this computer went onto its battery.",
-  asked: "Stopped because you asked.",
+  "nothing waits": () => "Nothing more waits for this computer.",
+  "time limit": r => `Stopped after ${span(r.time_limit_ms ?? RUN_LIMIT_MS)}, as each run does.`,
+  battery: () => "Stopped because this computer went onto its battery.",
+  asked: () => "Stopped because you asked.",
 };
 
-/** The lines fabrik work prints at the end of a run, from work's result: what it made, the jobs it finished and left part
- * done, why it stopped, the connections it left to others and why, and each job that failed. */
+/** The lines fabrik work prints at the end of a run, from work's result: what it made, the jobs it finished, left part
+ * done and failed, why it stopped, the connections it left to others and why, and why each job failed. A job handed
+ * back unused, as connections are when claude can't read them, is no job the run worked. */
 export function runLines(result) {
   const m = result.made ?? {};
   const vectors = [m.sentences ? plural(m.sentences, "sentence's vector", "sentences' vectors") : null,
@@ -527,19 +533,23 @@ export function runLines(result) {
     m.connections ? `${plural(m.connections, "part", "parts")} for connections` : null].filter(Boolean);
   const clauses = [vectors.length ? `made ${vectors.join(" and ")}` : null, reads.length ? `read ${reads.join(" and ")}` : null].filter(Boolean);
   const lines = [];
-  const ran = result.done + result.failed + result.released;
-  const said = clauses.length ? clauses.join(", and ") : ran ? "made nothing" : null;
-  if (said) lines.push(`${said[0].toUpperCase()}${said.slice(1)} in ${n(result.seconds)} s.`);
+  const worked = result.done + result.failed + (result.progress?.length ?? 0);
+  const took = `in ${n(result.seconds)} s`;
+  if (clauses.length) { const said = clauses.join(", and "); lines.push(`${said[0].toUpperCase()}${said.slice(1)} ${took}.`); }
+  else if (worked && !result.done) lines.push(`Made nothing ${took}.`);
   const jobs = [];
-  if (result.done) jobs.push(`${plural(result.done, "job", "jobs")} finished.`);
+  // A run of jobs that make none of the things counted above, such as profiles, says its time here.
+  if (result.done) jobs.push(`${plural(result.done, "job", "jobs")} finished${clauses.length ? "" : ` ${took}`}.`);
   if (result.progress?.length) jobs.push(`${plural(result.progress.length, "job isn't", "jobs aren't")} finished yet: the next run carries on where this one stopped.`);
+  if (result.failed) jobs.push(`${plural(result.failed, "job", "jobs")} failed.`);
   if (jobs.length) lines.push(jobs.join(" "));
   const idle = result.stopped === "nothing waits";
-  lines.push(idle && result.skipped?.length ? "Nothing more waits that this computer can do." : idle && !ran ? "Nothing waits for this computer."
-    : STOPPED[result.stopped] ?? `Stopped: ${result.stopped}.`);
+  lines.push(idle && result.skipped?.length ? "Nothing more waits that this computer can do." : idle && !worked ? "Nothing waits for this computer."
+    : STOPPED[result.stopped]?.(result) ?? `Stopped: ${result.stopped}.`);
   for (const s of result.skipped ?? []) {
     const hint = /not signed in/.test(s.reason) ? " Sign in with claude auth login in a terminal, and the next run reads them." : "";
-    lines.push(`${s.kind === "connections" ? "Connections weren't" : `${s.kind} jobs weren't`} read on this computer: ${s.reason}.${hint}`);
+    // Only the connections handler leaves its kind to others.
+    lines.push(`Connections are left for another computer or the graph reader. ${s.reason.replace(/[.\s]+$/, "")}.${hint}`);
   }
   for (const problem of result.problems) lines.push(`A job failed: ${problem}`);
   return lines;

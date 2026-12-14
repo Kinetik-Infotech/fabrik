@@ -154,7 +154,7 @@ export function answerRows(parts, answer) {
  * its own 10 parts, until none waits for the person, the time limit passes, or stop() names a reason. claude({ system,
  * user }) runs one call, as runClaude does. onMade(n) is told the parts saved so far, across the calls. Returns { saved,
  * failed, passed_over, calls, side_by_side, stopped, seconds }. Throws ConnectionsStopped, with each call's parts handed
- * back, when claude stops for a usage limit or fails.
+ * back, when claude stops for a usage limit or fails, with made, the { saved, failed, passed_over } kept before it.
  */
 export async function readConnections({ call, file, claude = runClaude, timeLimitMs, clock = Date.now, stop = () => null, onMade = () => {}, calls: sideBySide = DEFAULT_CALLS }) {
   const started = clock();
@@ -204,7 +204,12 @@ export async function readConnections({ call, file, claude = runClaude, timeLimi
 
   const ended = await Promise.allSettled(Array.from({ length: loops }, () => loop().catch(err => { problem ??= err; throw err; })));
   const errors = ended.filter(e => e.status === "rejected").map(e => e.reason);
-  if (errors.length) throw errors.find(e => e instanceof ConnectionsStopped) ?? errors[0];
+  if (errors.length) {
+    const err = errors.find(e => e instanceof ConnectionsStopped) ?? errors[0];
+    // The parts kept before the stop are saved, so the run counts them.
+    if (err instanceof ConnectionsStopped) err.made = { saved, failed, passed_over: passedOver };
+    throw err;
+  }
   return { saved, failed, passed_over: passedOver, calls: made, side_by_side: loops, stopped: stopped ?? "nothing waits",
     seconds: Math.round((clock() - started) / 1000) };
 }
