@@ -118,8 +118,8 @@ for (const answer of ["", "no", "y"]) {
   test(`a sign-in with one account, answered ${JSON.stringify(answer)}: nothing is put up or saved, and it says how to sign in to another account`, async t => {
     const s = stage(t, { projects: [NAME] });
     s.answers.push(answer);
-    await assert.rejects(s.go(), { message: `fabrik put nothing up. To put this fabrik's pages on another Cloudflare account, delete the folder ${join(wranglerHome(s.home), ".wrangler")}, `
-      + "then run this command again in a terminal, and sign in in the browser as a person on that account." });
+    await assert.rejects(s.go(), { message: `fabrik put nothing up. To put this fabrik's pages on another Cloudflare account, delete the folder ${join(wranglerHome(s.home), ".wrangler")}. `
+      + "Then run this command again in a terminal, and sign in in the browser as a person on that account." });
     assert.deepEqual(s.asked, [CONFIRM]);
     assert.ok(!s.log().some(x => x.args[0] === "pages"), "nothing is put up");
     assert.ok(!existsSync(accountsFile(s.home)), "no account is saved");
