@@ -123,8 +123,10 @@ begin
 end $$;
 revoke all on function fabrik_private.close_connections_jobs() from public, anon, authenticated;
 
--- Once: a device connections job for each file in a scope the graph reader reads whose parts still wait to be read and
--- which has no open connections job, as fabrik_private.file_text_jobs gives one when file search takes a file's text.
+-- Once: a device connections job for each file in a scope the graph reader reads whose latest text still has a part
+-- waiting to be read, and which has no open connections job, as fabrik_private.file_text_jobs gives one when file search
+-- takes a file's text. A part waits as file_search.graph_waiting counts it: not read, not superseded, not withheld and
+-- not failed. It starts from those parts alone, through chunk_graph_waiting, never from every part of every file.
 do $u$
 begin
  if to_regprocedure('file_search.claim_graph_for_device(uuid,text[],uuid,integer)') is null
@@ -134,13 +136,14 @@ begin
  perform fabrik_private.enqueue_job('device', 'connections', f.bucket_id,
   jsonb_build_object('file', f.object_id, 'name', f.name, 'version', f.version_id), 6, 'connections:'||f.object_id, false,
   file_search.worker_wait())
- from (select distinct on (v.object_id) v.object_id, v.bucket_id, v.name, v.version_id from file_search.file_version v
+ from (select distinct on (v.object_id) v.object_id, v.bucket_id, v.name, v.version_id
+   from (select distinct c.version_id from file_search.chunk c
+     where not c.graph_read and not c.superseded and not c.withheld
+      and not exists (select 1 from file_search.chunk_extraction_attempt t where t.chunk_id=c.chunk_id and t.state='failed')) w
+   join file_search.file_version v on v.version_id=w.version_id
    where v.state='extracted' and v.object_id is not null and v.bucket_id=any(fabrik_private.graph_reader_buckets())
     and exists (select 1 from fabrik.scope s where s.code=v.bucket_id)
-    and exists (select 1 from file_search.chunk c where c.version_id=v.version_id
-     and not exists (select 1 from file_search.chunk_extraction x where x.chunk_id=c.chunk_id)
-     and not exists (select 1 from file_search.chunk_extraction_attempt t where t.chunk_id=c.chunk_id and t.state='failed'))
-   order by v.object_id, v.version_id) f
+   order by v.object_id, v.queued_at desc) f
  where not exists (select 1 from fabrik_private.job j where j.dedupe_key='connections:'||f.object_id and j.state in ('waiting','claimed'));
 end $u$;
 

@@ -247,18 +247,20 @@ end $t$;
 
 -- Upgrade 0064-jobs-back-to-computers, once: a file whose parts still wait for connections, and whose job was closed when
 -- the graph reader was turned on before the upgrade, gets a device connections job again. A file with no part waiting,
--- and a file whose job is still open, get none.
+-- a file whose unread parts are all withheld, which the graph reader never reads, and a file whose job is still open,
+-- get none.
 create table conn_check.restore (k text primary key, file uuid);
 do $t$
 declare lost uuid:=pg_temp.upload('conn_a', 'files/lost.md', 3); read_all uuid:=pg_temp.upload('conn_a', 'files/read.md', 2);
- open_file uuid:=pg_temp.upload('conn_a', 'files/open.md', 2);
+ open_file uuid:=pg_temp.upload('conn_a', 'files/open.md', 2); held uuid:=pg_temp.upload('conn_a', 'files/held.md', 2);
 begin
  update fabrik_private.job set lane='session', fallback_after=null, state='done', finished_at=clock_timestamp(),
   result=jsonb_build_object('closed_by', 'fabrik', 'reason', 'Connections are on, so the graph reader reads the file''s parts that wait')
- where kind='connections' and payload->>'file' in (lost::text, read_all::text);
+ where kind='connections' and payload->>'file' in (lost::text, read_all::text, held::text);
  insert into file_search.chunk_extraction(chunk_id, object_id, entities, relations, saved_by)
   select c.chunk_id, c.object_id, 0, 0, (select actor from conn_check.who where k='pat') from file_search.chunk c where c.object_id=read_all;
- insert into conn_check.restore values ('lost', lost), ('read', read_all), ('open', open_file);
+ update file_search.chunk set withheld=true where object_id=held;
+ insert into conn_check.restore values ('lost', lost), ('read', read_all), ('open', open_file), ('held', held);
 end $t$;
 \i :jobs_upgrade
 \i :jobs_upgrade
@@ -271,9 +273,11 @@ begin
   perform pg_temp.fail('the upgrade gave the file whose parts wait no device connections job', to_jsonb(j)); end if;
  if exists (select 1 from fabrik_private.job where kind='connections' and payload->>'file'=read_all::text and state='waiting') then
   perform pg_temp.fail('the upgrade gave a job to a file whose parts are all read', read_all); end if;
+ if exists (select 1 from fabrik_private.job where kind='connections' and payload->>'file'=(select file::text from conn_check.restore where k='held') and state='waiting') then
+  perform pg_temp.fail('the upgrade gave a job to a file whose unread parts are all withheld', (select file from conn_check.restore where k='held')); end if;
  if (select count(*) from fabrik_private.job where kind='connections' and payload->>'file'=open_file::text)<>1 then
   perform pg_temp.fail('the upgrade gave a second job to a file whose job is still open', open_file); end if;
- raise notice 'ok - upgrade 0064, run twice, gives a device connections job back to a file whose parts wait, and none to a file read or with an open job';
+ raise notice 'ok - upgrade 0064, run twice, gives a device connections job back to a file whose parts wait, and none to a file read, withheld or with an open job';
 end $t$;
 
 -- A computer claims an embed job that fell back to the hosted lane, and counts it among the jobs it may claim: no hosted
