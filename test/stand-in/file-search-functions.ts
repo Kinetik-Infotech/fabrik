@@ -935,8 +935,8 @@ try {
   const [afterWriter] = await rotaJob();
   const rota = await partsOf("rota.md");
   check("fabrik work claims the file's embed job only for a person who may change files in the scope, makes its vectors, and finishes it",
-    rotaQueued?.state === "waiting" && rotaQueued.lane === "device" && readerWork.code === 0 && /Ran 0 jobs/.test(readerWork.text) && afterReader?.state === "waiting"
-      && writerWork.code === 0 && /Ran [1-9]\d* jobs .* 0 failed/.test(writerWork.text) && afterWriter?.state === "done" && afterWriter.claimed_by === writerActor
+    rotaQueued?.state === "waiting" && rotaQueued.lane === "device" && readerWork.code === 0 && /Nothing waits for this computer\./.test(readerWork.text) && afterReader?.state === "waiting"
+      && writerWork.code === 0 && /Made [\d,]+ (part|sentence)/.test(writerWork.text) && /[1-9][\d,]* jobs? finished\./.test(writerWork.text) && !/A job failed/.test(writerWork.text) && afterWriter?.state === "done" && afterWriter.claimed_by === writerActor
       && rota.length > 0 && rota.every((p) => p.state === "embedded" && p.claimed_by === writerActor),
     { rotaQueued, readerWork: readerWork.text, afterReader, writerWork: writerWork.text, afterWriter, rota });
   // Files' text read on the person's own computer. Each claim and save here is fabrik's own function, as the person,
@@ -1065,7 +1065,7 @@ try {
   const [{ extractLeft }] = await sql`select file_search.has_work('extract') as "extractLeft"`;
   const [{ extractCallsAfter }] = await sql`select count(*)::int as "extractCallsAfter" from file_search.worker_call where job = 'extract'`;
   check("fabrik work reads the uploaded PDF on the person's computer, makes its parts' vectors there, and leaves the worker nothing to read",
-    JSON.stringify(queuedForInvoice.map((j) => [j.kind, j.state])) === '[["extract","waiting"]]' && invoiceWork.code === 0 && /0 failed/.test(invoiceWork.text)
+    JSON.stringify(queuedForInvoice.map((j) => [j.kind, j.state])) === '[["extract","waiting"]]' && invoiceWork.code === 0 && !/A job failed/.test(invoiceWork.text) && /jobs? finished\./.test(invoiceWork.text)
       && invoice?.state === "extracted" && invoice.read_by === "device" && invoiceParts.length === 2
       && invoiceParts.every((p) => p.state === "embedded" && p.claimed_by === writerActor)
       && doneForInvoice.every((j) => j.state === "done" && j.claimed_by === writerActor) && doneForInvoice.length === 2
@@ -1105,7 +1105,7 @@ try {
   const diary = await versionOf("owner_private", "diary.md");
   const diaryParts = await sql`select c.state, c.claimed_by from file_search.chunk c where c.version_id = ${diary?.version_id ?? null}`;
   check("a person's own private scope, made by an administrator, is read and its vectors made by the person's own fabrik work",
-    ownScope?.is_private === true && ownWork.code === 0 && /0 failed/.test(ownWork.text) && diary?.state === "extracted" && diary.read_by === "device"
+    ownScope?.is_private === true && ownWork.code === 0 && !/A job failed/.test(ownWork.text) && /jobs? finished\./.test(ownWork.text) && diary?.state === "extracted" && diary.read_by === "device"
       && diaryParts.length > 0 && diaryParts.every((p) => p.state === "embedded" && p.claimed_by === ownerActor),
     { ownScope, ownWork: ownWork.text, diary, diaryParts });
   await Deno.remove(home, { recursive: true });

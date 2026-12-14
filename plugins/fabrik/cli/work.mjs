@@ -418,7 +418,9 @@ async function waiting(call, kinds) {
  * recent }. current is the job it holds, { kind, name, stage, since, made }. recent is the jobs it ended last, newest
  * first, each { kind, name, ok, made, seconds }. A handler is also given step(detail), which says where it is in its job. stop()
  * is true once the person asks the run to stop: the job it holds is handed back. Returns the jobs done, failed and handed back, the
- * results of those done, the progress of those handed back, the reasons of those failed, and why it stopped.
+ * results of those done, the progress of those handed back, the reasons of those failed, the reasons a kind was left
+ * for others as skipped, what the run made as made, why it stopped, and its time limit. made counts, over the jobs done and those handed
+ * back, the parts' and sentences' vectors, the files whose text was read and the parts read for connections.
  */
 export async function work({ call, handlers, note = () => {}, battery = () => onBattery(), stop = () => false, clock = Date.now, timeLimitMs = RUN_LIMIT_MS }) {
   const started = clock();
@@ -426,7 +428,16 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
   // the claims that follow.
   let kinds = Object.keys(handlers);
   let done = 0, failed = 0, released = 0, stopped = "nothing waits";
-  const problems = [], results = [], progress = [];
+  const problems = [], results = [], progress = [], skipped = [];
+  const made = { parts: 0, sentences: 0, files_read: 0, connections: 0 };
+  // What a job made counts whether it finished or was handed back part done, so a file too big for one run still shows
+  // its progress.
+  const tally = (kind, r) => {
+    if (!r) return;
+    if (kind === "embed") { made.parts += Number(r.embedded?.chunk) || 0; made.sentences += Number(r.embedded?.sentence) || 0; }
+    if (kind === "extract") made.files_read += Number(r.read) || 0;
+    if (kind === "connections") made.connections += Number(r.saved) || 0;
+  };
   // What the pane shows: the job the run holds, as current, and the last jobs it ended, newest first, as recent.
   const recent = [];
   let w = { total: 0, kinds: {} }, current = null, noted = 0;
@@ -458,8 +469,10 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
     catch (err) {
       if (err instanceof ConnectionsStopped) {
         // The job goes back with none of its attempts used, and the run takes no more of its kind.
+        // It is no failure: the job waits for another computer or the graph reader.
         try { await call("fabrik_release_job", { p_job: job.job_id, p_progress: {} }); released++; } catch {}
-        if (!problems.includes(err.reason)) problems.push(err.reason);
+        tally(job.kind, err.made);
+        if (!skipped.some(x => x.kind === job.kind && x.reason === err.reason)) skipped.push({ kind: job.kind, reason: err.reason });
         kinds = kinds.filter(k => k !== job.kind);
         current = null;
         continue;
@@ -470,7 +483,7 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
         try {
           const back = await call("fabrik_release_job", { p_job: job.job_id, p_progress: err.progress ?? {} });
           if (back?.refused) { failed++; if (!problems.includes(back.problem)) problems.push(back.problem); }
-          else { released++; progress.push(err.progress ?? {}); }
+          else { released++; progress.push(err.progress ?? {}); tally(job.kind, err.progress); }
         } catch (e) { failed++; const p = message(e); if (!problems.includes(p)) problems.push(p); }
         stopped = stop() ? "asked" : err.reason;
         current = null;
@@ -483,7 +496,7 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
       const ended = await call("fabrik_finish_job", { p_job: job.job_id, ...(problem ? { p_error: problem } : { p_result: result ?? {} }) });
       if (ended?.refused) problem ??= ended.problem;
     } catch (err) { problem ??= message(err); }
-    if (problem) { failed++; if (!problems.includes(problem)) problems.push(problem); } else { done++; results.push(result ?? {}); }
+    if (problem) { failed++; if (!problems.includes(problem)) problems.push(problem); } else { done++; results.push(result ?? {}); tally(job.kind, result); }
     recent.unshift({ kind: job.kind, name: current.name, ok: !problem, made: current.made ?? null, seconds: Math.round((clock() - began) / 1000) });
     recent.length = Math.min(recent.length, RECENT);
     current = null;
@@ -491,13 +504,61 @@ export async function work({ call, handlers, note = () => {}, battery = () => on
   current = null;
   w = { total: 0, kinds: {} };
   tell();
-  return { done, failed, released, stopped, problems, results, progress, seconds: Math.round((clock() - started) / 1000) };
+  return { done, failed, released, stopped, problems, results, progress, skipped, made, time_limit_ms: timeLimitMs,
+    seconds: Math.round((clock() - started) / 1000) };
+}
+
+const n = x => x.toLocaleString("en-GB");
+const plural = (x, one, many) => `${n(x)} ${x === 1 ? one : many}`;
+
+const span = ms => ms >= 60_000 ? plural(Math.round(ms / 60_000), "minute", "minutes")
+  : ms >= 1000 ? plural(Math.round(ms / 1000), "second", "seconds") : plural(ms, "millisecond", "milliseconds");
+
+/** Why a run stopped, in words. */
+const STOPPED = {
+  "nothing waits": () => "Nothing more waits for this computer.",
+  "time limit": r => `Stopped after ${span(r.time_limit_ms ?? RUN_LIMIT_MS)}, as each run does.`,
+  battery: () => "Stopped because this computer went onto its battery.",
+  asked: () => "Stopped because you asked.",
+};
+
+/** The lines fabrik work prints at the end of a run, from work's result: what it made, the jobs it finished, left part
+ * done and failed, why it stopped, the connections it left to others and why, and why each job failed. A job handed
+ * back unused, as connections are when claude can't read them, is no job the run worked. */
+export function runLines(result) {
+  const m = result.made ?? {};
+  const vectors = [m.sentences ? plural(m.sentences, "sentence's vector", "sentences' vectors") : null,
+    m.parts ? plural(m.parts, "part's vector", "parts' vectors") : null].filter(Boolean);
+  const reads = [m.files_read ? `${plural(m.files_read, "file's", "files'")} text` : null,
+    m.connections ? `${plural(m.connections, "part", "parts")} for connections` : null].filter(Boolean);
+  const clauses = [vectors.length ? `made ${vectors.join(" and ")}` : null, reads.length ? `read ${reads.join(" and ")}` : null].filter(Boolean);
+  const lines = [];
+  const worked = result.done + result.failed + (result.progress?.length ?? 0);
+  const took = `in ${n(result.seconds)} s`;
+  if (clauses.length) { const said = clauses.join(", and "); lines.push(`${said[0].toUpperCase()}${said.slice(1)} ${took}.`); }
+  else if (worked && !result.done) lines.push(`Made nothing ${took}.`);
+  const jobs = [];
+  // A run of jobs that make none of the things counted above, such as profiles, says its time here.
+  if (result.done) jobs.push(`${plural(result.done, "job", "jobs")} finished${clauses.length ? "" : ` ${took}`}.`);
+  if (result.progress?.length) jobs.push(`${plural(result.progress.length, "job isn't", "jobs aren't")} finished yet: the next run carries on where this one stopped.`);
+  if (result.failed) jobs.push(`${plural(result.failed, "job", "jobs")} failed.`);
+  if (jobs.length) lines.push(jobs.join(" "));
+  const idle = result.stopped === "nothing waits";
+  lines.push(idle && result.skipped?.length ? "Nothing more waits that this computer can do." : idle && !worked ? "Nothing waits for this computer."
+    : STOPPED[result.stopped]?.(result) ?? `Stopped: ${result.stopped}.`);
+  for (const s of result.skipped ?? []) {
+    const hint = /not signed in/.test(s.reason) ? " Sign in with claude auth login in a terminal, and the next run reads them." : "";
+    // Only the connections handler leaves its kind to others.
+    lines.push(`Connections are left for another computer or the graph reader. ${s.reason.replace(/[.\s]+$/, "")}.${hint}`);
+  }
+  for (const problem of result.problems) lines.push(`A job failed: ${problem}`);
+  return lines;
 }
 
 /** fabrik work, in the agent folder, with the lock held. While the watch setting is on, keepCurrent runs first: it
  * sends the watched folders' changed files and checks WhatsApp, and says what it did. Returns the exit code; quiet
  * unless say is given. */
-export async function runWork({ folder, call, handlers, env = process.env, say = () => {}, battery = () => onBattery(), keepCurrent = null }) {
+export async function runWork({ folder, call, handlers, env = process.env, say = () => {}, battery = () => onBattery(), keepCurrent = null, timeLimitMs = RUN_LIMIT_MS }) {
   if (workOff(env)) { say("The fabrik plugin's work setting is off."); return 0; }
   if (battery() === true) { say("This computer runs on its battery, so fabrik runs no jobs."); return 0; }
   if (!takeLock(folder)) { say("fabrik work already runs for this folder."); return 0; }
@@ -506,9 +567,8 @@ export async function runWork({ folder, call, handlers, env = process.env, say =
       // A failure here is said, and the jobs still run.
       try { await keepCurrent(); } catch (err) { say(`Keeping your systems current stopped: ${message(err)}`); }
     }
-    const result = await work({ call, handlers, battery, stop: () => stopAsked(folder), note: (n, detail) => noteJobs(folder, n, { detail }) });
-    say(`Ran ${result.done + result.failed + result.released} jobs in ${result.seconds} s: ${result.done} done, ${result.failed} failed, ${result.released} handed back unfinished. Stopped: ${result.stopped}.`);
-    for (const problem of result.problems) say(`A job failed: ${problem}`);
+    const result = await work({ call, handlers, battery, timeLimitMs, stop: () => stopAsked(folder), note: (n, detail) => noteJobs(folder, n, { detail }) });
+    for (const line of runLines(result)) say(line);
     return 0;
   } catch (err) {
     // A project without the job queue, upgrade 0031-job-queue, has nothing to claim.

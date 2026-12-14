@@ -7,7 +7,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeReady, connectionCalls, connectionsOff, PARTS_PER_CALL, readConnections, runClaude } from "../cli/connections.mjs";
-import { connectionsHandler, work } from "../cli/work.mjs";
+import { connectionsHandler, runLines, work } from "../cli/work.mjs";
 
 /** A stand-in claude: it keeps its arguments and its standard input, then answers as STAND_IN_CLAUDE says. "parts"
  * answers the first part well, the second with more entities than a part takes, and leaves out the third; "limit"
@@ -104,7 +104,8 @@ test("at claude's usage limit the parts go back unread, the job goes back unused
   assert.equal(result.done, 0);
   assert.equal(result.failed, 0);
   assert.equal(result.released, 1);
-  assert.match(result.problems[0], /usage limit/);
+  assert.deepEqual(result.problems, [], "a usage limit is no failed job");
+  assert.match(result.skipped[0].reason, /usage limit/);
   assert.deepEqual(s.recorded[0], ["p1", "p2", "p3"].map(part_id => ({ part_id, release: true })));
   assert.deepEqual(s.released.map(r => r.p_job), ["job-1"]);
   assert.equal(s.jobs.length, 1, "the second connections job is left for another run");
@@ -120,7 +121,10 @@ test("a computer whose claude is not signed in, or missing, claims no part, and 
   const result = await work({ call, handlers: { connections: connectionsHandler({ ready: () => ready }) }, battery: () => false, timeLimitMs: 60_000 });
   assert.equal(s.claims, 0);
   assert.equal(result.released, 1);
-  assert.deepEqual(result.problems, ["Claude Code is not signed in on this computer"]);
+  assert.deepEqual(result.problems, [], "claude not signed in is no failed job");
+  assert.deepEqual(result.skipped, [{ kind: "connections", reason: "Claude Code is not signed in on this computer" }]);
+  assert.deepEqual(runLines(result), ["Nothing more waits that this computer can do.",
+    "Connections are left for another computer or the graph reader. Claude Code is not signed in on this computer. Sign in with claude auth login in a terminal, and the next run reads them."]);
   assert.equal(connectionsOff({ CLAUDE_PLUGIN_OPTION_CONNECTIONS: "Off" }), true);
   assert.equal(connectionsOff({}), false);
 });
@@ -187,6 +191,28 @@ test("a stop asked while three calls read lets each call finish the parts it hol
   assert.equal(s.handedOut.length, 30, "no call claims after the stop");
   assert.deepEqual(s.released, [], "the parts each call held were read, so none goes back");
   assert.deepEqual([...s.recorded].sort(), [...s.handedOut].sort());
+});
+
+test("a run stopped by claude's usage limit counts the parts it saved before, and leaves the rest to others", async () => {
+  const { call: partsCall, s } = parts(40);
+  const jobs = [{ job_id: "job-1", kind: "connections", payload: { file: "file-1" } }];
+  const released = [];
+  const call = async (fn, args) => {
+    if (fn === "fabrik_claim_job") return { job: jobs.shift() ?? null };
+    if (fn === "fabrik_waiting_jobs") return { waiting: [] };
+    if (fn === "fabrik_release_job") { released.push(args.p_job); return {}; }
+    return partsCall(fn, args);
+  };
+  const { claude: answer } = slowClaude(0);
+  let n = 0;
+  const claude = o => (++n <= 2 ? answer(o) : { ok: false, limit: true, reason: "claude stopped with exit code 1: You've hit your limit." });
+  const result = await work({ call, handlers: { connections: connectionsHandler({ ready: () => ({ ok: true }), claude, calls: 1 }) }, battery: () => false, timeLimitMs: 60_000 });
+
+  assert.equal(s.recorded.length, 20);
+  assert.deepEqual(released, ["job-1"]);
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(runLines({ ...result, seconds: 0 }), ["Read 20 parts for connections in 0 s.", "Nothing more waits that this computer can do.",
+    "Connections are left for another computer or the graph reader. Claude's usage limit stopped the reading of connections: claude stopped with exit code 1: You've hit your limit."]);
 });
 
 test("when one of three calls fails, every part claimed and not read goes back, and the others claim no more", async () => {

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { embedHandler, extractHandler, LOCK_FILE, noteJobs, STOP_FILE, stopAsked, onBattery, readLock, releaseLock, RUN_LIMIT_MS, runWork, takeLock, watchOn, work, workOff } from "../cli/work.mjs";
+import { embedHandler, extractHandler, LOCK_FILE, noteJobs, STOP_FILE, stopAsked, onBattery, readLock, releaseLock, RUN_LIMIT_MS, runLines, runWork, takeLock, watchOn, work, workOff } from "../cli/work.mjs";
 import { run, shouldWork } from "../hooks/session-history.mjs";
 
 const folder = () => realpathSync(mkdtempSync(join(tmpdir(), "fabrik-work-")));
@@ -96,6 +96,44 @@ test("a run that reaches its time limit partway through a file hands the job bac
   const second = await work({ call: q.call, handlers, battery: () => false, timeLimitMs: 100 });
   assert.equal(q.released.length, 2, "the next run did not take up the job handed back");
   assert.equal(second.released, 1);
+});
+
+test("a run cut short in a long file says the vectors it made and that the next run carries on, not that nothing was done", async () => {
+  const q = longFile([job(1)]);
+  const dir = folder();
+  const said = [];
+  assert.equal(await runWork({ folder: dir, call: q.call, handlers: { embed: embedHandler(slowModel) }, env: {}, say: l => said.push(l), battery: () => false, timeLimitMs: 100 }), 0);
+  const parts = q.recorded.length;
+  assert.ok(parts > 0);
+  assert.deepEqual(said, [`Made ${parts} parts' vectors in 0 s.`, "1 job isn't finished yet: the next run carries on where this one stopped.",
+    "Stopped after 100 milliseconds, as each run does."]);
+});
+
+test("the run's lines count every kind it made, the jobs finished and left part done, and say when nothing waits", () => {
+  const base = { done: 0, failed: 0, released: 0, problems: [], progress: [], skipped: [], seconds: 0, stopped: "nothing waits" };
+  assert.deepEqual(runLines(base), ["Nothing waits for this computer."]);
+  assert.deepEqual(runLines({ ...base, done: 4, released: 1, progress: [{}], seconds: 301, stopped: "time limit",
+    made: { sentences: 26400, parts: 1, files_read: 2, connections: 40 } }), [
+    "Made 26,400 sentences' vectors and 1 part's vector, and read 2 files' text and 40 parts for connections in 301 s.",
+    "4 jobs finished. 1 job isn't finished yet: the next run carries on where this one stopped.",
+    "Stopped after 5 minutes, as each run does."]);
+  assert.deepEqual(runLines({ ...base, done: 1, failed: 1, problems: ["The file was not read on this computer."], made: { files_read: 1 } }), [
+    "Read 1 file's text in 0 s.", "1 job finished. 1 job failed.", "Nothing more waits for this computer.", "A job failed: The file was not read on this computer."]);
+});
+
+test("a run of jobs that make no vectors, text or connections says the jobs it finished and its time, and a run of failures counts each", async () => {
+  const queue = jobs => async (fn, args) => {
+    if (fn === "fabrik_claim_job") return { job: jobs.shift() ?? null };
+    if (fn === "fabrik_waiting_jobs") return { waiting: [] };
+    return {};
+  };
+  const two = [{ job_id: "j1", kind: "profile", payload: {} }, { job_id: "j2", kind: "profile", payload: {} }];
+  const profiled = await work({ call: queue(two), handlers: { profile: async () => ({ rows: 10, fields: 3 }) }, battery: () => false });
+  assert.deepEqual(runLines({ ...profiled, seconds: 3 }), ["2 jobs finished in 3 s.", "Nothing more waits for this computer."]);
+  const three = ["j1", "j2", "j3"].map(job_id => ({ job_id, kind: "embed", payload: { file: "f" } }));
+  const failing = await work({ call: queue(three), handlers: { embed: async () => { throw new Error("The model did not load."); } }, battery: () => false });
+  assert.deepEqual(runLines({ ...failing, seconds: 0 }), ["Made nothing in 0 s.", "3 jobs failed.", "Nothing more waits for this computer.",
+    "A job failed: The model did not load."]);
 });
 
 test("a run that goes onto battery between claims of parts hands the job back at once", async () => {
