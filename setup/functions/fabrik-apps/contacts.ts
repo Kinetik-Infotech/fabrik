@@ -309,7 +309,7 @@ const contactDelete = tool({
 const contactExport = tool({
   name: "contact_export",
   description: "Everything fabrik holds on one contact that the signed-in person may read, to hand over or to review: the contact itself, the groups it belongs to, " +
-    "the records that mention it (a note saved with remember linking mentions to it, for one), and the records it wrote: those it links to with authored, then those that link to it with authored_by. Deleted records are left out. " +
+    "the records that mention it (a note saved with remember linking mentions to it, for one), and the records it wrote. Those are the records it links to with authored, then those that link to it with authored_by. Deleted records are left out. " +
     "Answers contact (record_id, name, type, scope_id, saved_at, properties), groups (record_id, name), mentioned_in and authored, each item with record_id, title, kind, type, summary " +
     "(the record's summary, description or question), relation and note, and counts. " +
     "Mail and files are not in fabrik's records, so they are not here: not_included says so.",
