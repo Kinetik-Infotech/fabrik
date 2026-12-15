@@ -4002,10 +4002,13 @@ try {
     await tx`select fabrik.fabrik_change_properties('Tide post 1', 'Connector test edition', '{"edition":"second"}'::jsonb)`;
   });
   // The other 1008 posts and 28 notes are copies of Tide post 2 and Quay note 2, each with its own record, version and
-  // link, written straight into the tables with the triggers off. 1036 saves through fabrik_save_version took the step
-  // over its 2 minutes, and contact_export only reads what they leave.
+  // link. They are written straight into the tables, as their owner, with the guards that let only a save write them
+  // turned off until the copy ends. 1036 saves through fabrik_save_version take 18 s, and contact_export reads only the rows.
   await sql.begin(async (tx) => {
-    await tx`set local session_replication_role = replica`;
+    await tx`set local role fabrik_owner`;
+    await tx`alter table fabrik.record disable trigger record_immutable`;
+    await tx`alter table fabrik.record_version disable trigger version_immutable`;
+    await tx`alter table fabrik.version_link disable trigger link_immutable`;
     await tx`create temp table mara_copy on commit drop as
       select i, gen_random_uuid() as record_id, gen_random_uuid() as version_id,
        case when i<=1010 then 'Tide post '||i else 'Quay note '||(i-1010) end as title,
@@ -4015,10 +4018,15 @@ try {
       from mara_copy c join fabrik.record_version v on v.version_id = c.from_version join fabrik.record r on r.record_id = v.record_id`;
     await tx`insert into fabrik.record_version select (jsonb_populate_record(v, jsonb_build_object('version_id', c.version_id, 'record_id', c.record_id,
        'change_no', nextval('fabrik.change_no_seq'), 'request_id', gen_random_uuid(), 'recorded_at', clock_timestamp(), 'title', c.title,
+       -- An approval is used by one version alone, so each copy of a version saved under one names an approval of its own.
+       'authorisation_id', case when v.authority_mode = 'explicit_approval' then gen_random_uuid() else v.authorisation_id end,
        'payload', jsonb_set(v.payload, '{summary}', to_jsonb(repeat('The tide rose over the quay wall. ',20)||c.i))))).*
       from mara_copy c join fabrik.record_version v on v.version_id = c.from_version`;
     await tx`insert into fabrik.version_link select (jsonb_populate_record(l, jsonb_build_object('link_id', gen_random_uuid(), 'source_version_id', c.version_id))).*
       from mara_copy c join fabrik.version_link l on l.source_version_id = c.from_version`;
+    await tx`alter table fabrik.record enable trigger record_immutable`;
+    await tx`alter table fabrik.record_version enable trigger version_immutable`;
+    await tx`alter table fabrik.version_link enable trigger link_immutable`;
   });
   const maraOut = await tool(ownerToken, "link_records", { record: "Mara Quill", links: [{ target: "Tide post 2", relation: "authored" }], reason: "Mara wrote it" });
   const maraCalls = rpcCalls.length;
