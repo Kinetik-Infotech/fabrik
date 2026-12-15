@@ -60,7 +60,8 @@ grant execute on function fabrik_private.linked_rows(uuid,text[],text[],uuid,int
 -- items holds at most p_limit of them, 50 when it is not given and never more than 200, after p_after. Each item has
 -- record_id, kind, type, title, the first 300 characters of its summary, description or question, relation and note.
 -- next is the p_after that gives the next page, null on the last. count stops at 1000, and at_least is true when it
--- stopped there. The order is that of each record's latest version id, which is fixed but says nothing about time.
+-- stopped there. The order is that of each record's latest version id, which says nothing about time. A record saved
+-- again between two pages takes a new place in it, so the pages can miss it or give it twice.
 grant create on schema fabrik to fabrik_reader;
 set role fabrik_reader;
 create or replace function fabrik.fabrik_linked_page(p_record text, p_in text[], p_out text[], p_limit integer default 50,

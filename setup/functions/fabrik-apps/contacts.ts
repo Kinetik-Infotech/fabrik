@@ -313,6 +313,7 @@ const contactExport = tool({
     "Each item has record_id, title, kind, type, summary (the first 300 characters of the record's summary, description or question), relation and note. " +
     "A page holds up to limit items, 50 when it is not given. counts gives each list's length, and a count stops at 1000, with at_least true for that list when it stopped there. " +
     "For each list that has more, next gives the after to send with list for its next page. That answer holds the contact and that list's page only. " +
+    "A record saved again between two pages can move in the order, so the pages can miss it or give it twice. " +
     "Mail and files are not in fabrik's records, so they are not here: not_included says so.",
   input: z.object({
     contact: z.string().min(1).describe(CONTACT),

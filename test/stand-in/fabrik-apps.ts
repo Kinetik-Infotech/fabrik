@@ -3944,12 +3944,18 @@ try {
   // project's has_task link, as a link made by hand would. task_create then adds the 201st.
   n.big = await tool(ownerToken, "project_create", { title: "Breakwater repair", due: "2027-06-30T17:00:00Z" });
   const bigId = v(n.big)?.project?.record_id as string, bigScope = v(n.big)?.project?.scope_id as string;
-  const harbourTasks: string[] = [];
-  for (let i = 1; i <= 200; i++) {
-    const r = await rpc(ownerToken, "fabrik_add_record", { p_scope: bigScope, p_kind: "activity", p_title: `Harbour task ${i}`, p_reason: "Connector test task",
-      p_fields: { description: "", type: "Task", properties: {} }, p_parent: i < 200 ? bigId : null });
-    harbourTasks.push(r?.record_id);
-  }
+  // The owner's session, as the Data API opens one for the owner's token, for saves run in SQL.
+  const asOwner = async (tx: typeof sql) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: "authenticated", aal: "aal1" })}, true)`;
+    await tx`set local role authenticated`;
+  };
+  // The 200 tasks are saved with fabrik_add_record in one statement, not 200 calls through the Data API.
+  const harbourTasks: string[] = await sql.begin(async (tx) => {
+    await asOwner(tx);
+    const rows = await tx`select fabrik.fabrik_add_record(${bigScope}, 'activity', 'Harbour task '||i, 'Connector test task',
+      '{"description":"","type":"Task","properties":{}}'::jsonb, case when i<200 then ${bigId} end)->>'record_id' as id from generate_series(1,200) i order by i`;
+    return rows.map((r) => r.id);
+  });
   n.bigHeld = await tool(ownerToken, "link_records", { record: bigId, links: harbourTasks.map((t) => ({ target: t, relation: "has_task" })), reason: "Connector test tasks" });
   n.bigMore = await tool(ownerToken, "task_create", { title: "Harbour task 201", project: bigId });
   n.bigGet = await tool(ownerToken, "project_get", { project: bigId });
@@ -3983,20 +3989,36 @@ try {
   const mara = await tool(ownerToken, "contact_create", { name: "Mara Quill", email: "mara@example.com" });
   const maraId = v(mara)?.contact?.record_id as string, maraScope = v(mara)?.contact?.scope_id as string;
   const [{ version_id: maraVersion }] = await sql`select version_id::text from fabrik.record_version where record_id = ${maraId}::uuid order by change_no desc limit 1`;
-  const asOwner = async (tx: typeof sql) => {
-    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: "authenticated", aal: "aal1" })}, true)`;
-    await tx`set local role authenticated`;
-  };
   await sql.begin(async (tx) => {
     await asOwner(tx);
+    // Two posts and two notes are saved as any save is, the first note mentioning the contact at two places.
     await tx`select fabrik.fabrik_save_version(jsonb_build_object('request_id',gen_random_uuid(),'record_id',gen_random_uuid(),'scope_id',${maraScope}::uuid,
       'kind','evidence','expected_previous_version_id',null,'title',case when i<=1010 then 'Tide post '||i else 'Quay note '||(i-1010) end,'reason','Connector test post',
       'links',case when i=1011 then jsonb_build_array(jsonb_build_object('target_version_id',${maraVersion}::uuid,'relation','mentions','locator','first line'),
         jsonb_build_object('target_version_id',${maraVersion}::uuid,'relation','mentions','locator','last line'))
        else jsonb_build_array(jsonb_build_object('target_version_id',${maraVersion}::uuid,'relation',case when i<=1010 then 'authored_by' else 'mentions' end)) end,
       'payload',jsonb_build_object('summary',repeat('The tide rose over the quay wall. ',20)||i,'standing','stated','limitations','','source_reference',null,
-       'source_date',null,'type',case when i<=1010 then 'Post' else 'Note' end))) from generate_series(1,1040) i`;
+       'source_date',null,'type',case when i<=1010 then 'Post' else 'Note' end))) from unnest(array[1,2,1011,1012]) i`;
     await tx`select fabrik.fabrik_change_properties('Tide post 1', 'Connector test edition', '{"edition":"second"}'::jsonb)`;
+  });
+  // The other 1008 posts and 28 notes are copies of Tide post 2 and Quay note 2, each with its own record, version and
+  // link, written straight into the tables with the triggers off. 1036 saves through fabrik_save_version took the step
+  // over its 2 minutes, and contact_export only reads what they leave.
+  await sql.begin(async (tx) => {
+    await tx`set local session_replication_role = replica`;
+    await tx`create temp table mara_copy on commit drop as
+      select i, gen_random_uuid() as record_id, gen_random_uuid() as version_id,
+       case when i<=1010 then 'Tide post '||i else 'Quay note '||(i-1010) end as title,
+       (select v.version_id from fabrik.record_version v where v.title = case when i<=1010 then 'Tide post 2' else 'Quay note 2' end) as from_version
+      from generate_series(3,1040) i where i<>1011 and i<>1012`;
+    await tx`insert into fabrik.record select (jsonb_populate_record(r, jsonb_build_object('record_id', c.record_id, 'created_at', clock_timestamp()))).*
+      from mara_copy c join fabrik.record_version v on v.version_id = c.from_version join fabrik.record r on r.record_id = v.record_id`;
+    await tx`insert into fabrik.record_version select (jsonb_populate_record(v, jsonb_build_object('version_id', c.version_id, 'record_id', c.record_id,
+       'change_no', nextval('fabrik.change_no_seq'), 'request_id', gen_random_uuid(), 'recorded_at', clock_timestamp(), 'title', c.title,
+       'payload', jsonb_set(v.payload, '{summary}', to_jsonb(repeat('The tide rose over the quay wall. ',20)||c.i))))).*
+      from mara_copy c join fabrik.record_version v on v.version_id = c.from_version`;
+    await tx`insert into fabrik.version_link select (jsonb_populate_record(l, jsonb_build_object('link_id', gen_random_uuid(), 'source_version_id', c.version_id))).*
+      from mara_copy c join fabrik.version_link l on l.source_version_id = c.from_version`;
   });
   const maraOut = await tool(ownerToken, "link_records", { record: "Mara Quill", links: [{ target: "Tide post 2", relation: "authored" }], reason: "Mara wrote it" });
   const maraCalls = rpcCalls.length;
