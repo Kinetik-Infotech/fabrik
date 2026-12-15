@@ -467,6 +467,32 @@ grep -q "COMMIT" "$WORK/first" || { echo "FAIL the first of two parent links at 
 grep -q "ERROR:  23514: Circular activity relationship" "$WORK/out" \
   || { echo "FAIL two saves at once closed a loop of parents"; cat "$WORK/out"; exit 1; }
 echo "ok - of two saves at once that make two plans each other's parent, the first is kept and the second is refused as a loop"
+# A link saved while its relation's record is being deleted waits for the deletion, then is refused. A deletion while a
+# link with the relation is being saved waits for the save, then counts it and is refused. beside runs $2 as $3 in a
+# session named $1, which holds its transaction open until side.go has its row. It then runs $4 as $5 beside it, which
+# must wait for the first.
+admin="select set_config('request.jwt.claims',(select v::text from side.fixture where k='admin'),false); set role authenticated;"
+beside() {
+  side -U postgres -c "$3" -c "begin;" -c "select $2;" -c "reset role; select set_config('application_name','$1',false);" \
+    -c "do \$w\$ begin while not exists(select 1 from side.go where k='$1') loop perform pg_sleep(0.02); end loop; end \$w\$;" -c "commit;" >"$WORK/first" 2>&1 &
+  first=$!
+  waiton "exists(select 1 from pg_stat_activity where application_name='$1')" "the session $1 never held" || exit 1
+  side -U postgres -c "$5" -c "select $4;" >"$WORK/out" 2>&1 &
+  second=$!
+  waiton "exists(select 1 from pg_stat_activity a, pg_stat_activity h where h.application_name='$1' and h.pid=any(pg_blocking_pids(a.pid)))" \
+    "the session beside $1 never waited for it" || exit 1
+  side -U postgres -q -c "insert into side.go values('$1');"
+  wait $second; wait $first
+  grep -q "COMMIT" "$WORK/first" || { echo "FAIL the session $1 was not kept"; cat "$WORK/first"; exit 1; }
+}
+beside side-retiring "side.retire(true)" "$admin" "side.link_carried('Carried beside a deletion')" "$agent"
+grep -q 'ERROR:  23514: The link relation "carried_by" was deleted, so no new link may use it' "$WORK/out" \
+  || { echo "FAIL a link saved beside its relation's deletion was not refused"; cat "$WORK/out"; exit 1; }
+side -U postgres -q -c "$admin" -c "select side.retire(false);" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+beside side-linking "side.link_carried('Carried before a deletion')" "$agent" "side.retire(true)" "$admin"
+grep -q 'ERROR:  23514: The relation "carried_by" is in use: one record links with it in its latest version.' "$WORK/out" \
+  || { echo "FAIL a deletion beside a link with its relation was not refused"; cat "$WORK/out"; exit 1; }
+echo "ok - a link saved beside its relation's deletion waits, then is refused, and a deletion beside a link waits, then counts it"
 # A write under REPEATABLE READ is refused.
 side -U postgres -c "$agent" -c "begin isolation level repeatable read; select fabrik.fabrik_save_version((select v from side.fixture where k='request'),(select (v#>>'{}')::uuid from side.fixture where k='grant')); commit;" >"$WORK/out" 2>&1
 grep -q "ERROR:  25001: fabrik writes require READ COMMITTED" "$WORK/out" || { echo "FAIL a write under REPEATABLE READ was not refused"; cat "$WORK/out"; exit 1; }
