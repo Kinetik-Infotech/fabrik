@@ -189,8 +189,9 @@ const RELATION = "The link's relation, one of the relations get_reference with p
 const linkRecords = tool({
   name: "link_records",
   description: "Link one fabrik record to one or more others, saved as one new version of the record, as the signed-in person. " +
-    "Each link goes to its target's latest version, in the same scope. A link replaces the record's link of the same relation to the same target, " +
-    "and a parent link replaces the record's parent. Its other links are kept. At most 200 links; a list that names one link twice is refused. " +
+    "Each link goes to its target's latest version, in the same scope, and a list that names one link twice is refused. " +
+    "A link replaces the record's link of the same relation to the same target, and a parent link replaces the record's parent. Its other links are kept. " +
+    "A record keeps at most 200 links, so each post links to its author with authored_by, never the author to each post. " +
     "get_record shows a record's links.",
   input: z.object({
     record: z.string().min(1).describe("The record the links go from. " + RECORD),

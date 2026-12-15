@@ -20,7 +20,7 @@ const remember = tool({
   description: "Save something the person wants kept in fabrik, as a new record, as the signed-in person. By default it is a note: " +
     "an evidence record of type Note whose summary is text. type names what it is, such as Note, Decision, Idea or Person, and kind its fabrik kind " +
     "(evidence when left out; text becomes a model's description, an activity's description or a decision's question). properties keeps anything else " +
-    "about it, such as an email or a date. links joins it to records already saved, each by its target record and a relation, such as mentions or authored; " +
+    "about it, such as an email or a date. links joins it to records already saved, each by its target record and a relation, such as mentions or authored_by; " +
     "a deleted target is refused before anything is saved. " +
     "Answers the saved version: record_id, version_id, title and payload, and with links, each linked record's record_id, title, type, relation and note. " +
     "search and lookup_by_name find it afterwards; update_record changes it. " +
@@ -35,7 +35,7 @@ const remember = tool({
     reason: reasonFor("remember"),
     links: z.array(z.object({
       target: z.string().min(1).describe("The record to link to. " + RECORD),
-      relation: z.string().min(1).describe("The link's relation, such as mentions, authored, supports or describes; get_reference with part relations lists them."),
+      relation: z.string().min(1).describe("The link's relation, such as mentions, authored_by, supports or describes; get_reference with part relations lists them."),
       note: z.string().optional().describe("A note on the link."),
     })).min(1).max(200).optional().describe("Links from the new record to records already saved."),
   }),

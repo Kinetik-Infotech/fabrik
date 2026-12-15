@@ -26,7 +26,7 @@ The agent reads `account.js` and asks the person to confirm the handle is theirs
 3. It groups them by month, oldest first, and writes each month as one text: a line for each tweet, with its date and time, then its text. A reply is marked `replying to @handle`.
 4. For each month it calls `lookup_by_name` with the title `@handle tweets 2024-03`, and reads each match with `get_record`. A match whose `properties.month` and `handle` agree is already imported and is left alone. Otherwise it calls `ingest_document` with `path` `x/<handle>/2024-03.md`, `content` the month's text, `title` that title, and `properties`: `handle`, `month`, `tweetCount`, `body` (the whole text) and `source` `x`. Without `body`, the voice tools would read only the first 1000 characters, the summary.
 5. It calls `voice_tag_content` with `records` set to the saved `record_id`s, 50 at a time, `format` `social-post` and `mode` `human-only`.
-6. It calls `link_records` on the person's own contact, found with `contact_lookup` and made with `contact_create` when there is none, with an `authored` link to each month, up to 200 in a call.
+6. It calls `link_records` on each month with an `authored_by` link to the person's own contact, found with `contact_lookup` and made with `contact_create` when there is none. A record keeps at most 200 links, so each month carries the link, not the contact.
 7. It offers `voice_distil_profile`, and runs it only when the person says yes.
 
 ## The people they mention

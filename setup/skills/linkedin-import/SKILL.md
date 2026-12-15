@@ -39,9 +39,9 @@ The company is kept as `company` on the contact. fabrik has no relation for work
 
 The columns are Date, ShareLink, ShareCommentary, SharedUrl, MediaUrl and Visibility. A row with no commentary is left out.
 
-1. For each post the agent calls `remember` with `type` `SocialPost`, `title` the first words of the commentary, `text` the commentary, and `properties` `postedAt`, `url` (ShareLink) and `source` `linkedin`. `remember` takes at most 4000 characters, so a longer post is cut there, and the agent says which.
-2. It calls `voice_tag_content` with `records` set to the saved `record_id`s, 50 at a time, `format` `social-post` and `mode` `human-only`, so the voice tools learn from them.
-3. It calls `link_records` on the archive owner's contact, found with `contact_lookup` and made with `contact_create` when there is none, with an `authored` link to each post, up to 200 in a call.
+1. The agent finds the archive owner's contact with `contact_lookup`, or makes it with `contact_create` when there is none.
+2. For each post it calls `remember` with `type` `SocialPost`, `title` the first words of the commentary, and `text` the commentary. Its `properties` are `postedAt`, `url` (ShareLink) and `source` `linkedin`, and its `links` hold an `authored_by` link to the contact. A record keeps at most 200 links, so each post carries the link, not the contact. `remember` takes at most 4000 characters, so a longer post is cut there, and the agent says which.
+3. It calls `voice_tag_content` with `records` set to the saved `record_id`s, 50 at a time, `format` `social-post` and `mode` `human-only`, so the voice tools learn from them.
 4. It offers `voice_distil_profile`, and runs it only when the person says yes.
 
 ## Before and after

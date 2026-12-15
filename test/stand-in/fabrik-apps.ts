@@ -964,7 +964,7 @@ try {
       === JSON.stringify([["Quayside", "class", "The edge of a harbour where ships tie up.", ["quay"]]]), { term: seen.term, glossary: seen.glossary });
   check("save_relation_type adds a relation, and get_reference's relations gives it among the seeded ones",
     ok(seen.relation) && v(seen.relations)?.part === "relations"
-      && JSON.stringify(v(seen.relations)?.rows?.map((x: { code: string }) => x.code)) === JSON.stringify(["authored", "blocks", "depends_on", "describes", "has_step", "has_task", "member_of", "mentions", "moored_at", "parent", "supports"])
+      && JSON.stringify(v(seen.relations)?.rows?.map((x: { code: string }) => x.code)) === JSON.stringify(["authored", "authored_by", "blocks", "depends_on", "describes", "has_step", "has_task", "member_of", "mentions", "moored_at", "parent", "supports"])
       && v(seen.relations).rows.find((x: { code: string }) => x.code === "moored_at")?.description === "A vessel is moored at a quayside.", seen.relations);
   const [{ n: berthed }] = await sql`select count(*)::int as n from fabrik.relation_type where code = 'berthed_at'`;
   check("save_relation_type by a person who is not an administrator is refused, and adds nothing", said(seen.readerRelation) === "Administrator authority required" && berthed === 0, seen.readerRelation);
@@ -1437,6 +1437,7 @@ try {
   c.bobNote = await tool(ownerToken, "remember", { title: "Bob at the quay", text: "Bob Marsh met the ferry at the quay.", links: [{ target: "Bob Marsh", relation: "mentions" }] });
   c.bobAuthored = await tool(ownerToken, "remember", { title: "Bob's log", text: "Bob wrote this log of the tide.", type: "Document" });
   c.bobAuthorLink = await tool(ownerToken, "link_records", { record: "Bob Marsh", links: [{ target: "Bob's log", relation: "authored" }], reason: "Bob wrote it" });
+  c.bobTable = await tool(ownerToken, "remember", { title: "Bob's tide table", text: "Bob wrote this table of high water.", type: "Document", links: [{ target: "Bob Marsh", relation: "authored_by" }] });
   c.export = await tool(ownerToken, "contact_export", { contact: "Bob Marsh" });
   c.exportByEmail = await tool(ownerToken, "contact_export", { contact: "bo@example.com" });
   c.exportAnn = await tool(ownerToken, "contact_export", { contact: "Ann Lee" });
@@ -1507,11 +1508,12 @@ try {
       && JSON.stringify(cnames(c.listInGroupWords)) === '["Harbour Board"]' && JSON.stringify(v(c.listStatus)?.items) === "[]" && JSON.stringify(cnames(c.listSource)) === '["Bob Marsh"]'
       && said(c.listBadGroup) === 'Record unavailable: no Group you can read has the title "Nope"',
     { listAll: c.listAll, listInGroup: c.listInGroup, listInGroupWords: c.listInGroupWords, listStatus: c.listStatus, listSource: c.listSource, listBadGroup: c.listBadGroup });
-  check("contact_export returns the contact, its groups, the note that mentions it (saved with remember), and what it authored, each with title, kind, type and summary, found by name or by email",
+  check("contact_export returns the contact, its groups, the note that mentions it (saved with remember), and what it wrote by an authored link from it or an authored_by link to it, each with title, kind, type and summary, found by name or by email",
     ok(c.export) && v(c.export)?.contact?.record_id === bobId && JSON.stringify(v(c.export)?.groups?.map((g: { name: string }) => g.name)) === '["Harbour viewing"]'
       && JSON.stringify(v(c.export)?.mentioned_in) === JSON.stringify([{ record_id: v(c.bobNote)?.record_id, title: "Bob at the quay", kind: "evidence", type: "Note", summary: "Bob Marsh met the ferry at the quay.", relation: "mentions", note: null }])
-      && JSON.stringify(v(c.export)?.authored) === JSON.stringify([{ record_id: v(c.bobAuthored)?.record_id, title: "Bob's log", kind: "evidence", type: "Document", summary: "Bob wrote this log of the tide.", relation: "authored", note: null }])
-      && JSON.stringify(v(c.export)?.counts) === '{"groups":1,"mentioned_in":1,"authored":1}' && v(c.exportByEmail)?.contact?.record_id === bobId
+      && JSON.stringify(v(c.export)?.authored) === JSON.stringify([{ record_id: v(c.bobAuthored)?.record_id, title: "Bob's log", kind: "evidence", type: "Document", summary: "Bob wrote this log of the tide.", relation: "authored", note: null },
+        { record_id: v(c.bobTable)?.record_id, title: "Bob's tide table", kind: "evidence", type: "Document", summary: "Bob wrote this table of high water.", relation: "authored_by", note: null }])
+      && JSON.stringify(v(c.export)?.counts) === '{"groups":1,"mentioned_in":1,"authored":2}' && v(c.exportByEmail)?.contact?.record_id === bobId
       && JSON.stringify(v(c.exportAnn)?.mentioned_in?.map((x: { title: string; note: string }) => [x.title, x.note])) === '[["Lamp check, north","She checked it"]]',
     { export: c.export, exportByEmail: c.exportByEmail, exportAnn: c.exportAnn });
   check("contact_export, contact_update and contact_delete refuse a record that is not a contact, and group_manage one that is not a group, by name or by id",
