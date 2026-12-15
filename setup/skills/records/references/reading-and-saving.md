@@ -47,6 +47,8 @@ Every change, including a new record, is a call to `save_record`. To add a recor
 
 A link's `relation` is one of the relations `get_reference` with `part` `relations` returns, which setup seeds with `supports`, `describes`, `parent` and `depends_on`. An administrator adds another with `save_relation_type`, and a link naming a relation not on the list is refused. It points at an exact version in the same scope. `parent` and `depends_on` join activities only, a `parent` is a plan, and an activity has at most one.
 
+A version keeps at most 200 links, and each new version writes all of them again. So a link goes on the record there are many of and points at the one. Each post, file or document links to its author with `authored_by`, and the author's contact keeps no link for each one. A note links to each person it mentions with `mentions`, and a contact to its group with `member_of`, in the same way.
+
 **Authority.** Every actor except a human administrator needs the id of a grant that covers the change, and `save_record` finds it and passes it. An actor that needs a person's approval for every save passes the approval's id, from section 5, as `fabrik_save_version`'s `p_authorisation_id`. A human administrator may leave it out.
 
 The grant is found with `fabrik_get_authorisations`. It is a live grant in the record's scope, whose record kinds include the record's kind, and whose actions include every action the change needs. A new record needs `create`, and any new version needs `edit`. An activity's change of state also needs the action in section 4. A decision that is made or changed needs `decide`.

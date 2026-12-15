@@ -4,7 +4,7 @@
 // names (givenName, familyName, name, email, telephone, telegramUserId, jobTitle, source, status), as the maxy import
 // saves them. A group is a model record of type Group; a member is a person with a member_of link to it. Deleting a
 // contact is a soft delete, as delete_record's. contact_export reads what links to the person: a note that mentions them,
-// or something they authored.
+// or something they wrote, by the person's authored link to it or its authored_by link to the person.
 import { z } from "npm:zod@4.3.6";
 import { answer, refused, type Result, type Tool, tool } from "./tool.ts";
 import { data, GENERAL, isTrashed, named, newFields, reasonOf, setTrashed } from "./ported.ts";
@@ -309,7 +309,7 @@ const contactDelete = tool({
 const contactExport = tool({
   name: "contact_export",
   description: "Everything fabrik holds on one contact that the signed-in person may read, to hand over or to review: the contact itself, the groups it belongs to, " +
-    "the records that mention it (a note saved with remember linking mentions to it, for one), and the records it authored. Deleted records are left out. " +
+    "the records that mention it (a note saved with remember linking mentions to it, for one), and the records it wrote: those it links to with authored, then those that link to it with authored_by. Deleted records are left out. " +
     "Answers contact (record_id, name, type, scope_id, saved_at, properties), groups (record_id, name), mentioned_in and authored, each item with record_id, title, kind, type, summary " +
     "(the record's summary, description or question), relation and note, and counts. " +
     "Mail and files are not in fabrik's records, so they are not here: not_included says so.",
@@ -330,9 +330,12 @@ const contactExport = tool({
     if (!mentioned.ok) return mentioned.result;
     const authored = await rows("authored", "out");
     if (!authored.ok) return authored.result;
+    const writtenBy = await rows("authored_by", "in");
+    if (!writtenBy.ok) return writtenBy.result;
+    const wrote = [...authored.items, ...writtenBy.items.filter((x) => !authored.items.some((y) => y.record_id === x.record_id))];
     return answer({
-      contact: shown(one.record), groups, mentioned_in: mentioned.items, authored: authored.items,
-      counts: { groups: groups.length, mentioned_in: mentioned.items.length, authored: authored.items.length },
+      contact: shown(one.record), groups, mentioned_in: mentioned.items, authored: wrote,
+      counts: { groups: groups.length, mentioned_in: mentioned.items.length, authored: wrote.length },
       not_included: ["Mail and files are not in fabrik's records, so this export does not reach them."],
     });
   },

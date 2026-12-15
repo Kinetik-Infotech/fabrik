@@ -1,4 +1,4 @@
--- Checks the governed list of link relations against the real functions: the ten seeded relations
+-- Checks the governed list of link relations against the real functions: the eleven seeded relations
 -- exist with parent alone a single parent; a link with a relation not on the list is refused with a
 -- clear error; an administrator saves the relation with fabrik_save_relation_type and the same link
 -- then saves; an agent, though it holds create and edit on the reference scope, cannot save one;
@@ -19,7 +19,7 @@ declare h uuid:=gen_random_uuid(); ag uuid:=gen_random_uuid(); admin_id uuid; ag
 begin
  -- The seeds, as a new build holds them.
  select string_agg(code||':'||single_parent,',' order by code) into seeds from fabrik.relation_type;
- if seeds is distinct from 'authored:false,blocks:false,depends_on:false,describes:false,has_step:false,has_task:false,member_of:false,mentions:false,parent:true,supports:false' then
+ if seeds is distinct from 'authored:false,authored_by:false,blocks:false,depends_on:false,describes:false,has_step:false,has_task:false,member_of:false,mentions:false,parent:true,supports:false' then
   raise exception 'FAIL the seeded relations are %',seeds; end if;
 
  insert into auth.users(id) values(h),(ag);
@@ -128,10 +128,10 @@ begin
  if ans->'refused' is distinct from 'true'::jsonb or ans->>'problem' is distinct from 'Administrator authority required' then
   raise exception 'FAIL an agent saved a relation: %',ans; end if;
  ans:=fabrik.fabrik_list_relation_types();
- if jsonb_array_length(ans)<>11 or not ans @> '[{"code":"parent","single_parent":true},{"code":"quotes","single_parent":false}]' then
+ if jsonb_array_length(ans)<>12 or not ans @> '[{"code":"parent","single_parent":true},{"code":"quotes","single_parent":false}]' then
   raise exception 'FAIL the list of relations: %',ans; end if;
  execute 'reset role';
  if exists(select 1 from fabrik.relation_type where code='cites') then raise exception 'FAIL the refused relation was kept'; end if;
- raise exception 'PASS: relation types (ten seeds with parent alone a single parent, an unknown relation refused, a saved relation used, an agent refused, the list read)';
+ raise exception 'PASS: relation types (eleven seeds with parent alone a single parent, an unknown relation refused, a saved relation used, an agent refused, the list read)';
 end $w$;
 rollback;

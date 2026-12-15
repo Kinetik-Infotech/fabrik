@@ -41,7 +41,7 @@ The columns are Date, ShareLink, ShareCommentary, SharedUrl, MediaUrl and Visibi
 
 1. For each post the agent calls `remember` with `type` `SocialPost`, `title` the first words of the commentary, `text` the commentary, and `properties` `postedAt`, `url` (ShareLink) and `source` `linkedin`. `remember` takes at most 4000 characters, so a longer post is cut there, and the agent says which.
 2. It calls `voice_tag_content` with `records` set to the saved `record_id`s, 50 at a time, `format` `social-post` and `mode` `human-only`, so the voice tools learn from them.
-3. It calls `link_records` on the archive owner's contact, found with `contact_lookup` and made with `contact_create` when there is none, with an `authored` link to each post, up to 200 in a call.
+3. It calls `link_records` on each post with an `authored_by` link to the archive owner's contact, found with `contact_lookup` and made with `contact_create` when there is none. A record keeps at most 200 links, so each post carries the link, not the contact.
 4. It offers `voice_distil_profile`, and runs it only when the person says yes.
 
 ## Before and after

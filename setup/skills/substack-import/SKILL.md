@@ -26,7 +26,7 @@ Only rows of `posts.csv` with `is_published` true and `type` newsletter, podcast
 1. The agent turns the HTML into Markdown: headings, paragraphs, lists, quotes, code, links and emphasis. Images become their link.
 2. It calls `ingest_document` with `path` `substack/<publication>/<slug>.md`, `content` the Markdown, `title` the post's title, and `properties`: `substackPostId`, `publication`, `publishedAt` (`post_date`), `subtitle`, `isPaid` (true unless `audience` is everyone), `body` (the whole Markdown) and `source` `substack`. Without `body`, the voice tools would read only the first 1000 characters of the post, its summary.
 3. For the posts the person wrote, it calls `voice_tag_content` with `records` set to the saved `record_id`s, 50 at a time, `format` `article` and `mode` `human-only`. A post the person did not write is left untagged.
-4. For the same posts, it calls `link_records` on the person's own contact, found with `contact_lookup` and made with `contact_create` when there is none, with an `authored` link to each post, up to 200 in a call.
+4. For the same posts, it calls `link_records` on each one with an `authored_by` link to the person's contact, found with `contact_lookup` and made with `contact_create` when there is none. A record keeps at most 200 links, so each post carries the link, not the contact.
 5. It offers `voice_distil_profile`, and runs it only when the person says yes.
 
 ## Subscribers

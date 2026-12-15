@@ -49,7 +49,7 @@ For a contact the agent calls `contact_lookup` first, by email or name, and leav
 
 - A person named in a page, by a link or an `@` mention, is matched with `contact_lookup`. When one contact matches, the agent calls `link_records` on the page with a `mentions` link to it. When none or several match, it asks the person, and never makes a contact on its own.
 - A column that relates one row to another becomes a `link_records` link from the first row's record to the second's. Use `mentions`, and put the column's name in `note`. Links are made after every record is saved, since the target must exist. Both records must be in the same scope.
-- A page's author, when the person says it is a contact, is linked with `authored` from the contact to the page.
+- A page's author, when the person says it is a contact, is linked with `authored_by` from the page to the contact.
 
 ## After
 
