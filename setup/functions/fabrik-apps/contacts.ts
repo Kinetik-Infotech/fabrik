@@ -121,9 +121,6 @@ async function groupsOf(ctx: Parameters<typeof data>[0], record: string): Promis
   return { ok: true, items: (found.data as any[]).map((g) => ({ record_id: g.record_id, name: g.title })) };
 }
 
-/** What a linked record says of itself: its summary, its description or its question. */
-const sayingOf = (payload: Item): string => String(payload?.summary ?? payload?.description ?? payload?.question ?? "");
-
 const contactCreate = tool({
   name: "contact_create",
   description: "Save a contact in fabrik, as the signed-in person: a person, or an organization, someone the person deals with. " +
@@ -306,36 +303,51 @@ const contactDelete = tool({
   },
 });
 
+const LISTS = ["mentioned_in", "authored"] as const;
+
 const contactExport = tool({
   name: "contact_export",
   description: "Everything fabrik holds on one contact that the signed-in person may read, to hand over or to review: the contact itself, the groups it belongs to, " +
     "the records that mention it (a note saved with remember linking mentions to it, for one), and the records it wrote. Those are the records it links to with authored, then those that link to it with authored_by. Deleted records are left out. " +
-    "Answers contact (record_id, name, type, scope_id, saved_at, properties), groups (record_id, name), mentioned_in and authored, each item with record_id, title, kind, type, summary " +
-    "(the record's summary, description or question), relation and note, and counts. " +
+    "Answers contact (record_id, name, type, scope_id, saved_at, properties), groups (record_id, name), and a page of mentioned_in and of authored. " +
+    "Each item has record_id, title, kind, type, summary (the first 300 characters of the record's summary, description or question), relation and note. " +
+    "A page holds up to limit items, 50 when it is not given. counts gives each list's length, and a count stops at 1000, with at_least true for that list when it stopped there. " +
+    "For each list that has more, next gives the after to send with list for its next page. That answer holds the contact and that list's page only. " +
+    "A record saved again between two pages can move in the order, so the pages can miss it or give it twice. " +
     "Mail and files are not in fabrik's records, so they are not here: not_included says so.",
-  input: z.object({ contact: z.string().min(1).describe(CONTACT) }),
+  input: z.object({
+    contact: z.string().min(1).describe(CONTACT),
+    list: z.enum(LISTS).optional().describe("One list to page through, mentioned_in or authored, with after. Leave out for the first page of both."),
+    after: z.string().uuid().optional().describe("The next value an earlier answer gave for list."),
+    limit: z.number().int().min(1).max(200).optional().describe("The most items in a page, 50 when left out."),
+  }),
   run: async (ctx, a) => {
+    if (a.after && !a.list) return refused("after goes with list: name the list it came from, mentioned_in or authored.");
     const one = await contactOf(ctx, a.contact);
     if (!one.ok) return one.result;
-    const rows = async (relation: string, direction: "in" | "out") => {
-      const found = await data(ctx, "fabrik_linked", { p_record: one.id, p_relations: [relation], p_direction: direction });
-      if (!found.ok) return found;
-      return { ok: true as const, items: (found.data as Item[]).map((x) => ({
-        record_id: x.record_id, title: x.title, kind: x.kind, type: x.type ?? null, summary: sayingOf(x.payload), relation: x.relation, note: x.note ?? null })) };
-    };
+    const page = async (list: typeof LISTS[number]) => await data(ctx, "fabrik_linked_page", {
+      p_record: one.id, p_in: list === "mentioned_in" ? ["mentions"] : ["authored_by"], p_out: list === "mentioned_in" ? [] : ["authored"],
+      p_limit: a.limit ?? 50, p_after: a.list === list ? a.after ?? null : null });
+    const lists = a.list ? [a.list] : [...LISTS];
+    const pages: Record<string, Item> = {};
+    for (const list of lists) {
+      const got = await page(list);
+      if (!got.ok) return got.result;
+      // Each item's fields in the order contact_export has always given them.
+      const items = (got.data.items as Item[]).map((x) => ({
+        record_id: x.record_id, title: x.title, kind: x.kind, type: x.type ?? null, summary: x.summary, relation: x.relation, note: x.note ?? null }));
+      pages[list] = { ...got.data, items };
+    }
+    const of = (key: "items" | "count" | "at_least" | "next") => Object.fromEntries(lists.map((l) => [l, pages[l][key] ?? null]));
+    if (a.list) {
+      return answer({ contact: { record_id: one.id, name: one.record.title }, [a.list]: pages[a.list].items, counts: of("count"), at_least: of("at_least"), next: of("next") });
+    }
     const found = await groupsOf(ctx, one.id);
     if (!found.ok) return found.result;
     const groups = found.items;
-    const mentioned = await rows("mentions", "in");
-    if (!mentioned.ok) return mentioned.result;
-    const authored = await rows("authored", "out");
-    if (!authored.ok) return authored.result;
-    const writtenBy = await rows("authored_by", "in");
-    if (!writtenBy.ok) return writtenBy.result;
-    const wrote = [...authored.items, ...writtenBy.items.filter((x) => !authored.items.some((y) => y.record_id === x.record_id))];
     return answer({
-      contact: shown(one.record), groups, mentioned_in: mentioned.items, authored: wrote,
-      counts: { groups: groups.length, mentioned_in: mentioned.items.length, authored: wrote.length },
+      contact: shown(one.record), groups, ...of("items"),
+      counts: { groups: groups.length, ...of("count") }, at_least: of("at_least"), next: of("next"),
       not_included: ["Mail and files are not in fabrik's records, so this export does not reach them."],
     });
   },

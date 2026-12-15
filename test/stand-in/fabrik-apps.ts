@@ -1526,7 +1526,7 @@ try {
   check("contact_export returns the contact, its groups, the note that mentions it (saved with remember), and what it wrote by an authored link from it or an authored_by link to it, each with title, kind, type and summary, found by name or by email",
     ok(c.export) && v(c.export)?.contact?.record_id === bobId && JSON.stringify(v(c.export)?.groups?.map((g: { name: string }) => g.name)) === '["Harbour viewing"]'
       && JSON.stringify(v(c.export)?.mentioned_in) === JSON.stringify([{ record_id: v(c.bobNote)?.record_id, title: "Bob at the quay", kind: "evidence", type: "Note", summary: "Bob Marsh met the ferry at the quay.", relation: "mentions", note: null }])
-      && JSON.stringify(v(c.export)?.authored) === JSON.stringify([{ record_id: v(c.bobAuthored)?.record_id, title: "Bob's log", kind: "evidence", type: "Document", summary: "Bob wrote this log of the tide.", relation: "authored", note: null },
+      && JSON.stringify(v(c.export)?.authored?.toSorted((x: { title: string }, y: { title: string }) => x.title.localeCompare(y.title))) === JSON.stringify([{ record_id: v(c.bobAuthored)?.record_id, title: "Bob's log", kind: "evidence", type: "Document", summary: "Bob wrote this log of the tide.", relation: "authored", note: null },
         { record_id: v(c.bobTable)?.record_id, title: "Bob's tide table", kind: "evidence", type: "Document", summary: "Bob wrote this table of high water.", relation: "authored_by", note: null }])
       && JSON.stringify(v(c.export)?.counts) === '{"groups":1,"mentioned_in":1,"authored":2}' && v(c.exportByEmail)?.contact?.record_id === bobId
       && JSON.stringify(v(c.exportAnn)?.mentioned_in?.map((x: { title: string; note: string }) => [x.title, x.note])) === '[["Lamp check, north","She checked it"]]',
@@ -3944,12 +3944,18 @@ try {
   // project's has_task link, as a link made by hand would. task_create then adds the 201st.
   n.big = await tool(ownerToken, "project_create", { title: "Breakwater repair", due: "2027-06-30T17:00:00Z" });
   const bigId = v(n.big)?.project?.record_id as string, bigScope = v(n.big)?.project?.scope_id as string;
-  const harbourTasks: string[] = [];
-  for (let i = 1; i <= 200; i++) {
-    const r = await rpc(ownerToken, "fabrik_add_record", { p_scope: bigScope, p_kind: "activity", p_title: `Harbour task ${i}`, p_reason: "Connector test task",
-      p_fields: { description: "", type: "Task", properties: {} }, p_parent: i < 200 ? bigId : null });
-    harbourTasks.push(r?.record_id);
-  }
+  // The owner's session, as the Data API opens one for the owner's token, for saves run in SQL.
+  const asOwner = async (tx: typeof sql) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: "authenticated", aal: "aal1" })}, true)`;
+    await tx`set local role authenticated`;
+  };
+  // The 200 tasks are saved with fabrik_add_record in one statement, not 200 calls through the Data API.
+  const harbourTasks: string[] = await sql.begin(async (tx) => {
+    await asOwner(tx);
+    const rows = await tx`select fabrik.fabrik_add_record(${bigScope}, 'activity', 'Harbour task '||i, 'Connector test task',
+      '{"description":"","type":"Task","properties":{}}'::jsonb, case when i<200 then ${bigId} end)->>'record_id' as id from generate_series(1,200) i order by i`;
+    return rows.map((r) => r.id);
+  });
   n.bigHeld = await tool(ownerToken, "link_records", { record: bigId, links: harbourTasks.map((t) => ({ target: t, relation: "has_task" })), reason: "Connector test tasks" });
   n.bigMore = await tool(ownerToken, "task_create", { title: "Harbour task 201", project: bigId });
   n.bigGet = await tool(ownerToken, "project_get", { project: bigId });
@@ -3975,6 +3981,103 @@ try {
     "with all 201 tasks open",
     ok(n.bigParent) && ok(n.bigUnlinked) && ok(n.bigUnlinkedToo) && v(n.bigDone)?.project?.payload?.state === "completed" && v(n.bigDone)?.open_tasks?.length === 201,
     { bigParent: said(n.bigParent), bigUnlinked: said(n.bigUnlinked), bigUnlinkedToo: said(n.bigUnlinkedToo), done: n.bigDone });
+
+  // ---- contact_export on a contact linked with more than 1000 records reads a page of each list and a count that stops ----
+  // 1010 posts link to the contact with authored_by, and the contact links to one of them with authored as well. One
+  // post is saved again, so two of its versions link to the contact. 30 notes mention the contact, the first of them at
+  // two places.
+  const mara = await tool(ownerToken, "contact_create", { name: "Mara Quill", email: "mara@example.com" });
+  const maraId = v(mara)?.contact?.record_id as string, maraScope = v(mara)?.contact?.scope_id as string;
+  const [{ version_id: maraVersion }] = await sql`select version_id::text from fabrik.record_version where record_id = ${maraId}::uuid order by change_no desc limit 1`;
+  await sql.begin(async (tx) => {
+    await asOwner(tx);
+    // Two posts and two notes are saved as any save is, the first note mentioning the contact at two places.
+    await tx`select fabrik.fabrik_save_version(jsonb_build_object('request_id',gen_random_uuid(),'record_id',gen_random_uuid(),'scope_id',${maraScope}::uuid,
+      'kind','evidence','expected_previous_version_id',null,'title',case when i<=1010 then 'Tide post '||i else 'Quay note '||(i-1010) end,'reason','Connector test post',
+      'links',case when i=1011 then jsonb_build_array(jsonb_build_object('target_version_id',${maraVersion}::uuid,'relation','mentions','locator','first line'),
+        jsonb_build_object('target_version_id',${maraVersion}::uuid,'relation','mentions','locator','last line'))
+       else jsonb_build_array(jsonb_build_object('target_version_id',${maraVersion}::uuid,'relation',case when i<=1010 then 'authored_by' else 'mentions' end)) end,
+      'payload',jsonb_build_object('summary',repeat('The tide rose over the quay wall. ',20)||i,'standing','stated','limitations','','source_reference',null,
+       'source_date',null,'type',case when i<=1010 then 'Post' else 'Note' end))) from unnest(array[1,2,1011,1012]) i`;
+    await tx`select fabrik.fabrik_change_properties('Tide post 1', 'Connector test edition', '{"edition":"second"}'::jsonb)`;
+  });
+  // The other 1008 posts and 28 notes are copies of Tide post 2 and Quay note 2, each with its own record, version and
+  // link. They are written straight into the tables, as their owner, with the guards that let only a save write them
+  // turned off until the copy ends. 1036 saves through fabrik_save_version take 18 s, and contact_export reads only the rows.
+  await sql.begin(async (tx) => {
+    await tx`set local role fabrik_owner`;
+    await tx`alter table fabrik.record disable trigger record_immutable`;
+    await tx`alter table fabrik.record_version disable trigger version_immutable`;
+    await tx`alter table fabrik.version_link disable trigger link_immutable`;
+    await tx`create temp table mara_copy on commit drop as
+      select i, gen_random_uuid() as record_id, gen_random_uuid() as version_id,
+       case when i<=1010 then 'Tide post '||i else 'Quay note '||(i-1010) end as title,
+       (select v.version_id from fabrik.record_version v where v.title = case when i<=1010 then 'Tide post 2' else 'Quay note 2' end) as from_version
+      from generate_series(3,1040) i where i<>1011 and i<>1012`;
+    await tx`insert into fabrik.record select (jsonb_populate_record(r, jsonb_build_object('record_id', c.record_id, 'created_at', clock_timestamp()))).*
+      from mara_copy c join fabrik.record_version v on v.version_id = c.from_version join fabrik.record r on r.record_id = v.record_id`;
+    await tx`insert into fabrik.record_version select (jsonb_populate_record(v, jsonb_build_object('version_id', c.version_id, 'record_id', c.record_id,
+       'change_no', nextval('fabrik.change_no_seq'), 'request_id', gen_random_uuid(), 'recorded_at', clock_timestamp(), 'title', c.title,
+       -- An approval is used by one version alone, so each copy of a version saved under one names an approval of its own.
+       'authorisation_id', case when v.authority_mode = 'explicit_approval' then gen_random_uuid() else v.authorisation_id end,
+       'payload', jsonb_set(v.payload, '{summary}', to_jsonb(repeat('The tide rose over the quay wall. ',20)||c.i))))).*
+      from mara_copy c join fabrik.record_version v on v.version_id = c.from_version`;
+    await tx`insert into fabrik.version_link select (jsonb_populate_record(l, jsonb_build_object('link_id', gen_random_uuid(), 'source_version_id', c.version_id))).*
+      from mara_copy c join fabrik.version_link l on l.source_version_id = c.from_version`;
+    await tx`alter table fabrik.record enable trigger record_immutable`;
+    await tx`alter table fabrik.record_version enable trigger version_immutable`;
+    await tx`alter table fabrik.version_link enable trigger link_immutable`;
+  });
+  const maraOut = await tool(ownerToken, "link_records", { record: "Mara Quill", links: [{ target: "Tide post 2", relation: "authored" }], reason: "Mara wrote it" });
+  const maraCalls = rpcCalls.length;
+  const maraFirst = await tool(ownerToken, "contact_export", { contact: "Mara Quill" });
+  const maraFirstCalls = rpcCalls.slice(maraCalls);
+  const maraItems: Record<string, unknown>[] = [...(v(maraFirst)?.authored ?? [])];
+  const maraPages: Answer[] = [];
+  for (let after = v(maraFirst)?.next?.authored; after && maraPages.length < 10;) {
+    const page = await tool(ownerToken, "contact_export", { contact: "Mara Quill", list: "authored", after, limit: 200 });
+    maraPages.push(page);
+    maraItems.push(...(v(page)?.authored ?? []));
+    after = v(page)?.next?.authored;
+  }
+  const maraTitles = new Set(maraItems.map((x) => x.title));
+  const maraSecond = v(maraPages[0]);
+  check("contact_export on a contact linked with 1010 posts and 30 notes answers a page of 50 of each list's 1000 or more, each item without its " +
+    "payload and with a summary of at most 300 characters, the counts stopping at 1000 with at_least, and next for the list that has more",
+    ok(maraOut) && ok(maraFirst) && v(maraFirst)?.authored?.length === 50 && v(maraFirst)?.mentioned_in?.length === 30
+      && JSON.stringify(v(maraFirst)?.counts) === '{"groups":0,"mentioned_in":30,"authored":1000}'
+      && JSON.stringify(v(maraFirst)?.at_least) === '{"mentioned_in":false,"authored":true}'
+      && v(maraFirst)?.next?.mentioned_in === null && typeof v(maraFirst)?.next?.authored === "string"
+      && [...v(maraFirst).authored, ...v(maraFirst).mentioned_in].every((x: Record<string, unknown>) =>
+        JSON.stringify(Object.keys(x)) === '["record_id","title","kind","type","summary","relation","note"]' && String(x.summary).length <= 300)
+      && JSON.stringify(maraFirstCalls.filter((f) => f.startsWith("fabrik_linked"))) === '["fabrik_linked_page","fabrik_linked_page","fabrik_linked"]'
+      && (maraFirst?.content?.[0]?.text ?? "").length < 60000,
+    { maraOut: said(maraOut), counts: v(maraFirst)?.counts, at_least: v(maraFirst)?.at_least, next: v(maraFirst)?.next, calls: maraFirstCalls,
+      first: v(maraFirst)?.authored?.[0], size: (maraFirst?.content?.[0]?.text ?? "").length });
+  check("contact_export's next pages of authored, 200 at a time, give each of the 1010 posts once, the one the contact also links to as authored and " +
+    "the one saved twice among them, and answer the contact and that list alone",
+    maraPages.length === 5 && maraPages.every((x) => ok(x)) && maraItems.length === 1010 && maraTitles.size === 1010
+      && Array.from({ length: 1010 }, (_, i) => `Tide post ${i + 1}`).every((t) => maraTitles.has(t))
+      && maraItems.find((x) => x.title === "Tide post 2")?.relation === "authored" && v(maraPages[4])?.next?.authored === null
+      && JSON.stringify(Object.keys(maraSecond ?? {})) === '["contact","authored","counts","at_least","next"]'
+      && JSON.stringify(maraSecond?.contact) === JSON.stringify({ record_id: maraId, name: "Mara Quill" }) && maraSecond?.authored?.length === 200,
+    { pages: maraPages.map((x) => v(x)?.authored?.length ?? said(x)), items: maraItems.length, distinct: maraTitles.size, second: maraSecond && Object.keys(maraSecond),
+      post2: maraItems.find((x) => x.title === "Tide post 2") });
+  n.maraAfterAlone = await tool(ownerToken, "contact_export", { contact: "Mara Quill", after: v(maraFirst)?.next?.authored });
+  check("contact_export refuses after without the list it came from",
+    said(n.maraAfterAlone) === "after goes with list: name the list it came from, mentioned_in or authored.", n.maraAfterAlone);
+  // A page reaches the links into the contact through link_target_relation_idx and reads only as many as it gives.
+  const maraReads = await sql.begin(async (tx) => {
+    await asOwner(tx);
+    await tx`set local role fabrik_reader`;
+    const [{ n: got }] = await tx`select count(*)::int as n from fabrik_private.linked_rows(${maraId}::uuid, array['authored_by'], array['authored'], null, 51)`;
+    await tx`reset role`;
+    const [stats] = await tx`select seq_scan::int, idx_tup_fetch::int from pg_stat_xact_user_tables where relid = 'fabrik.version_link'::regclass`;
+    return { got, ...stats };
+  });
+  if (OBSERVE) console.log(`== maraReads\n${JSON.stringify(maraReads)}`);
+  check("a page of 51 of a contact's 1010 posts scans no table of links whole and fetches fewer than 300 links through its indexes",
+    maraReads.got === 51 && maraReads.seq_scan === 0 && maraReads.idx_tup_fetch < 300, maraReads);
 
   // ---- workflow_save keeps to the scope it is given; a contact's email matches in any case and its telephone by its
   // digits; contact_update keeps a title it did not make; a read that fails after a save is said beside it, and a read
