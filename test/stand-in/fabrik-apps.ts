@@ -1225,12 +1225,12 @@ try {
     ok(w.project) && v(w.project)?.project?.scope_id === general && v(w.project)?.project?.payload?.activity_kind === "plan" && v(w.project)?.project?.payload?.type === "Project"
       && v(w.project)?.project?.payload?.state === "pending" && v(w.project)?.project?.payload?.forecast_finish_at === "2026-12-20T17:00:00Z"
       && v(w.project)?.project?.change_reason === "Saved with project_create" && JSON.stringify(v(w.project)?.tasks) === "[]", w.project);
-  check("task_create in a project saves a pending Task with a parent link to the project, the project links it by has_task, and priority is in properties",
+  check("task_create in a project saves a pending Task with a parent link to the project, the project holds no link to it, and priority is in properties",
     ok(w.copy) && v(w.copy)?.task?.payload?.type === "Task" && v(w.copy)?.task?.payload?.activity_kind === "task" && v(w.copy)?.task?.payload?.state === "pending"
       && v(w.copy)?.task?.payload?.properties?.priority === "high" && JSON.stringify(parentOf(w.copy)) === JSON.stringify([project])
       && JSON.stringify(v(w.copy)?.projects) === JSON.stringify([{ record_id: project, title: "Website refresh" }])
-      && JSON.stringify(v(w.projectGet)?.project?.links?.filter((l: { relation: string }) => l.relation === "has_task").map((l: { target_record_id: string }) => l.target_record_id).sort())
-        === JSON.stringify([copy, photos].sort()), { copy: w.copy, projectLinks: v(w.projectGet)?.project?.links });
+      && JSON.stringify(v(w.projectGet)?.project?.links) === "[]"
+      && JSON.stringify(titles(w.projectGet)) === '["Draft copy","Pick photos"]', { copy: w.copy, projectLinks: v(w.projectGet)?.project?.links });
   check("task_create with blocked_by links the blocker to the new task by blocks, and task_get gives it under blocked_by, and the blocker's blocks",
     ok(w.photos) && JSON.stringify(v(w.photos)?.blocked_by?.map((x: { record_id: string }) => x.record_id)) === JSON.stringify([copy])
       && JSON.stringify(v(w.taskGet)?.blocked_by?.map((x: { title: string; state: string }) => [x.title, x.state])) === '[["Draft copy","pending"]]'
@@ -1296,16 +1296,17 @@ try {
   t.reassignRefused = await tool(ownerToken, "task_update", { task: "Oil the hinges", assignee: "Nobody by this name" });
   t.ownerAssigned = await tool(ownerToken, "run_function", { function: "fabrik_get_assigned", args: {} });
   t.assigneeAssigned = await tool(assigneeToken, "run_function", { function: "fabrik_get_assigned", args: {} });
-  // An agent that can add tasks in Connector granted, but not change the records there: its task's link to the owner's
-  // project there is refused after the save, and the task is still assigned. With no one named, an agent's task is
-  // assigned to its accountable person, who owns it.
+  // An agent that can add tasks in Connector granted, but not change the records there: its task reaches the owner's
+  // project there by its own parent link, the blocks link from the owner's task is refused after the save, and the task
+  // is still assigned. With no one named, an agent's task is assigned to its accountable person, who owns it.
   const helper = crypto.randomUUID();
   await sql`insert into auth.users(id) values (${helper})`;
   const [{ person: helperActor }] = await sql`select fabrik_private.provision_actor(${actor}::uuid, ${helper}::uuid, 'Connector test helper', 'agent', ${actor}::uuid, 'restricted', false) as person`;
   await sql`select fabrik_private.provision_grant(${actor}::uuid, gen_random_uuid(), ${helperActor}::uuid, ${granted}::uuid, array['activity'], null::uuid, array['read','create'], null::timestamptz, 'Connector test helper')`;
   const helperToken = await tokenOf(helper);
   t.lamps = await tool(ownerToken, "project_create", { title: "Light the lamps", scope: "Connector granted" });
-  t.unlinked = await tool(helperToken, "task_create", { title: "Trim the wicks", project: "Light the lamps", assignee: "Connector test owner" });
+  t.firstLamp = await tool(ownerToken, "task_create", { title: "Light the first lamp", project: "Light the lamps" });
+  t.unlinked = await tool(helperToken, "task_create", { title: "Trim the wicks", project: "Light the lamps", assignee: "Connector test owner", blocked_by: ["Light the first lamp"] });
   t.unlinkedGet = await tool(ownerToken, "task_get", { task: "Trim the wicks" });
   await sql`select fabrik_private.provision_grant(${actor}::uuid, gen_random_uuid(), ${helperActor}::uuid, (select scope_id from fabrik.scope where code = 'general'), array['activity'], null::uuid, array['read','create','edit'], null::timestamptz, 'Connector test helper in General')`;
   t.agentMade = await tool(helperToken, "task_create", { title: "Fill the oil can" });
@@ -1331,8 +1332,8 @@ try {
       && JSON.stringify(assignedTitles(t.ownerAssigned)) === "[]", { reassigned: assignedTo(t.reassigned), reassignRefused: t.reassignRefused, ownerAssigned: assignedTitles(t.ownerAssigned) });
 
   check("task_create whose link is refused after the save still assigns the task, and the answer names both what was refused",
-    said(t.unlinked) === `The task "Trim the wicks" was saved, as record ${v(t.unlinkedGet)?.task?.record_id}, but not all its links: No grant of yours covers edit on activity records in Connector granted. An administrator can grant it, or approve this exact change; and not assigned: No grant of yours covers edit on activity records in Connector granted. An administrator can grant it, or approve this exact change`
-      && ok(t.unlinkedGet), { unlinked: t.unlinked });
+    said(t.unlinked) === `The task "Trim the wicks" was saved, as record ${v(t.unlinkedGet)?.task?.record_id}, but not all its links: The blocks link from "${v(t.firstLamp)?.task?.record_id}" was not saved: No grant of yours covers edit on activity records in Connector granted. An administrator can grant it, or approve this exact change; and not assigned: No grant of yours covers edit on activity records in Connector granted. An administrator can grant it, or approve this exact change`
+      && ok(t.unlinkedGet) && JSON.stringify(v(t.unlinkedGet)?.projects?.map((x: { title: string }) => x.title)) === '["Light the lamps"]', { unlinked: t.unlinked, projects: v(t.unlinkedGet)?.projects });
   check("task_create by an agent with no assignee assigns the task to the person accountable for the agent, who owns it",
     ok(t.agentMade) && JSON.stringify(assignedTo(t.agentMade)) === JSON.stringify([ownerId, ownerId, "Connector test owner"])
       && v(t.agentMade)?.task?.payload?.owner_actor_id === ownerId, assignedTo(t.agentMade));
@@ -3937,6 +3938,43 @@ try {
   check("a Person with a has_task link to a task is not among the task's projects, and fabrik_ready_tasks refuses the Person as a project",
     ok(n.keeperTask) && JSON.stringify(v(n.copyProjects)?.projects?.map((x: { title: string }) => x.title)) === '["Website refresh"]'
       && readyForCal?.message === 'Not a project: "Cal Reed" is not a plan', { projects: v(n.copyProjects)?.projects, readyForCal });
+
+  // ---- A project of 200 tasks, its latest version linking each by has_task as task_create once left it, takes more ----
+  // The tasks are saved as task_create saves them, with a parent link to the project, but the last of them has only the
+  // project's has_task link, as a link made by hand would. task_create then adds the 201st.
+  n.big = await tool(ownerToken, "project_create", { title: "Breakwater repair", due: "2027-06-30T17:00:00Z" });
+  const bigId = v(n.big)?.project?.record_id as string, bigScope = v(n.big)?.project?.scope_id as string;
+  const harbourTasks: string[] = [];
+  for (let i = 1; i <= 200; i++) {
+    const r = await rpc(ownerToken, "fabrik_add_record", { p_scope: bigScope, p_kind: "activity", p_title: `Harbour task ${i}`, p_reason: "Connector test task",
+      p_fields: { description: "", type: "Task", properties: {} }, p_parent: i < 200 ? bigId : null });
+    harbourTasks.push(r?.record_id);
+  }
+  n.bigHeld = await tool(ownerToken, "link_records", { record: bigId, links: harbourTasks.map((t) => ({ target: t, relation: "has_task" })), reason: "Connector test tasks" });
+  n.bigMore = await tool(ownerToken, "task_create", { title: "Harbour task 201", project: bigId });
+  n.bigGet = await tool(ownerToken, "project_get", { project: bigId });
+  n.bigList = await tool(ownerToken, "task_list", { project: bigId });
+  const bigReady = await rpc(ownerToken, "fabrik_ready_tasks", { p_project: bigId });
+  const [{ n: bigLinks }] = await sql`select count(*)::int as n from fabrik.version_link l where l.source_version_id = (select version_id from fabrik.record_version where record_id = ${bigId}::uuid order by change_no desc limit 1)`;
+  const [{ n: bigSaves }] = await sql`select count(*)::int as n from fabrik.record_version where record_id = ${bigId}::uuid`;
+  check("a project whose latest version links 200 tasks by has_task takes a 201st through task_create, linked by parent alone and with no new save of " +
+    "the project, and project_get, task_list and fabrik_ready_tasks give all 201, the one linked by has_task alone among them",
+    ok(n.bigHeld) && ok(n.bigMore) && JSON.stringify(v(n.bigMore)?.projects) === JSON.stringify([{ record_id: bigId, title: "Breakwater repair" }])
+      && bigLinks === 200 && bigSaves === 2
+      && v(n.bigGet)?.tasks?.length === 201 && v(n.bigGet).tasks.some((x: { title: string }) => x.title === "Harbour task 200")
+      && titles(n.bigList)?.length === 201 && Array.isArray(bigReady) && bigReady.length === 201,
+    { bigHeld: said(n.bigHeld), bigMore: n.bigMore, bigLinks, bigSaves, get: v(n.bigGet)?.tasks?.length, list: titles(n.bigList)?.length,
+      ready: Array.isArray(bigReady) ? bigReady.length : bigReady });
+  // The move the pull request gives a business: a task linked by has_task alone first gets its parent link, then the
+  // project's has_task link to it goes. Two links gone leave the project room for project_complete's evidence link.
+  n.bigParent = await tool(ownerToken, "link_records", { record: harbourTasks[199], links: [{ target: bigId, relation: "parent" }], reason: "Connector test move" });
+  n.bigUnlinked = await tool(ownerToken, "unlink_records", { record: bigId, target: harbourTasks[199], relation: "has_task", reason: "Connector test move" });
+  n.bigUnlinkedToo = await tool(ownerToken, "unlink_records", { record: bigId, target: harbourTasks[0], relation: "has_task", reason: "Connector test move" });
+  n.bigDone = await tool(ownerToken, "project_complete", { project: bigId, note: "The breakwater is repaired." });
+  check("once the move takes two of a project's has_task links away, the task linked by has_task alone linked by parent first, project_complete completes it " +
+    "with all 201 tasks open",
+    ok(n.bigParent) && ok(n.bigUnlinked) && ok(n.bigUnlinkedToo) && v(n.bigDone)?.project?.payload?.state === "completed" && v(n.bigDone)?.open_tasks?.length === 201,
+    { bigParent: said(n.bigParent), bigUnlinked: said(n.bigUnlinked), bigUnlinkedToo: said(n.bigUnlinkedToo), done: n.bigDone });
 
   // ---- workflow_save keeps to the scope it is given; a contact's email matches in any case and its telephone by its
   // digits; contact_update keeps a title it did not make; a read that fails after a save is said beside it, and a read

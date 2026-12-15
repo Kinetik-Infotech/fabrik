@@ -1,8 +1,10 @@
 // The projects and tasks tools, ported from maxy-code's work and projects plugins onto fabrik's activity records:
 // project_create, project_list, project_get, project_update, project_complete, task_create, task_update, task_list,
 // task_get, task_complete and task_ready. A project is a fabrik plan of type Project and a task a fabrik task of type
-// Task. A task made in a project has a parent link to it, as fabrik's boards and progress read it, and the project a has_task link to the
-// task. A task that must finish before another starts has a blocks link to it. Anything maxy-code kept that fabrik's
+// Task. A task made in a project has a parent link to it, as fabrik's boards and progress read it. The project holds no
+// link to the task, since a version keeps at most 200 links and each save writes all of them again. A project's tasks
+// are also those it links by has_task, as projects saved before held them. A task that must finish before another starts
+// has a blocks link to it. Anything maxy-code kept that fabrik's
 // activity fields do not hold, such as a task's priority, is in payload.properties.
 import { z } from "npm:zod@4.3.6";
 import { answer, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
@@ -57,7 +59,7 @@ async function activity(ctx: Ctx, record: string, kind: "plan" | "task"): Promis
   return shown;
 }
 
-/** A project's tasks: those it links by has_task, and those with a parent link to it, each once. */
+/** A project's tasks: those with a parent link to it, and those it links by has_task, each once. */
 // deno-lint-ignore no-explicit-any
 async function tasksOf(ctx: Ctx, project: string): Promise<{ ok: true; data: any[] } | { ok: false; result: Result }> {
   const linked = await data(ctx, "fabrik_linked", { p_record: project, p_relations: ["has_task", "parent"], p_direction: "both" });
@@ -289,10 +291,6 @@ const taskCreate = tool({
     const id = saved.data.record_id as string;
     // A refused link stops the links that follow it, but not the assignment: the task is saved, so it is assigned too.
     const links = async (): Promise<Result | null> => {
-      if (project) {
-        const held = await data(ctx, "fabrik_link_many", { p_record: project.data.record_id, p_links: [{ target: id, relation: "has_task" }], p_reason: reason });
-        if (!held.ok) return held.result;
-      }
       const blocked = await addBlockers(ctx, id, before.ids, reason);
       if (blocked) return blocked;
       if (after.ids.length) {
