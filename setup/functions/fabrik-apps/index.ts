@@ -413,7 +413,9 @@ const saveTerm = tool({
 const saveRelationType = tool({
   name: "save_relation_type",
   description: "Add a relation that links between records may use, or change an existing relation's description, in fabrik's Reference scope. " +
-    "Administrators only, or Data mapper with job. get_reference with part relations lists the relations. Without preview the answer is the saved version of the relation's model record.",
+    "Administrators only, or Data mapper with job. get_reference with part relations lists the relations. Without preview the answer is the saved version of the relation's model record. " +
+    "delete_record on a relation's record, titled Relation: <code>, retires the relation: get_reference leaves it out and no new link may use it, " +
+    "and the links saved with it stay. It is refused while any record's latest version links with it. restore_record brings it back.",
   input: z.object({
     code: z.string().min(1).max(100).describe("The relation: lower-case words joined by underscores, such as depends_on."),
     description: z.string().min(1).max(1000).describe("What a link of this relation means, 1 to 1000 characters."),

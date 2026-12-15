@@ -168,13 +168,15 @@ create index version_type_idx on fabrik.record_version((payload->>'type')) where
 
 -- The relations a link may carry, a governed list. A link names one of these codes. A relation with
 -- single_parent allows one link of it from a version. fabrik_save_relation_type adds one or changes
--- its description; the ones below are seeded.
+-- its description; the ones below are seeded. A relation whose record is deleted is retired, and retired_at says when.
+-- A retired relation is off the list and takes no new link. The links saved with it stay.
 create table fabrik.relation_type (
  code text primary key check (code ~ '^[a-z]+(_[a-z]+)*$' and length(code)<=100),
  description text not null check (length(btrim(description)) between 1 and 1000),
  single_parent boolean not null default false,
  record_id uuid unique references fabrik.record(record_id),
- version_id uuid unique references fabrik.record_version(version_id)
+ version_id uuid unique references fabrik.record_version(version_id),
+ retired_at timestamptz
 );
 insert into fabrik.relation_type(code,description,single_parent) values
  ('supports','The source gives evidence for the target.',false),
@@ -729,6 +731,7 @@ end $$;
 
 create function fabrik_private.guard_version_link() returns trigger
 language plpgsql set search_path=pg_catalog as $$
+declare retired timestamptz;
 begin
  -- A deletion empties the text of every link from or to its record's versions.
  if tg_op='UPDATE' and current_user='fabrik_owner' and fabrik_private.deleting_record() is not null
@@ -747,6 +750,12 @@ begin
  if exists(select 1 from fabrik.relation_type t where t.code=new.relation and t.single_parent)
   and exists(select 1 from fabrik.version_link l where l.source_version_id=new.source_version_id and l.relation=new.relation) then
   raise exception 'Only one % is allowed',new.relation using errcode='23514';
+ end if;
+ -- A retired relation takes no new link. The lock waits for a deletion of the relation's record that is under way, which
+ -- counts the links saved before it, so a link saved beside that deletion is either counted or refused.
+ select t.retired_at into retired from fabrik.relation_type t where t.code=new.relation for share;
+ if retired is not null then
+  raise exception 'The link relation "%" was deleted, so no new link may use it: use one fabrik_list_relation_types lists',new.relation using errcode='23514';
  end if;
  return new;
 end $$;
@@ -1076,6 +1085,9 @@ begin
   perform fabrik_private.require_text(x,'target_version_id',false,36,true); perform (x->>'target_version_id')::uuid;
   if not exists(select 1 from fabrik.relation_type t where t.code=coalesce(x->>'relation','')) then
    raise exception 'Unknown link relation "%": save it with fabrik_save_relation_type, or use one fabrik_list_relation_types lists',coalesce(x->>'relation','') using errcode='22023';
+  end if;
+  if exists(select 1 from fabrik.relation_type t where t.code=x->>'relation' and t.retired_at is not null) then
+   raise exception 'The link relation "%" was deleted, so no new link may use it: use one fabrik_list_relation_types lists',x->>'relation' using errcode='22023';
   end if;
   if x ? 'locator' then perform fabrik_private.require_text(x,'locator',true,2000); end if;
   if x ? 'note' then perform fabrik_private.require_text(x,'note',true,4000); end if;
@@ -3326,13 +3338,13 @@ begin
  return fabrik_task.save(req,array['edit'],p_preview);
 end $$;
 
--- The link relations, each as {code, description, single_parent}. Any signed-in actor reads them.
+-- The link relations, each as {code, description, single_parent}, but a retired one. Any signed-in actor reads them.
 create or replace function fabrik.fabrik_list_relation_types() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
 begin
  perform fabrik_private.read_actor();
  return (select coalesce(jsonb_agg(jsonb_build_object('code',t.code,'description',t.description,'single_parent',t.single_parent) order by t.code),'[]'::jsonb)
-  from fabrik.relation_type t);
+  from fabrik.relation_type t where t.retired_at is null);
 end $$;
 
 -- The functions actors call. Each runs its body; a change refused for want of permission is undone,
@@ -11801,7 +11813,8 @@ grant create on schema fabrik_private to fabrik_writer;
 set role fabrik_writer;
 create or replace function fabrik_private.keep_reference() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
-declare src text:=new.payload->>'source_version'; n jsonb; a jsonb; old_term text; x jsonb; t text;
+declare src text:=new.payload->>'source_version'; n jsonb; a jsonb; old_term text; x jsonb; t text; used bigint;
+ retired timestamptz;
 begin
  if src is null or src not in ('fabrik_save_term','fabrik_save_dictionary','fabrik_save_relation_type') then return null; end if;
  n:=new.payload->'graph'->'nodes'->0; a:=n->'attributes';
@@ -11843,9 +11856,26 @@ begin
   if exists(select 1 from fabrik.relation_type r where r.code=a->>'code' and r.record_id is not null and r.record_id<>new.record_id) then
    raise exception 'The relation "%" belongs to another record',a->>'code' using errcode='23514';
   end if;
-  insert into fabrik.relation_type(code,description,record_id,version_id)
-  values(a->>'code',a->>'description',new.record_id,new.version_id)
-  on conflict (code) do update set description=excluded.description,record_id=excluded.record_id,version_id=excluded.version_id;
+  -- A version marked deleted, as delete_record saves it, retires the relation, and one not marked deleted brings it back.
+  -- It is refused while any record's latest version links with the relation, since saving that record again would carry
+  -- the link forward. The lock makes a link being saved beside it wait, then see the relation retired.
+  if new.payload->'properties'->'trashed_at' is not null then
+   perform 1 from fabrik.relation_type r where r.code=a->>'code' for update;
+   select count(distinct v.record_id) into used
+   from fabrik.version_link l join fabrik.record_version v on v.version_id=l.source_version_id join fabrik.record r on r.record_id=v.record_id
+   where l.relation=a->>'code' and r.deleted_at is null
+    and v.change_no=(select max(c.change_no) from fabrik.record_version c where c.record_id=v.record_id);
+   if used>0 then
+    raise exception 'The relation "%" is in use: % link% with it in % latest version. Change those links, then delete it',a->>'code',
+     case when used=1 then 'one record' else used||' records' end, case when used=1 then 's' else '' end,
+     case when used=1 then 'its' else 'their' end using errcode='23514';
+   end if;
+   retired:=clock_timestamp();
+  end if;
+  insert into fabrik.relation_type(code,description,record_id,version_id,retired_at)
+  values(a->>'code',a->>'description',new.record_id,new.version_id,retired)
+  on conflict (code) do update set description=excluded.description,record_id=excluded.record_id,version_id=excluded.version_id,
+   retired_at=excluded.retired_at;
   return null;
  end if;
  if src='fabrik_save_term' then
@@ -15287,7 +15317,7 @@ revoke create on schema fabrik from fabrik_reader;
 notify pgrst, 'reload schema';
 
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations');
 
 -- ===================================================================
 -- Next: bootstrap.sql creates the first administrator, the first scope

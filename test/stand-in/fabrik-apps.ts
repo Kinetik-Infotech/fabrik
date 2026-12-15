@@ -681,6 +681,14 @@ try {
   seen.glossary = await tool(ownerToken, "get_reference", { part: "glossary" });
   seen.relation = await tool(ownerToken, "save_relation_type", { code: "moored_at", description: "A vessel is moored at a quayside.", reason: "Connector test relation" });
   seen.relations = await tool(ownerToken, "get_reference", { part: "relations" });
+  // delete_record on a relation's record while a record links with it is refused; once none does, it retires the relation.
+  seen.vessel = await tool(ownerToken, "save_record", { ...NEW, title: "Vessel Kittiwake", fields: { summary: "A small fishing boat.", standing: "observed" } });
+  seen.mooredLink = await tool(ownerToken, "link_records", { record: "Vessel Kittiwake", links: [{ target: "Harbour wall photographs", relation: "moored_at" }], reason: "Connector test moored" });
+  seen.retireInUse = await tool(ownerToken, "delete_record", { record: "Relation: moored_at", reason: "Connector test retire" });
+  seen.mooredUnlink = await tool(ownerToken, "unlink_records", { record: "Vessel Kittiwake", target: "Harbour wall photographs", relation: "moored_at", reason: "Connector test unlink" });
+  seen.retired = await tool(ownerToken, "delete_record", { record: "Relation: moored_at", reason: "Connector test retire" });
+  seen.relationsRetired = await tool(ownerToken, "get_reference", { part: "relations" });
+  seen.retiredLink = await tool(ownerToken, "link_records", { record: "Vessel Kittiwake", links: [{ target: "Harbour wall photographs", relation: "moored_at" }], reason: "Connector test retired" });
   // The reader reads Reference's models, so the refusal is the administrator rule's, not Reference's scope refusal, which
   // fabrik_save_relation_type gives first to a person with no grant there.
   await sql`select fabrik_private.provision_grant(${actor}::uuid, gen_random_uuid(), ${agent}::uuid, (select scope_id from fabrik.scope where code = 'reference'), array['model'], null::uuid, array['read'], null::timestamptz, 'Connector test reference read')`;
@@ -966,6 +974,12 @@ try {
     ok(seen.relation) && v(seen.relations)?.part === "relations"
       && JSON.stringify(v(seen.relations)?.rows?.map((x: { code: string }) => x.code)) === JSON.stringify(["authored", "authored_by", "blocks", "depends_on", "describes", "has_step", "has_task", "member_of", "mentions", "moored_at", "parent", "supports"])
       && v(seen.relations).rows.find((x: { code: string }) => x.code === "moored_at")?.description === "A vessel is moored at a quayside.", seen.relations);
+  check("delete_record on a relation's record is refused while a record's latest version links with it, saying how many, and once none does it retires the relation: get_reference leaves it out and link_records refuses it",
+    said(seen.retireInUse) === 'The relation "moored_at" is in use: one record links with it in its latest version. Change those links, then delete it'
+      && ok(seen.mooredUnlink) && ok(seen.retired)
+      && !v(seen.relationsRetired)?.rows?.some((x: { code: string }) => x.code === "moored_at") && v(seen.relationsRetired)?.rows?.length === 11
+      && said(seen.retiredLink) === 'The link relation "moored_at" was deleted, so no new link may use it: use one fabrik_list_relation_types lists',
+    { retireInUse: seen.retireInUse, mooredUnlink: seen.mooredUnlink, retired: seen.retired, relationsRetired: seen.relationsRetired, retiredLink: seen.retiredLink });
   const [{ n: berthed }] = await sql`select count(*)::int as n from fabrik.relation_type where code = 'berthed_at'`;
   check("save_relation_type by a person who is not an administrator is refused, and adds nothing", said(seen.readerRelation) === "Administrator authority required" && berthed === 0, seen.readerRelation);
   check("get_reference by a person with no read in the Reference scope is refused with fabrik's words",

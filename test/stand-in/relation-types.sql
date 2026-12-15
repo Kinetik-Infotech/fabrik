@@ -3,7 +3,10 @@
 -- clear error; an administrator saves the relation with fabrik_save_relation_type and the same link
 -- then saves; an agent, though it holds create and edit on the reference scope, cannot save one;
 -- any signed-in actor lists them. The administrator rule and a code's one owner hold on the route through
--- fabrik_save_version too, and a version has at most one parent link.
+-- fabrik_save_version too, and a version has at most one parent link. Deleting a relation's record, as delete_record
+-- does, is refused while a record's latest version links with it, and the refusal says how many records do. Once none
+-- does, the deletion retires the relation: it leaves the list and takes no new link, and the links saved with it stay.
+-- Restoring the record brings it back.
 -- Ends in an error, so nothing is kept.
 begin;
 create function pg_temp.raised(p_answer jsonb) returns jsonb language plpgsql set search_path=pg_catalog as $raised$
@@ -15,7 +18,7 @@ begin
 end $raised$;
 do $w$
 declare h uuid:=gen_random_uuid(); ag uuid:=gen_random_uuid(); admin_id uuid; agent_id uuid; sid uuid; gid uuid; g jsonb;
- tgt jsonb; req jsonb; v jsonb; msg text; ans jsonb; seeds text; rel jsonb; p1 jsonb; p2 jsonb; act jsonb;
+ tgt jsonb; req jsonb; v jsonb; msg text; ans jsonb; seeds text; rel jsonb; p1 jsonb; p2 jsonb; act jsonb; wb jsonb; w1 jsonb; w2 jsonb;
 begin
  -- The seeds, as a new build holds them.
  select string_agg(code||':'||single_parent,',' order by code) into seeds from fabrik.relation_type;
@@ -132,6 +135,55 @@ begin
   raise exception 'FAIL the list of relations: %',ans; end if;
  execute 'reset role';
  if exists(select 1 from fabrik.relation_type where code='cites') then raise exception 'FAIL the refused relation was kept'; end if;
- raise exception 'PASS: relation types (eleven seeds with parent alone a single parent, an unknown relation refused, a saved relation used, an agent refused, the list read)';
+
+ -- A relation's record deleted, as delete_record deletes it, through fabrik_change_properties. Two records link with
+ -- written_by, so the deletion is refused, saying how many, and the relation stays.
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',h,'role','authenticated')::text,true);
+ execute 'set local role authenticated';
+ wb:=pg_temp.raised(fabrik.fabrik_save_relation_type('written_by','The source was written by the target.'));
+ w1:=pg_temp.raised(fabrik.fabrik_save_version(jsonb_set(req,'{links,0,relation}','"written_by"')
+  ||jsonb_build_object('request_id',gen_random_uuid(),'record_id',gen_random_uuid(),'title','Written one')));
+ w2:=pg_temp.raised(fabrik.fabrik_save_version(jsonb_set(req,'{links,0,relation}','"written_by"')
+  ||jsonb_build_object('request_id',gen_random_uuid(),'record_id',gen_random_uuid(),'title','Written two')));
+ msg:=null;
+ begin perform pg_temp.raised(fabrik.fabrik_change_properties(wb->>'record_id','Retire written_by',jsonb_build_object('trashed_at',now()::text,'trashed_reason','Retire written_by')));
+ exception when others then msg:=sqlerrm; end;
+ if msg is distinct from 'The relation "written_by" is in use: 2 records link with it in their latest version. Change those links, then delete it' then
+  raise exception 'FAIL deleting a relation two records link with: %',msg; end if;
+ if not fabrik.fabrik_list_relation_types() @> '[{"code":"written_by"}]' then raise exception 'FAIL a refused deletion took the relation off the list'; end if;
+ -- One record saved again without the link: one still links with it.
+ w1:=pg_temp.raised(fabrik.fabrik_save_version(jsonb_build_object('request_id',gen_random_uuid(),'record_id',w1->'record_id','scope_id',sid,'kind','model',
+  'expected_previous_version_id',w1->'version_id','title','Written one','reason','Relation check','links','[]'::jsonb,'payload',req->'payload')));
+ msg:=null;
+ begin perform pg_temp.raised(fabrik.fabrik_change_properties(wb->>'record_id','Retire written_by',jsonb_build_object('trashed_at',now()::text,'trashed_reason','Retire written_by')));
+ exception when others then msg:=sqlerrm; end;
+ if msg is distinct from 'The relation "written_by" is in use: one record links with it in its latest version. Change those links, then delete it' then
+  raise exception 'FAIL deleting a relation one record links with: %',msg; end if;
+ -- The other saved again without it, and the deletion retires the relation.
+ w2:=pg_temp.raised(fabrik.fabrik_save_version(jsonb_build_object('request_id',gen_random_uuid(),'record_id',w2->'record_id','scope_id',sid,'kind','model',
+  'expected_previous_version_id',w2->'version_id','title','Written two','reason','Relation check','links','[]'::jsonb,'payload',req->'payload')));
+ ans:=pg_temp.raised(fabrik.fabrik_change_properties(wb->>'record_id','Retire written_by',jsonb_build_object('trashed_at',now()::text,'trashed_reason','Retire written_by')));
+ if (ans->>'version_number')::int<>2 or ans->'payload'->'properties'->'trashed_at' is null then raise exception 'FAIL the relation''s record was not deleted: %',ans; end if;
+ if fabrik.fabrik_list_relation_types() @> '[{"code":"written_by"}]' then raise exception 'FAIL a retired relation is still listed: %',fabrik.fabrik_list_relation_types(); end if;
+ -- A new link with it is refused.
+ msg:=null;
+ begin perform pg_temp.raised(fabrik.fabrik_save_version(jsonb_set(req,'{links,0,relation}','"written_by"')
+  ||jsonb_build_object('request_id',gen_random_uuid(),'record_id',gen_random_uuid(),'title','Written three')));
+ exception when others then msg:=sqlerrm; end;
+ if msg is distinct from 'The link relation "written_by" was deleted, so no new link may use it: use one fabrik_list_relation_types lists' then
+  raise exception 'FAIL a new link with a retired relation: %',msg; end if;
+ execute 'reset role';
+ -- The links saved with it are kept, on the versions that hold them.
+ if (select count(*) from fabrik.version_link l join fabrik.record_version sv on sv.version_id=l.source_version_id
+     where l.relation='written_by' and sv.title in ('Written one','Written two') and sv.version_number=1)<>2 then
+  raise exception 'FAIL the links saved with a retired relation were not kept'; end if;
+ -- Restoring the record, as restore_record does, brings the relation back, and a link with it saves again.
+ execute 'set local role authenticated';
+ perform pg_temp.raised(fabrik.fabrik_change_properties(wb->>'record_id','Restore written_by',jsonb_build_object('trashed_at',null,'trashed_reason',null)));
+ if not fabrik.fabrik_list_relation_types() @> '[{"code":"written_by"}]' then raise exception 'FAIL a restored relation is not listed'; end if;
+ perform pg_temp.raised(fabrik.fabrik_save_version(jsonb_set(req,'{links,0,relation}','"written_by"')
+  ||jsonb_build_object('request_id',gen_random_uuid(),'record_id',gen_random_uuid(),'title','Written four')));
+ execute 'reset role';
+ raise exception 'PASS: relation types (eleven seeds with parent alone a single parent, an unknown relation refused, a saved relation used, an agent refused, the list read, a relation in use not deleted, a deleted one retired with its links kept, a restored one back)';
 end $w$;
 rollback;
