@@ -305,6 +305,25 @@ begin
   raise exception 'FAIL a new content whose read failed took the old content''s text'; end if;
  delete from storage.objects where id=obj;
 
+ -- A content read after its file changed again leaves the current content's text. Here the first content came back
+ -- while the second waited, and then the second's read was recorded. Once the file is deleted, a read version of it
+ -- still deletes nothing, as when the backlog reaches it.
+ insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check', 'journal.pdf', mine::text, '{"eTag":"j1"}') returning id into obj;
+ select version_id into fva from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(fva, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Journal, first draft.','section',0)), null,
+  jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Journal, first draft.')));
+ update storage.objects set metadata='{"eTag":"j2"}', updated_at=clock_timestamp() where id=obj;
+ select version_id into fvb from file_search.file_version where object_id=obj and content_tag='j2';
+ update storage.objects set metadata='{"eTag":"j1"}', updated_at=clock_timestamp() where id=obj;
+ perform file_search.record_file_text(fvb, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Journal, second draft.','section',0)), null,
+  jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Journal, second draft.')));
+ if (select state from file_search.file_version where version_id=fva) is distinct from 'extracted'
+  or not exists(select 1 from file_search.chunk where version_id=fva) or not exists(select 1 from file_search.section where version_id=fva) then
+  raise exception 'FAIL a content read after its file changed again took the current content''s text'; end if;
+ delete from storage.objects where id=obj;
+ if file_search.drop_replaced(fvb)<>0 or not exists(select 1 from file_search.chunk where version_id=fva) then
+  raise exception 'FAIL a deleted file''s read version deleted its older text'; end if;
+
  -- A record's second version, once read, leaves the first with no text.
  fva:=file_search.queue_record(rec, gen_random_uuid(), 1, 'fs_check', 'Spring order', '{"supplier":"Hillcrest Mills"}');
  perform file_search.record_file_text(fva, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Spring order from Hillcrest Mills.','section',0)), null,

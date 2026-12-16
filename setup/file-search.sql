@@ -3710,8 +3710,9 @@ revoke all on function file_search.claim_graph_for_device(uuid,text[],uuid,integ
 -- their on delete cascade. The entities and relations that lost their last source are deleted, found from the sources
 -- the delete took.
 --
--- Each earlier version stays as the record that it was indexed, retired with the reason. A deleted file's text stays
--- until purged, since no newer version of it is read. A copy of a connected system, a Parquet file under sources/,
+-- Each earlier version stays as the record that it was indexed, retired with the reason. A version read in any other
+-- state, or after its file's content changed again, deletes nothing: only the file's current content replaces the
+-- others. A deleted file's text stays until purged, since no newer version of it is read. A copy of a connected system, a Parquet file under sources/,
 -- keeps every version's text. settle_rows reads a row's earlier copies when a later copy is deleted.
 --
 -- record_file_text calls it, and so does drop_replaced_backlog for the versions replaced before upgrade
@@ -3721,8 +3722,10 @@ language plpgsql volatile set search_path=pg_catalog as $$
 declare f file_search.file_version; older uuid[]; ents uuid[]; rels uuid[]; n integer;
 begin
  select * into f from file_search.file_version where version_id=p_version_id;
- if f.version_id is null or f.state in ('waiting','failed','purged') then return 0; end if;
+ if f.version_id is null or f.state not in ('extracted','no_text','unsupported') then return 0; end if;
  if f.object_id is not null and starts_with(f.name, 'sources/') and lower(f.name) like '%.parquet' then return 0; end if;
+ if f.object_id is not null and not exists(select 1 from storage.objects o
+  where o.id=f.object_id and coalesce(o.metadata->>'eTag', o.updated_at::text)=f.content_tag) then return 0; end if;
  if f.object_id is not null then
   older:=array(select v.version_id from file_search.file_version v
    where v.object_id=f.object_id and v.queued_at<f.queued_at and v.state<>'purged');
@@ -3744,7 +3747,7 @@ begin
  delete from file_search.section where version_id=any(older);
  update file_search.file_version set state='retired', finished_at=clock_timestamp(), body=null,
   error=case when f.object_id is not null then 'A newer content replaced it' else 'A newer version of the record replaced it' end
- where version_id=any(older) and state<>'retired';
+ where version_id=any(older) and state<>'retired' and queued_at<f.queued_at;
  return n;
 end $$;
 
