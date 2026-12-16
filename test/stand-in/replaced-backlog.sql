@@ -5,8 +5,8 @@
 --
 -- The upgrade lists each file's and record's latest version, and one drop_replaced_backlog(50) deletes the older text of
 -- 50 of them. Each file's count of parts in work_tally still matches its latest version's parts after the run. run.sh
--- runs it as supabase_admin on its own copy of a new build, with the upgrade's path as :upgrade. It ends in a PASS
--- notice, and a failure is an error.
+-- runs it as supabase_admin on its own copy of a new build, with the upgrade's path as :upgrade and 0029's as :repair.
+-- It ends in a PASS notice, and a failure is an error.
 \set ON_ERROR_STOP on
 create schema replaced_check authorization postgres;
 create function pg_temp.fail(p_what text, p_got anyelement) returns void language plpgsql as $$
@@ -190,6 +190,98 @@ begin
    <>(select count(*) from file_search.chunk c where c.version_id=file_search.latest_version(o.id));
  if bad<>0 then perform pg_temp.fail('files whose count of parts is not their latest version''s parts', bad); end if;
  raise notice 'ok - each file''s count of parts is its latest version''s parts';
+end $t$;
+
+-- File search's upgrade 0029-current-content-first: files whose current content sits below a stale version, as 0028
+-- left them. The earlier list is set aside, since the checks above are done with it. In each of 40 files the content
+-- went back to its first one, which was read, after the second was read too. Each holds both versions' text. In 5 more
+-- the current content was read and had no text, and in 5 it waits to be read. 10 files are in order, and so is a copy
+-- of a connected system whose older copy is its current content.
+delete from file_search.replaced_backlog;
+set session_replication_role=replica;
+insert into storage.buckets(id, name, public) values ('replaced_b', 'replaced_b', false);
+insert into file_search.indexed_bucket(bucket_id) values ('replaced_b');
+insert into storage.objects(id, bucket_id, name, metadata)
+ select gen_random_uuid(), 'replaced_b', 'chats/c'||g||'.md', '{"eTag":"a"}'::jsonb from generate_series(1,40) g
+ union all select gen_random_uuid(), 'replaced_b', 'scans/s'||g||'.md', '{"eTag":"a"}' from generate_series(1,5) g
+ union all select gen_random_uuid(), 'replaced_b', 'drafts/d'||g||'.md', '{"eTag":"a"}' from generate_series(1,5) g
+ union all select gen_random_uuid(), 'replaced_b', 'notes/n'||g||'.md', '{"eTag":"b"}' from generate_series(1,10) g
+ union all select gen_random_uuid(), 'replaced_b', 'sources/shop/stock.parquet', '{"eTag":"a"}';
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, queued_at)
+ select o.id, t.tag, o.bucket_id, o.name,
+  case when t.tag='a' and o.name like 'scans/%' then 'no_text' when t.tag='a' and o.name like 'drafts/%' then 'waiting' else 'extracted' end,
+  case when not (t.tag='a' and o.name like 'drafts/%') then now() end, now()-interval '1 day'+t.k*interval '1 minute'
+ from storage.objects o cross join (values ('a', 1), ('b', 2)) t(tag, k) where o.bucket_id='replaced_b';
+insert into file_search.section(version_id, object_id, ordinal, place, body)
+ select v.version_id, v.object_id, 0, 'A', 'Notes of '||v.name||', '||v.content_tag||'.' from file_search.file_version v
+ where v.bucket_id='replaced_b' and v.state='extracted';
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, state, embedded_at, section_ordinal)
+ select v.version_id, v.object_id, i, 'A', 'Part '||i||' of '||v.name||', '||v.content_tag||'.', 'embedded', now(), 0
+ from file_search.file_version v cross join generate_series(0,1) i where v.bucket_id='replaced_b' and v.state='extracted';
+set session_replication_role=origin;
+create table replaced_check.before_repair as
+ select v.version_id, v.queued_at from file_search.file_version v where v.bucket_id='replaced_b';
+
+-- The repair, run twice as an administrator may, puts each current content on top and lists each that was read.
+set role postgres;
+\i :repair
+create table replaced_check.after_once as select v.version_id, v.queued_at from file_search.file_version v where v.bucket_id='replaced_b';
+\i :repair
+reset role;
+do $t$
+declare bad bigint;
+begin
+ select count(*) into bad from storage.objects o
+ where o.bucket_id='replaced_b' and (select v.content_tag from file_search.file_version v where v.object_id=o.id order by v.queued_at desc limit 1)
+  <>o.metadata->>'eTag' and o.name not like 'sources/%';
+ if bad<>0 then perform pg_temp.fail('files whose current content is not their newest version', bad); end if;
+ if (select count(*) from file_search.replaced_backlog)<>45
+  or exists(select 1 from file_search.replaced_backlog b join file_search.file_version v on v.version_id=b.version_id
+   where v.content_tag<>'a' or v.name not similar to '(chats|scans)/%') then
+  perform pg_temp.fail('the repair did not list the 45 current contents that were read', (select count(*) from file_search.replaced_backlog)); end if;
+ if exists(select 1 from replaced_check.before_repair b join file_search.file_version v using (version_id)
+   where v.queued_at<>b.queued_at and (v.name like 'notes/%' or v.name like 'sources/%' or v.content_tag='b')) then
+  perform pg_temp.fail('the repair moved a version that was in order, or a copy of a connected system', 0); end if;
+ if exists(select 1 from replaced_check.after_once a join file_search.file_version v using (version_id) where v.queued_at<>a.queued_at) then
+  perform pg_temp.fail('the repair run again moved a version', 0); end if;
+ raise notice 'ok - the repair puts each current content on top, lists the 45 that were read, and moves nothing else, run twice';
+end $t$;
+
+-- One run of the schedule leaves each listed file's text in its current content alone, and retires the other content.
+do $t$
+declare n integer;
+begin
+ n:=file_search.drop_replaced_backlog(50);
+ if n<>90 or exists(select 1 from file_search.replaced_backlog) then
+  perform pg_temp.fail('one run did not delete the 45 files'' stale parts', n); end if;
+ if exists(select 1 from storage.objects o join file_search.file_version v on v.object_id=o.id
+   where o.name similar to '(chats|scans)/%' and v.content_tag<>o.metadata->>'eTag'
+    and (v.state<>'retired' or exists(select 1 from file_search.chunk c where c.version_id=v.version_id)
+     or exists(select 1 from file_search.section s where s.version_id=v.version_id))) then
+  perform pg_temp.fail('a stale version of a listed file kept its text or was not retired', 0); end if;
+ if exists(select 1 from storage.objects o join file_search.file_version v on v.object_id=o.id and v.content_tag=o.metadata->>'eTag'
+   where o.name like 'chats/%' and (select count(*) from file_search.chunk c where c.version_id=v.version_id)<>2) then
+  perform pg_temp.fail('a current content lost its parts', 0); end if;
+ if (select count(*) from file_search.chunk c join file_search.file_version v on v.version_id=c.version_id
+   where v.bucket_id='replaced_b' and v.content_tag='b' and (v.name like 'notes/%' or v.name like 'drafts/%' or v.name like 'sources/%'))<>32 then
+  perform pg_temp.fail('a file not listed lost a version''s text', 0); end if;
+ raise notice 'ok - one run deletes the stale text of the 45 listed files, retires those versions, and leaves the rest';
+end $t$;
+
+-- A current content that waits deletes the stale content's text once it is read.
+do $t$
+declare v record;
+begin
+ for v in select f.version_id from file_search.file_version f where f.name like 'drafts/%' and f.content_tag='a' loop
+  perform file_search.record_file_text(v.version_id, 'extracted',
+   '[{"ordinal":0,"place":"A","body":"Draft, read again.","section":0}]', null, '[{"ordinal":0,"place":"A","body":"Draft, read again."}]');
+ end loop;
+ if exists(select 1 from file_search.chunk c join file_search.file_version f on f.version_id=c.version_id
+   where f.name like 'drafts/%' and f.content_tag='b')
+  or (select count(*) from file_search.chunk c join file_search.file_version f on f.version_id=c.version_id
+   where f.name like 'drafts/%' and f.content_tag='a')<>5 then
+  perform pg_temp.fail('a waiting current content, once read, left the stale content''s text', 0); end if;
+ raise notice 'ok - a waiting current content, once read, deletes the stale content''s text';
 end $t$;
 
 do $$ begin raise notice 'PASS: replaced backlog'; end $$;

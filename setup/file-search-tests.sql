@@ -1,4 +1,4 @@
--- file_search checks 1.8.0
+-- file_search checks 1.9.0
 -- File search: checks that file-search.sql works as its skill says, installed as a stored
 -- function. Install this file as postgres, after file-search.sql, then run the checks with:
 --   select file_search.run_checks();
@@ -323,6 +323,47 @@ begin
  delete from storage.objects where id=obj;
  if file_search.drop_replaced(fvb)<>0 or not exists(select 1 from file_search.chunk where version_id=fva) then
   raise exception 'FAIL a deleted file''s read version deleted its older text'; end if;
+
+ -- A file's first content is read, and comes back before its second content is read. The first content is then the
+ -- file's newest version again, and goes on the clean-up list. The list's next run retires the second content.
+ insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check', 'atlas.pdf', mine::text, '{"eTag":"a1"}') returning id into obj;
+ select version_id into fva from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(fva, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Atlas, first edition.','section',0)), null,
+  jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Atlas, first edition.')));
+ update storage.objects set metadata='{"eTag":"a2"}', updated_at=clock_timestamp() where id=obj;
+ select version_id into fvb from file_search.file_version where object_id=obj and content_tag='a2';
+ update storage.objects set metadata='{"eTag":"a1"}', updated_at=clock_timestamp() where id=obj;
+ if file_search.latest_version(obj) is distinct from fva
+  or (select version_id from file_search.file_version where object_id=obj order by queued_at desc limit 1) is distinct from fva
+  or (select state from file_search.file_version where version_id=fva) is distinct from 'extracted'
+  or not exists(select 1 from file_search.replaced_backlog where version_id=fva) then
+  raise exception 'FAIL a read content that came back is not the file''s newest version on the clean-up list: %',
+   (select jsonb_agg(jsonb_build_object('tag', content_tag, 'state', state) order by queued_at desc) from file_search.file_version where object_id=obj); end if;
+ delete from file_search.replaced_backlog where version_id<>fva;
+ perform file_search.drop_replaced_backlog(50);
+ if exists(select 1 from file_search.replaced_backlog where version_id=fva)
+  or exists(select 1 from file_search.chunk c join file_search.file_version v on v.version_id=c.version_id where v.object_id=obj and v.version_id<>fva)
+  or not exists(select 1 from file_search.chunk where version_id=fva)
+  or (select state from file_search.file_version where version_id=fvb) is distinct from 'retired' then
+  raise exception 'FAIL the clean-up list left a content that came back beside the content it replaced: %',
+   (select jsonb_agg(jsonb_build_object('tag', content_tag, 'state', state) order by queued_at desc) from file_search.file_version where object_id=obj); end if;
+ delete from storage.objects where id=obj;
+
+ -- Indexing a bucket again does the same for a file whose current content, read, sits below a newer version of it.
+ insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check_plain', 'ledger.pdf', mine::text, '{"eTag":"g1"}') returning id into obj;
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, queued_at)
+  values (obj, 'g1', 'fs_check_plain', 'ledger.pdf', 'extracted', clock_timestamp(), clock_timestamp()-interval '2 minutes') returning version_id into fva;
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name, queued_at)
+  values (obj, 'g2', 'fs_check_plain', 'ledger.pdf', clock_timestamp()-interval '1 minute') returning version_id into fvb;
+ perform file_search.index_bucket('fs_check_plain');
+ if (select version_id from file_search.file_version where object_id=obj order by queued_at desc limit 1) is distinct from fva
+  or (select state from file_search.file_version where version_id=fva) is distinct from 'extracted'
+  or not exists(select 1 from file_search.replaced_backlog where version_id=fva)
+  or exists(select 1 from file_search.replaced_backlog where version_id=fvb) then
+  raise exception 'FAIL indexing a bucket again left a read current content below a newer version, or off the clean-up list: %',
+   (select jsonb_agg(jsonb_build_object('tag', content_tag, 'state', state) order by queued_at desc) from file_search.file_version where object_id=obj); end if;
+ perform file_search.unindex_bucket('fs_check_plain');
+ delete from storage.objects where id=obj;
 
  -- A record's second version, once read, leaves the first with no text.
  fva:=file_search.queue_record(rec, gen_random_uuid(), 1, 'fs_check', 'Spring order', '{"supplier":"Hillcrest Mills"}');
@@ -924,4 +965,4 @@ end $checks$;
 
 revoke execute on function file_search.run_checks() from public, anon, authenticated, service_role;
 
-comment on function file_search.run_checks() is 'file_search checks 1.8.0';
+comment on function file_search.run_checks() is 'file_search checks 1.9.0';

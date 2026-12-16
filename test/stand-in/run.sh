@@ -307,11 +307,13 @@ step_database_summary() {
 
 # File search's upgrade 0028-drop-replaced: the upgrade lists each file's and record's latest version. Over 2,000 files
 # of 5 versions, one run of the schedule deletes 50 files' older text, with the entities and relations only it
-# supported. It reads each table through its indexes and leaves each file's count of parts right. It ends in a PASS
-# notice, and a failure stops psql.
+# supported. It reads each table through its indexes and leaves each file's count of parts right. Upgrade
+# 0029-current-content-first then puts each file's current content on top, and the next run deletes the stale text. It
+# ends in a PASS notice, and a failure stops psql.
 step_replaced_backlog() {
   echo "== replaced-backlog.sql"
-  psql -U supabase_admin -q -v upgrade="$ROOT/setup/file-search-upgrades/0028-drop-replaced.sql" -f "$HERE/replaced-backlog.sql" >"$WORK/out" 2>&1
+  psql -U supabase_admin -q -v upgrade="$ROOT/setup/file-search-upgrades/0028-drop-replaced.sql" \
+    -v repair="$ROOT/setup/file-search-upgrades/0029-current-content-first.sql" -f "$HERE/replaced-backlog.sql" >"$WORK/out" 2>&1
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: replaced backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }

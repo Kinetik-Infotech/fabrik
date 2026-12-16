@@ -530,12 +530,14 @@ grant execute on function file_search.graph_key(text) to authenticated;
 -- A move keeps the file's id and content, so it is not queued again; search reads its name live.
 -- A copy of a connected system, a Parquet file under sources/, is not queued: the intake records its rows with take_rows.
 -- A deleted file, or one moved out of the indexed buckets, has its versions retired, and so has a copy's content that
--- changed or that the intake never recorded. Deleting a copy brings back the newest earlier copy of each row it held. A
--- retired or failed version whose content comes back is restored and queued now, so it is the file's latest version.
--- It is extracted if its chunks remain, else waiting, with its attempts reset. Only the file's current content's chunks
--- wait for their vectors.
+-- changed or that the intake never recorded. Deleting a copy brings back the newest earlier copy of each row it held.
+-- A content that comes back becomes the file's newest version again, queued now. A retired or failed one is extracted if
+-- its chunks remain, else waiting, with its attempts reset. One already extracted, with no text or unsupported goes on
+-- replaced_backlog, so the schedule deletes the other versions' text. Only the file's current content's chunks wait for
+-- their vectors.
 create function file_search.queue_object() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
+declare restored uuid; restored_state text;
 begin
  if tg_op='UPDATE' then
   update file_search.file_version set bucket_id=new.bucket_id, name=new.name
@@ -570,9 +572,18 @@ begin
  insert into file_search.file_version(object_id, content_tag, bucket_id, name)
  values (new.id, coalesce(new.metadata->>'eTag', new.updated_at::text), new.bucket_id, new.name)
  on conflict (object_id, content_tag) do update set
-  state=case when exists(select 1 from file_search.chunk c where c.version_id=file_version.version_id) then 'extracted' else 'waiting' end,
-  attempts=0, error=null, finished_at=null, queued_at=clock_timestamp()
- where file_version.state in ('retired','failed');
+  state=case when file_version.state not in ('retired','failed') then file_version.state
+   when exists(select 1 from file_search.chunk c where c.version_id=file_version.version_id) then 'extracted' else 'waiting' end,
+  attempts=case when file_version.state in ('retired','failed') then 0 else file_version.attempts end,
+  error=case when file_version.state in ('retired','failed') then null else file_version.error end,
+  finished_at=case when file_version.state in ('retired','failed') then null else file_version.finished_at end,
+  queued_at=clock_timestamp()
+ where file_version.state in ('retired','failed') or exists(select 1 from file_search.file_version later
+  where later.object_id=file_version.object_id and later.queued_at>file_version.queued_at)
+ returning version_id, state into restored, restored_state;
+ if restored_state in ('extracted','no_text','unsupported') then
+  insert into file_search.replaced_backlog(version_id) values (restored) on conflict (version_id) do nothing;
+ end if;
  perform file_search.chunks_follow_content(new.id, coalesce(new.metadata->>'eTag', new.updated_at::text));
  return new;
 end $$;
@@ -650,14 +661,26 @@ language plpgsql volatile set search_path=pg_catalog as $$
 declare n integer;
 begin
  insert into file_search.indexed_bucket(bucket_id) values (p_bucket) on conflict (bucket_id) do nothing;
- insert into file_search.file_version(object_id, content_tag, bucket_id, name)
- select o.id, coalesce(o.metadata->>'eTag', o.updated_at::text), o.bucket_id, o.name from storage.objects o
- where o.bucket_id=p_bucket and o.metadata is not null
- on conflict (object_id, content_tag) do update set
-  state=case when exists(select 1 from file_search.chunk c where c.version_id=file_version.version_id) then 'extracted' else 'waiting' end,
-  attempts=0, error=null, finished_at=null, queued_at=clock_timestamp()
- where file_version.state in ('retired','failed');
- get diagnostics n=row_count;
+ with queued as (
+  insert into file_search.file_version(object_id, content_tag, bucket_id, name)
+  select o.id, coalesce(o.metadata->>'eTag', o.updated_at::text), o.bucket_id, o.name from storage.objects o
+  where o.bucket_id=p_bucket and o.metadata is not null
+  on conflict (object_id, content_tag) do update set
+   state=case when file_version.state not in ('retired','failed') then file_version.state
+    when exists(select 1 from file_search.chunk c where c.version_id=file_version.version_id) then 'extracted' else 'waiting' end,
+   attempts=case when file_version.state in ('retired','failed') then 0 else file_version.attempts end,
+   error=case when file_version.state in ('retired','failed') then null else file_version.error end,
+   finished_at=case when file_version.state in ('retired','failed') then null else file_version.finished_at end,
+   queued_at=clock_timestamp()
+  where file_version.state in ('retired','failed') or exists(select 1 from file_search.file_version later
+   where later.object_id=file_version.object_id and later.queued_at>file_version.queued_at)
+  returning version_id, state, name),
+ listed as (
+  insert into file_search.replaced_backlog(version_id)
+  select q.version_id from queued q
+  where q.state in ('extracted','no_text','unsupported') and not (starts_with(q.name, 'sources/') and lower(q.name) like '%.parquet')
+  on conflict (version_id) do nothing)
+ select count(*) into n from queued;
  return n;
 end $$;
 
@@ -3774,4 +3797,4 @@ begin
 end $$;
 revoke all on function file_search.drop_replaced(uuid), file_search.drop_replaced_backlog(integer) from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced'), ('0029-current-content-first') on conflict (id) do nothing;
