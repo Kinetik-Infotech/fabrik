@@ -32,6 +32,11 @@ test("a run names how many steps run at once, and refuses a STAND_IN_JOBS that i
   assert.match(one.out, /^== steps side by side: at most 1$/m, one.out);
   assert.match(one.out, /^PASS: every step passed: versions$/m, one.out);
   assert.equal(one.status, 0, one.out);
+  // A number larger than the steps named runs them all at once: one place for each line a pipe would have to hold, past
+  // what it holds, stopped the run before it began.
+  const many = run("100000");
+  assert.match(many.out, /^== steps side by side: at most 1$/m, many.out);
+  assert.equal(many.status, 0, many.out);
   for (const [jobs, said] of [["many", "FAIL STAND_IN_JOBS is many, not a number of steps."], ["0", "FAIL STAND_IN_JOBS is 0, so no step could run."]]) {
     const refused = run(jobs);
     assert.equal(refused.status, 2, refused.out);

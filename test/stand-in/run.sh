@@ -61,6 +61,10 @@ JOBS=${STAND_IN_JOBS:-$(( $(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n h
 case "$JOBS" in ''|*[!0-9]*) echo "FAIL STAND_IN_JOBS is $JOBS, not a number of steps."; exit 2 ;; esac
 [ "$JOBS" -ge 2 ] || [ -n "${STAND_IN_JOBS:-}" ] || JOBS=2
 [ "$JOBS" -ge 1 ] || { echo "FAIL STAND_IN_JOBS is 0, so no step could run."; exit 2; }
+# No more places than steps named: each place is a line written to a pipe that no one reads until the first step starts,
+# and a pipe holds 64 KB at most, so a larger number stopped the run before it began.
+named_steps() { echo $#; }
+[ "$JOBS" -le "$(named_steps $NAMED)" ] || JOBS=$(named_steps $NAMED)
 
 # A short folder in /tmp, since a Unix socket's path, the cluster's or one a test makes in its own folder, takes at most
 # 104 characters, and macOS's own temp folder is long.
