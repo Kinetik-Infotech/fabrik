@@ -75,7 +75,7 @@ A test file covers a file it imports or names by path or file name, outside a co
 
 To run a failed step again after a fix, name it: `sh test/stand-in/run.sh <step> ...`. Run a failed test file again the same way: `node scripts/test.mjs <file>`. One run proves a check. Never run the same steps or files again to show a fix holds: write a check that fails without the fix and passes with it. Never run the whole stand-in, or every node test, while building or reviewing. A person may ask for the full stand-in, `sh test/stand-in/run.sh`, by hand.
 
-`sh test/stand-in/run.sh` builds a throwaway project, then runs every step side by side, each on its own copy of the build, and `sh test/stand-in/run.sh --list` names the steps. A run of steps that need no build, such as `versions`, builds nothing. A step takes at most 2 minutes, and when one takes longer, its slow check is the thing to fix, never a limit to raise. Each run ends with each step's time.
+`sh test/stand-in/run.sh` builds a throwaway project, then runs every step side by side, each on its own copy of the build, and `sh test/stand-in/run.sh --list` names the steps. At most `STAND_IN_JOBS` steps run at once, by default half the computer's processors, and the longest steps start first. A run of steps that need no build, such as `versions`, builds nothing. A step takes at most 2 minutes, and when one takes longer, its slow check is the thing to fix, never a limit to raise. Each run ends with each step's time.
 
 The plugins' node tests need no database, and no stand-in step runs them. `node scripts/test.mjs <files or folders>` runs them. It gives the run a temporary folder of its own, and removes it when the run ends, even after Ctrl+C.
 
