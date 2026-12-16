@@ -37,7 +37,7 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
-STEPS="versions claim-once claim-backlog connections-device database-summary jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar"
+STEPS="versions claim-once claim-backlog connections-device database-summary replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -303,6 +303,18 @@ step_database_summary() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: database summary" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+}
+
+# File search's upgrade 0028-drop-replaced: the upgrade lists each file's and record's latest version. Over 2,000 files
+# of 5 versions, one run of the schedule deletes 50 files' older text, with the entities and relations only it
+# supported. It reads each table through its indexes and leaves each file's count of parts right. It ends in a PASS
+# notice, and a failure stops psql.
+step_replaced_backlog() {
+  echo "== replaced-backlog.sql"
+  psql -U supabase_admin -q -v upgrade="$ROOT/setup/file-search-upgrades/0028-drop-replaced.sql" -f "$HERE/replaced-backlog.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: replaced backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
 }
 
 # The job queue: a job goes only to a person who may change files in its scope, and an admin_only one to an

@@ -1,4 +1,4 @@
--- file_search checks 1.7.1
+-- file_search checks 1.8.0
 -- File search: checks that file-search.sql works as its skill says, installed as a stored
 -- function. Install this file as postgres, after file-search.sql, then run the checks with:
 --   select file_search.run_checks();
@@ -10,7 +10,7 @@
 create or replace function file_search.run_checks() returns void language plpgsql
  set search_path = pg_catalog, public, extensions, storage, auth, file_search as $checks$
 declare mine uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); obj uuid; obj2 uuid; old_file uuid; fv uuid; fv2 uuid; n bigint; res jsonb; calls bigint; call1 bigint; call2 bigint; obj3 uuid; obj4 uuid; obj5 uuid; fv5 uuid; sheet text;
- dc uuid; ga uuid; gb uuid; gr1 uuid; gr2 uuid; gbatch uuid; gobj uuid; gfv uuid; fva uuid; fvb uuid; ca uuid; cb uuid; supplier real[]:=array_fill(0::real, array[384]);
+ dc uuid; rec uuid:=gen_random_uuid(); ga uuid; gb uuid; gr1 uuid; gr2 uuid; gbatch uuid; gobj uuid; gfv uuid; fva uuid; fvb uuid; ca uuid; cb uuid; supplier real[]:=array_fill(0::real, array[384]);
  near real[]:=array_fill(0::real, array[384]); far real[]:=array_fill(0::real, array[384]);
  as_user text:='select file_search.search(%L, %L::real[])'; in_bucket text:='select file_search.search(%L, null, %L)';
 begin
@@ -224,6 +224,8 @@ begin
 
  -- A move keeps the file's chunks, under its new name; a replace is found only by its new content.
  update storage.objects set name='archive/prices-2026.pdf' where id=obj;
+ if not exists(select 1 from file_search.chunk_sentence s join file_search.chunk c on c.chunk_id=s.chunk_id where c.version_id=fv) then
+  raise exception 'FAIL the first content has no sentences, so the replace below cannot show they are deleted'; end if;
  update storage.objects set metadata='{"eTag":"e2"}', updated_at=clock_timestamp() where id=obj;
  perform set_config('request.jwt.claims', jsonb_build_object('sub',mine,'role','authenticated')::text, true);
  execute 'set local role authenticated';
@@ -241,6 +243,21 @@ begin
  if res->'hits'->0->>'file'<>'archive/prices-2026.pdf' then raise exception 'FAIL a moved file was not found under its new name: %', res; end if;
  execute 'reset role';
  perform set_config('request.jwt.claims', '{}', true);
+ -- Once the new content is read, the old content's chunks, sections and sentences are deleted, and its version stays,
+ -- retired with the reason.
+ if exists(select 1 from file_search.chunk where version_id=fv) or exists(select 1 from file_search.section where version_id=fv)
+  or exists(select 1 from file_search.chunk_sentence s where s.object_id=obj
+   and not exists(select 1 from file_search.chunk c where c.chunk_id=s.chunk_id and c.version_id=fv2)) then
+  raise exception 'FAIL a replaced content''s text was kept once the new content was read'; end if;
+ if (select state||':'||error from file_search.file_version where version_id=fv) is distinct from 'retired:A newer content replaced it' then
+  raise exception 'FAIL a replaced content''s version was not retired with its reason: %',
+   (select state||':'||coalesce(error, '') from file_search.file_version where version_id=fv); end if;
+ if not exists(select 1 from file_search.chunk where version_id=fv2) then raise exception 'FAIL the new content lost its text'; end if;
+ -- The first content again is the file's latest version, and waits to be read again.
+ update storage.objects set metadata='{"eTag":"e1"}', updated_at=clock_timestamp() where id=obj;
+ if (select state from file_search.file_version where version_id=fv) is distinct from 'waiting'
+  or file_search.latest_version(obj) is distinct from fv then
+  raise exception 'FAIL a content that came back does not wait as the file''s latest version'; end if;
 
  -- Each version knows where its file was last seen, and its text cannot be purged while the file is still there.
  if exists(select 1 from file_search.file_version where object_id=obj and (bucket_id, name) is distinct from ('fs_check', 'archive/prices-2026.pdf')) then
@@ -273,6 +290,35 @@ begin
  if exists(select 1 from file_search.chunk where object_id=obj) then raise exception 'FAIL a purged file''s chunks remain'; end if;
  if not exists(select 1 from file_search.file_version where object_id=obj)
   or exists(select 1 from file_search.file_version where object_id=obj and state<>'purged') then raise exception 'FAIL a purged file''s record was not kept, marked purged'; end if;
+
+ -- A new content whose read failed leaves the old content's text as it is.
+ insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check', 'ledger.pdf', mine::text, '{"eTag":"l1"}') returning id into obj;
+ select version_id into fva from file_search.file_version where object_id=obj;
+ perform file_search.record_file_text(fva, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Ledger of spring orders.','section',0)), null,
+  jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Ledger of spring orders.')));
+ update storage.objects set metadata='{"eTag":"l2"}', updated_at=clock_timestamp() where id=obj;
+ update file_search.file_version set attempts=5 where object_id=obj and content_tag='l2';
+ perform file_search.record_file_text(v.version_id, 'failed', null, 'Too large to read') from file_search.file_version v where v.object_id=obj and v.content_tag='l2';
+ if (select state from file_search.file_version where object_id=obj and content_tag='l2') is distinct from 'failed'
+  or (select state from file_search.file_version where version_id=fva) is distinct from 'extracted'
+  or not exists(select 1 from file_search.chunk where version_id=fva) or not exists(select 1 from file_search.section where version_id=fva) then
+  raise exception 'FAIL a new content whose read failed took the old content''s text'; end if;
+ delete from storage.objects where id=obj;
+
+ -- A record's second version, once read, leaves the first with no text.
+ fva:=file_search.queue_record(rec, gen_random_uuid(), 1, 'fs_check', 'Spring order', '{"supplier":"Hillcrest Mills"}');
+ perform file_search.record_file_text(fva, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Spring order from Hillcrest Mills.','section',0)), null,
+  jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Spring order from Hillcrest Mills.')));
+ fvb:=file_search.queue_record(rec, gen_random_uuid(), 2, 'fs_check', 'Spring order', '{"supplier":"Larkfield Weaving"}');
+ if not exists(select 1 from file_search.chunk where version_id=fva) then
+  raise exception 'FAIL a record''s first version lost its text before the second was read'; end if;
+ perform file_search.record_file_text(fvb, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Spring order from Larkfield Weaving.','section',0)), null,
+  jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Spring order from Larkfield Weaving.')));
+ if exists(select 1 from file_search.chunk where version_id=fva) or exists(select 1 from file_search.section where version_id=fva)
+  or (select state||':'||error from file_search.file_version where version_id=fva) is distinct from 'retired:A newer version of the record replaced it'
+  or not exists(select 1 from file_search.chunk where version_id=fvb) then
+  raise exception 'FAIL a record''s second version, once read, left the first one''s text'; end if;
+ perform file_search.purge_record(rec);
 
  -- A replace that lands before the first content is read retires the first unread.
  insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check', 'draft.pdf', mine::text, '{"eTag":"d1"}') returning id into obj;
@@ -842,4 +888,4 @@ end $checks$;
 
 revoke execute on function file_search.run_checks() from public, anon, authenticated, service_role;
 
-comment on function file_search.run_checks() is 'file_search checks 1.7.1';
+comment on function file_search.run_checks() is 'file_search checks 1.8.0';

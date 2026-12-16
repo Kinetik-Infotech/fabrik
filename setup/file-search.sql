@@ -32,8 +32,9 @@ create table file_search.indexed_bucket (
 );
 
 -- One row per content of a stored file, or per version of a record. The rows are the queue: each
--- carries its state, attempts and last error, and where the file was last seen. A deleted file's
--- versions are retired, never removed; its text and embeddings stay until purged on request.
+-- carries its state, attempts and last error, and where the file was last seen. Once a newer version of the same
+-- file or record is read, drop_replaced deletes the older versions' text and embeddings and retires them. A deleted
+-- file's versions are retired, never removed; its text and embeddings stay until purged on request.
 -- A record's version names the record, the version and its number, and holds the text to index,
 -- its title then each payload value on its own line, until the worker has read it. Its bucket is
 -- the record's scope, and its name the version's title. A newer version of the record retires it.
@@ -530,8 +531,9 @@ grant execute on function file_search.graph_key(text) to authenticated;
 -- A copy of a connected system, a Parquet file under sources/, is not queued: the intake records its rows with take_rows.
 -- A deleted file, or one moved out of the indexed buckets, has its versions retired, and so has a copy's content that
 -- changed or that the intake never recorded. Deleting a copy brings back the newest earlier copy of each row it held. A
--- retired or failed version whose content comes back is restored: extracted if its chunks remain, else
--- waiting, with its attempts reset. Only the file's current content's chunks wait for their vectors.
+-- retired or failed version whose content comes back is restored and queued now, so it is the file's latest version.
+-- It is extracted if its chunks remain, else waiting, with its attempts reset. Only the file's current content's chunks
+-- wait for their vectors.
 create function file_search.queue_object() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 begin
@@ -569,7 +571,7 @@ begin
  values (new.id, coalesce(new.metadata->>'eTag', new.updated_at::text), new.bucket_id, new.name)
  on conflict (object_id, content_tag) do update set
   state=case when exists(select 1 from file_search.chunk c where c.version_id=file_version.version_id) then 'extracted' else 'waiting' end,
-  attempts=0, error=null, finished_at=null
+  attempts=0, error=null, finished_at=null, queued_at=clock_timestamp()
  where file_version.state in ('retired','failed');
  perform file_search.chunks_follow_content(new.id, coalesce(new.metadata->>'eTag', new.updated_at::text));
  return new;
@@ -653,7 +655,7 @@ begin
  where o.bucket_id=p_bucket and o.metadata is not null
  on conflict (object_id, content_tag) do update set
   state=case when exists(select 1 from file_search.chunk c where c.version_id=file_version.version_id) then 'extracted' else 'waiting' end,
-  attempts=0, error=null, finished_at=null
+  attempts=0, error=null, finished_at=null, queued_at=clock_timestamp()
  where file_version.state in ('retired','failed');
  get diagnostics n=row_count;
  return n;
@@ -848,6 +850,7 @@ begin
   finished_at=clock_timestamp(), body=null,
   chunker=case when p_state='extracted' then coalesce(p_chunker, file_search.current_chunker()) else chunker end
  where version_id=p_version_id;
+ perform file_search.drop_replaced(p_version_id);
  return n;
 end $$;
 
@@ -1117,7 +1120,7 @@ language sql stable set search_path=pg_catalog as $$
 $$;
 
 -- Called every minute by the schedule schedule.sql sets up. Records the worker's answers, fails
--- exhausted rows, then asks the worker to take text, and separately to make chunks' vectors and
+-- exhausted rows, deletes the text of 50 versions from replaced_backlog, then asks the worker to take text, and separately to make chunks' vectors and
 -- entities' vectors, while each kind of work waits and no run of that kind is already at work.
 -- net and vault are Supabase's own, so this runs only once schedule.sql has run.
 create function file_search.dispatch() returns integer
@@ -1126,6 +1129,7 @@ declare address text; secret text; calls integer:=0;
 begin
  perform file_search.record_worker_answers();
  perform file_search.expire_exhausted();
+ perform file_search.drop_replaced_backlog(50);
  select decrypted_secret into address from vault.decrypted_secrets where name='file_search_project_url';
  select decrypted_secret into secret from vault.decrypted_secrets where name='file_search_worker_secret';
  if address is null or secret is null then raise exception 'Run schedule.sql first: the project address or worker secret is missing from Vault' using errcode='55000'; end if;
@@ -3700,4 +3704,67 @@ $$;
 revoke all on function file_search.claim_graph_for_device(uuid,text[],uuid,integer), file_search.graph_waiting_for_device(uuid,text[]),
  file_search.release_graph_claims(uuid,uuid[]) from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally') on conflict (id) do nothing;
+-- Deletes the text of each version a newer one replaced, once the newer one is read. p_version_id is the version just
+-- read: extracted, no_text or unsupported. Every earlier version of its file or record, by queued_at, that is not
+-- purged loses its chunks and sections. Its sentences, graph sources and extraction rows go with the chunks, through
+-- their on delete cascade. The entities and relations that lost their last source are deleted, found from the sources
+-- the delete took.
+--
+-- Each earlier version stays as the record that it was indexed, retired with the reason. A deleted file's text stays
+-- until purged, since no newer version of it is read. record_file_text calls it, and so does drop_replaced_backlog for
+-- the versions replaced before upgrade 0028-drop-replaced. Returns how many chunks it deleted.
+create or replace function file_search.drop_replaced(p_version_id uuid) returns integer
+language plpgsql volatile set search_path=pg_catalog as $$
+declare f file_search.file_version; older uuid[]; ents uuid[]; rels uuid[]; n integer;
+begin
+ select * into f from file_search.file_version where version_id=p_version_id;
+ if f.version_id is null or f.state in ('waiting','failed','purged') then return 0; end if;
+ if f.object_id is not null then
+  older:=array(select v.version_id from file_search.file_version v
+   where v.object_id=f.object_id and v.queued_at<f.queued_at and v.state<>'purged');
+ else
+  older:=array(select v.version_id from file_search.file_version v
+   where v.record_id=f.record_id and v.queued_at<f.queued_at and v.state<>'purged');
+ end if;
+ if cardinality(older)=0 then return 0; end if;
+ ents:=array(select distinct s.entity_id from file_search.chunk c join file_search.entity_source s on s.chunk_id=c.chunk_id
+  where c.version_id=any(older));
+ rels:=array(select distinct s.relation_id from file_search.chunk c join file_search.relation_source s on s.chunk_id=c.chunk_id
+  where c.version_id=any(older));
+ delete from file_search.chunk where version_id=any(older);
+ get diagnostics n=row_count;
+ delete from file_search.relation r where r.relation_id=any(rels)
+  and not exists(select 1 from file_search.relation_source s where s.relation_id=r.relation_id);
+ delete from file_search.entity e where e.entity_id=any(ents)
+  and not exists(select 1 from file_search.entity_source s where s.entity_id=e.entity_id);
+ delete from file_search.section where version_id=any(older);
+ update file_search.file_version set state='retired', finished_at=clock_timestamp(), body=null,
+  error=case when f.object_id is not null then 'A newer content replaced it' else 'A newer version of the record replaced it' end
+ where version_id=any(older) and state<>'retired';
+ return n;
+end $$;
+
+-- The versions whose earlier versions still held text when upgrade 0028-drop-replaced was applied: the latest read
+-- version of each such file and record. A new build's list is empty.
+create table if not exists file_search.replaced_backlog (
+ version_id uuid primary key references file_search.file_version(version_id) on delete cascade
+);
+revoke all on file_search.replaced_backlog from public, anon, authenticated;
+
+-- Deletes the replaced text behind up to p_limit versions of replaced_backlog, in version_id order, and takes each from
+-- the list. It skips a row another run holds. dispatch runs it each minute with 50, so one run's work stays bounded
+-- however long the list is. Returns how many chunks it deleted.
+create or replace function file_search.drop_replaced_backlog(p_limit integer) returns integer
+language plpgsql volatile set search_path=pg_catalog as $$
+declare b uuid; n integer:=0;
+begin
+ for b in select r.version_id from file_search.replaced_backlog r order by r.version_id limit greatest(p_limit, 0)
+  for update skip locked loop
+  n:=n+file_search.drop_replaced(b);
+  delete from file_search.replaced_backlog where version_id=b;
+ end loop;
+ return n;
+end $$;
+revoke all on function file_search.drop_replaced(uuid), file_search.drop_replaced_backlog(integer) from public, anon, authenticated;
+
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced') on conflict (id) do nothing;
