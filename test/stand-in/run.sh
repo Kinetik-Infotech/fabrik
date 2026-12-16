@@ -312,7 +312,7 @@ step_database_summary() {
 # supported. It reads each table through its indexes and leaves each file's count of parts right. Upgrade
 # 0029-current-content-first then puts each file's current content on top, and the next run deletes the stale text. It
 # ends in a PASS notice, and a failure stops psql. Then upgrade 0030-restore-during-a-read: a file's first content comes
-# back while its second content's read is being saved, in two sessions.
+# back while its second content's read is being saved, and then before it, in two sessions.
 step_replaced_backlog() {
   echo "== replaced-backlog.sql"
   psql -U supabase_admin -q -v upgrade="$ROOT/setup/file-search-upgrades/0028-drop-replaced.sql" \
@@ -348,6 +348,28 @@ e1 waiting 0, e2 extracted 1" ] || { echo "FAIL a first content back during the 
   got=$(rq -c "$(text_of e1 'First notes.')" -c "$states;" 2>&1 | tail -1)
   [ "$got" = "e1 extracted 1, e2 retired 0" ] || { echo "FAIL the first content's read again did not delete the second's text: $got"; exit 1; }
   echo "ok - a first content back during the second's read waits to be read again, and the second keeps its text until it is"
+  # The other order: the first content comes back and holds the file's first version before the second's read is
+  # saved. The read waits on the lock, then leaves the first version's text, since it is now the newer. The schedule's
+  # next run deletes the second's text.
+  echo "== a content restored before a read"
+  version="(select version_id from file_search.file_version where bucket_id='replaced_d' and content_tag="
+  text_of() { echo "select file_search.record_file_text(${version}'$1'), 'extracted', '[{\"ordinal\":0,\"place\":null,\"body\":\"$2\",\"section\":0}]', null, '[{\"ordinal\":0,\"place\":null,\"body\":\"$2\"}]');"; }
+  states="select string_agg(v.content_tag||' '||v.state||' '||(select count(*) from file_search.chunk c where c.version_id=v.version_id), ', ' order by v.content_tag) from file_search.file_version v where v.bucket_id='replaced_d'"
+  rq -c "insert into storage.buckets(id, name, public) values ('replaced_d', 'replaced_d', false); select file_search.index_bucket('replaced_d');
+   insert into storage.objects(id, bucket_id, name, metadata) values (gen_random_uuid(), 'replaced_d', 'notes.md', '{\"eTag\":\"d1\"}');" -c "$(text_of d1 'First notes.')" \
+   -c "update storage.objects set metadata='{\"eTag\":\"d2\"}' where bucket_id='replaced_d';" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+  psql -U supabase_admin -At -c "begin;" -c "update storage.objects set metadata='{\"eTag\":\"d1\"}' where bucket_id='replaced_d';" \
+   -c "$(hold blocked)" -c "commit;" >"$WORK/first" 2>&1 &
+  first=$!
+  held
+  rq -c "$(text_of d2 'Second notes.')" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+  wait "$first"
+  grep -q "COMMIT" "$WORK/first" || { echo "FAIL the first content's return was not kept"; cat "$WORK/first"; exit 1; }
+  got=$(rq -c "$states;" -c "select file_search.drop_replaced_backlog(50);" -c "$states;" 2>&1)
+  [ "$got" = "d1 extracted 1, d2 extracted 1
+1
+d1 extracted 1, d2 retired 0" ] || { echo "FAIL a first content back before the second's read lost its text, or kept the second's: $got"; exit 1; }
+  echo "ok - a first content back before the second's read keeps its text, and the schedule deletes the second's"
 }
 
 # The job queue: a job goes only to a person who may change files in its scope, and an admin_only one to an

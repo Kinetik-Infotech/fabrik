@@ -3756,7 +3756,7 @@ begin
  -- A version restored as read while another run deleted its text holds none: it waits to be read again.
  if f.state='extracted' and not exists(select 1 from file_search.chunk c where c.version_id=f.version_id) then
   delete from file_search.section where version_id=f.version_id;
-  update file_search.file_version set state='waiting', attempts=0, error=null, finished_at=null
+  update file_search.file_version set state='waiting', attempts=0, last_attempt_at=null, error=null, finished_at=null
   where version_id=f.version_id and state='extracted';
   return 0;
  end if;
