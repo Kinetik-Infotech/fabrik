@@ -2,8 +2,8 @@
 # Build a throwaway PostgreSQL 17 cluster standing in for a new Supabase project: fabrik's setup.sql,
 # file-search.sql and file-search-scopes.sql, as the setup skill runs them, then analyze it, as a project
 # that holds data has its tables' statistics. Then each step runs on its own copy of that build, made with
-# createdb -T, side by side with the others. Each step's output is kept apart and printed in order once all
-# have ended, then each step's time. Exits 1 if any step fails. Needs PostgreSQL 17, pgvector, Deno, python3,
+# createdb -T, side by side with the others, at most STAND_IN_JOBS at once. Each step's output is kept apart and
+# printed in order once all have ended, then each step's time. Exits 1 if any step fails. Needs PostgreSQL 17, pgvector, Deno, python3,
 # Node and openssl, e.g. `brew install postgresql@17 pgvector` and Deno's own installer.
 #
 #   sh run.sh --changed       the steps that cover the files changed against origin/main, as steps.map gives them
@@ -37,6 +37,9 @@ OWN_DATABASE="upgrades setup-flow"
 # Timing checks with a limit in milliseconds, which mean something only on a computer not busy with the other steps:
 # each runs on its own once every other step has ended.
 ALONE="permission-times"
+# The steps that take longest, started first once the build is made, so that the run does not end waiting on one
+# started last.
+FIRST="fabrik-apps jobs search-backlog file-search"
 STEPS="versions claim-once claim-backlog connections-device database-summary replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
@@ -51,6 +54,17 @@ for name in "$@"; do
 done
 if [ $# -gt 0 ]; then NAMED=" $* "; else NAMED=" $STEPS "; fi
 [ -x "$DENO" ] || { echo "Deno is not installed"; exit 1; }
+# At most STAND_IN_JOBS steps run at once, by default half the computer's processors, its cores where each core runs
+# two threads, and at least 2. A step started beside every other step competes with them for the cores, and can take
+# three times as long as it takes alone. Each step is timed from its own start, not from when it began to wait.
+JOBS=${STAND_IN_JOBS:-$(( $(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) / 2 ))}
+case "$JOBS" in ''|*[!0-9]*) echo "FAIL STAND_IN_JOBS is $JOBS, not a number of steps."; exit 2 ;; esac
+[ "$JOBS" -ge 2 ] || [ -n "${STAND_IN_JOBS:-}" ] || JOBS=2
+[ "$JOBS" -ge 1 ] || { echo "FAIL STAND_IN_JOBS is 0, so no step could run."; exit 2; }
+# No more places than steps named: each place is a line written to a pipe that no one reads until the first step starts,
+# and a pipe holds 64 KB at most, so a larger number stopped the run before it began.
+named_steps() { echo $#; }
+[ "$JOBS" -le "$(named_steps $NAMED)" ] || JOBS=$(named_steps $NAMED)
 
 # A short folder in /tmp, since a Unix socket's path, the cluster's or one a test makes in its own folder, takes at most
 # 104 characters, and macOS's own temp folder is long.
@@ -62,6 +76,10 @@ mkdir -p "$OUT"
 # removes, so a run leaves nothing behind.
 export TMPDIR="$WORK/tmp" TMP="$WORK/tmp" TEMP="$WORK/tmp"
 mkdir -p "$TMPDIR"
+# One line in this pipe for each step that may start: a step takes one as it starts and gives it back as it ends.
+mkfifo "$WORK/slots" && exec 3<>"$WORK/slots" || exit 1
+i=0; while [ "$i" -lt "$JOBS" ]; do echo >&3; i=$((i+1)); done
+echo "== steps side by side: at most $JOBS"
 # A port no other program holds, for this run's cluster and for each the steps start, so runs side by side don't meet.
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 PORT=${PORT:-$(free_port)}
@@ -85,6 +103,8 @@ psql() { "$PG/psql" -h "$SOCK" -p "$PORT" -d "$DB" -v ON_ERROR_STOP=1 "$@"; }
 ORDER=""
 start() {
   case "$NAMED" in *" $1 "*) ;; *) return ;; esac
+  # Waits for a free place among the STAND_IN_JOBS.
+  read -r _ <&3
   case " $NO_BUILD " in *" $1 "*) ;; *)
     "$PG/createdb" -h "$SOCK" -p "$PORT" -U supabase_admin -T fabrik "$(echo "$1" | tr - _)" || exit 1
     # A database's grants are not copied with it: supabase.sql's grant to postgres, made again.
@@ -92,8 +112,13 @@ start() {
   esac
   ( WORK=$WORK/$1; DB=$(echo "$1" | tr - _); mkdir -p "$WORK"; began=$(date +%s); ( "step_$(echo "$1" | tr - _)" ); status=$?
     echo "$1 $(( $(date +%s) - began ))s" >"$OUT/$1.time"; echo "-- $1: $(( $(date +%s) - began )) s"
-    echo "$status" >"$OUT/$1.status.new" && mv "$OUT/$1.status.new" "$OUT/$1.status"; exit $status ) >"$OUT/$1.out" 2>&1 &
+    echo "$status" >"$OUT/$1.status.new" && mv "$OUT/$1.status.new" "$OUT/$1.status"; echo >&3; exit $status ) >"$OUT/$1.out" 2>&1 &
   echo "$!" >"$OUT/$1.pid"; ORDER="$ORDER $1"
+}
+# The steps in the order they start: FIRST, then the rest in the order of STEPS.
+ordered() {
+  printf '%s\n' $FIRST
+  for name in $STEPS; do case " $FIRST " in *" $name "*) ;; *) echo "$name" ;; esac; done
 }
 # STAND_IN_FORGET_JOBS=1, for the runner's own check, makes the shell forget every step's job once they are started, as
 # a reused process id does, so that a run shows it takes each step's result from its status file.
@@ -106,8 +131,8 @@ ended() {
     wait "$(cat "$OUT/$1.pid")" 2>/dev/null || sleep 1
   done
 }
-# Waits for every step, then runs each ALONE step named, on its own, then prints each step's output in the order they
-# started, then each step's time, and exits 1 if any failed.
+# Waits for every step, then runs each ALONE step named, on its own, then prints each step's output in the order of
+# STEPS, then each step's time, and exits 1 if any failed.
 finish() {
   for name in $ORDER; do ended "$name"; done
   for name in $ALONE; do
@@ -115,15 +140,17 @@ finish() {
     start "$name"; forget; ended "$name"
   done
   failed=""
-  for name in $ORDER; do
+  PRINTED=""
+  for name in $STEPS; do case " $ORDER " in *" $name "*) PRINTED="$PRINTED $name" ;; esac; done
+  for name in $PRINTED; do
     cat "$OUT/$name.out"
     [ "$(cat "$OUT/$name.status")" -eq 0 ] || failed="$failed $name"
   done
   echo "== each step's time, the build's first"
   cat "$OUT/build.time" 2>/dev/null
-  for name in $ORDER; do cat "$OUT/$name.time" 2>/dev/null; done
+  for name in $PRINTED; do cat "$OUT/$name.time" 2>/dev/null; done
   if [ -n "$failed" ]; then echo "FAIL steps:$failed"; exit 1; fi
-  echo "PASS: every step passed:$ORDER"
+  echo "PASS: every step passed:$PRINTED"
 }
 
 # A file that builds something must run without error.
@@ -949,6 +976,6 @@ echo "ok - a new build's glossary and data dictionary tables are empty"
 psql -U postgres -q -c analyze || exit 1
 echo "build $(( $(date +%s) - began ))s" >"$OUT/build.time"
 
-for name in $STEPS; do case " $NO_BUILD $ALONE " in *" $name "*) ;; *) start "$name" ;; esac; done
+for name in $(ordered); do case " $NO_BUILD $ALONE " in *" $name "*) ;; *) start "$name" ;; esac; done
 forget
 finish

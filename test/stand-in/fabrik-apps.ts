@@ -782,7 +782,9 @@ try {
     const page = String(w.document.body.textContent);
     const allow = w.document.querySelector("#allow"), deny = w.document.querySelector("#deny");
     if (press === "allow" && allow) { allow.click(); await until(() => calls.some((c) => c.startsWith("assign")) || /This Is Not Claude|refused/.test(String(w.document.body.textContent))); }
-    if (press === "deny" && deny) { deny.click(); await until(() => /Request Denied/.test(String(w.document.body.textContent))); }
+    // Deny ends on the page's own words, or on the page leaving for Claude's address, which never shows them: waiting for
+    // the words alone spun until the wait ran out, 11 seconds of the step.
+    if (press === "deny" && deny) { deny.click(); await until(() => calls.some((c) => c.startsWith("assign")) || /Request Denied/.test(String(w.document.body.textContent))); }
     const after = String(w.document.body.textContent);
     await running;
     await w.happyDOM.close();
