@@ -56,6 +56,14 @@ insert into file_search.relation(relation_id, source_id, target_id)
 insert into file_search.relation_source(relation_id, chunk_id, object_id, description, saved_by)
  select r.relation_id, t.chunk_id, t.object_id, 'The owner wrote it.', gen_random_uuid()
  from file_search.relation r join file_search.entity_source t on t.entity_id=r.target_id;
+-- A copy of a connected system, taken twice, keeps both versions' text and is never listed.
+insert into storage.objects(id, bucket_id, name, metadata) values (gen_random_uuid(), 'replaced_a', 'sources/shop/orders.parquet', '{"eTag":"c2"}');
+insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, queued_at)
+ select o.id, 'c'||k, o.bucket_id, o.name, 'extracted', now(), now()-interval '1 day'+k*interval '1 minute'
+ from storage.objects o cross join generate_series(1,2) k where o.name='sources/shop/orders.parquet';
+insert into file_search.chunk(version_id, object_id, ordinal, place, body, state, embedded_at, row_source, row_object, row_key)
+ select v.version_id, v.object_id, 0, 'row 1', 'Order 1, '||v.content_tag||'.', 'embedded', now(), 'shop', 'orders', '1'
+ from file_search.file_version v where v.name='sources/shop/orders.parquet';
 set session_replication_role=origin;
 
 -- Each file's running counts, as upgrade 0027-graph-tally left them, folded into work_tally as the schedule does.
@@ -81,7 +89,7 @@ begin
    where v.content_tag not in ('e5','version 3')) then
   perform pg_temp.fail('the upgrade did not list the latest version of each of the 2,000 files and 100 records',
    (select count(*) from file_search.replaced_backlog)); end if;
- raise notice 'ok - the upgrade lists the latest version of each of the 2,000 files and 100 records';
+ raise notice 'ok - the upgrade lists the latest version of each of the 2,000 files and 100 records, and no copy of a connected system';
 end $t$;
 create table replaced_check.picked as select version_id from file_search.replaced_backlog order by version_id limit 50;
 
@@ -154,8 +162,10 @@ begin
  if (select chunks from replaced_check.got)<>(select count(*) from older)*2 then
   perform pg_temp.fail('the run did not count the older parts it deleted', (select chunks from replaced_check.got)); end if;
  select count(*) into n from file_search.chunk c join file_search.file_version v using (version_id) where v.bucket_id='replaced_a';
- if n<>20600-(select chunks from replaced_check.got) then perform pg_temp.fail('the files and records not yet run lost older text', n); end if;
- raise notice 'ok - the 50 left the list, their older versions hold no text and are retired, and the rest keep theirs';
+ if n<>20602-(select chunks from replaced_check.got) then perform pg_temp.fail('the files and records not yet run lost older text', n); end if;
+ if (select count(*) from file_search.chunk where row_source='shop')<>2 then
+  perform pg_temp.fail('a copy of a connected system lost a version''s text', (select count(*) from file_search.chunk where row_source='shop')); end if;
+ raise notice 'ok - the 50 left the list, their older versions hold no text and are retired, and the rest and the copy keep theirs';
 end $t$;
 
 -- The entities and relations only the older parts supported are deleted, and the one each file's versions share stays.

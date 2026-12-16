@@ -320,6 +320,23 @@ begin
   raise exception 'FAIL a record''s second version, once read, left the first one''s text'; end if;
  perform file_search.purge_record(rec);
 
+ -- A copy of a connected system taken twice keeps both versions' text, since a row's earlier copy comes back when a
+ -- later one is deleted.
+ insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check', 'sources/shop/orders.parquet', mine::text, '{"eTag":"c1"}')
+  returning id into obj;
+ fva:=(file_search.take_rows('fs_check', 'sources/shop/orders.parquet', 'shop', 'orders',
+  '[{"ordinal":0,"place":"row 1","body":"Order 1: twelve wool blankets."}]',
+  '[{"ordinal":0,"place":"row 1","body":"Order 1: twelve wool blankets.","section":0,"row_key":"1"}]')->>'version_id')::uuid;
+ update storage.objects set metadata='{"eTag":"c2"}', updated_at=clock_timestamp() where id=obj;
+ fvb:=(file_search.take_rows('fs_check', 'sources/shop/orders.parquet', 'shop', 'orders',
+  '[{"ordinal":0,"place":"row 1","body":"Order 1: fourteen wool blankets."}]',
+  '[{"ordinal":0,"place":"row 1","body":"Order 1: fourteen wool blankets.","section":0,"row_key":"1"}]')->>'version_id')::uuid;
+ perform file_search.drop_replaced(fvb);
+ if fva is not distinct from fvb or not exists(select 1 from file_search.chunk where version_id=fva)
+  or not exists(select 1 from file_search.section where version_id=fva) or not exists(select 1 from file_search.chunk where version_id=fvb) then
+  raise exception 'FAIL a copy of a connected system lost an earlier version''s text'; end if;
+ delete from storage.objects where id=obj;
+
  -- A replace that lands before the first content is read retires the first unread.
  insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check', 'draft.pdf', mine::text, '{"eTag":"d1"}') returning id into obj;
  update storage.objects set metadata='{"eTag":"d2"}' where id=obj;

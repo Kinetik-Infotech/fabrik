@@ -8,8 +8,11 @@
 -- record_file_text now calls drop_replaced once a version is read as extracted, no_text or unsupported. It deletes the
 -- chunks and sections of every earlier version of the same file or record. Their sentences, graph sources and
 -- extraction rows go with them, and so do the entities and relations that lost their last source. Each earlier version
--- stays, retired with its reason. A failed version leaves the older ones as they are. A deleted file's text stays until
--- purged.
+-- stays, retired with its reason.
+--
+-- A failed version leaves the older ones as they are. A deleted file's text stays until purged. A copy of a connected
+-- system, a Parquet file under sources/, keeps every version's text. settle_rows reads a row's earlier copies when a
+-- later copy is deleted.
 --
 -- In queue_object and index_bucket, a retired or failed version whose content comes back is queued again now. It is
 -- then the file's latest version, and with no chunks it waits to be read again.
@@ -25,6 +28,7 @@ declare f file_search.file_version; older uuid[]; ents uuid[]; rels uuid[]; n in
 begin
  select * into f from file_search.file_version where version_id=p_version_id;
  if f.version_id is null or f.state in ('waiting','failed','purged') then return 0; end if;
+ if f.object_id is not null and starts_with(f.name, 'sources/') and lower(f.name) like '%.parquet' then return 0; end if;
  if f.object_id is not null then
   older:=array(select v.version_id from file_search.file_version v
    where v.object_id=f.object_id and v.queued_at<f.queued_at and v.state<>'purged');
@@ -196,9 +200,11 @@ end $$;
 revoke all on function file_search.record_file_text(uuid,text,jsonb,text,jsonb,smallint), file_search.queue_object(), file_search.index_bucket(text), file_search.dispatch() from public, anon, authenticated;
 
 -- The latest read version of each file and record whose earlier versions still hold chunks or sections, listed once.
+-- A copy of a connected system keeps its versions' text, so none is listed.
 insert into file_search.replaced_backlog(version_id)
 select l.version_id from (select distinct on (v.object_id) v.version_id, v.object_id, v.queued_at from file_search.file_version v
-  where v.object_id is not null and v.state in ('extracted','no_text','unsupported') order by v.object_id, v.queued_at desc) l
+  where v.object_id is not null and v.state in ('extracted','no_text','unsupported')
+   and not (starts_with(v.name, 'sources/') and lower(v.name) like '%.parquet') order by v.object_id, v.queued_at desc) l
 where exists(select 1 from file_search.file_version o where o.object_id=l.object_id and o.queued_at<l.queued_at and o.state<>'purged'
  and (exists(select 1 from file_search.chunk c where c.version_id=o.version_id)
   or exists(select 1 from file_search.section s where s.version_id=o.version_id)))
