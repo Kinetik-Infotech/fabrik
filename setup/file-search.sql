@@ -3738,6 +3738,10 @@ revoke all on function file_search.claim_graph_for_device(uuid,text[],uuid,integ
 -- others. A deleted file's text stays until purged, since no newer version of it is read. A copy of a connected system, a Parquet file under sources/,
 -- keeps every version's text. settle_rows reads a row's earlier copies when a later copy is deleted.
 --
+-- It locks the earlier versions before it deletes, so a content that comes back meanwhile waits for it, and is restored
+-- after it. Restored as read, its text gone, that version is on replaced_backlog, and drop_replaced sets it waiting to be
+-- read again.
+--
 -- record_file_text calls it, and so does drop_replaced_backlog for the versions replaced before upgrade
 -- 0028-drop-replaced. Returns how many chunks it deleted.
 create or replace function file_search.drop_replaced(p_version_id uuid) returns integer
@@ -3749,12 +3753,19 @@ begin
  if f.object_id is not null and starts_with(f.name, 'sources/') and lower(f.name) like '%.parquet' then return 0; end if;
  if f.object_id is not null and not exists(select 1 from storage.objects o
   where o.id=f.object_id and coalesce(o.metadata->>'eTag', o.updated_at::text)=f.content_tag) then return 0; end if;
+ -- A version restored as read while another run deleted its text holds none: it waits to be read again.
+ if f.state='extracted' and not exists(select 1 from file_search.chunk c where c.version_id=f.version_id) then
+  delete from file_search.section where version_id=f.version_id;
+  update file_search.file_version set state='waiting', attempts=0, error=null, finished_at=null
+  where version_id=f.version_id and state='extracted';
+  return 0;
+ end if;
  if f.object_id is not null then
   older:=array(select v.version_id from file_search.file_version v
-   where v.object_id=f.object_id and v.queued_at<f.queued_at and v.state<>'purged');
+   where v.object_id=f.object_id and v.queued_at<f.queued_at and v.state<>'purged' order by v.version_id for update);
  else
   older:=array(select v.version_id from file_search.file_version v
-   where v.record_id=f.record_id and v.queued_at<f.queued_at and v.state<>'purged');
+   where v.record_id=f.record_id and v.queued_at<f.queued_at and v.state<>'purged' order by v.version_id for update);
  end if;
  if cardinality(older)=0 then return 0; end if;
  ents:=array(select distinct s.entity_id from file_search.chunk c join file_search.entity_source s on s.chunk_id=c.chunk_id
@@ -3797,4 +3808,4 @@ begin
 end $$;
 revoke all on function file_search.drop_replaced(uuid), file_search.drop_replaced_backlog(integer) from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced'), ('0029-current-content-first') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced'), ('0029-current-content-first'), ('0030-restore-during-a-read') on conflict (id) do nothing;

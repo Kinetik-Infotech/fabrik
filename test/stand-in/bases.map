@@ -87,3 +87,4 @@ fabrik 0067-tasks-link-projects b26e6a4 fc5567f9f89b58fc3ca836582d004867bb4691ee
 fabrik 0068-contact-export-pages 992ffef d5ae06a8adcf74ef5a4bf148df1aa5a9552f7124cf397a0ed857c94658fcfa14
 file-search 0028-drop-replaced f9a5d70 5e632b49f69195d13d0379e493dd07caa540caf7ec5926daf16e7aac395062bf
 file-search 0029-current-content-first 2cfc2ec b42f6412eb49e6e26ea67c092e467c46fd70fad292d39a44f5a592e6ef9e10cb
+file-search 0030-restore-during-a-read b55a37c 8e6bb68dc9a713cd7e36ca34af97a7425c9b8740746773577f3f48477d7db90f
