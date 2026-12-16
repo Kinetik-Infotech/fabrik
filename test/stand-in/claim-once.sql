@@ -458,9 +458,10 @@ begin
  raise notice 'ok - 0005-worker-budget set each row that failed after five attempts waiting again, once';
 end $$;
 
--- A file's older content keeps its version, extracted, and its embedded chunks, but its waiting chunks are retired
--- once new content lands, so claim_chunks takes only the new content's. When the older content comes back, its
--- chunks wait again and the newer content's are retired.
+-- A file's older content keeps its version, extracted, but its waiting chunks are retired once new content lands, so
+-- claim_chunks takes only the new content's. Once the new content is read, the older content's chunks are deleted and
+-- its version is retired. When the older content comes back, it waits to be read again as the file's latest version,
+-- and the newer content's waiting chunks are retired.
 create function pg_temp.read_text(p_version_id uuid) returns void language sql as $$
  select file_search.record_file_text(p_version_id, 'extracted',
   '[{"ordinal":0,"place":null,"body":"Its first part.","section":0},{"ordinal":1,"place":null,"body":"Its second part.","section":0}]'::jsonb,
@@ -479,14 +480,24 @@ update file_search.chunk_sentence set state='embedded' where state='waiting';
 insert into storage.objects(bucket_id, name, metadata) values ('replaced_chunks', 'replaced.md', '{"eTag":"r1"}');
 select pg_temp.read_text(version_id) from file_search.file_version where name='replaced.md';
 update storage.objects set metadata='{"eTag":"r2"}' where name='replaced.md';
+do $$
+begin
+ if pg_temp.replaced_states('r1') is distinct from 'extracted retired,retired retired' then
+  raise exception 'FAIL: once replaced.md''s content was replaced, its older content read %', pg_temp.replaced_states('r1');
+ end if;
+end $$;
 select pg_temp.read_text(version_id) from file_search.file_version where name='replaced.md' and content_tag='r2';
 do $$
 declare took text; fresh text;
 begin
- if pg_temp.replaced_states('r1') is distinct from 'extracted retired,retired retired'
+ if (select v.state||' '||v.error from file_search.file_version v where v.name='replaced.md' and v.content_tag='r1')
+   is distinct from 'retired A newer content replaced it'
+  or exists(select 1 from file_search.chunk c join file_search.file_version v using (version_id) where v.name='replaced.md' and v.content_tag='r1')
   or pg_temp.replaced_states('r2') is distinct from 'extracted waiting,waiting waiting' then
-  raise exception 'FAIL: once replaced.md''s content was replaced, its older content read % and its newer %',
-   pg_temp.replaced_states('r1'), pg_temp.replaced_states('r2');
+  raise exception 'FAIL: once replaced.md''s newer content was read, its older content read % with % chunks, and its newer %',
+   (select v.state||' '||coalesce(v.error, '') from file_search.file_version v where v.name='replaced.md' and v.content_tag='r1'),
+   (select count(*) from file_search.chunk c join file_search.file_version v using (version_id) where v.name='replaced.md' and v.content_tag='r1'),
+   pg_temp.replaced_states('r2');
  end if;
  select string_agg(c.chunk_id::text, ',' order by c.chunk_id) into fresh from file_search.chunk c
  join file_search.file_version v using (version_id) where v.name='replaced.md' and v.content_tag='r2';
@@ -497,13 +508,15 @@ begin
  end;
  if took is distinct from fresh then raise exception 'FAIL: claim_chunks(50) took % where only replaced.md''s newer chunks % wait', took, fresh; end if;
  update storage.objects set metadata='{"eTag":"r1"}' where name='replaced.md';
- if pg_temp.replaced_states('r1') is distinct from 'extracted waiting,waiting waiting'
+ if (select v.state from file_search.file_version v where v.name='replaced.md' and v.content_tag='r1') is distinct from 'waiting'
+  or file_search.latest_version((select o.id from storage.objects o where o.name='replaced.md'))
+   is distinct from (select v.version_id from file_search.file_version v where v.name='replaced.md' and v.content_tag='r1')
   or pg_temp.replaced_states('r2') is distinct from 'extracted retired,retired retired' then
   raise exception 'FAIL: once replaced.md''s older content came back, it read % and the newer %',
-   pg_temp.replaced_states('r1'), pg_temp.replaced_states('r2');
+   (select v.state from file_search.file_version v where v.name='replaced.md' and v.content_tag='r1'), pg_temp.replaced_states('r2');
  end if;
  update storage.objects set metadata='{"eTag":"r2"}' where name='replaced.md';
- raise notice 'ok - a replaced file''s older content kept its version and retired its waiting chunks, claim_chunks took only the newer content''s, and the older content''s chunks waited again when it came back';
+ raise notice 'ok - a replaced file''s older content retired its waiting chunks, claim_chunks took only the newer content''s, the older content''s chunks went once the newer was read, and the older content waited to be read again when it came back';
 end $$;
 
 -- A retired version's waiting chunks are retired with it, and wait again when it comes back. A deleted file and a
