@@ -349,6 +349,22 @@ begin
    (select jsonb_agg(jsonb_build_object('tag', content_tag, 'state', state) order by queued_at desc) from file_search.file_version where object_id=obj); end if;
  delete from storage.objects where id=obj;
 
+ -- Indexing a bucket again does the same for a file whose current content, read, sits below a newer version of it.
+ insert into storage.objects(bucket_id, name, owner_id, metadata) values ('fs_check_plain', 'ledger.pdf', mine::text, '{"eTag":"g1"}') returning id into obj;
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, queued_at)
+  values (obj, 'g1', 'fs_check_plain', 'ledger.pdf', 'extracted', clock_timestamp(), clock_timestamp()-interval '2 minutes') returning version_id into fva;
+ insert into file_search.file_version(object_id, content_tag, bucket_id, name, queued_at)
+  values (obj, 'g2', 'fs_check_plain', 'ledger.pdf', clock_timestamp()-interval '1 minute') returning version_id into fvb;
+ perform file_search.index_bucket('fs_check_plain');
+ if (select version_id from file_search.file_version where object_id=obj order by queued_at desc limit 1) is distinct from fva
+  or (select state from file_search.file_version where version_id=fva) is distinct from 'extracted'
+  or not exists(select 1 from file_search.replaced_backlog where version_id=fva)
+  or exists(select 1 from file_search.replaced_backlog where version_id=fvb) then
+  raise exception 'FAIL indexing a bucket again left a read current content below a newer version, or off the clean-up list: %',
+   (select jsonb_agg(jsonb_build_object('tag', content_tag, 'state', state) order by queued_at desc) from file_search.file_version where object_id=obj); end if;
+ perform file_search.unindex_bucket('fs_check_plain');
+ delete from storage.objects where id=obj;
+
  -- A record's second version, once read, leaves the first with no text.
  fva:=file_search.queue_record(rec, gen_random_uuid(), 1, 'fs_check', 'Spring order', '{"supplier":"Hillcrest Mills"}');
  perform file_search.record_file_text(fva, 'extracted', jsonb_build_array(jsonb_build_object('ordinal',0,'place',null,'body','Spring order from Hillcrest Mills.','section',0)), null,
