@@ -10,8 +10,12 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Rows `rpc` returns at most, so one call cannot flood the agent's context. */
 export const ROW_LIMIT = 500;
 
-/** Supabase advises a resumable upload above this size, which these tools do not make. */
+/** Supabase advises a resumable upload above this size: upload_file sends a larger file with resumableUpload. */
 export const UPLOAD_LIMIT = 6 * 1024 * 1024;
+
+/** The largest file upload_file sends, the largest download_file and read_file read back, and Supabase's own file size
+ * limit on the Free plan. A project's or bucket's lower limit refuses a file with Supabase's own sentence. */
+export const FILE_LIMIT = 50 * 1024 * 1024;
 
 const BUCKET = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const CONTENT_TYPES = {
@@ -269,12 +273,12 @@ export function agentFiles(folder, limit = AGENT_FILES_LIMIT) {
 const samePath = (one, other) => process.platform === "win32" ? one.toLowerCase() === other.toLowerCase() : one === other;
 
 /**
- * The bytes of one file directly inside the agent folder, as folderFile reads it, with its content
+ * The bytes of one file directly inside the agent folder, up to FILE_LIMIT, as folderFile reads it, with its content
  * type. A hidden file is refused.
  */
 export function uploadSource(folder, file, contentType) {
   if (folder && basename(String(file ?? "")).startsWith(".")) return { ok: false, problem: `${file} is hidden. Only files directly inside ${folder} that are not hidden can be uploaded.` };
-  const source = folderFile(folder, file, { kind: "agent", limit: UPLOAD_LIMIT, action: "uploaded" });
+  const source = folderFile(folder, file, { kind: "agent", limit: FILE_LIMIT, action: "uploaded" });
   if (!source.ok) return source;
   const type = contentType ?? CONTENT_TYPES[extname(source.name).toLowerCase()] ?? "application/octet-stream";
   return { ...source, contentType: type };
@@ -508,6 +512,17 @@ export async function uploadObject(url, key, accessToken, bucket, path, body, co
     headers: { apikey: key, Authorization: `Bearer ${accessToken}`, "Content-Type": contentType, "x-upsert": overwrite ? "true" : "false" },
     body,
   }));
+}
+
+/** The id Supabase Storage gave one file, which a resumable upload's answer does not carry; null when it does not say. */
+export async function objectId(url, key, accessToken, bucket, path) {
+  const encoded = objectPath(path);
+  if (!BUCKET.test(String(bucket)) || !encoded) return null;
+  try {
+    const out = await answer(await fetch(`${url}/storage/v1/object/info/${bucket}/${encoded}`, { headers: { apikey: key, Authorization: `Bearer ${accessToken}` } }));
+    const id = out.ok ? out.body?.id ?? out.body?.Id : null;
+    return typeof id === "string" && id ? id : null;
+  } catch { return null; }
 }
 
 /** The files under one folder of a bucket that the signed-in user may see. A missing bucket lists nothing. */

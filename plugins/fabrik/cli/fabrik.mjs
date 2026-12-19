@@ -42,7 +42,7 @@ import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, 
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { accountEmail, contentTypeFor, PROJECT_REF, readSession, resumableUpload, sessionAccess, UPLOAD_LIMIT } from "./lib/session.mjs";
+import { accountEmail, contentTypeFor, PROJECT_REF, readSession, resumableUpload, sessionAccess, FILE_LIMIT } from "./lib/session.mjs";
 import { createTools as databaseTools, TOOLS as DATABASE_TOOLS } from "./lib/tools.mjs";
 import { createTools as pageTools, TOOLS as PAGE_TOOLS } from "./lib/pages.mjs";
 import { readBrand, readProjectBrand } from "./lib/brand.mjs";
@@ -433,7 +433,7 @@ function signedInTools(argv, usage, cwd, home) {
 }
 
 /**
- * Sends one watched file to path in the person's scope, replacing the file there: up to 6 MB with upload_file, from
+ * Sends one watched file to path in the person's scope, replacing the file there: up to 50 MB with upload_file, from
  * tools whose agent folder is the file's own folder, as fabrik import maxy sends each file, and above that with
  * Supabase Storage's resumable upload. Answers { ok } or { ok: false, problem }.
  */
@@ -444,7 +444,7 @@ export function watchSender(who) {
     return byFolder.get(folder);
   };
   return async (scope, path, file) => {
-    if (statSync(file).size <= UPLOAD_LIMIT)
+    if (statSync(file).size <= FILE_LIMIT)
       return JSON.parse((await toolsFor(dirname(file)).callTool("upload_file", { bucket: scope, path, file, overwrite: true })).content[0].text);
     const session = await sessionAccess(who.ref, who.email);
     if (!session.ok) return { ok: false, problem: session.problem };
@@ -586,10 +586,10 @@ export async function importCommand(argv, cwd = process.cwd(), home = homedir(),
   const answer = content => JSON.parse(content.content[0].text);
   const call = async (fn, args) => answer(await database.callTool("rpc", { function: fn, schema: SCHEMA, args }));
   // upload_file sends a file directly inside its agent folder, so each file goes with tools whose folder is its own. A file
-  // over upload_file's 6 MB goes with Supabase Storage's resumable upload, under the same folder rules.
+  // over upload_file's 50 MB goes with uploadResumable, under the same folder rules.
   const upload = async (bucket, path, file) => {
     const tools = databaseTools({ ref: who.ref, email: who.email, agentFolder: dirname(file), defaultSchema: SCHEMA, uploadVectors: false });
-    if (statSync(file).size > UPLOAD_LIMIT) return tools.uploadResumable({ bucket, path, file });
+    if (statSync(file).size > FILE_LIMIT) return tools.uploadResumable({ bucket, path, file });
     return answer(await tools.callTool("upload_file", { bucket, path, file }));
   };
   return importMaxy(folder, { call, upload, map, log });
