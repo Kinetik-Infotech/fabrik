@@ -13,8 +13,12 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Rows `rpc` returns at most, so one call cannot flood the agent's context. */
 export const ROW_LIMIT = 500;
 
-/** Supabase advises a resumable upload above this size, which these tools do not make. */
+/** Supabase advises a resumable upload above this size: upload_file sends a larger file with resumableUpload. */
 export const UPLOAD_LIMIT = 6 * 1024 * 1024;
+
+/** The largest file upload_file sends, the largest download_file and read_file read back, and Supabase's own file size
+ * limit on the Free plan. A project's or bucket's lower limit refuses a file with Supabase's own sentence. */
+export const FILE_LIMIT = 50 * 1024 * 1024;
 
 const BUCKET = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const CONTENT_TYPES = {
@@ -272,12 +276,12 @@ export function agentFiles(folder, limit = AGENT_FILES_LIMIT) {
 const samePath = (one, other) => process.platform === "win32" ? one.toLowerCase() === other.toLowerCase() : one === other;
 
 /**
- * The bytes of one file directly inside the agent folder, as folderFile reads it, with its content
+ * The bytes of one file directly inside the agent folder, up to FILE_LIMIT, as folderFile reads it, with its content
  * type. A hidden file is refused.
  */
 export function uploadSource(folder, file, contentType) {
   if (folder && basename(String(file ?? "")).startsWith(".")) return { ok: false, problem: `${file} is hidden. Only files directly inside ${folder} that are not hidden can be uploaded.` };
-  const source = folderFile(folder, file, { kind: "agent", limit: UPLOAD_LIMIT, action: "uploaded" });
+  const source = folderFile(folder, file, { kind: "agent", limit: FILE_LIMIT, action: "uploaded" });
   if (!source.ok) return source;
   const type = contentType ?? CONTENT_TYPES[extname(source.name).toLowerCase()] ?? "application/octet-stream";
   return { ...source, contentType: type };
@@ -437,6 +441,8 @@ export const contentTypeFor = name => CONTENT_TYPES[extname(String(name)).toLowe
 export const RESUMABLE_PART = 6 * 1024 * 1024;
 /** How many times a resumable upload's part is sent again after it fails. */
 export const PART_RETRIES = 2;
+/** A part refused with one of these is not sent again: the same token and size would be refused the same way. */
+const FINAL_REFUSALS = new Set([401, 403, 413]);
 
 /** A resumable upload's refusal: Supabase's sentence, from JSON or plain text, with the status. */
 async function tusAnswer(response) {
@@ -459,43 +465,59 @@ async function heldTo(place, auth) {
   } catch { return null; }
 }
 
+/** An access token, given as one, or as a function giving a current one, which may throw when the session has ended. */
+const currentToken = async accessToken => typeof accessToken === "function" ? accessToken() : accessToken;
+
 /**
  * One file into one bucket with Supabase Storage's resumable (TUS) upload, for a file over UPLOAD_LIMIT, under the
- * signed-in user's storage policies. `read(buffer, length, position)` reads the file's bytes; `size` is its length.
- * The upload is made, then sent in parts of RESUMABLE_PART. A refusal of the upload's creation carries Supabase's
- * status: 409 for a file already there, 413 for one over the project's file size limit. A part that fails is sent again
- * up to PART_RETRIES times, unless Supabase already holds it; one that still fails ends the upload with partFailed, whatever its status, as the file is
- * written only when its last part lands.
+ * signed-in user's storage policies. `accessToken` is a token, or a function giving a current one: a large upload can
+ * outlast a token, so the function is asked again before each request. `read(buffer, length, position)` reads the
+ * file's bytes; `size` is its length. The upload is made, then sent in parts of RESUMABLE_PART. A refusal of the
+ * upload's creation carries Supabase's status: 409 for a file already there, 413 for one over the project's file size
+ * limit. A part that fails is sent again up to PART_RETRIES times, unless Supabase already holds it, or refused it with
+ * 401, 403 or 413, which a retry cannot change; one that still fails ends the upload with partFailed, whatever its
+ * status, as the file is written only when its last part lands. An upload that stops after it was made is cancelled.
  */
 export async function resumableUpload(url, key, accessToken, bucket, path, size, read, contentType, overwrite = false) {
   if (!BUCKET.test(String(bucket))) return { ok: false, problem: `Not a bucket name: ${bucket}` };
   if (!objectPath(path)) return { ok: false, problem: `Not a path inside a bucket: ${path}` };
   const b64 = value => Buffer.from(String(value)).toString("base64");
-  const auth = { apikey: key, Authorization: `Bearer ${accessToken}`, "Tus-Resumable": "1.0.0" };
+  const auth = async () => ({ apikey: key, Authorization: `Bearer ${await currentToken(accessToken)}`, "Tus-Resumable": "1.0.0" });
+  const said = err => err instanceof Error ? err.message : String(err);
   let made;
-  try { made = await fetch(`${url}/storage/v1/upload/resumable`, { method: "POST", headers: { ...auth, "Upload-Length": String(size),
+  try { made = await fetch(`${url}/storage/v1/upload/resumable`, { method: "POST", headers: { ...await auth(), "Upload-Length": String(size),
     "Upload-Metadata": [`bucketName ${b64(bucket)}`, `objectName ${b64(path)}`, `contentType ${b64(contentType)}`, `cacheControl ${b64("3600")}`].join(","),
     "x-upsert": overwrite ? "true" : "false" } }); }
-  catch (err) { return { ok: false, problem: `The upload of ${path} could not be started: ${err instanceof Error ? err.message : String(err)}` }; }
+  catch (err) { return { ok: false, problem: `The upload of ${path} could not be started: ${said(err)}` }; }
   if (made.status !== 201 || !made.headers.get("location")) return tusAnswer(made);
   await made.body?.cancel();
   const place = new URL(made.headers.get("location"), url).href;
+  // Supabase keeps an unfinished upload's parts for a day; one that stops is cancelled at once, as far as it can be.
+  const stopped = async answer => {
+    try { const gone = await fetch(place, { method: "DELETE", headers: await auth() }); await gone.body?.cancel(); } catch { /* left to expire */ }
+    return answer;
+  };
   let offset = 0;
   while (offset < size) {
     const part = Buffer.alloc(Math.min(RESUMABLE_PART, size - offset));
-    if (read(part, part.length, offset) !== part.length) return { ok: false, problem: `${path} changed while it was being uploaded. Try again.` };
-    let sent, failed, now;
+    if (read(part, part.length, offset) !== part.length) return stopped({ ok: false, problem: `${path} changed while it was being uploaded. Try again.` });
+    let sent, failed, now, tries = 0;
     for (let attempt = 0; attempt <= PART_RETRIES; attempt++) {
+      let headers;
+      try { headers = await auth(); }
+      catch (err) { return stopped({ ok: false, problem: `The upload of ${path} stopped at byte ${offset} of ${size}: ${said(err)}` }); }
       // A part whose answer was lost may have landed: before it is sent again, Supabase is asked how far the upload
       // has got, and a part it already holds is not sent twice.
-      if (attempt > 0 && await heldTo(place, auth) === offset + part.length) { failed = null; now = offset + part.length; break; }
-      try { sent = await fetch(place, { method: "PATCH", headers: { ...auth, "Upload-Offset": String(offset), "Content-Type": "application/offset+octet-stream" }, body: part }); }
-      catch (err) { failed = { problem: err instanceof Error ? err.message : String(err) }; continue; }
+      if (attempt > 0 && await heldTo(place, headers) === offset + part.length) { failed = null; now = offset + part.length; break; }
+      tries++;
+      try { sent = await fetch(place, { method: "PATCH", headers: { ...headers, "Upload-Offset": String(offset), "Content-Type": "application/offset+octet-stream" }, body: part }); }
+      catch (err) { failed = { problem: said(err) }; continue; }
       if (sent.status === 204) { failed = null; now = Number(sent.headers.get("upload-offset")); await sent.body?.cancel(); break; }
       failed = await tusAnswer(sent);
+      if (FINAL_REFUSALS.has(failed.status)) break;
     }
-    if (failed) return { ok: false, partFailed: true, problem: `The upload of ${path} stopped at byte ${offset} of ${size}, after ${PART_RETRIES + 1} tries: ${failed.problem}` };
-    if (now !== offset + part.length) return { ok: false, problem: `Supabase took ${path} to byte ${now}, not ${offset + part.length}.` };
+    if (failed) return stopped({ ok: false, partFailed: true, problem: `The upload of ${path} stopped at byte ${offset} of ${size}, after ${tries} ${tries === 1 ? "try" : "tries"}: ${failed.problem}` });
+    if (now !== offset + part.length) return stopped({ ok: false, problem: `Supabase took ${path} to byte ${now}, not ${offset + part.length}.` });
     offset = now;
   }
   return { ok: true, body: { Key: `${bucket}/${path}` } };
@@ -511,6 +533,18 @@ export async function uploadObject(url, key, accessToken, bucket, path, body, co
     headers: { apikey: key, Authorization: `Bearer ${accessToken}`, "Content-Type": contentType, "x-upsert": overwrite ? "true" : "false" },
     body,
   }));
+}
+
+/** The id Supabase Storage gave one file, which a resumable upload's answer does not carry; null when it does not say.
+ * `accessToken` is a token, or a function giving a current one, as resumableUpload takes it. */
+export async function objectId(url, key, accessToken, bucket, path) {
+  const encoded = objectPath(path);
+  if (!BUCKET.test(String(bucket)) || !encoded) return null;
+  try {
+    const out = await answer(await fetch(`${url}/storage/v1/object/info/${bucket}/${encoded}`, { headers: { apikey: key, Authorization: `Bearer ${await currentToken(accessToken)}` } }));
+    const id = out.ok ? out.body?.id ?? out.body?.Id : null;
+    return typeof id === "string" && id ? id : null;
+  } catch { return null; }
 }
 
 /** The files under one folder of a bucket that the signed-in user may see. A missing bucket lists nothing. */

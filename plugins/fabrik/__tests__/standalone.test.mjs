@@ -146,6 +146,36 @@ async function supabase() {
       res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       return res.end(state.objects.get(key));
     }
+    // Supabase Storage's resumable (TUS) upload: made with POST, sent with PATCH in parts, the file written once its last
+    // part lands. A file already there is refused at the upload's creation, as Supabase does, unless x-upsert is true.
+    if (url.pathname === "/storage/v1/upload/resumable" && req.method === "POST") {
+      const meta = Object.fromEntries(String(req.headers["upload-metadata"] ?? "").split(",").map(p => { const [k, v] = p.split(" "); return [k, Buffer.from(v ?? "", "base64").toString()]; }));
+      if (meta.bucketName !== "reports") return send(400, { statusCode: "404", error: "Bucket not found", message: "Bucket not found" });
+      const key = `${meta.bucketName}/${meta.objectName}`;
+      if (state.objects.has(key) && req.headers["x-upsert"] !== "true") return send(409, { statusCode: "409", error: "Duplicate", message: "The resource already exists" });
+      state.uploads ??= new Map();
+      const id = `u${state.uploads.size + 1}`;
+      state.uploads.set(id, { key, length: Number(req.headers["upload-length"]), type: meta.contentType, parts: [] });
+      res.writeHead(201, { location: `/storage/v1/upload/resumable/${id}` });
+      return res.end();
+    }
+    const resumable = url.pathname.match(/^\/storage\/v1\/upload\/resumable\/([^/]+)$/);
+    if (resumable && req.method === "PATCH") {
+      const upload = state.uploads.get(resumable[1]);
+      const held = upload.parts.reduce((n, p) => n + p.length, 0);
+      if (Number(req.headers["upload-offset"]) !== held) return send(409, { statusCode: "409", message: "Upload-Offset conflict" });
+      upload.parts.push(raw);
+      const now = held + raw.length;
+      if (now === upload.length) state.objects.set(upload.key, Buffer.concat(upload.parts));
+      res.writeHead(204, { "upload-offset": String(now) });
+      return res.end();
+    }
+    const info = url.pathname.match(/^\/storage\/v1\/object\/info\/([^/]+)\/(.+)$/);
+    if (info && req.method === "GET") {
+      const key = `${info[1]}/${decodeURIComponent(info[2])}`;
+      if (!state.objects.has(key)) return send(400, { statusCode: "404", error: "not_found", message: "Object not found" });
+      return send(200, { id: "5b1e0000-0000-4000-8000-000000000003", name: decodeURIComponent(info[2]), bucket_id: info[1], size: state.objects.get(key).length });
+    }
     const object = url.pathname.match(/^\/storage\/v1\/object\/([^/]+)\/(.+)$/);
     if (object && req.method === "POST") {
       const [, bucket, path] = object;
@@ -615,6 +645,57 @@ test("sign-in --folder and whoami keep the project's brand in the actor file, an
     await signIn({ url: project.url, key: KEY, email: USER.email, newPassword: false, folder }, answers(REF, "first-password").ask, () => {});
     assert.equal(brandThere(), undefined);
     assert.ok(project.calls.some(c => c.path === "/rest/v1/rpc/fabrik_brand" && c.headers["content-profile"] === "fabrik"));
+  } finally {
+    await project.close();
+  }
+});
+
+test("upload_file sends a file over 6 MB with Supabase Storage's resumable upload, under the same rules, and refuses one over 50 MB", async () => {
+  const dir = home();
+  const project = await supabase();
+  try {
+    savedSession(dir, { url: project.url, refreshToken: "rt-0" });
+    project.refresh.add("rt-0");
+    const folder = uploads(dir);
+    const MB = 1024 * 1024;
+    // An 8 MB file, as the rebuilt daily deaths file was: refused as over 6 MB before.
+    const data = Buffer.alloc(8 * MB + 12345);
+    for (let i = 0; i < data.length; i++) data[i] = i % 251;
+    writeFileSync(join(folder, "deaths.csv.gz"), data);
+    writeFileSync(join(folder, ".big.bin"), data);
+    writeFileSync(join(folder, "huge.bin"), "");
+    truncateSync(join(folder, "huge.bin"), 50 * MB + 1);
+    const tools = createTools({ ref: REF, email: USER.email, agentFolder: folder, uploadVectors: false });
+    const upload = async args => JSON.parse((await tools.callTool("upload_file", { bucket: "reports", path: "mortality/deaths.csv.gz", ...args })).content[0].text);
+
+    const sent = await upload({ file: join(folder, "deaths.csv.gz") });
+    assert.deepEqual(sent, { ok: true, result: { key: "reports/mortality/deaths.csv.gz", id: "5b1e0000-0000-4000-8000-000000000003", bytes: data.length, contentType: "application/octet-stream" } });
+    assert.ok(project.objects.get("reports/mortality/deaths.csv.gz").equals(data), "the file in Storage is the file on this computer, byte for byte");
+    const made = project.calls.filter(c => c.path === "/storage/v1/upload/resumable" && c.method === "POST");
+    assert.equal(made.length, 1);
+    assert.equal(made[0].headers["x-upsert"], "false");
+    assert.equal(made[0].headers.authorization, "Bearer at-1");
+    assert.equal(project.calls.some(c => c.path.startsWith("/storage/v1/object/reports/")), false, "nothing over 6 MB goes in one request");
+
+    // A file already there is refused, unless overwrite is asked for.
+    const again = await upload({ file: join(folder, "deaths.csv.gz") });
+    assert.equal(again.ok, false);
+    assert.equal(again.problem, "The resource already exists");
+    const replaced = await upload({ file: join(folder, "deaths.csv.gz"), overwrite: true });
+    assert.equal(replaced.ok, true);
+    assert.equal(project.calls.filter(c => c.path === "/storage/v1/upload/resumable" && c.method === "POST").at(-1).headers["x-upsert"], "true");
+
+    const before = project.calls.length;
+    const hidden = await upload({ file: join(folder, ".big.bin") });
+    assert.match(hidden.problem, /is hidden/);
+    const huge = await upload({ file: join(folder, "huge.bin") });
+    assert.equal(huge.problem, `${join(folder, "huge.bin")} is over 50 MB, the largest file these tools upload.`);
+    assert.equal(project.calls.slice(before).some(c => c.path.startsWith("/storage/")), false, "a refused file sends nothing");
+
+    // A file up to 6 MB still goes in one request.
+    const small = await upload({ file: join(folder, "report.pdf"), path: "mortality/report.pdf" });
+    assert.equal(small.ok, true);
+    assert.equal(project.calls.filter(c => c.path === "/storage/v1/object/reports/mortality/report.pdf").length, 1);
   } finally {
     await project.close();
   }
