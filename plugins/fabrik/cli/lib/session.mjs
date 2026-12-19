@@ -479,12 +479,14 @@ export async function resumableUpload(url, key, accessToken, bucket, path, size,
   if (!BUCKET.test(String(bucket))) return { ok: false, problem: `Not a bucket name: ${bucket}` };
   if (!objectPath(path)) return { ok: false, problem: `Not a path inside a bucket: ${path}` };
   const b64 = value => Buffer.from(String(value)).toString("base64");
-  const auth = async () => ({ apikey: key, Authorization: `Bearer ${await currentToken(accessToken)}`, "Tus-Resumable": "1.0.0" });
+  // Supabase reads x-upsert from each request, not only the one that makes the upload: a part sent without it is
+  // refused as already there when it replaces a file.
+  const auth = async () => ({ apikey: key, Authorization: `Bearer ${await currentToken(accessToken)}`, "Tus-Resumable": "1.0.0",
+    "x-upsert": overwrite ? "true" : "false" });
   const said = err => err instanceof Error ? err.message : String(err);
   let made;
   try { made = await fetch(`${url}/storage/v1/upload/resumable`, { method: "POST", headers: { ...await auth(), "Upload-Length": String(size),
-    "Upload-Metadata": [`bucketName ${b64(bucket)}`, `objectName ${b64(path)}`, `contentType ${b64(contentType)}`, `cacheControl ${b64("3600")}`].join(","),
-    "x-upsert": overwrite ? "true" : "false" } }); }
+    "Upload-Metadata": [`bucketName ${b64(bucket)}`, `objectName ${b64(path)}`, `contentType ${b64(contentType)}`, `cacheControl ${b64("3600")}`].join(",") } }); }
   catch (err) { return { ok: false, problem: `The upload of ${path} could not be started: ${said(err)}` }; }
   if (made.status !== 201 || !made.headers.get("location")) return tusAnswer(made);
   await made.body?.cancel();
