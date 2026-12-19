@@ -16,14 +16,16 @@ const refusal = (status, message) => ({ status, body: { statusCode: String(statu
  * A stand-in whose part answers come from `answers`, one per PATCH, in order: "ok", "lost" (kept, but the connection
  * is cut before the answer), or a refusal. Past the list, each part is taken. It records every request.
  */
-async function storage({ answers = [], made = null } = {}) {
+async function storage({ answers = [], made = null, exists = false } = {}) {
   const state = { calls: [], held: 0, patches: 0 };
   const server = createServer((req, res) => {
     let got = 0;
     req.on("data", chunk => { got += chunk.length; });
     req.on("end", () => {
-      state.calls.push({ method: req.method, path: req.url, authorization: req.headers.authorization });
+      state.calls.push({ method: req.method, path: req.url, authorization: req.headers.authorization, upsert: req.headers["x-upsert"] });
       const send = ({ status, body }) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+      // Supabase Storage reads x-upsert from each request but HEAD, and refuses a file already there without it.
+      if (exists && req.method !== "HEAD" && req.method !== "GET" && req.headers["x-upsert"] !== "true") return send(refusal(409, "The resource already exists"));
       if (req.method === "POST") {
         if (made) return send(made);
         res.writeHead(201, { location: "/storage/v1/upload/resumable/u1" }); return res.end();
@@ -59,6 +61,26 @@ test("a part refused with 500 or 409 is sent again, and the upload then succeeds
     assert.equal(s.count("PATCH"), 4, "the first part three times, then the second");
     assert.equal(s.held, SIZE);
     assert.equal(s.count("DELETE"), 0);
+  } finally { await s.close(); }
+});
+
+test("an overwrite sends x-upsert with every request, so each part of a file already there is taken", async () => {
+  const s = await storage({ exists: true });
+  try {
+    const out = await resumableUpload(s.url, "k", "t", "general", "a.bin", SIZE, read, "application/octet-stream", true);
+    assert.equal(out.ok, true, out.problem);
+    assert.equal(s.held, SIZE);
+    assert.deepEqual(s.calls.filter(c => c.method !== "HEAD").map(c => c.upsert), ["true", "true", "true"]);
+  } finally { await s.close(); }
+});
+
+test("without overwrite, a file already there is refused when the upload is made, and nothing is sent", async () => {
+  const s = await storage({ exists: true });
+  try {
+    const out = await resumableUpload(s.url, "k", "t", "general", "a.bin", SIZE, read, "application/octet-stream");
+    assert.equal(out.ok, false);
+    assert.equal(out.status, 409);
+    assert.equal(s.count("PATCH"), 0);
   } finally { await s.close(); }
 });
 
