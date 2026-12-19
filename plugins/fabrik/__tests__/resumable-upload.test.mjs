@@ -74,6 +74,16 @@ test("an overwrite sends x-upsert with every request, so each part of a file alr
   } finally { await s.close(); }
 });
 
+test("an overwrite that stops is cancelled with x-upsert, which Supabase reads on the DELETE as well", async () => {
+  const s = await storage({ exists: true, answers: [refusal(403, "new row violates row-level security policy")] });
+  try {
+    const out = await resumableUpload(s.url, "k", "t", "general", "a.bin", SIZE, read, "application/octet-stream", true);
+    assert.equal(out.ok, false);
+    assert.equal(out.partFailed, true);
+    assert.deepEqual(s.calls.filter(c => c.method === "DELETE").map(c => c.upsert), ["true"]);
+  } finally { await s.close(); }
+});
+
 test("without overwrite, a file already there is refused when the upload is made, and nothing is sent", async () => {
   const s = await storage({ exists: true });
   try {

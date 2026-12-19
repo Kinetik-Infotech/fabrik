@@ -147,7 +147,8 @@ async function supabase() {
       return res.end(state.objects.get(key));
     }
     // Supabase Storage's resumable (TUS) upload: made with POST, sent with PATCH in parts, the file written once its last
-    // part lands. A file already there is refused at the upload's creation, as Supabase does, unless x-upsert is true.
+    // part lands. A file already there is refused at the upload's creation and at each part, as Supabase reads x-upsert
+    // from every request but HEAD, unless x-upsert is true.
     if (url.pathname === "/storage/v1/upload/resumable" && req.method === "POST") {
       const meta = Object.fromEntries(String(req.headers["upload-metadata"] ?? "").split(",").map(p => { const [k, v] = p.split(" "); return [k, Buffer.from(v ?? "", "base64").toString()]; }));
       if (meta.bucketName !== "reports") return send(400, { statusCode: "404", error: "Bucket not found", message: "Bucket not found" });
@@ -162,6 +163,7 @@ async function supabase() {
     const resumable = url.pathname.match(/^\/storage\/v1\/upload\/resumable\/([^/]+)$/);
     if (resumable && req.method === "PATCH") {
       const upload = state.uploads.get(resumable[1]);
+      if (state.objects.has(upload.key) && req.headers["x-upsert"] !== "true") return send(409, { statusCode: "409", error: "Duplicate", message: "The resource already exists" });
       const held = upload.parts.reduce((n, p) => n + p.length, 0);
       if (Number(req.headers["upload-offset"]) !== held) return send(409, { statusCode: "409", message: "Upload-Offset conflict" });
       upload.parts.push(raw);
@@ -682,8 +684,9 @@ test("upload_file sends a file over 6 MB with Supabase Storage's resumable uploa
     assert.equal(again.ok, false);
     assert.equal(again.problem, "The resource already exists");
     const replaced = await upload({ file: join(folder, "deaths.csv.gz"), overwrite: true });
-    assert.equal(replaced.ok, true);
+    assert.equal(replaced.ok, true, replaced.problem);
     assert.equal(project.calls.filter(c => c.path === "/storage/v1/upload/resumable" && c.method === "POST").at(-1).headers["x-upsert"], "true");
+    assert.ok(project.calls.filter(c => c.path.startsWith("/storage/v1/upload/resumable/") && c.method === "PATCH").slice(-2).every(c => c.headers["x-upsert"] === "true"), "each part of an overwrite says x-upsert");
 
     const before = project.calls.length;
     const hidden = await upload({ file: join(folder, ".big.bin") });
