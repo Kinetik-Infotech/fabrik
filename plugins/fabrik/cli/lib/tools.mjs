@@ -329,6 +329,13 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     return { ok: true, resultFile: written.file, bytes: written.bytes, summary: summarise(out.body) };
   }
 
+  /** The current access token, for a request made long after access() was asked; throws when the session has ended. */
+  async function currentToken() {
+    const now = await access();
+    if (!now.ok) throw new Error(now.problem);
+    return now.token;
+  }
+
   async function uploadFile(args) {
     const source = uploadSource(agentFolder, args.file, args.content_type);
     if (!source.ok) return source;
@@ -336,13 +343,14 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     if (!session.ok) return session;
     const overwrite = args.overwrite === true;
     // Over 6 MB, Supabase advises its resumable upload, which sends the file in parts and sends a failed part again.
+    // Its parts can outlast the token, so each part, and the id's lookup, asks for a current one.
     const resumable = source.body.length > UPLOAD_LIMIT;
     const out = resumable
-      ? await resumableUpload(session.url, session.key, session.token, args.bucket, args.path, source.body.length,
+      ? await resumableUpload(session.url, session.key, currentToken, args.bucket, args.path, source.body.length,
         (buffer, length, position) => source.body.copy(buffer, 0, position, position + length), source.contentType, overwrite)
       : await uploadObject(session.url, session.key, session.token, args.bucket, args.path, source.body, source.contentType, overwrite);
     if (!out.ok) return out;
-    const id = resumable ? await objectId(session.url, session.key, session.token, args.bucket, args.path) : out.body?.Id;
+    const id = resumable ? await objectId(session.url, session.key, currentToken, args.bucket, args.path) : out.body?.Id;
     const result = { key: out.body?.Key, id: id ?? undefined, bytes: source.body.length, contentType: source.contentType };
     // A program that uploads many files, such as the session copies' hook or fabrik import maxy, sets uploadVectors
     // false, so it never waits for each file's text: fabrik embed, or the worker within the hour, makes their vectors.
@@ -416,7 +424,7 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
       if (!opened.isFile()) return { ok: false, problem: `${file} is not a file.` };
       const session = await access();
       if (!session.ok) return session;
-      const out = await resumableUpload(session.url, session.key, session.token, bucket, path, opened.size,
+      const out = await resumableUpload(session.url, session.key, currentToken, bucket, path, opened.size,
         (buffer, length, position) => readSync(fd, buffer, 0, length, position), contentTypeFor(found.name));
       if (!out.ok) return out;
       return { ok: true, result: { key: out.body.Key, bytes: opened.size, contentType: contentTypeFor(found.name) } };
@@ -511,7 +519,7 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
       const session = await access();
       if (!session.ok) throw new Error(session.problem);
       const out = bytes.length > UPLOAD_LIMIT
-        ? await resumableUpload(session.url, session.key, session.token, bucket, path, bytes.length,
+        ? await resumableUpload(session.url, session.key, currentToken, bucket, path, bytes.length,
           (buffer, length, position) => bytes.copy(buffer, 0, position, position + length), contentType)
         : await uploadObject(session.url, session.key, session.token, bucket, path, bytes, contentType, false);
       if (!out.ok) throw new Error(`${bucket}/${path} could not be uploaded: ${out.problem}`);

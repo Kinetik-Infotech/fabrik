@@ -451,7 +451,9 @@ export function watchSender(who) {
     const fd = openSync(file, "r");
     try {
       const size = fstatSync(fd).size;
-      return await resumableUpload(session.url, session.key, session.token, scope, path, size,
+      // A large file's parts can outlast the token, so each asks for a current one.
+      const token = async () => { const now = await sessionAccess(who.ref, who.email); if (!now.ok) throw new Error(now.problem); return now.token; };
+      return await resumableUpload(session.url, session.key, token, scope, path, size,
         (buffer, length, position) => readSync(fd, buffer, 0, length, position), contentTypeFor(file), true);
     } finally { closeSync(fd); }
   };

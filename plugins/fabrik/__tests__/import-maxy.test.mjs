@@ -330,12 +330,14 @@ test("a resumable upload sends a file over 6 MB in parts of exactly 6 MB, and gi
 test("a 409 on a resumable upload's part is not taken as a file already there: the part is sent again, and still failing, the file is not loaded", async () => {
   const { resumableUpload, RESUMABLE_PART, PART_RETRIES } = await import("../cli/lib/session.mjs");
   const { createServer } = await import("node:http");
-  let patches = 0, failFirst = Infinity;
+  let patches = 0, deletes = 0, failFirst = Infinity;
   const server = createServer((req, res) => {
     req.on("data", () => {});
     req.on("end", () => {
       if (req.method === "POST") { res.writeHead(201, { location: "/storage/v1/upload/resumable/u1" }); return res.end(); }
       if (req.method === "HEAD") { res.writeHead(404); return res.end(); }
+      // An upload that stops is cancelled.
+      if (req.method === "DELETE") { deletes++; res.writeHead(204); return res.end(); }
       patches++;
       if (patches <= failFirst) { res.writeHead(409, { "content-type": "application/json" }); return res.end(JSON.stringify({ statusCode: "409", error: "Duplicate", message: "The resource already exists" })); }
       res.writeHead(204, { "upload-offset": String(Number(req.headers["upload-offset"]) + Number(req.headers["content-length"])) }); res.end();
@@ -356,6 +358,7 @@ test("a 409 on a resumable upload's part is not taken as a file already there: t
     assert.equal(patches, PART_RETRIES + 1);
     assert.equal(out.partFailed, true);
     assert.equal(out.status, undefined);
+    assert.equal(deletes, 1, "the stopped upload is cancelled");
     assert.match(out.problem, /stopped at byte 0 of 6291466, after 3 tries/);
   } finally { server.close(); }
   // The import counts such a file as not loaded, and fails.
