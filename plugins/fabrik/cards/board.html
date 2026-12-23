@@ -1,0 +1,185 @@
+<style>
+.bd-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
+.bd-tools label { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+.bd-tools select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; min-width: 0; max-width: min(260px, 100%); text-overflow: ellipsis; }
+.bd-parts, .bd-part, .bd-rowhead { grid-template-columns: minmax(0, 1fr); }
+.bd-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); gap: 6px 8px; align-items: start; }
+.bd-cell.folded { justify-self: start; }
+.bd-colhead { font-size: 13px; font-weight: 600; padding: 4px 2px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: baseline; }
+.bd-colhead .fk-sub { font-weight: 400; }
+.bd-colhead button { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-decoration: underline dotted; }
+.bd-cell { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.bd-parts { display: grid; gap: 14px; }
+.bd-part { display: grid; gap: 6px; min-width: 0; }
+.bd-rowhead { border-left: 3px solid var(--line); padding-left: 6px; display: grid; gap: 4px; }
+.bd-row { display: grid; gap: 6px; }
+.bd-row h3 { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.bd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 6px; }
+</style>
+<div class="fk wide">
+  <div class="fk-head"><h2 id="bd-title">Board</h2></div>
+  <p class="fk-sub" id="bd-meta"></p>
+  <div class="bd-tools" id="bd-tools"></div>
+  <div class="fk-stack" id="fk-body"><p class="fk-sub fk-wait">Reading {{product}}…</p></div>
+  <div class="fk-panel" id="fk-panel" hidden></div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="button" class="fk-btn main" id="bd-refresh" data-icon="refresh">Refresh</button>
+    <button type="button" class="fk-btn" id="fk-close" data-icon="close" hidden>Close</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
+<script>
+var given = {}, view = null, part = null, cancelledOpen = false, groupBy = "type";
+
+function load(again) {
+  $("bd-refresh").disabled = true;
+  if (again) tell("Reading {{product}}…", false, true);
+  return readFirst("card_view", given.record_id ? { record: given.record_id } : {})
+    .then(function (v) { view = v; draw(); if (again) tell("Read again at " + full(new Date().toISOString()) + "."); },
+      function (e) { failed($("fk-body"), e); if (again) tell(""); })
+    .then(function () { $("bd-refresh").disabled = false; });
+}
+function draw() {
+  $("bd-tools").innerHTML = "";
+  if (view.view === "recent") drawRecent(); else if (view.view === "plan") drawPlan(); else drawModel();
+}
+function column(head, count, cards, id) {
+  return '<div class="bd-cell"' + (id ? ' id="' + id + '"' : "") + '><div class="bd-colhead">' + head + ' <span class="fk-sub">' + count + "</span></div>" + cards + "</div>";
+}
+
+
+function drawRecent() {
+  $("bd-title").textContent = "Newest records";
+  $("bd-meta").textContent = "The records you can read that were saved most recently, newest first, read at save number " + view.cutoff + ".";
+  var kinds = Object.keys(KINDS);
+  $("fk-body").innerHTML = '<div class="bd-cols">' +
+    kinds.map(function (k) {
+      var items = view.items.filter(function (r) { return r.kind === k; });
+      return column(esc(KINDS[k]), items.length, items.map(function (r) {
+        return '<button class="fk-item" data-open="' + esc(r.record_id) + '"><b>' + esc(r.title) + '</b><span class="fk-sub">' +
+          esc("saved " + full(r.saved_at) + (r.saved_by ? " by " + r.saved_by : "")) + "</span></button>";
+      }).join(""), "bd-kind-" + k);
+    }).join("") + "</div>";
+}
+
+
+function late(s) { return s < 3600 ? Math.max(1, Math.floor(s / 60)) + " min" : Math.floor(s / 3600) + " h"; }
+function badges(a) {
+  var out = [];
+  if (a.overdue_seconds > 0) out.push('<span class="fk-badge late">Overdue ' + late(a.overdue_seconds) + "</span>");
+  if (a.due_to_start) out.push('<span class="fk-badge due">Due to start</span>');
+  if (a.blockers.length) out.push('<span class="fk-badge blocked">Blocked ' + a.blockers.length + "</span>");
+  return out.length ? '<span class="fk-badges">' + out.join("") + "</span>" : "";
+}
+function activityCard(a) {
+  return '<button class="fk-item" data-open="' + esc(a.id) + '"><span class="fk-sub">' + esc(kindOf(a)) + "</span><b>" + esc(named(a)) + "</b>" +
+    '<span class="fk-sub">' + esc(span(a)) + "</span>" + badges(a) + "</button>";
+}
+function firstPart(m) {
+  var parts = m.rows.map(function (r) { return m.byId[r.activity]; });
+  var pick = parts.filter(function (a) { return a.state === "in_progress"; })[0]
+    || parts.filter(function (a) { return a.state !== "completed" && a.state !== "cancelled"; })[0] || parts[0];
+  return pick ? pick.id : "all";
+}
+function drawPlan() {
+  var m;
+  try { m = planModel(view); } catch (e) { failed($("fk-body"), e); return; }
+  $("bd-title").textContent = m.plan.title;
+  $("bd-meta").textContent = "Plan · " + span(m.plan) + (view.scope_name ? " · in the " + view.scope_name + " scope" : "") + " · read " + full(m.observed_at) + ", save number " + m.cutoff;
+  if (!m.rows.length) { $("fk-body").innerHTML = '<p class="fk-sub">The plan has no activities under it yet.</p>'; return; }
+  if (part === null || (part !== "all" && !m.rows.some(function (r) { return r.activity === part; }))) part = m.rows.length > 1 ? firstPart(m) : "all";
+  if (m.rows.length > 1) {
+    $("bd-tools").innerHTML = '<label>Part <select id="bd-part">' + m.rows.map(function (r) {
+      return '<option value="' + esc(r.activity) + '"' + (part === r.activity ? " selected" : "") + ">" + esc(named(m.byId[r.activity])) + "</option>";
+    }).join("") + '<option value="all"' + (part === "all" ? " selected" : "") + ">All</option></select></label>";
+  }
+  var rows = m.rows.filter(function (r) { return part === "all" || r.activity === part; });
+  var blocks = [];
+  rows.forEach(function (r) {
+    var a = m.byId[r.activity], last = blocks[blocks.length - 1];
+    if (a.kind !== "plan" && last && !last.head) last.cards.push(a.id);
+    else blocks.push({ head: a.kind === "plan" ? a : null, cards: r.cards.slice() });
+  });
+  var html = blocks.map(function (bl, i) {
+    var mine = bl.cards.map(function (id) { return m.byId[id]; });
+    var cols = "", fold = "";
+    STATES.forEach(function (s) {
+      var folded = s[0] === "cancelled" && !cancelledOpen;
+      var here = mine.filter(function (c) { return c.state === s[0]; });
+      var head = s[0] === "cancelled" ? '<button data-cancelled aria-expanded="' + cancelledOpen + '">' + s[1] + "</button>" : s[1];
+      var cell = '<div class="bd-cell' + (folded ? " folded" : "") + '" data-state="' + s[0] + '"><div class="bd-colhead"' + (i === 0 ? ' id="bd-head-' + s[0] + '"' : "") + ">" +
+        head + ' <span class="fk-sub">' + here.length + "</span></div>" + (folded ? "" : here.map(activityCard).join("")) + "</div>";
+      if (folded) fold = cell; else cols += cell;
+    });
+    var a = bl.head, label = '<div class="bd-rowhead"><span class="fk-sub">' + (mine.length === 1 ? "Task" : "Tasks") + "</span></div>";
+    return '<section class="bd-part">' + (a ? '<div class="bd-rowhead"><span class="fk-sub">' + esc(kindOf(a)) + '</span><button class="fk-item" data-open="' + esc(a.id) + '"><b>' + esc(named(a)) +
+      '</b><span class="fk-sub">' + esc(span(a) + " · " + stateName(a.state)) + "</span>" + badges(a) + "</button></div>" : label) + '<div class="bd-cols">' + cols + "</div>" + fold + "</section>";
+  }).join("");
+  $("fk-body").innerHTML = '<div class="bd-parts" id="bd-plan">' + html + "</div>";
+}
+
+
+function norm(k) { return String(k).toLowerCase().replace(/[\s_-]+/g, ""); }
+function attr(n, key) {
+  if (key === "type") return n.type;
+  var a = n.attributes || {}, k = Object.keys(a).filter(function (x) { return norm(x) === norm(key); })[0];
+  return k === undefined ? undefined : a[k];
+}
+function isGap(n) { return n.type === "gap" || (n.attributes || {}).gap === true; }
+function drawModel() {
+  var r = view.record, g = (r.payload || {}).graph || {}, nodes = g.nodes || [];
+  $("bd-title").textContent = r.title;
+  $("bd-meta").textContent = "Model · " + (r.scope_name || "") + " · version " + r.version_number + ((r.payload || {}).description ? " · " + r.payload.description : "");
+  var keys = ["type"];
+  nodes.forEach(function (n) { Object.keys(n.attributes || {}).forEach(function (k) { if (!keys.some(function (x) { return norm(x) === norm(k); })) keys.push(k); }); });
+  $("bd-tools").innerHTML = '<label>Rows by <select id="bd-by">' + keys.map(function (k) {
+    return '<option value="' + esc(k) + '"' + (norm(k) === norm(groupBy) ? " selected" : "") + ">" + esc(words(k)) + "</option>";
+  }).join("") + "</select></label>";
+  if (!nodes.length) { $("fk-body").innerHTML = '<p class="fk-sub">The model has no nodes.</p>'; return; }
+  var order = [], rows = Object.create(null), loose = [];
+  nodes.forEach(function (n) {
+    var v = attr(n, groupBy);
+    if (v === undefined || v === null || v === "") { loose.push(n); return; }
+    v = typeof v === "object" ? JSON.stringify(v) : String(v);
+    if (!rows[v]) { rows[v] = []; order.push(v); }
+    rows[v].push(n);
+  });
+  var html = order.map(function (v) { return [v, rows[v]]; }).concat(loose.length ? [["Ungrouped", loose]] : []).map(function (row) {
+    return '<section class="bd-row"><h3>' + esc(groupBy === "type" ? words(row[0]) : row[0]) + " · " + row[1].length + '</h3><div class="bd-cards">' + row[1].map(function (n) {
+      var a = n.attributes || {}, second = a.role || a.title;
+      return '<button class="fk-item' + (isGap(n) ? " gap" : "") + '" data-node="' + esc(n.id) + '"><b>' + esc(n.label || n.id) + "</b>" +
+        (second ? '<span class="fk-sub">' + esc(second) + "</span>" : "") + (a.description ? "<span>" + esc(a.description) + "</span>" : "") + "</button>";
+    }).join("") + "</div></section>";
+  }).join("");
+  $("fk-body").innerHTML = '<div id="bd-model">' + html + "</div>";
+}
+function nodePanel(id) {
+  var g = (view.record.payload || {}).graph || {}, nodes = g.nodes || [], edges = g.edges || [];
+  var label = {}; nodes.forEach(function (n) { label[n.id] = n.label || n.id; });
+  var n = nodes.filter(function (x) { return x.id === id; })[0];
+  if (!n) return;
+  var lines = edges.filter(function (e) { return e.source === id; }).map(function (e) { return words(e.type) + " " + label[e.target]; })
+    .concat(edges.filter(function (e) { return e.target === id; }).map(function (e) { return label[e.source] + " " + String(e.type).replace(/_/g, " ") + " this"; }));
+  var panel = $("fk-panel");
+  panelShown(panel, true);
+  panel.innerHTML = '<div class="fk-head"><h3 id="fk-node-title">' + esc(n.label || n.id) + "</h3></div>" +
+    '<p class="fk-sub">' + esc(words(n.type || "node")) + (isGap(n) ? " · a gap" : "") + "</p>" + fieldsTable(n.attributes) +
+    (lines.length ? '<p class="fk-sub">Lines</p><ul class="fk-links">' + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" : '<p class="fk-sub">No lines to other nodes.</p>');
+}
+
+$("bd-refresh").addEventListener("click", function () { load(true); });
+$("fk-body").addEventListener("click", function (e) {
+  var t = e.target && e.target.closest ? e.target.closest("[data-node],[data-cancelled]") : null;
+  if (!t) return;
+  if (t.hasAttribute("data-cancelled")) { cancelledOpen = !cancelledOpen; draw(); return; }
+  nodePanel(t.getAttribute("data-node"));
+});
+$("bd-tools").addEventListener("change", function (e) {
+  if (e.target.id === "bd-part") part = e.target.value;
+  if (e.target.id === "bd-by") groupBy = e.target.value;
+  draw();
+});
+wireRecords($("fk-body"), $("fk-panel"));
+wireRecords($("fk-panel"), $("fk-panel"));
+onResult(function (g) { given = g; load(); });
+</script>

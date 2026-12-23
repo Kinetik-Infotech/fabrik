@@ -1,0 +1,6 @@
+qrcode-generator 1.4.4, the file qrcode.js, unchanged, from the npm package qrcode-generator at version 1.4.4,
+https://registry.npmjs.org/qrcode-generator/-/qrcode-generator-1.4.4.tgz, whose integrity matched the registry's:
+sha512-HM7yY8O2ilqhmULxGMpcHSF1EhJJ9yBj8gvDEuZ6M+KGJ0YY2hKpnXvRD+hZPLrDVck3ExIGhmPtSdcjC+guuw==.
+It is under the MIT licence its header names. The package carries no licence file, so LICENSE beside this file is the
+one in the library's own repository, https://github.com/kazuhikoarase/qrcode-generator. The poker card draws each
+seat link's QR code with it: setup/build.mjs's readCards puts it in poker.html where it says /*QRCODE_JS*/.

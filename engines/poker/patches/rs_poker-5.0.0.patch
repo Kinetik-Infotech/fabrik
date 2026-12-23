@@ -1,0 +1,73 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -262,16 +262,7 @@
+ 
+ [dependencies.tokio]
+ version = "~1.43"
+-features = [
+-    "rt",
+-    "rt-multi-thread",
+-    "macros",
+-    "parking_lot",
+-    "sync",
+-    "time",
+-    "fs",
+-    "io-util",
+-]
++features = ["rt","macros","time","sync","io-util"]
+ optional = true
+ 
+ [dependencies.tokio-util]
+@@ -349,3 +340,6 @@
+ codegen-units = 1
+ debug = "line-tables-only"
+ panic = "abort"
++
++[dependencies.web-time]
++version = "1"
+diff -ruN a/src/arena/cfr/agent/engine.rs b/src/arena/cfr/agent/engine.rs
+--- a/src/arena/cfr/agent/engine.rs
++++ b/src/arena/cfr/agent/engine.rs
+@@ -687,7 +687,7 @@
+ 
+         // Wall-clock start for `Budget` accounting. `std::time::Instant` (not
+         // tokio's) so the elapsed value is meaningful regardless of runtime.
+-        let started = std::time::Instant::now();
++        let started = web_time::Instant::now();
+ 
+         // Node-local convergence signal from the *previous* completed update,
+         // surfaced to the budget at the next wave boundary. `None` until the
+diff -ruN a/src/arena/cfr/historian.rs b/src/arena/cfr/historian.rs
+--- a/src/arena/cfr/historian.rs
++++ b/src/arena/cfr/historian.rs
+@@ -46,7 +46,7 @@
+     /// * `cfr_state` - The single shared CFR state for all players
+     /// * `traversal_set` - The traversal set tracking each player's position
+     /// * `allow_node_mutation` - Whether to allow mutating node types when a mismatch is found
+-    pub(crate) fn new(
++    pub fn new(
+         cfr_state: &CFRState,
+         traversal_set: TraversalSet,
+         allow_node_mutation: bool,
+diff -ruN a/src/arena/historian/mod.rs b/src/arena/historian/mod.rs
+--- a/src/arena/historian/mod.rs
++++ b/src/arena/historian/mod.rs
+@@ -133,7 +133,7 @@
+ mod vec;
+ 
+ #[cfg(any(test, feature = "serde"))]
+-mod directory_historian;
++#[cfg(not(target_arch = "wasm32"))] mod directory_historian;
+ 
+ #[cfg(feature = "open-hand-history")]
+ mod open_hand_history;
+@@ -146,7 +146,7 @@
+ pub use vec::VecHistorian;
+ 
+ #[cfg(any(test, feature = "serde"))]
+-pub use directory_historian::DirectoryHistorian;
++#[cfg(not(target_arch = "wasm32"))] pub use directory_historian::DirectoryHistorian;
+ 
+ pub use stats_tracking::{SharedStatsStorage, StatsStorage, StatsTrackingHistorian};
+ 

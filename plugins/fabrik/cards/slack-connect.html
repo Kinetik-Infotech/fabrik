@@ -1,0 +1,86 @@
+<style>
+a.fk-btn { text-decoration: none; }
+.sc-about, #sc-steps { margin: 0; }
+#sc-steps { padding-left: 20px; display: grid; gap: 2px; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Slack</h2></div>
+  <p class="fk-sub">Ask your {{product}} agent in Slack, where each answer comes to you alone.</p>
+  <div class="fk-stack" id="fk-body">
+    <h3 class="fk-h">How it answers</h3>
+    <p class="sc-about">Send the app a direct message, or mention it in a channel. Each answer comes to you in a direct message, and reads only what you can open in {{product}}. In Slack it only reads: ask for changes in Claude.</p>
+    <ol id="sc-steps" hidden>
+      <li>Press Connect. Slack's sign-in page opens in your browser.</li>
+      <li>Choose your business's workspace, at the top right of the page.</li>
+      <li>Press Allow, then come back to Claude.</li>
+    </ol>
+    <div id="sc-mark-part" hidden>
+      <h3 class="fk-h">Marking messages read</h3>
+      <p class="sc-about">When you ask, {{product}} can mark your Slack messages read, as you. It moves your own read place in each conversation, and reads where that place is. It reads no message and posts nothing. Slack asks you to allow it once.</p>
+    </div>
+    <p class="fk-empty" id="sc-state"></p>
+  </div>
+  <div class="fk-acts" id="fk-acts">
+    <a class="fk-btn main" id="sc-connect" target="_blank" rel="noopener noreferrer" hidden>Connect</a>
+    <a class="fk-btn" id="sc-mark" target="_blank" rel="noopener noreferrer" hidden>Let {{product}} mark messages read</a>
+    <button type="button" class="fk-btn" id="sc-mark-off" hidden>Stop marking read</button>
+    <button type="button" class="fk-btn" id="sc-disconnect" hidden>Disconnect</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
+<script>
+function say(text, refused) { tell(text, refused); }
+function show(given) {
+  var connected = given.connected === true, setUp = given.set_up === true;
+  var marking = given.marking === true;
+  var again = marking && given.mark_scopes === "read missing";
+  $("sc-state").textContent = !setUp ? "Slack isn't set up for {{product}} yet. Ask your administrator to set it up."
+    : !connected ? "Your Slack account isn't connected yet."
+    : again ? "Your Slack account is connected, but {{product}} can't mark your messages read until you allow it again, so it can read where you last read."
+    : marking ? "Your Slack account is connected, and {{product}} marks your messages read when you ask."
+    : "Your Slack account is connected. {{product}} doesn't mark your messages read yet.";
+  $("sc-disconnect").hidden = !connected;
+  $("sc-connect").hidden = !setUp || connected || !given.link;
+  $("sc-steps").hidden = $("sc-connect").hidden;
+  if (given.link) $("sc-connect").href = given.link;
+  $("sc-mark-part").hidden = !setUp || !connected;
+  $("sc-mark").hidden = !setUp || !connected || (marking && !again) || !given.mark_link;
+  if (given.mark_link) $("sc-mark").href = given.mark_link;
+  $("sc-mark-off").hidden = !setUp || !connected || !marking;
+}
+$("sc-mark").addEventListener("click", function () {
+  say("Press Allow on Slack's page in the new tab, then come back and say Done.", false);
+  reported("slack_mark", true, "Let it mark messages read was pressed.", {});
+  setTimeout(function () {
+    read("slack_mark_link", {}).then(function (d) { if (d.link) $("sc-mark").href = d.link; }, function () {});
+  }, 500);
+});
+$("sc-mark-off").addEventListener("click", function () {
+  $("sc-mark-off").disabled = true;
+  card.call("slack_mark_off", {}).then(function (r) {
+    if (r && !r.isError) {
+      var line = "{{product}} no longer marks your Slack messages read.";
+      say(line, false); reported("slack_mark_off", true, line, {});
+      read("slack_mark_link", {}).then(function (d) { show({ set_up: true, connected: true, marking: false, mark_link: d.link }); }, function () { show({ set_up: true, connected: true, marking: false }); });
+    } else { var why = textOf(r) || "{{product}} gave nothing back."; say("Not stopped: " + why, true); reported("slack_mark_off", false, why, {}); }
+  }, function (e) { say("Not stopped: " + String(e && e.message || e), true); }).then(function () { $("sc-mark-off").disabled = false; });
+});
+$("sc-connect").addEventListener("click", function () {
+  say("Sign in with Slack in the new tab. Use the account with the email you sign in to {{product}} with.", false);
+  reported("slack_connect", true, "Connect was pressed.", {});
+  setTimeout(function () {
+    read("slack_connect_link", {}).then(function (d) { if (d.link) $("sc-connect").href = d.link; }, function () {});
+  }, 500);
+});
+$("sc-disconnect").addEventListener("click", function () {
+  $("sc-disconnect").disabled = true;
+  card.call("slack_disconnect", {}).then(function (r) {
+    if (r && !r.isError) {
+      var line = "Your Slack account is disconnected.";
+      say(line, false); reported("slack_disconnect", true, line, {});
+      read("slack_connect_link", {}).then(function (d) { show({ set_up: true, connected: false, link: d.link }); }, function () { show({ set_up: true, connected: false }); });
+    } else { var why = textOf(r) || "{{product}} gave nothing back."; say("Not disconnected: " + why, true); reported("slack_disconnect", false, why, {}); }
+  }, function (e) { say("Not disconnected: " + String(e && e.message || e), true); }).then(function () { $("sc-disconnect").disabled = false; });
+});
+onResult(function (given) { show(given); });
+</script>

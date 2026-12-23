@@ -1,0 +1,15 @@
+Stockfish 19.0.2, lite, single-threaded, built to WebAssembly.
+
+These two files are stockfish-19-lite-single.js and stockfish-19-lite-single.wasm, unchanged, from the npm package
+stockfish at version 19.0.2:
+
+  https://registry.npmjs.org/stockfish/-/stockfish-19.0.2.tgz
+  sha512-07S8KS41u7LbhlI3cgdl//zeJtBk9/ul3Q2FId9gWXNRXCoNn3D+iURp8DxYDEZtXhrx8lk6MeZR/jg46/eKIA==
+
+Stockfish is free software under the GNU General Public License, version 3, in Copying.txt beside this file.
+
+The source of this build is the git repository that package's package.json names under "repository", at its tag
+v19.0.2. Its src folder holds the Stockfish C++ source and the build script that makes these two files. The engine's
+own source is at https://github.com/official-stockfish/Stockfish.
+
+fabrik's own code is under the MIT licence. These files are a separate work, shipped beside it unchanged.

@@ -1,0 +1,140 @@
+<style>
+.sl-form { display: grid; gap: 10px; }
+.sl-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.sl-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.sl-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.sl-about { margin: 0; }
+.sl-form ol { margin: 4px 0 6px; padding-left: 20px; display: grid; gap: 2px; color: var(--fg); }
+.sl-form h3 { margin: 6px 0 0; font-size: 14px; }
+.sl-scopes { display: grid; gap: 4px; margin: 4px 0 8px; }
+.sl-scopes label { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--fg); }
+.sl-manifest { width: 100%; min-height: 160px; font: 12px/1.4 ui-monospace, monospace; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Slack setup</h2></div>
+  <p class="fk-sub">Make a Slack app for your business, then type its keys here, never in the chat.</p>
+  <div class="fk-stack" id="fk-body">
+    <h3 class="fk-h">What Slack does</h3>
+    <p class="sl-about">Ask your {{product}} agent questions in Slack. A direct message is answered there, to the person who asked alone, from what they can open in {{product}}. A mention of the app in a channel is answered in a thread under the question, where everyone in the channel reads it. That answer holds only what the person who asked can open in the scopes open to channels, chosen below.</p>
+    <form class="sl-form" id="sl-form" autocomplete="off">
+      <h3>1. Make the Slack app</h3>
+      <p>Ask Claude to make it in Claude in Chrome. Claude fills in this card's manifest and opens each page for you. You press Create and Install yourself.</p>
+      <details>
+        <summary>Make it by hand instead</summary>
+        <ol>
+          <li>Copy the app manifest below.</li>
+          <li>Open api.slack.com/apps, choose Create New App, then From a manifest. Pick your workspace and paste the manifest.</li>
+          <li>Choose Next, then Create and Install, and allow it.</li>
+        </ol>
+        <textarea class="sl-manifest" id="sl-manifest" readonly></textarea>
+        <div class="sl-buttons"><button class="fk-btn small" id="sl-copy" type="button">Copy the manifest</button></div>
+      </details>
+      <h3>2. Type in the app's keys</h3>
+      <p>Open your app at api.slack.com/apps. The Bot User OAuth Token is under OAuth &amp; Permissions, in OAuth Tokens. It starts xoxb-, and shows only once the app is installed. The Client ID, Client Secret and Signing Secret are under Basic Information, in App Credentials.</p>
+      <label>Bot User OAuth Token<input id="sl-bot" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <label>Signing Secret<input id="sl-signing" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <label>Client ID<input id="sl-client" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Client Secret<input id="sl-secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <h3>3. Add an Anthropic API key</h3>
+      <ol>
+        <li>Open the Claude Console at platform.claude.com and start a new API key named {{product}} Slack. It starts sk-ant-.</li>
+        <li>Anthropic bills this key for every answer given in Slack.</li>
+      </ol>
+      <label>Anthropic API key<input id="sl-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+    </form>
+    <form class="sl-form" id="sl-channels" autocomplete="off">
+      <h3>Scopes open to channels</h3>
+      <p>Everyone in a channel reads an answer given there, guests included. Tick only scopes every member of your channels may see. A private scope is never listed.</p>
+      <div class="sl-scopes" id="sl-scopes"></div>
+    </form>
+  </div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="submit" form="sl-form" class="fk-btn main" id="sl-save">Save</button>
+    <button type="submit" form="sl-channels" class="fk-btn" id="sl-channels-save" hidden>Save the scopes</button>
+    <button type="button" class="fk-btn" id="sl-edit" hidden>Edit keys</button>
+    <button type="button" class="fk-btn" id="sl-off" hidden>Turn off</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
+<script>
+var PASS = "", KEYS = {}, SCOPES = [], OPEN = [];
+var FIELDS = { bot_token: "sl-bot", signing_secret: "sl-signing", client_id: "sl-client", client_secret: "sl-secret", anthropic_key: "sl-key" };
+var NAMES = { bot_token: "the bot token", signing_secret: "the signing secret", client_id: "the client ID", client_secret: "the client secret", anthropic_key: "the Anthropic API key" };
+function showState() {
+  var missing = Object.keys(FIELDS).filter(function (k) { return KEYS[k] !== "set"; });
+  $("sl-form").hidden = !missing.length;
+  $("sl-save").hidden = $("sl-form").hidden;
+  $("sl-off").hidden = missing.length === Object.keys(FIELDS).length;
+  $("sl-edit").hidden = !$("sl-form").hidden;
+  return missing.length ? "Not saved yet: " + missing.map(function (k) { return NAMES[k]; }).join(", ") + "." : "Every key is saved. People can connect their Slack account on the Slack card.";
+}
+function showScopes() {
+  var box = $("sl-scopes"); box.textContent = "";
+  $("sl-channels-save").hidden = !SCOPES.length;
+  if (!SCOPES.length) { box.textContent = "There are no scopes to open."; return; }
+  SCOPES.forEach(function (s) {
+    var label = document.createElement("label"), tick = document.createElement("input");
+    tick.type = "checkbox"; tick.value = s.scope_id; tick.checked = OPEN.indexOf(s.scope_id) >= 0;
+    label.appendChild(tick); label.appendChild(document.createTextNode(s.name));
+    box.appendChild(label);
+  });
+}
+function sayChannels(text, refused) { tell(text, refused); }
+$("sl-channels").addEventListener("submit", function (e) { e.preventDefault(); saveScopes(); });
+function saveScopes() {
+  $("sl-channels-save").disabled = true;
+  var ticked = Array.prototype.map.call(document.querySelectorAll("#sl-scopes input:checked"), function (t) { return t.value; });
+  function notSaved(why) { sayChannels("Not saved: " + why, true); reported("slack_channel_scopes_save", false, why, {}); }
+  card.call("slack_channel_scopes_save", { pass: PASS, scopes: ticked }).then(function (r) {
+    if (r && !r.isError) {
+      var kept = (r.structuredContent && r.structuredContent.scopes) || [];
+      OPEN = kept.map(function (s) { return s.scope_id; }); showScopes();
+      var line = kept.length ? "Open to channels: " + kept.map(function (s) { return s.name; }).join(", ") + "." : "No scope is open to channels.";
+      sayChannels(line, false);
+      reported("slack_channel_scopes_save", true, line, { scopes: OPEN });
+    } else notSaved(textOf(r) || "{{product}} gave nothing back.");
+  }, function (e) { notSaved(String(e && e.message || e)); }).then(function () { $("sl-channels-save").disabled = false; });
+}
+function say(text, refused) { tell(text, refused); }
+function busy(on) { $("sl-save").disabled = on; $("sl-off").disabled = on; }
+$("sl-copy").addEventListener("click", function () {
+  var t = $("sl-manifest"); t.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(function () { say("The manifest is copied.", false); },
+    function () { say("Select the manifest and copy it.", false); });
+});
+$("sl-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
+function save() {
+  busy(true);
+  say("Checking…", false);
+  var args = { pass: PASS };
+  Object.keys(FIELDS).forEach(function (k) { if ($(FIELDS[k]).value.trim()) args[k] = $(FIELDS[k]).value; });
+  function notKept(why) { say("Not kept: " + why, true); reported("slack_setup_save", false, why, {}); }
+  card.call("slack_setup_save", args).then(function (r) {
+    if (r && !r.isError) {
+      var kept = (r.structuredContent && r.structuredContent.kept) || [];
+      kept.forEach(function (k) { KEYS[k] = "set"; if (FIELDS[k]) $(FIELDS[k]).value = ""; });
+      var now = showState();
+      var line = "Saved: " + (kept.map(function (k) { return NAMES[k]; }).join(", ") || "nothing new") + ".";
+      say(line + " " + now, false);
+      reported("slack_setup_save", true, line, { kept: kept });
+    } else notKept(textOf(r) || "{{product}} gave nothing back.");
+  }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
+}
+$("sl-edit").addEventListener("click", function () { $("sl-form").hidden = false; $("sl-save").hidden = false; $("sl-edit").hidden = true; $("sl-bot").focus(); });
+$("sl-off").addEventListener("click", function () {
+  busy(true);
+  function notOff(why) { say("Not turned off: " + why, true); reported("slack_off", false, why, {}); }
+  card.call("slack_off", { pass: PASS }).then(function (r) {
+    if (r && !r.isError) {
+      var line = "Slack is off. Each person's connection stays.";
+      KEYS = {}; showState(); say(line, false); reported("slack_off", true, line, {});
+    } else notOff(textOf(r) || "{{product}} gave nothing back.");
+  }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
+});
+onResult(function (given, meta) {
+  PASS = meta.pass || ""; KEYS = given.keys || {};
+  $("sl-manifest").value = JSON.stringify(given.manifest || {}, null, 2);
+  SCOPES = given.scopes || []; OPEN = given.channel_scopes || [];
+  say(showState(), false); showScopes();
+});
+</script>

@@ -1,0 +1,18 @@
+rs_poker 5.0.0, built to WebAssembly by fabrik for its poker card.
+
+poker_engine_bg.wasm and poker_engine.js are the output of engines/poker/make.sh in this repository. It takes
+rs_poker at version 5.0.0 from crates.io:
+
+  https://static.crates.io/crates/rs_poker/rs_poker-5.0.0.crate
+  sha256 8839d3a0d7de65f98ae31ed2bf0a6a77ebc2f35483fd87b131717d3bcb112696
+
+It applies rs_poker-5.0.0.patch beside this file, compiles engines/poker/src/lib.rs with Rust 1.92.0 for
+wasm32-unknown-unknown, and runs wasm-bindgen 0.2.130 with --target web. The patch lets rs_poker build for
+WebAssembly. It drops tokio's multi-threaded runtime and file access, and times the search with web-time. It leaves
+out the historian that writes files, and makes CFRHistorian::new public.
+
+rs_poker's source is at https://github.com/elliottneilclark/rs-poker. It is under the Apache License, version 2.0,
+in LICENSE beside this file. The WebAssembly also holds the other Rust crates engines/poker/Cargo.lock names, each
+under the MIT or Apache 2.0 licence or both. THIRD-PARTY-NOTICES beside this file gives each one's notice.
+
+fabrik's own code is under the MIT licence. These files are a separate work, shipped beside it.

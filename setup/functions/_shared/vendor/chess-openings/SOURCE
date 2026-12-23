@@ -1,0 +1,4 @@
+Chess opening names and their moves, as a public-domain dataset under CC0 1.0, in COPYING.txt beside this file.
+
+a.tsv to e.tsv are the dataset's files, unchanged, at git commit 48a8c0e733facfdc9a3723fe882e51ec28014074. Each row
+is an ECO code, an opening's name and its moves in standard algebraic notation. SHA256SUMS pins each file.

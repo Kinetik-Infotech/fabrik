@@ -1,0 +1,64 @@
+<style>
+.cs-form { display: grid; gap: 10px; }
+.cs-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.cs-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.cs-about { margin: 0; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Connections</h2></div>
+  <p class="fk-sub">Type your business's Anthropic API key here, not in the chat.</p>
+  <div class="fk-stack" id="fk-body">
+    <h3 class="fk-h">What connections do</h3>
+    <p class="cs-about">{{product}} reads who and what your files name, and how they're linked, so a search can follow those links. Anthropic charges your business's API key for each part it reads.</p>
+    <form class="cs-form" id="cs-form" autocomplete="off">
+      <label>Anthropic API key: in the Claude Console at platform.claude.com, start a new API key and choose Somewhere else. It starts sk-ant-
+        <input id="cs-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required></label>
+    </form>
+  </div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="submit" form="cs-form" class="fk-btn main" id="cs-save">Save</button>
+    <button type="button" class="fk-btn" id="cs-edit" hidden>Change key</button>
+    <button type="button" class="fk-btn" id="cs-off" hidden>Turn off</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
+<script>
+var SAID = {}, PASS = "";
+function showState(state, problem) {
+  say((SAID[state] || "") + (problem ? " " + problem : ""), false);
+  var off = state === "off";
+  $("cs-off").hidden = off;
+  $("cs-edit").hidden = off;
+  $("cs-form").hidden = !off;
+  $("cs-save").hidden = !off;
+  $("cs-save").textContent = off ? "Save" : "Save a new key";
+}
+function say(text, refused) { tell(text, refused); }
+function busy(on) { $("cs-save").disabled = on; $("cs-off").disabled = on; }
+
+$("cs-form").addEventListener("submit", function (e) { e.preventDefault(); save(); });
+function save() {
+  busy(true);
+  say("Checking the key with Anthropic…", false);
+  function notKept(why) { say("Not kept: " + why, true); reported("connections_setup_save", false, why, {}); }
+  card.call("connections_setup_save", { key: $("cs-key").value, pass: PASS }).then(function (r) {
+    if (r && !r.isError) {
+      var now = (r.structuredContent && r.structuredContent.state) || "on";
+      $("cs-key").value = ""; showState(now, r.structuredContent && r.structuredContent.problem);
+      var line = now === "waiting" ? "Connected, but {{product}} reads no part until the glossary has a class." : "Connected. Connections are on.";
+      say(line, false); reported("connections_setup_save", true, line, { state: now });
+    }
+    else notKept(textOf(r) || "{{product}} gave nothing back.");
+  }, function (e) { notKept(String(e && e.message || e)); }).then(function () { busy(false); });
+}
+$("cs-edit").addEventListener("click", function () { $("cs-form").hidden = false; $("cs-save").hidden = false; $("cs-edit").hidden = true; $("cs-key").focus(); });
+$("cs-off").addEventListener("click", function () {
+  busy(true);
+  function notOff(why) { say("Not turned off: " + why, true); reported("connections_off", false, why, {}); }
+  card.call("connections_off", { pass: PASS }).then(function (r) {
+    if (r && !r.isError) { var line = "Connections are off. The connections {{product}} already keeps stay."; showState("off"); say(line, false); reported("connections_off", true, line, { state: "off" }); }
+    else notOff(textOf(r) || "{{product}} gave nothing back.");
+  }, function (e) { notOff(String(e && e.message || e)); }).then(function () { busy(false); });
+});
+onResult(function (given, meta) { SAID = given.said || {}; PASS = meta.pass || ""; showState(given.state, given.problem); });
+</script>

@@ -1,0 +1,14 @@
+{
+  "name": "fabrik-reader",
+  "private": true,
+  "description": "The packages file-search-worker's reader imports with npm:, at the same versions, which make-reader.mjs bundles for the person's computer.",
+  "dependencies": {
+    "fflate": "0.8.2",
+    "he": "1.2.0",
+    "mammoth": "1.12.3",
+    "unpdf": "1.8.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

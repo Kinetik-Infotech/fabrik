@@ -1,0 +1,10 @@
+name = "fabrik-connector-front"
+account_id = "39fedf2a4d187eb433a593ace0656637"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "mcp.fabrik.tech", custom_domain = true }, { pattern = "mcp.beagle.bot", custom_domain = true }]
+
+[observability]
+enabled = false

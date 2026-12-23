@@ -1,0 +1,37 @@
+*wrangler.toml                         scripts/__tests__/cloudflare-account.test.mjs
+README.md                              scripts/__tests__/cloudflare-account.test.mjs
+.gitattributes                         scripts/__tests__/windows-checkout.test.mjs
+setup/upgrades/*                       plugins/fabrik/__tests__/update.test.mjs
+setup/file-search-upgrades/*           plugins/fabrik/__tests__/update.test.mjs
+setup/functions/FUNCTIONS.sha256.sig   plugins/fabrik/__tests__/update.test.mjs
+setup/skills/*                         plugins/fabrik/__tests__/skills.test.mjs plugins/fabrik/__tests__/mtd.test.mjs
+plugins/fabrik/skills/print/*          plugins/fabrik/__tests__/standalone.test.mjs plugins/fabrik/__tests__/brand.test.mjs
+plugins/fabrik/skills/code/*           plugins/fabrik/__tests__/standalone.test.mjs
+plugins/fabrik/skills/check/samples/*  plugins/fabrik/__tests__/standalone.test.mjs
+plugins/fabrik/skills/*                plugins/fabrik/__tests__/skills.test.mjs
+plugins/fabrik/cards/*                 plugins/fabrik/__tests__/card-motion.test.mjs plugins/fabrik/__tests__/brand.test.mjs plugins/fabrik/__tests__/card-frame.test.mjs
+plugins/fabrik/pages/*                 plugins/fabrik/__tests__/cli.test.mjs plugins/fabrik/__tests__/page-check.test.mjs plugins/fabrik/__tests__/brand.test.mjs
+plugins/fabrik/__tests__/*             plugins/fabrik/__tests__/cli.test.mjs
+plugins/fabrik/cli/sql/*               plugins/fabrik/__tests__/duckdb.test.mjs
+plugins/fabrik/cli/releases.mjs        plugins/fabrik/__tests__/standalone.test.mjs
+plugins/humanizer/skills/*             plugins/humanizer/__tests__/humanizer.test.mjs
+plugins/cloudflare/skills/*            plugins/cloudflare/mcp/lib/security.test.mjs
+plugins/whatsapp/skills/*              none
+docs/guides/*                          plugins/fabrik/__tests__/skills.test.mjs scripts/__tests__/guide-match.test.mjs
+setup/sign-in/*                        plugins/fabrik/__tests__/sign-in-page.test.mjs
+plugins/fabrik/*                       none
+plugins/animator/*                     none
+plugins/trip-agent/*                   none
+plugins/whatsapp/*                     none
+plugins/cloudflare/*                   none
+plugins/humanizer/*                    none
+setup/*                                none
+test/*                                 none
+scripts/*                              none
+workers/table/*                        workers/table/__tests__/table.test.mjs
+workers/*                              none
+engines/poker/*                        engines/poker/__tests__/engine.test.mjs
+brand/*                                none
+LICENSE                                none
+.gitignore                             none
+*.md                                   scripts/__tests__/cloudflare-account.test.mjs
