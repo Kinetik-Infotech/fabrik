@@ -2,7 +2,7 @@
 
 # Updates, and running setup again
 
-<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look -->
+<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look; update fails; can't update; address may belong to somebody else -->
 
 
 fabrik updates on one approval. A new release reaches your computer when Claude starts. When you next open a Code session in your `fabrik` folder, Claude says what the update brings and asks whether to update. Approve it, and Claude brings your project up to the new release. It applies fabrik's database upgrades and deploys fabrik's hosted functions that changed, then tells you what's new.
@@ -42,12 +42,36 @@ claude plugin marketplace update fabrik
 claude plugin update fabrik@fabrik
 ```
 
+## When Claude Code refuses the update
+
+fabrik's code on GitHub was replaced on 23 December 2026, at the same address, `github.com/Kinetik-Infotech/fabrik`. If you installed fabrik before then, Claude Code refuses to update it, and says "this GitHub address may belong to somebody else now". The address is still fabrik's. Your installed fabrik keeps working, but gets no updates until you do this once.
+
+On a Mac or Linux, run this in a terminal:
+
+```sh
+rm -rf ~/.claude/plugins/marketplaces/fabrik
+claude plugin marketplace update fabrik
+claude plugin update fabrik@fabrik
+```
+
+On Windows, run this in PowerShell:
+
+```powershell
+Remove-Item -Recurse -Force "$HOME\.claude\plugins\marketplaces\fabrik"
+claude plugin marketplace update fabrik
+claude plugin update fabrik@fabrik
+```
+
+Then restart Claude Code. The first line deletes Claude Code's own copy of fabrik's code, and the second downloads it again. Your sign-in, settings and records stay as they are. Don't remove the fabrik marketplace instead: that deletes the plugin's saved settings and turns its updates off.
+
+If you have a `~/fabrik-code` folder, `git pull` fails there too. The commands under "Running setup again" bring it up to date.
+
 ## Running setup again
 
 Running setup again is safe in the folder setup was first run in. Run it nowhere else. In another folder it puts your sign-in page up again, on the Cloudflare account signed in there. Everyone's sign-in then moves to that page. It deploys each hosted function whose files changed, and puts your sign-in page up again when its files changed. Bring fabrik's code up to date, then run setup in a Terminal tab:
 
 ```sh
-cd ~/fabrik-code && git pull --ff-only
+cd ~/fabrik-code && git fetch origin && git checkout -B main origin/main
 node plugins/fabrik/cli/fabrik.mjs setup --owner
 ```
 
