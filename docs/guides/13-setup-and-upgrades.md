@@ -75,6 +75,15 @@ cd ~/fabrik-code && git fetch origin && git checkout -B main origin/main
 node plugins/fabrik/cli/fabrik.mjs setup --owner
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+git -C "$HOME\fabrik-code" fetch origin
+git -C "$HOME\fabrik-code" checkout -B main origin/main
+cd "$HOME\fabrik-code"
+node plugins/fabrik/cli/fabrik.mjs setup --owner
+```
+
 Setup asks for a Supabase access token, which you make at supabase.com/dashboard/account/tokens. Choose the shortest expiry. If the page asks for resource access, choose **Organization**, pick the organization that holds your project, and keep the **Full access** preset. If setup stops, it says why. Put that right, and run the same command again: it carries on from the step where it stopped. Delete the token on the tokens page once setup is done.
 
 ## fabrik or Beagle

@@ -103,7 +103,7 @@ node plugins/fabrik/cli/fabrik.mjs setup --owner
 claude plugin update fabrik@fabrik
 ```
 
-The first two lines update what runs in your Supabase project. The last updates the fabrik plugin on this computer. The guide [Running setup again, and upgrades](docs/guides/13-setup-and-upgrades.md) gives each step.
+The first two lines update what runs in your Supabase project. The last updates the fabrik plugin on this computer. The guide [Running setup again, and upgrades](docs/guides/13-setup-and-upgrades.md) gives each step, and the commands for PowerShell on Windows.
 
 If Claude Code refuses the update, and says the GitHub address may belong to somebody else, follow [When Claude Code refuses the update](docs/guides/13-setup-and-upgrades.md#when-claude-code-refuses-the-update).
 

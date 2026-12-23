@@ -13,7 +13,7 @@ Before the human types a password or token in a Terminal tab, tell them that not
 
    Check each one again in a new Terminal tab once it is installed.
 
-2. **fabrik's code.** Clone this repository to a folder named `fabrik-code` in the human's home folder. If that folder contains it already, bring it up to date with `git fetch origin && git checkout -B main origin/main`.
+2. **fabrik's code.** Clone this repository to a folder named `fabrik-code` in the human's home folder. If that folder contains it already, run `git fetch origin`, then `git checkout -B main origin/main`, in it to bring it up to date.
 
 3. **Supabase account.** Ask whether the human has one. If not, open [supabase.com/dashboard/sign-up](https://supabase.com/dashboard/sign-up) in the browser pane, and let them sign up on the Free plan.
 
