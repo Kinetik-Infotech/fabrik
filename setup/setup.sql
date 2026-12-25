@@ -14656,5 +14656,63 @@ grant execute on function fabrik.fabrik_name_owner(uuid), fabrik.fabrik_transfer
  to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution');
+set role fabrik_owner;
+delete from fabrik_private.constitution c
+ where not exists(select 1 from fabrik.record r where r.record_id=c.record_id and r.kind='decision');
+do $$
+begin
+ if not exists(select 1 from pg_constraint where conname='constitution_record_fk' and conrelid='fabrik_private.constitution'::regclass) then
+  alter table fabrik_private.constitution add constraint constitution_record_fk foreign key (record_id) references fabrik.record(record_id);
+ end if;
+end $$;
+
+create or replace function fabrik_private.register_constitution() returns trigger
+language plpgsql security definer set search_path=pg_catalog as $$
+begin
+ if new.version_number=1 and fabrik_private.constitution_record() is null
+   and exists(select 1 from fabrik.record r where r.record_id=new.record_id and r.kind='decision') then
+  perform fabrik_private.keep_constitution(new.record_id);
+ end if;
+ return null;
+end $$;
+drop trigger if exists constitution_registered on fabrik.record_version;
+create trigger constitution_registered after insert on fabrik.record_version
+ for each row when (new.payload->>'type'='constitution') execute function fabrik_private.register_constitution();
+reset role;
+revoke all on function fabrik_private.register_constitution() from public, anon, authenticated;
+revoke execute on function fabrik_private.keep_constitution(uuid) from fabrik_identity;
+
+grant create on schema fabrik_private to fabrik_identity;
+set role fabrik_identity;
+create or replace function fabrik_private.constitution_guard(p jsonb, p_has_old boolean) returns void
+language plpgsql set search_path=pg_catalog as $$
+declare rid uuid:=(p->>'record_id')::uuid; own uuid:=fabrik_private.current_owner(); held uuid; named boolean:=p->'payload'->>'type' is not distinct from 'constitution';
+begin
+ if fabrik_private.is_constitution(rid) then
+  if not named then raise exception 'A constitution stays a constitution, and no other record becomes one' using errcode='23514'; end if;
+ elsif not named then
+  return;
+ elsif p_has_old then
+  raise exception 'A constitution stays a constitution, and no other record becomes one' using errcode='23514';
+ end if;
+ if (select s.code from fabrik.scope s where s.scope_id=(p->>'scope_id')::uuid) is distinct from 'general' then
+  raise exception 'The constitution is kept in General' using errcode='23514';
+ end if;
+ if own is null then
+  raise exception 'fabrik has no owner here yet. An administrator names one with fabrik_name_owner.' using errcode='42501';
+ end if;
+ if (fabrik_private.current_actor()).actor_id<>own then
+  raise exception 'Only the owner, %, changes the constitution',fabrik_private.actor_name(own) using errcode='42501';
+ end if;
+ perform pg_advisory_xact_lock(19483,31074);
+ held:=fabrik_private.constitution_record();
+ if held is not null and held<>rid then
+  raise exception 'This project already has a constitution. Change that record, or delete it for good first.' using errcode='23514';
+ end if;
+end $$;
+reset role;
+revoke create on schema fabrik_private from fabrik_identity;
+revoke all on function fabrik_private.constitution_guard(jsonb,boolean) from public, anon, authenticated;
+
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register');
 

@@ -17,6 +17,7 @@ end $f$;
 reset role;
 delete from fabrik_private.owner;
 \i :upgrade
+\i :register
 set role postgres;
 
 do $f$
@@ -42,6 +43,7 @@ end $f$;
 reset role;
 delete from fabrik_private.owner;
 \i :upgrade
+\i :register
 set role postgres;
 
 create function pg_temp.as_person(p_who text, p_sql text) returns jsonb language plpgsql as $$
@@ -136,13 +138,25 @@ begin
  approval:=pg_temp.as_person('ada', format('select fabrik.fabrik_approve_change(gen_random_uuid(), %L, %L::jsonb, clock_timestamp()+interval %L, %L)',
   pg_temp.who('ada'), got->'request', '5 minutes', 'Constitution check'));
  insert into constitution_check.kept values ('approval', approval);
+ got:=pg_temp.as_person('ada', format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb, null, true)', 'General', 'decision', 'Constitution: Approved and taken', 'Constitution check', pg_temp.fields()));
+ insert into constitution_check.kept values ('taken', pg_temp.as_person('ada', format('select fabrik.fabrik_approve_change(gen_random_uuid(), %L, %L::jsonb, clock_timestamp()+interval %L, %L)',
+  pg_temp.who('ada'), got->'request', '5 minutes', 'Constitution check')));
 end $f$;
 
 do $f$
-declare got jsonb; rid text; second text; moved jsonb; approval jsonb; seen text;
+declare got jsonb; rid text; second text; moved jsonb; approval jsonb; taken jsonb; seen text;
 begin
  select v into approval from constitution_check.kept where k='approval';
+ select v into taken from constitution_check.kept where k='taken';
  perform pg_temp.want('the owner approves a first constitution without saving it', approval->>'authorisation_id' is not null and pg_temp.constitution('cat') is null, approval);
+ got:=pg_temp.as_person('ben', format('select fabrik.fabrik_save_version(%L::jsonb)', jsonb_build_object('request_id', gen_random_uuid(),
+  'record_id', taken->'request_payload'->'record_id', 'scope_id', taken->'request_payload'->'scope_id', 'kind', 'activity', 'expected_previous_version_id', null,
+  'title', 'A task under the approved id', 'links', '[]'::jsonb, 'reason', 'Constitution check', 'payload', jsonb_build_object('activity_kind', 'task', 'description', '',
+   'completion_requirements', '', 'state', 'pending', 'baseline_start_at', null, 'baseline_finish_at', null, 'forecast_start_at', null, 'forecast_finish_at', null,
+   'blockers', '[]'::jsonb, 'external_references', '[]'::jsonb, 'completion_note', '', 'owner_actor_id', pg_temp.who('ben')))));
+ perform pg_temp.want('a task saved under the id of a constitution approved alone is no constitution', got->>'version_id' is not null
+  and fabrik_private.constitution_record() is null and not fabrik_private.is_constitution((got->>'record_id')::uuid) and pg_temp.constitution('cat') is null,
+  jsonb_build_object('saved', got, 'constitution', fabrik_private.constitution_record()));
 
  got:=pg_temp.add('ada', pg_temp.fields('{"capital":null}', '{"create_task":"allowed"}'));
  rid:=got->>'record_id';

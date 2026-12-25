@@ -244,7 +244,7 @@ step_database_summary() {
 
 step_constitution() {
   echo "== constitution.sql"
-  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0074-constitution.sql" -f "$HERE/constitution.sql" >"$WORK/out" 2>&1
+  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0074-constitution.sql" -v register="$ROOT/setup/upgrades/0075-constitution-register.sql" -f "$HERE/constitution.sql" >"$WORK/out" 2>&1
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: constitution" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
