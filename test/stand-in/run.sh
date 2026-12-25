@@ -248,12 +248,26 @@ step_constitution() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: constitution" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
-  echo "== owners side by side"
   admin() { psql -U supabase_admin -q -v ON_ERROR_STOP=1 "$@"; }
   actor() { admin -At -c "select actor from constitution_check.who where k='$1'"; }
   owner() { admin -At -c "select o.actor_id::text||' '||x.enabled::text from fabrik_private.owner o join fabrik.actor x using (actor_id)"; }
   as() { echo "select set_config('request.jwt.claims',jsonb_build_object('sub',(select auth from constitution_check.who where k='$1'),'role','authenticated')::text,false); set role authenticated;"; }
   ada=$(actor ada); ben=$(actor ben)
+  echo "== constitutions side by side"
+  held() { admin -At -c "select v.title||' '||(select count(*) from fabrik_private.constitution) from fabrik.record_version v where v.record_id=fabrik_private.constitution_record() order by v.change_no desc limit 1"; }
+  save() { echo "select fabrik.fabrik_add_record('General','decision','Constitution: $1','Constitution check','$fields'::jsonb);"; }
+  fields=$(admin -At -c "select v from constitution_check.kept where k='fields'")
+  admin -c "$(as ben)" -c "begin; $(save First) select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
+  sleep 1
+  admin -c "$(as ben)" -c "$(save Second)" >"$WORK/out" 2>&1
+  wait
+  grep -q "This project already has a constitution" "$WORK/out" && [ "$(held)" = "Constitution: First 1" ] \
+    || { echo "FAIL the owner saved two first constitutions at once, and the second was not refused"; cat "$WORK/first" "$WORK/out"; held; exit 1; }
+  echo "ok - of two first constitutions saved at once, the first is kept and the second is refused"
+  admin -f "$ROOT/setup/upgrades/0075-constitution-register.sql" >"$WORK/out" 2>&1 && [ "$(held)" = "Constitution: First 1" ] \
+    || { echo "FAIL the upgrade, applied again, did not keep the constitution the owner saved"; cat "$WORK/out"; held; exit 1; }
+  echo "ok - the upgrade applied again keeps the constitution the owner saved"
+  echo "== owners side by side"
   admin -c "delete from fabrik_private.owner" || exit 1
   admin -c "$(as ben)" -c "begin; select fabrik.fabrik_name_owner('$ada'); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
   sleep 1

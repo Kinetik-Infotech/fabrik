@@ -270,5 +270,13 @@ declare plain uuid:=(select (v#>>'{}')::uuid from constitution_check.kept where 
 begin
  perform pg_temp.want('the upgrade drops a registered record that was never saved as a constitution',
   not fabrik_private.is_constitution(plain) and pg_temp.constitution('cat') is null, pg_temp.constitution('cat'));
+ perform pg_temp.want('only the trigger''s function registers a constitution',
+  not has_function_privilege('fabrik_identity', 'fabrik_private.keep_constitution(uuid)', 'execute')
+  and not has_function_privilege('fabrik_writer', 'fabrik_private.keep_constitution(uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'fabrik_private.register_constitution()', 'execute')
+  and (select p.prosecdef and p.proowner='fabrik_owner'::regrole and p.proconfig=array['search_path=pg_catalog']
+   from pg_proc p where p.oid='fabrik_private.register_constitution()'::regprocedure),
+  (select to_jsonb(p.proacl::text) from pg_proc p where p.oid='fabrik_private.keep_constitution(uuid)'::regprocedure));
+ insert into constitution_check.kept values ('fields', pg_temp.fields());
 end $f$;
 do $$ begin raise notice 'PASS: constitution'; end $$;
