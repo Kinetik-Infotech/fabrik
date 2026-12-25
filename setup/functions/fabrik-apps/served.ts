@@ -152,6 +152,7 @@ export const SKILL_OF: Readonly<Record<string, string>> = Object.freeze({
   calendar_import: "calendar", show_calendar: "calendar",
   show_chess: "chess", chess_move: "chess", chess_game: "chess", chess_progress: "chess", chess_wait: "chess", chess_point: "chess", chess_lesson: "chess", chess_opening: "chess",
   show_poker: "poker", poker_table: "poker", poker_act: "poker", poker_wait: "poker", poker_game: "poker", poker_progress: "poker", poker_lesson: "poker",
+  constitution_get: "objectives", constitution_save: "objectives",
   query_copies: "sources", take_rows: "sources", show_entity: "sources", show_learned: "sources", show_sources_setup: "sources",
   project_create: "projects", project_get: "projects", project_list: "projects", project_update: "projects",
   project_complete: "projects", task_create: "projects", task_get: "projects", task_list: "projects", task_ready: "projects",

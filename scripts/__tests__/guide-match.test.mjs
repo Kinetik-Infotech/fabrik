@@ -44,6 +44,9 @@ const ASKED = {
   "How do I set up a mailbox?": "email",
   "How do I upload a file?": "files-and-search",
   "How do I use fabrik with Claude?": "claude-apps",
+  "Write our constitution": "constitution-and-objectives",
+  "Who owns fabrik?": "constitution-and-objectives",
+  "What may Claude do without asking?": "constitution-and-objectives",
   "What is the weather in Paris?": null,
 };
 

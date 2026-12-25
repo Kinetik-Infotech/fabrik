@@ -444,7 +444,7 @@ try {
   check("guide given topic, an argument it does not take, refuses, naming topic as not taken and about as what it takes",
     guideWrongName.body?.result?.isError === true && /topic/.test(wrongName) && /about/.test(wrongName), guideWrongName.body);
   const SKILL_NAMES = ["board", "brand", "business", "calendar", "chess", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
-    "notion-import", "obsidian-import", "outstanding", "poker", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
+    "notion-import", "objectives", "obsidian-import", "outstanding", "poker", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
   const URIS = SKILL_NAMES.map((n) => `skill://fabrik/${n}/SKILL.md`);
   const { SKILLS: SKILL_FILES } = await import("../../setup/functions/fabrik-apps/skills.ts");
   const skillsList = await mcp(outsiderToken, "skills/list");
@@ -991,6 +991,35 @@ try {
   const [{ n: plantedVersions }] = await sql`select count(*)::int as n from fabrik.record_version where record_id = ${v(m.planted)?.record_id ?? null}::uuid`;
   m.outsiderByName = await tool(outsiderToken, "lookup_by_name", { name: "Ann Lee" });
   m.outsiderRemember = await tool(outsiderToken, "remember", { title: "Outsider note", text: "Should not save." });
+  const steward = crypto.randomUUID();
+  await sql`insert into auth.users(id) values (${steward})`;
+  await sql`select fabrik_private.provision_actor(${actor}::uuid, ${steward}::uuid, 'Connector test steward', 'human', null::uuid, 'administrator', false)`;
+  const stewardToken = await tokenOf(steward);
+  const PURPOSE = "Keep ships off the rocks.";
+  m.conNone = await tool(secondToken, "constitution_get", {});
+  m.conStewardPreview = await tool(stewardToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE, preview: true });
+  m.conNoName = await tool(ownerToken, "constitution_save", { purpose: PURPOSE });
+  m.conPreview = await tool(ownerToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE, boundaries: [{ text: "Never leave the lamp unlit." }], preview: true });
+  m.conAfterPreview = await tool(ownerToken, "constitution_get", {});
+  m.conSaved = await tool(ownerToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE,
+    boundaries: [{ text: "Never leave the lamp unlit." }, { id: "no-credit", text: "Never sell on credit." }],
+    risk: "Lose no more than one month of sales on any one decision.", capital: { amount: 2000, currency: "GBP", period: "year" } });
+  const constitution = v(m.conSaved)?.record_id as string;
+  m.conGet = await tool(secondToken, "constitution_get", {});
+  m.conProfile = await tool(secondToken, "profile_get", {});
+  m.conChanged = await tool(ownerToken, "constitution_save", { autonomy: { create_task: "allowed" }, reason: "The owner lets fabrik add an approved task" });
+  m.conRecord = await tool(ownerToken, "get_record", { record: constitution });
+  m.conSendAllowed = await tool(ownerToken, "save_record", { record: constitution, reason: "Connector check",
+    fields: { properties: { constitution: { ...(v(m.conRecord)?.payload?.properties?.constitution ?? {}), autonomy: { ...(v(m.conRecord)?.payload?.properties?.constitution?.autonomy ?? {}), send: "allowed" } } } } });
+  m.conStewardSave = await tool(stewardToken, "constitution_save", { purpose: "Sell the lighthouse." });
+  m.conStewardRecord = await tool(stewardToken, "save_record", { record: constitution, reason: "Connector check", fields: { decision: "Sell the lighthouse." } });
+  m.conStewardDelete = await tool(stewardToken, "delete_record", { record: constitution });
+  m.conOwner = await tool(ownerToken, "constitution_get", {});
+  m.conOwnerProfile = await tool(ownerToken, "profile_get", {});
+  await sql`revoke execute on function fabrik.fabrik_constitution() from authenticated`;
+  m.conUnread = await tool(secondToken, "profile_get", {});
+  await sql`grant execute on function fabrik.fabrik_constitution() to authenticated`;
+  const [{ n: constitutionVersions }] = await sql`select count(*)::int as n from fabrik.record_version where payload->>'type' = 'constitution'`;
   if (OBSERVE) {
     for (const [name, r] of Object.entries(m)) console.log(`== ${name}\n${String(JSON.stringify(r)).slice(0, 1500)}`);
     console.log(`== note's links: ${JSON.stringify(v(m.note)?.links)} version ${v(m.note)?.version_number} reason ${v(m.note)?.change_reason}`);
@@ -1046,7 +1075,7 @@ try {
   const prefs = (p: any) => Object.fromEntries(Object.entries(p ?? {}).map(([k, x]: [string, any]) => [k, [x.category, x.key, x.value, x.source, typeof x.observedAt]]));
   const profileProps = v(m.profile)?.profile?.properties;
   check("profile_get gives null before any profile, and profile_update makes the person's own UserProfile model record in General, then merges into it, a field or preference given null removed",
-    JSON.stringify(v(m.noProfile)) === '{"profile":null}' && ok(m.profileMade) && v(m.profileMade)?.scope_id === general && v(m.profileMade)?.payload?.type === "UserProfile"
+    JSON.stringify(v(m.noProfile)) === '{"profile":null,"constitution":null}' && ok(m.profileMade) && v(m.profileMade)?.scope_id === general && v(m.profileMade)?.payload?.type === "UserProfile"
       && v(m.profileMade)?.payload?.model_kind === "observed_current" && v(m.profileChanged)?.record_id === v(m.profileMade)?.record_id && v(m.profileChanged)?.version_number === 2
       && v(m.profile)?.profile?.record_id === v(m.profileMade)?.record_id
       && JSON.stringify(Object.keys(profileProps ?? {}).sort()) === '["givenName","preferences","role"]' && profileProps.givenName === "Ann" && profileProps.role === "Keeper"
@@ -1054,7 +1083,7 @@ try {
     { noProfile: m.noProfile, profile: m.profile });
   const secondProps = v(m.secondProfile)?.profile?.properties;
   check("a second person with read and edit on models in General gets no profile from profile_get, makes their own, and the first person's is unchanged",
-    JSON.stringify(v(m.secondNone)) === '{"profile":null}' && ok(m.secondMade) && v(m.secondMade)?.record_id !== v(m.profileMade)?.record_id
+    JSON.stringify(v(m.secondNone)) === '{"profile":null,"constitution":null}' && ok(m.secondMade) && v(m.secondMade)?.record_id !== v(m.profileMade)?.record_id
       && v(m.secondProfile)?.profile?.record_id === v(m.secondMade)?.record_id && secondProps?.givenName === "Bo"
       && JSON.stringify(Object.keys(secondProps?.preferences ?? {})) === '["content.tone"]' && profiles === 2
       && JSON.stringify(v(m.ownerAfterSecond)) === JSON.stringify(v(m.profile)),
@@ -1076,6 +1105,45 @@ try {
   check("a person with no grant finds nothing with lookup_by_name, and remember is refused, saving nothing",
     JSON.stringify(v(m.outsiderByName)?.items) === "[]" && said(m.outsiderRemember) === 'Scope unavailable: no scope has the id, code or name "general"' && outsiderNotes === 0,
     { outsiderByName: m.outsiderByName, outsiderRemember: m.outsiderRemember });
+  const BOUNDARIES = '[{"id":"b1","text":"Never leave the lamp unlit."},{"id":"no-credit","text":"Never sell on credit."}]';
+  const ALL_ASK = '{"buy":"ask","pay":"ask","book":"ask","send":"ask","delete":"ask","create_task":"ask","accept_terms":"ask"}';
+  check("constitution_get gives none before one is saved, with the owner's name, and you true only for the owner",
+    v(m.conNone)?.constitution === null && v(m.conNone)?.owner?.name === "Connector test owner" && v(m.conNone)?.owner?.you === false
+      && v(m.conAfterPreview)?.owner?.you === true, { conNone: m.conNone, conAfterPreview: m.conAfterPreview });
+  check("constitution_save refuses an administrator who isn't the owner before any preview, and a first save with no name",
+    said(m.conStewardPreview) === "Only the owner changes the constitution. The owner here is Connector test owner."
+      && said(m.conNoName) === "A first constitution needs name.", { conStewardPreview: m.conStewardPreview, conNoName: m.conNoName });
+  check("constitution_save with preview shows the whole record and saves nothing",
+    v(m.conPreview)?.preview === true && v(m.conPreview)?.request?.title === "Constitution: Lighthouse Co"
+      && JSON.stringify(v(m.conPreview)?.request?.payload?.properties?.constitution?.autonomy) === ALL_ASK
+      && JSON.stringify(v(m.conPreview)?.request?.payload?.properties?.constitution?.boundaries) === '[{"id":"b1","text":"Never leave the lamp unlit."}]'
+      && v(m.conAfterPreview)?.constitution === null, { conPreview: m.conPreview, conAfterPreview: m.conAfterPreview });
+  check("constitution_save saves the owner's constitution as a decision in General, a boundary with no id given one",
+    ok(m.conSaved) && v(m.conSaved)?.scope_id === general && v(m.conSaved)?.payload?.type === "constitution" && v(m.conSaved)?.title === "Constitution: Lighthouse Co"
+      && v(m.conSaved)?.payload?.decision === PURPOSE && JSON.stringify(v(m.conSaved)?.payload?.properties?.constitution?.boundaries) === BOUNDARIES
+      && JSON.stringify(v(m.conSaved)?.payload?.properties?.constitution?.capital) === '{"amount":2000,"period":"year","currency":"GBP"}', m.conSaved);
+  check("a person with no grant on decisions reads the constitution with constitution_get and profile_get: its purpose, boundaries and autonomy, and no risk or capital",
+    v(m.conGet)?.constitution?.purpose === PURPOSE && JSON.stringify(v(m.conGet)?.constitution?.boundaries) === BOUNDARIES
+      && JSON.stringify(v(m.conGet)?.constitution?.autonomy) === ALL_ASK && v(m.conGet)?.constitution?.version_number === 1
+      && JSON.stringify(v(m.conProfile)?.constitution) === JSON.stringify({ record_id: constitution, version_number: 1, purpose: PURPOSE,
+        boundaries: JSON.parse(BOUNDARIES), autonomy: JSON.parse(ALL_ASK) })
+      && !/risk|capital|month of sales/.test(JSON.stringify([v(m.conGet), v(m.conProfile)?.constitution])), { conGet: m.conGet, conProfile: m.conProfile });
+  check("profile_get says so when the constitution cannot be read, and never answers as though none were in force",
+    ok(m.conUnread) && v(m.conUnread)?.constitution === null
+      && v(m.conUnread)?.constitution_unread === "The constitution could not be read. Ask the person before every action until constitution_get answers."
+      && v(m.conProfile)?.constitution_unread === undefined && v(m.noProfile)?.constitution_unread === undefined, m.conUnread);
+  check("a later constitution_save changes only the part given and keeps the rest, as a new version",
+    ok(m.conChanged) && v(m.conRecord)?.version_number === 2 && v(m.conRecord)?.reason === "The owner lets fabrik add an approved task"
+      && v(m.conRecord)?.payload?.properties?.constitution?.autonomy?.create_task === "allowed" && v(m.conRecord)?.payload?.decision === PURPOSE
+      && JSON.stringify(v(m.conRecord)?.payload?.properties?.constitution?.boundaries) === BOUNDARIES
+      && v(m.conRecord)?.payload?.properties?.constitution?.risk === "Lose no more than one month of sales on any one decision."
+      && v(m.conOwner)?.constitution?.version_number === 2 && v(m.conOwner)?.constitution?.you_own === true, { conChanged: m.conChanged, conRecord: m.conRecord, conOwner: m.conOwner });
+  check("fabrik refuses the owner's own save that lets fabrik send without asking, and another administrator's save_record and delete_record on the constitution",
+    said(m.conSendAllowed) === "fabrik always asks before this action: send"
+      && said(m.conStewardSave) === "Only the owner changes the constitution. The owner here is Connector test owner."
+      && said(m.conStewardRecord) === "Only the owner, Connector test owner, changes the constitution"
+      && said(m.conStewardDelete) === "Only the owner, Connector test owner, changes the constitution" && constitutionVersions === 2,
+    { conSendAllowed: m.conSendAllowed, conStewardSave: m.conStewardSave, conStewardRecord: m.conStewardRecord, conStewardDelete: m.conStewardDelete, constitutionVersions });
 
   const w: Record<string, Answer> = {};
   w.project = await tool(ownerToken, "project_create", { title: "Website refresh", description: "A new look for the website.", due: "2026-12-20T17:00:00Z" });
@@ -1589,7 +1657,8 @@ try {
     { ownerCondTampered: o.ownerCondTampered, ownerSampleTampered: o.ownerSampleTampered, ownerTagTampered: o.ownerTagTampered, ownerFixTampered: o.ownerFixTampered, ownerCondHealed: o.ownerCondHealed });
   check("a UserProfile a second person changed last is not the owner's: profile_get gives none, with a note, and the owner's next profile_update keeps only what they give",
     ok(o.tamperProfile) && JSON.stringify(v(o.ownerProfileTampered)) === JSON.stringify({ profile: null,
-      note: "Your profile was last changed by someone else, so it is left out. profile_update saves it again as yours, with only what you give it." })
+      note: "Your profile was last changed by someone else, so it is left out. profile_update saves it again as yours, with only what you give it.",
+      constitution: v(m.conOwnerProfile)?.constitution })
       && ok(o.ownerProfileFixed) && JSON.stringify(v(o.ownerProfileAfter)?.profile?.properties) === '{"role":"Lamp keeper"}'
       && v(o.ownerProfileAfter)?.profile?.record_id === v(m.profileMade)?.record_id && !JSON.stringify(v(o.ownerProfileAfter)).includes("Mallory"),
     { ownerProfileTampered: o.ownerProfileTampered, ownerProfileAfter: o.ownerProfileAfter });
