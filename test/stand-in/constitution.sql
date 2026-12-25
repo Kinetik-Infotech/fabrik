@@ -2,6 +2,7 @@
 create schema constitution_check authorization postgres;
 set role postgres;
 create table constitution_check.who (k text primary key, auth uuid, actor uuid);
+create table constitution_check.kept (k text primary key, v jsonb);
 
 do $f$
 declare a uuid:=gen_random_uuid(); adm uuid;
@@ -131,11 +132,25 @@ begin
  got:=pg_temp.add('ada', pg_temp.fields('{"budget":1}'));
  perform pg_temp.want('an unknown part is refused', got ? 'raised', got);
 
+ got:=pg_temp.as_person('ada', format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb, null, true)', 'General', 'decision', 'Constitution: Approved alone', 'Constitution check', pg_temp.fields()));
+ approval:=pg_temp.as_person('ada', format('select fabrik.fabrik_approve_change(gen_random_uuid(), %L, %L::jsonb, clock_timestamp()+interval %L, %L)',
+  pg_temp.who('ada'), got->'request', '5 minutes', 'Constitution check'));
+ insert into constitution_check.kept values ('approval', approval);
+end $f$;
+
+do $f$
+declare got jsonb; rid text; second text; moved jsonb; approval jsonb; seen text;
+begin
+ select v into approval from constitution_check.kept where k='approval';
+ perform pg_temp.want('the owner approves a first constitution without saving it', approval->>'authorisation_id' is not null and pg_temp.constitution('cat') is null, approval);
+
  got:=pg_temp.add('ada', pg_temp.fields('{"capital":null}', '{"create_task":"allowed"}'));
  rid:=got->>'record_id';
  perform pg_temp.want('the owner saves the constitution', rid is not null and got->>'title'='Constitution: Green Fork', got);
  got:=pg_temp.add('ada', pg_temp.fields(), 'Constitution: Second');
  perform pg_temp.want('a second constitution is refused', got->>'raised' like 'This project already has a constitution.%', got);
+ got:=pg_temp.as_person('ada', format('select fabrik.fabrik_save_version(%L::jsonb, %L)', approval->'request_payload', approval->>'authorisation_id'));
+ perform pg_temp.want('the constitution approved earlier is refused as a second', coalesce(got->>'raised', got->>'problem') like 'This project already has a constitution.%', got);
  got:=pg_temp.as_person('dee', format('select fabrik.fabrik_get_record(%L)', rid));
  perform pg_temp.want('a person with no grant reads no record of General', got is null or got ? 'raised', got);
  got:=pg_temp.constitution('dee');

@@ -248,6 +248,34 @@ step_constitution() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: constitution" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+  echo "== owners side by side"
+  admin() { psql -U supabase_admin -q -v ON_ERROR_STOP=1 "$@"; }
+  actor() { admin -At -c "select actor from constitution_check.who where k='$1'"; }
+  owner() { admin -At -c "select o.actor_id::text||' '||x.enabled::text from fabrik_private.owner o join fabrik.actor x using (actor_id)"; }
+  as() { echo "select set_config('request.jwt.claims',jsonb_build_object('sub',(select auth from constitution_check.who where k='$1'),'role','authenticated')::text,false); set role authenticated;"; }
+  ada=$(actor ada); ben=$(actor ben)
+  admin -c "delete from fabrik_private.owner" || exit 1
+  admin -c "$(as ben)" -c "begin; select fabrik.fabrik_name_owner('$ada'); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
+  sleep 1
+  admin -c "$(as ada)" -c "select fabrik.fabrik_name_owner('$ben');" >"$WORK/out" 2>&1
+  wait
+  grep -q "fabrik already has an owner here, Ada Owner" "$WORK/out" && [ "$(owner)" = "$ada true" ] \
+    || { echo "FAIL two administrators named an owner at once, and the second was not refused"; cat "$WORK/first" "$WORK/out"; owner; exit 1; }
+  echo "ok - of two namings at once, the first is kept and the second is refused"
+  admin -c "$(as ada)" -c "begin; select fabrik.fabrik_transfer_ownership('$ben'); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
+  sleep 1
+  admin -c "set role postgres" -c "select fabrik_private.provision_actor_enabled('$ada','$ben',false);" >"$WORK/out" 2>&1
+  wait
+  grep -q "This person owns fabrik here" "$WORK/out" && [ "$(owner)" = "$ben true" ] \
+    || { echo "FAIL a person was disabled while ownership passed to them"; cat "$WORK/first" "$WORK/out"; owner; exit 1; }
+  echo "ok - a person is not disabled while ownership passes to them"
+  admin -c "set role postgres" -c "begin; select fabrik_private.provision_actor_enabled('$ben','$ada',false); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
+  sleep 1
+  admin -c "$(as ben)" -c "select fabrik.fabrik_transfer_ownership('$ada');" >"$WORK/out" 2>&1
+  wait
+  grep -q "The owner is an enabled person who is an administrator" "$WORK/out" && [ "$(owner)" = "$ben true" ] \
+    || { echo "FAIL ownership passed to a person while they were disabled"; cat "$WORK/first" "$WORK/out"; owner; exit 1; }
+  echo "ok - ownership does not pass to a person while they are disabled"
 }
 
 step_replaced_backlog() {

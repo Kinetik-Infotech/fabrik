@@ -27,7 +27,7 @@ alter table fabrik_private.owner_change enable row level security;
 revoke all on fabrik_private.owner, fabrik_private.owner_change from public, anon, authenticated;
 create table if not exists fabrik_private.constitution (
  only_row boolean primary key default true check (only_row),
- record_id uuid not null references fabrik.record(record_id) on delete cascade deferrable initially deferred
+ record_id uuid not null
 );
 create index if not exists constitution_record_idx on fabrik_private.constitution(record_id);
 alter table fabrik_private.constitution enable row level security;
@@ -61,6 +61,7 @@ create or replace function fabrik_private.make_owner(p_to uuid, p_by uuid, p_how
 language plpgsql security definer set search_path=pg_catalog as $$
 declare was uuid;
 begin
+ perform 1 from fabrik.actor x where x.actor_id=p_to for no key update;
  if not fabrik_private.owner_candidate(p_to) then
   raise exception 'The owner is an enabled person who is an administrator' using errcode='23514';
  end if;
