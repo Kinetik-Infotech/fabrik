@@ -82,6 +82,8 @@ The agent learns what the business is: what it sells, its industry, its size and
 - **Agent:** follows the `fabrik:business` skill's sections 1 to 3. It asks for the website first, and reads the profile from it. It asks only for what is still missing, one question at a time. Once the person approves each save, it saves the facts and the profile. Then it takes the brand with the `fabrik:brand` skill, as that skill's section 3 says.
 - **Evidence:** the profile's `record_id` and `version_number`, and the brand's, where the person took it.
 
+Once the profile is saved, the agent offers the business's constitution, once: "Shall we write down what the business is for, and its limits?" When the person agrees, it follows the `objectives` skill's section 1. Only the owner saves a constitution, so the agent makes the offer to the owner alone. When fabrik is for the person's own life alone, it makes no offer.
+
 **AI guided:** the agent gives the person the saved profile and brand, and waits for their approval before section 4.
 
 ## 4. The objectives

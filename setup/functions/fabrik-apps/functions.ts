@@ -1,6 +1,7 @@
 export type FunctionKind = "read" | "change";
 
 export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
+  fabrik_constitution: "read",
   fabrik_find_actors: "read",
   fabrik_find_by_source: "read",
   fabrik_find_logins: "read",
@@ -14,6 +15,7 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_get_file_parts: "read",
   fabrik_get_graph_reader: "read",
   fabrik_get_history: "read",
+  fabrik_get_owner: "read",
   fabrik_get_progress: "read",
   fabrik_get_record: "read",
   fabrik_get_sign_ins: "read",
@@ -72,6 +74,7 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_link_many: "change",
   fabrik_make_sessions_ordinary: "change",
   fabrik_move_records: "change",
+  fabrik_name_owner: "change",
   fabrik_record_embedding: "change",
   fabrik_rename_scope: "change",
   fabrik_revoke_authorisation: "change",
@@ -81,6 +84,7 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_save_version: "change",
   fabrik_set_owner: "change",
   fabrik_set_state: "change",
+  fabrik_transfer_ownership: "change",
   fabrik_unlink: "change",
 });
 

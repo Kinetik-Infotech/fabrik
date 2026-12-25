@@ -96,7 +96,7 @@ const FUNCTION_LIST = [...read(CONNECTOR, "functions.ts").matchAll(/^\s+(fabrik_
 const LEFT_OUT = ["fabrik_private", "fabrik_save" + "_login", "fabrik_open" + "_login", "fabrik_claim_extraction", "fabrik_record_extractions"];
 
 test("no skill is both served by the connector and kept in the plugin", () => {
-  assert.ok(SERVED_NAMES.length === 27 && PLUGIN_NAMES.length === 13, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
+  assert.ok(SERVED_NAMES.length === 28 && PLUGIN_NAMES.length === 13, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
   assert.deepEqual(SERVED_NAMES.filter((name) => PLUGIN_NAMES.includes(name)), []);
   for (const name of SERVED_NAMES) assert.match(read(SERVED_SKILLS, name, "SKILL.md"), new RegExp(`^---\nname: ${name}\n`), name);
 });
@@ -152,7 +152,7 @@ test("build.mjs skills refuses a skill whose frontmatter sets allowed-tools, and
     writeFileSync(join(folder, "tooled", "SKILL.md"), "allowed-tools: Bash\n\nBody.\n");
     assert.throws(() => readSkills(folder), /tooled\/SKILL\.md .* has no frontmatter/);
   } finally { rmSync(folder, { recursive: true, force: true }); }
-  assert.equal(readSkills().length, 37);
+  assert.equal(readSkills().length, 38);
 });
 
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n/);
@@ -220,7 +220,7 @@ test("skills.ts and the connector's humanizer checks are what build.mjs skills m
   assert.equal(skillsSource(), skillsSource());
   assert.equal(read(CHECKS_FILE), checksSource());
   const served = readSkills();
-  assert.equal(served.length, 37);
+  assert.equal(served.length, 38);
   assert.deepEqual(served.map((f) => f.path), [...served.map((f) => f.path)].sort());
 });
 

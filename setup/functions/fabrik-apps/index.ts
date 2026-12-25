@@ -8,6 +8,7 @@ import { CARD_TOOLS, registerCards, versionedMeta } from "./cards.ts";
 import { BEAGLE_ICONS, type Brand, brandNow, productName } from "./brand.ts";
 import { UPLOAD_LIMIT, uploadFile } from "./ported.ts";
 import { MEMORY_TOOLS } from "./memory.ts";
+import { OBJECTIVES_TOOLS } from "./objectives.ts";
 import { WORK_TOOLS } from "./work.ts";
 import { WORKFLOW_TOOLS } from "./workflows.ts";
 import { CONTACT_TOOLS } from "./contacts.ts";
@@ -494,6 +495,7 @@ export const TOOLS: Tool[] = [
   getReference, saveTerm, saveRelationType, uploadFileTool, readFile, tagFile, taggedFiles, guide,
   ...SERVED_TOOLS,
   ...MEMORY_TOOLS,
+  ...OBJECTIVES_TOOLS,
   ...WORK_TOOLS,
   ...WORKFLOW_TOOLS,
   ...CONTACT_TOOLS,
