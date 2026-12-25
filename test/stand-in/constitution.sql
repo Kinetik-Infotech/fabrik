@@ -258,5 +258,17 @@ begin
  got:=pg_temp.add('ben', pg_temp.fields(), 'Constitution: Green Fork kept');
  perform pg_temp.want('the owner saves the constitution beside it', (pg_temp.constitution('cat'))->>'title'='Constitution: Green Fork kept'
   and (pg_temp.constitution('cat'))->>'record_id'<>rid, got);
+ insert into constitution_check.kept values ('plain', to_jsonb(second));
+end $f$;
+
+reset role;
+update fabrik_private.constitution set record_id=(select (v#>>'{}')::uuid from constitution_check.kept where k='plain');
+\i :register
+set role postgres;
+do $f$
+declare plain uuid:=(select (v#>>'{}')::uuid from constitution_check.kept where k='plain');
+begin
+ perform pg_temp.want('the upgrade drops a registered record that was never saved as a constitution',
+  not fabrik_private.is_constitution(plain) and pg_temp.constitution('cat') is null, pg_temp.constitution('cat'));
 end $f$;
 do $$ begin raise notice 'PASS: constitution'; end $$;

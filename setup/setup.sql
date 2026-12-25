@@ -14658,7 +14658,8 @@ notify pgrst, 'reload schema';
 
 set role fabrik_owner;
 delete from fabrik_private.constitution c
- where not exists(select 1 from fabrik.record r where r.record_id=c.record_id and r.kind='decision');
+ where not exists(select 1 from fabrik.record r join fabrik.record_version v on v.record_id=r.record_id
+  where r.record_id=c.record_id and r.kind='decision' and r.deleted_at is null and v.version_number=1 and v.payload->>'type'='constitution');
 do $$
 begin
  if not exists(select 1 from pg_constraint where conname='constitution_record_fk' and conrelid='fabrik_private.constitution'::regclass) then
