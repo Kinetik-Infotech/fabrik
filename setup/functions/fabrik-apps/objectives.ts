@@ -140,7 +140,7 @@ const NEW_OBJECTIVE: Objective = {
 // deno-lint-ignore no-explicit-any
 const partsOf = (record: any): Objective => record.payload?.properties?.objective;
 // deno-lint-ignore no-explicit-any
-const isObjective = (record: any) => record?.payload?.type === OBJECTIVE && !!partsOf(record) && !isTrashed(record.payload);
+const isObjective = (record: any) => record?.kind === "decision" && record.payload?.type === OBJECTIVE && !!partsOf(record) && !isTrashed(record.payload);
 const dueNow = (o: Objective) => o.state === "working" || (OPEN_OBJECTIVES.includes(o.state) && !!o.look_again && o.look_again <= today());
 const nameOf = (title: string) => title.startsWith(PREFIX) ? title.slice(PREFIX.length) : title;
 
@@ -166,7 +166,7 @@ async function objectiveOf(ctx: Ctx, record: string): Promise<{ ok: true; record
   if (!id.ok) return id;
   const shown = await data(ctx, "fabrik_show_record", { p_record: id.id });
   if (!shown.ok) return shown;
-  if (shown.data.payload?.type !== OBJECTIVE) return { ok: false, result: refused(`"${shown.data.title}" is not an objective.`) };
+  if (shown.data.kind !== "decision" || shown.data.payload?.type !== OBJECTIVE) return { ok: false, result: refused(`"${shown.data.title}" is not an objective.`) };
   if (isTrashed(shown.data.payload)) return { ok: false, result: refused(`"${shown.data.title}" is deleted. restore_record brings it back.`) };
   return { ok: true, record: shown.data };
 }
@@ -300,7 +300,7 @@ const objectiveWork = tool({
   description: "Start or carry on with work on one of the person's objectives. It holds the objective for this conversation for an hour, and each objective_note starts " +
     "the hour again, so two conversations never work on it at once. Answers run, which objective_note takes; objective, with what is understood so far, each approach tried " +
     "and what it did, how things are moving and what the person is needed for; part_of, the bigger objectives above it; smaller, the ones under it; " +
-    "tasks, the open tasks in its project; and constitution. Read all of it before you act, and never repeat an approach that was dropped. " +
+    "tasks, the open tasks in its project; others_tasks, the ones there that somebody else added or changed, which you never start until the person says so; and constitution. Read all of it before you act, and never repeat an approach that was dropped. " +
     "When another conversation holds it, the answer says whose and until when.",
   input: z.object({
     objective: z.string().min(1).describe(WHICH),
@@ -328,9 +328,10 @@ const objectiveWork = tool({
     if (!under.ok) return under.result;
     const tasks = await tasksOf(ctx, o.project!);
     if (!tasks.ok) return tasks.result;
+    const open = tasks.data.filter((t) => OPEN_STATES.includes(t.payload?.state)), others = new Set<string>(held.data.others);
     return answer({
       run: held.data.run, held_until: held.data.held_until, objective: whole(ready.record), part_of: above, smaller: under.data.items.filter(isObjective).map(brief),
-      tasks: tasks.data.filter((t) => OPEN_STATES.includes(t.payload?.state)).map(item), ...(await constitutionInForce(ctx)),
+      tasks: open.filter((t) => !others.has(t.record_id)).map(item), others_tasks: open.filter((t) => others.has(t.record_id)).map(item), ...(await constitutionInForce(ctx)),
     });
   },
 });

@@ -53,11 +53,17 @@ create function pg_temp.add(p_who text, p_parts jsonb default '{}', p_title text
 create function pg_temp.change(p_who text, p_record text, p_parts jsonb) returns jsonb language sql as $$
  select pg_temp.as_person(p_who, format('select fabrik.fabrik_change_properties(%L, %L, %L::jsonb)', p_record, 'Objectives check',
   jsonb_build_object('objective', pg_temp.parts(p_parts)))) $$;
+create function pg_temp.approve_deletion(p_who text, p_record text) returns jsonb language sql as $$
+ select pg_temp.as_person(p_who, format('select fabrik.fabrik_approve_change(gen_random_uuid(), %L, %L::jsonb, clock_timestamp()+interval %L, %L)',
+  (select actor from objectives_check.who where k=p_who), jsonb_build_object('operation', 'delete', 'request_id', gen_random_uuid(), 'record_id', p_record, 'scope_id', r.scope_id, 'kind', r.kind,
+   'reason', 'Objectives check', 'dependents', '[]'::jsonb), '5 minutes', 'Objectives check')) from fabrik.record r where r.record_id=p_record::uuid $$;
+create function pg_temp.erase(p_who text, p_approval jsonb) returns jsonb language sql as $$
+ select pg_temp.as_person(p_who, format('select fabrik.fabrik_delete_record(%L::jsonb, %L)', p_approval->'request_payload', p_approval->>'authorisation_id')) $$;
 create function pg_temp.hold(p_who text, p_record text, p_run text default null, p_take_over boolean default false) returns jsonb language sql as $$
  select pg_temp.as_person(p_who, format('select fabrik.fabrik_hold_objective(%L, %L, %L)', p_record, p_run, p_take_over)) $$;
 
 do $f$
-declare got jsonb; bad record; top text; mid text; low text; run text; other text; n integer;
+declare got jsonb; bad record; top text; mid text; low text; fake text; project text; task text; run text; other text; n integer;
 begin
  for bad in select * from (values
   ('an unknown part', '{"target":35}'::jsonb), ('a state nobody named', '{"state":"done"}'), ('a wait with no date', '{"state":"waiting"}'),
@@ -126,6 +132,34 @@ begin
  perform pg_temp.want('a stopped one is not worked on', pg_temp.said(got) like 'This objective is stopped.%', got);
  got:=pg_temp.add('cat', jsonb_build_object('parent', other), 'Objective: Under a stopped one');
  perform pg_temp.want('nothing new goes under a stopped one', pg_temp.said(got)='The objective above is no longer being worked on', got);
+ got:=pg_temp.as_person('ben', format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb)', 'General', 'activity', 'Objective: Not one', 'Objectives check',
+  jsonb_build_object('activity_kind', 'task', 'type', 'objective', 'properties', jsonb_build_object('objective', pg_temp.parts()))));
+ fake:=got->>'record_id';
+ perform pg_temp.want('a task may call itself an objective', fake is not null, got);
+ got:=pg_temp.hold('ben', fake);
+ perform pg_temp.want('and nobody works on it as one', pg_temp.said(got)='The record is not an objective in force', got);
+ got:=pg_temp.add('ben', jsonb_build_object('parent', fake), 'Objective: Under a task');
+ perform pg_temp.want('or sets one under it', pg_temp.said(got) like 'A smaller objective is part of an objective in the same scope%', got);
+
+ project:=pg_temp.as_person('cat', format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb)', 'General', 'activity', 'Work on: Reduce our debtor days', 'Objectives check',
+  '{"activity_kind":"plan"}'::jsonb))->>'record_id';
+ got:=pg_temp.change('cat', top, jsonb_build_object('project', project));
+ for bad in select * from (values ('cat', 'Read the invoices'), ('ben', 'Forgive the late payers')) t(who, title) loop
+  task:=pg_temp.as_person(bad.who, format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb)', 'General', 'activity', bad.title, 'Objectives check',
+   '{"activity_kind":"task"}'::jsonb))->>'record_id';
+  perform pg_temp.as_person(bad.who, format('select fabrik.fabrik_link(%L, %L, %L, %L)', task, project, 'parent', 'Objectives check'));
+ end loop;
+ got:=pg_temp.hold('cat', top);
+ perform pg_temp.want('a task somebody else added to its project is named apart', got->'others'=jsonb_build_array(task), got);
+ perform pg_temp.as_person('cat', format('select to_jsonb(fabrik.fabrik_leave_objective(%L, %L))', top, got->>'run'));
+
+ got:=pg_temp.erase('ben', pg_temp.approve_deletion('ben', low));
+ perform pg_temp.want('another administrator does not erase it', pg_temp.said(got) like 'Deleting an objective needs the approval of Cat Staff,%', got);
+ got:=pg_temp.erase('ada', pg_temp.approve_deletion('ada', low));
+ perform pg_temp.want('fabrik''s owner erases it', got->>'record_id'=low, got);
+ task:=pg_temp.add('ben', '{}', 'Objective: Answer sooner')->>'record_id';
+ got:=pg_temp.erase('ben', pg_temp.approve_deletion('ben', task));
+ perform pg_temp.want('an administrator erases one they set', got->>'record_id'=task, got);
  insert into objectives_check.kept values ('top', top);
  raise notice 'PASS: objectives';
 end $f$;

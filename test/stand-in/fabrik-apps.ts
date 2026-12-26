@@ -1056,6 +1056,7 @@ try {
   aim.stewardUnder = await tool(stewardToken, "objective_save", { name: "Not yours", result: "Not yours.", part_of: capital });
   aim.capitalWork = await tool(ownerToken, "objective_work", { objective: capital });
   aim.left = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, finished: true });
+  aim.othersTask = await tool(stewardToken, "task_create", { title: "Forgive the late payers", project: v(aim.saved)?.project, agent: "fabrik:worker" });
   aim.again = await tool(ownerToken, "objective_work", { objective: debtors });
   aim.staleRun = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, progress: "From a conversation that ended." });
   const nextRun = v(aim.again)?.run as string;
@@ -1074,7 +1075,7 @@ try {
   aim.takenByPerson = await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", assignee: "Connector test owner" });
   await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", state: "cancelled" });
   const workOn = [aim.saved, aim.above, aim.stock, aim.third].flatMap((r) => [v(r)?.record_id, v(r)?.project]);
-  for (const record of [...workOn, "Find why invoices wait nine days"]) await tool(ownerToken, "delete_record", { record });
+  for (const record of [...workOn, "Find why invoices wait nine days", "Forgive the late payers"]) await tool(ownerToken, "delete_record", { record });
   aim.cleared = await tool(ownerToken, "objective_list", { closed: true });
   if (OBSERVE) for (const [name, r] of Object.entries(aim)) console.log(`==G ${name} ${String(r?.isError ? "REFUSED " + said(r) : JSON.stringify(v(r) ?? r)).slice(0, 1700)}`);
   if (OBSERVE) {
@@ -1219,6 +1220,9 @@ try {
       && !aimHome.rows.some((x: { title: string }) => x.title === "Find why invoices wait nine days") && aimHome.objectives?.[0]?.name === "Reduce our debtor days"
       && said(aim.agentAndPerson) !== null && v(aim.takenByPerson)?.task?.payload?.properties?.agent === undefined && v(aim.takenByPerson)?.assignee?.display_name === "Connector test owner",
     { agentTask: aim.agentTask, home: aimHome, again: v(aim.again)?.tasks, taken: aim.takenByPerson });
+  check("a task somebody else adds to the objective's project is told apart from the objective's own",
+    ok(aim.othersTask) && JSON.stringify(v(aim.again)?.others_tasks?.map((x: { title: string }) => x.title)) === '["Forgive the late payers"]'
+      && v(aim.again)?.tasks?.length === 1 && v(aim.work)?.others_tasks?.length === 0, { othersTask: aim.othersTask, again: aim.again });
   check("the next conversation reads what was understood, what was tried and dropped with its result, and what is still being tried",
     ok(aim.left) && nextRun !== firstRun && /nine days/.test(v(aim.again)?.objective?.understanding)
       && JSON.stringify(v(aim.again)?.objective?.approaches?.map((x: { id: string; state: string; result: string }) => [x.id, x.state, x.result]))

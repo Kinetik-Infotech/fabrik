@@ -14738,6 +14738,23 @@ language sql stable security definer set search_path=pg_catalog as $$
  select v.accountable_human_id from fabrik.record_version v where v.record_id=p_record and v.version_number=1
 $$;
 
+create or replace function fabrik_private.is_objective(p_record uuid) returns boolean
+language sql stable security definer set search_path=pg_catalog as $$
+ select coalesce((select r.kind='decision' and v.payload->>'type'='objective' from fabrik.record r join fabrik.record_version v using(record_id)
+  where r.record_id=p_record order by v.change_no desc limit 1),false)
+$$;
+
+create or replace function fabrik_private.objective_others(p_record uuid, p_project uuid) returns uuid[]
+language sql stable security definer set search_path=pg_catalog as $$
+ with own as (select v.version_id from fabrik.record_version v where v.record_id=p_project),
+ task as (select s.record_id from own join fabrik.version_link l on l.target_version_id=own.version_id and l.relation='parent'
+    join fabrik.record_version s on s.version_id=l.source_version_id
+   union select t.record_id from own join fabrik.version_link l on l.source_version_id=own.version_id and l.relation='has_task'
+    join fabrik.record_version t on t.version_id=l.target_version_id)
+ select coalesce(array_agg(task.record_id order by task.record_id),'{}') from task where exists(select 1 from fabrik.record_version v where v.record_id=task.record_id
+  and v.accountable_human_id is distinct from fabrik_private.objective_person(p_record) and v.accountable_human_id is distinct from fabrik_private.current_owner())
+$$;
+
 create or replace function fabrik_private.hold_objective(p_record uuid, p_actor uuid, p_run uuid, p_take_over boolean) returns jsonb
 language plpgsql security definer set search_path=pg_catalog as $$
 declare h fabrik_private.objective_run; n timestamptz:=clock_timestamp(); fresh uuid:=gen_random_uuid();
@@ -14768,9 +14785,10 @@ begin
  return found;
 end $$;
 reset role;
-revoke all on function fabrik_private.objective_person(uuid), fabrik_private.hold_objective(uuid,uuid,uuid,boolean),
+revoke all on function fabrik_private.objective_person(uuid), fabrik_private.is_objective(uuid), fabrik_private.objective_others(uuid,uuid), fabrik_private.hold_objective(uuid,uuid,uuid,boolean),
  fabrik_private.leave_objective(uuid,uuid,uuid) from public, anon, authenticated;
-grant execute on function fabrik_private.objective_person(uuid) to fabrik_identity, fabrik_writer;
+grant execute on function fabrik_private.objective_person(uuid), fabrik_private.is_objective(uuid) to fabrik_identity, fabrik_writer;
+grant execute on function fabrik_private.objective_others(uuid,uuid) to fabrik_writer;
 grant execute on function fabrik_private.hold_objective(uuid,uuid,uuid,boolean), fabrik_private.leave_objective(uuid,uuid,uuid) to fabrik_writer;
 
 grant create on schema fabrik_private to fabrik_writer;
@@ -14976,6 +14994,53 @@ begin
  if p->>'kind'='decision' and b->>'type'='objective' then perform fabrik_private.objective_shape(p); end if;
 end $function$
 ;
+create or replace function fabrik_private.delete_record(p_request jsonb, p_authorisation_id uuid default null)
+returns jsonb language plpgsql security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
+declare a fabrik.actor; z fabrik.authorisation; d fabrik.record_deletion; actions text[]; own uuid;
+begin
+ perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
+ if jsonb_typeof(p_request) is distinct from 'object' or p_request->>'operation' is distinct from 'delete' then
+  raise exception 'A deletion request has operation delete' using errcode='22023';
+ end if;
+ select * into d from fabrik.record_deletion where request_id=(p_request->>'request_id')::uuid;
+ if found then
+  if d.executor_actor_id<>a.actor_id or d.record_id::text is distinct from p_request->>'record_id' then
+   raise exception 'Deletion retry unavailable or different' using errcode='42501';
+  end if;
+  return to_jsonb(d);
+ end if;
+ perform fabrik_private.hold_records(array[(p_request->>'record_id')::uuid],true);
+ perform fabrik_private.assert_request_scope(p_request,a.actor_id);
+ actions:=fabrik_private.validate_deletion(p_request);
+ if p_authorisation_id is null then raise exception 'Record deletion needs an approval' using errcode='42501'; end if;
+ perform fabrik_private.hold_approval(p_authorisation_id);
+ z:=fabrik_private.assert_authority(p_request,p_authorisation_id,actions);
+ own:=fabrik_private.scope_owner((p_request->>'scope_id')::uuid);
+ if own is not null then
+  if z.mode<>'explicit_approval' or z.issued_by_actor_id<>own then
+   raise exception 'Record deletion in a private scope needs its owner''s approval' using errcode='42501';
+  end if;
+ elsif z.mode<>'explicit_approval' or not exists(select 1 from fabrik.actor where actor_id=z.issued_by_actor_id and actor_kind='human' and authority_class='administrator') then
+  raise exception 'Record deletion needs a human administrator''s approval' using errcode='42501';
+ end if;
+ if (own is not null or a.authority_class<>'administrator') and not exists(select 1 from fabrik.authorisation g where g.executor_actor_id=a.actor_id
+   and g.scope_id=(p_request->>'scope_id')::uuid and g.mode='standing_permission' and 'delete'=any(g.allowed_actions)
+   and p_request->>'kind'=any(g.record_kinds) and (g.record_id is null or g.record_id=(p_request->>'record_id')::uuid)
+   and fabrik_private.authority_live(g.authorisation_id)) then
+  raise exception 'Action outside authority scope' using errcode='42501';
+ end if;
+ if fabrik_private.is_constitution((p_request->>'record_id')::uuid) and z.issued_by_actor_id is distinct from fabrik_private.current_owner() then
+  raise exception 'Deleting the constitution needs the owner''s approval' using errcode='42501';
+ end if;
+ if fabrik_private.is_objective((p_request->>'record_id')::uuid) and z.issued_by_actor_id is distinct from fabrik_private.current_owner()
+   and z.issued_by_actor_id is distinct from fabrik_private.objective_person((p_request->>'record_id')::uuid) then
+  raise exception 'Deleting an objective needs the approval of %, who set it, or of fabrik''s owner',
+   fabrik_private.actor_name(fabrik_private.objective_person((p_request->>'record_id')::uuid)) using errcode='42501';
+ end if;
+ d:=fabrik_private.erase_record(p_request,z.authorisation_id,a.actor_id,a.accountable_human_id);
+ update fabrik.authorisation set consumed_deletion_id=d.deletion_id where authorisation_id=z.authorisation_id;
+ return to_jsonb(d);
+end $$;
 reset role;
 revoke create on schema fabrik_private from fabrik_writer;
 revoke all on function fabrik_private.objective_shape(jsonb) from public, anon, authenticated;
@@ -15000,7 +15065,7 @@ begin
   if p_old->'properties'->'objective'->>'parent' is not null then
    raise exception 'What an objective is part of is fixed once it is set' using errcode='23514';
   end if;
-  if up=rid or exists(select 1 from fabrik.record_version c where c.payload->>'type'='objective'
+  if up=rid or exists(select 1 from fabrik.record_version c join fabrik.record k using(record_id) where k.kind='decision' and c.payload->>'type'='objective'
     and c.payload->'properties'->'objective'->>'parent'=rid::text) then
    raise exception 'An objective with smaller ones under it stays at the top' using errcode='23514';
   end if;
@@ -15008,7 +15073,7 @@ begin
  if up is null then return; end if;
  select v.* into above from fabrik.record_version v join fabrik.record r using(record_id)
   where v.record_id=up and r.deleted_at is null and r.scope_id=(p->>'scope_id')::uuid order by v.change_no desc limit 1;
- if above.version_id is null or above.payload->>'type' is distinct from 'objective' or above.payload->'properties'->>'trashed_at' is not null
+ if above.version_id is null or not fabrik_private.is_objective(up) or above.payload->'properties'->>'trashed_at' is not null
    or not fabrik_private.can_read_record(up) then
   raise exception 'A smaller objective is part of an objective in the same scope' using errcode='23514';
  end if;
@@ -15084,7 +15149,7 @@ begin
   end if;
  elsif p->>'kind'='decision' then
   if b->>'type'='constitution' or oldv.payload->>'type'='constitution' then perform fabrik_private.constitution_guard(p,oldv.version_id is not null); end if;
-  if b->>'type'='objective' or oldv.payload->>'type'='objective' then perform fabrik_private.objective_guard(p,oldv.payload); end if;
+  if p->>'kind'='decision' and (b->>'type'='objective' or oldv.payload->>'type'='objective') then perform fabrik_private.objective_guard(p,oldv.payload); end if;
   if (oldv.version_id is null and b->>'decision'<>'') or (oldv.version_id is not null and b->'decision' is distinct from oldv.payload->'decision') then actions:=actions||'decide'::text; end if;
  end if;
  for link_item in select value from jsonb_array_elements(p->'links') loop
@@ -15137,7 +15202,7 @@ declare a fabrik.actor:=fabrik_private.current_actor(); v fabrik.record_version;
 begin
  if not fabrik_private.can_read_record(p_record) then raise exception 'Record unavailable' using errcode='42501'; end if;
  select * into v from fabrik.record_version where record_id=p_record order by change_no desc limit 1;
- if v.payload->>'type' is distinct from 'objective' or v.payload->'properties'->>'trashed_at' is not null then
+ if not fabrik_private.is_objective(p_record) or v.payload->'properties'->>'trashed_at' is not null then
   raise exception 'The record is not an objective in force' using errcode='22023';
  end if;
  whose:=fabrik_private.objective_person(p_record);
@@ -15147,7 +15212,8 @@ begin
  if p_run is null and v.payload->'properties'->'objective'->>'state' in ('achieved','stopped') then
   raise exception 'This objective is %. The person sets it going again first.',v.payload->'properties'->'objective'->>'state' using errcode='22023';
  end if;
- return fabrik_private.hold_objective(p_record,a.actor_id,p_run,coalesce(p_take_over,false));
+ return fabrik_private.hold_objective(p_record,a.actor_id,p_run,coalesce(p_take_over,false))
+  ||jsonb_build_object('others',to_jsonb(fabrik_private.objective_others(p_record,(v.payload->'properties'->'objective'->>'project')::uuid)));
 end $$;
 
 create or replace function fabrik.fabrik_leave_objective(p_record uuid, p_run uuid) returns boolean
