@@ -93,7 +93,8 @@ function fabrik { node "$env:USERPROFILE\.claude\plugins\marketplaces\fabrik\plu
   ```
 
   It makes the folder, and sets the folder's agent, the assistant, `fabrik:assistant`,
-  unless `--agent <plugin>:<agent>` names another. It installs that agent's plugin from the
+  unless `--agent <plugin>:<agent>` names another agent a folder can run. `fabrik:worker` isn't one: the
+  assistant starts it for a task. Setup then installs the agent's plugin from the
   fabrik marketplace, and signs the person in, which writes the actor file. The project URL and
   publishable key come from the project administrator; without `--url` and `--key`, the sign-in asks
   for them. The first time, with a password an administrator created, the person adds
@@ -279,8 +280,8 @@ session.
      agent, and where each came from:
      - The email: the account the folder's earlier sessions signed in as, or else the fabrik plugin's
        settings.
-     - The agent: the folder's agent setting, or the agent of its earlier sessions, when it is an agent
-       of the fabrik marketplace, or else fabrik's assistant, `fabrik:assistant`.
+     - The agent: the folder's agent setting, or the agent of its earlier sessions, when a folder
+       can run that agent, or else fabrik's assistant, `fabrik:assistant`.
    - The agent names the email and the agent with where each came from, in one line. When `command`
      is null, it asks for the email before it gives the command.
 3. **Run the command in the Terminal.**

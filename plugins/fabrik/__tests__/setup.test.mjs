@@ -322,13 +322,13 @@ test("setup with no --folder sets up ~/fabrik, for the owner and for the person"
   assert.deepEqual(readdirSync(s.home).filter(n => !n.startsWith(".")), ["fabrik"]);
 });
 
-test("setup refuses an agent outside the marketplace, with the list of its agents", t => {
+test("setup refuses an agent a folder can't run, with the list of those it can", t => {
   const s = scratch(t);
   const folder = join(s.home, "other");
-  for (const agent of ["someone:else", "acme:database-operator", "trip-agent:travel-agent"]) {
+  for (const agent of ["someone:else", "fabrik:worker", "acme:database-operator", "trip-agent:travel-agent"]) {
     const ran = s.setup("--folder", folder, "--email", EMAIL, "--agent", agent);
     assert.equal(ran.status, 1);
-    assert.equal(ran.err, `${agent} is not an agent that works in fabrik. Its agents are: fabrik:assistant.\n`);
+    assert.equal(ran.err, `${agent} is not an agent a fabrik folder can run. A folder can run: fabrik:assistant.\n`);
   }
   assert.equal(existsSync(folder), false);
 });

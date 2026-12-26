@@ -24,7 +24,7 @@ export const SETUP_USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --e
 
 setup sets up a folder for one person in their fabrik: the folder, ~/${DEFAULT_FOLDER} unless --folder names
 another, where you put files for your agent and your agent keeps its work, the agent the folder works with,
-${DEFAULT_AGENT} unless --agent names another of the fabrik plugin's agents, the fabrik plugin itself, and
+${DEFAULT_AGENT} unless --agent names another agent a folder can run, the fabrik plugin itself, and
 the person's sign-in as --email. A session opened on the folder then works as that person. --url and --key give
 the project's address and publishable key, from the Supabase dashboard's Connect button; without them the sign-in
 asks. --new-password replaces the first password. --claude names the Claude Code program setup runs, such as
@@ -162,7 +162,7 @@ export function setup(argv, { home = homedir(), signInArgs, signInPath, marketpl
   program = o.claude ?? "claude";
   try {
     const agents = workingAgents(marketplace);
-    if (!agents.includes(o.agent)) throw new StepFailed(`${o.agent} is not an agent that works in ${MARKETPLACE_NAME}. Its agents are: ${agents.join(", ")}.`);
+    if (!agents.includes(o.agent)) throw new StepFailed(`${o.agent} is not an agent a ${MARKETPLACE_NAME} folder can run. A folder can run: ${agents.join(", ")}.`);
     if (o.owner) holdTyping();
     const folder = resolve(o.folder ?? join(home, DEFAULT_FOLDER));
     makeFolder(folder, say);
