@@ -26,7 +26,8 @@ test("the plugin's server passes a tool to the running Moonlight, and says what 
   const ask = (method, params = {}) => new Promise((done) => { const id = ++ids; waiting.set(id, done); server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`); });
 
   assert.equal((await ask("initialize", { protocolVersion: "2025-11-25" })).serverInfo.version, json(".claude-plugin/plugin.json").version);
-  assert.ok((await ask("tools/list")).tools.some((tool) => tool.name === "catch_up"));
+  const { tools } = await ask("tools/list"), readOnly = (name) => tools.find((tool) => tool.name === name).annotations.readOnlyHint;
+  assert.deepEqual([readOnly("catch_up"), readOnly("approvals"), readOnly("withdraw_request")], [true, true, false]);
   const off = await ask("tools/call", { name: "catch_up", arguments: {} });
   assert.deepEqual([off.isError, /AI access is off/.test(off.content[0].text)], [true, true]);
 
