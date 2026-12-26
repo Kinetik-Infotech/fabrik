@@ -54,7 +54,9 @@ fabrik ships three plugins for Claude, on top of Claude's own connectors and plu
 
 fabrik's marketplace also has four other plugins. WhatsApp reads your WhatsApp messages and saves each chat in your private fabrik scope, so Claude finds them in every app. It never sends, because Meta bans numbers that send automated messages. TripAgent plans trips with Claude's Kiwi.com, Tripadvisor, Brek, Civitatis and AccuWeather connectors. The animator makes the videos for animated.recipes. The guide [More plugins](docs/guides/18-more-plugins.md) says how to install these three and what each needs.
 
-Moonlight runs [Moonlight](https://mymoonlight.social), a private messenger on your own computer, by talking to Claude. It needs Moonlight running, with "AI access" turned on in its Settings. What Claude reads there goes to Anthropic. In a Terminal tab, install it with `claude plugin install moonlight@fabrik`, open a new session and say "catch me up on Moonlight".
+Moonlight runs [Moonlight](https://mymoonlight.social), a private messenger on your own computer, by talking to Claude. It needs Moonlight running, with "AI access" turned on in its Settings. What Claude reads there goes to Anthropic. It reads only the Moonlight kept in `~/.moonlight`, the usual place.
+
+In a Terminal tab, install it with `claude plugin install moonlight@fabrik`. Then run `claude --agent moonlight:moonlight` and say "catch me up". That starts the Moonlight agent, which can't run commands or open your files. In any other session Claude can do both, so it could reach Moonlight's private link and approve its own requests.
 
 ## With Claude's own features
 
