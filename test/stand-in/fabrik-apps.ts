@@ -28,6 +28,7 @@ const tokenOf = (user: string, key = privateKey) => new SignJWT({ role: "authent
 
 const procsOf = new Map<string, Promise<{ names: string[]; types: string[] }[]>>();
 const rpcCalls: string[] = [];
+let beforeRpc: ((fn: string) => Promise<void>) | null = null;
 const SERVICE_KEY = "stand-in-service-key";
 const authAdminCalls: { method: string; path: string; password?: string }[] = [];
 const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
@@ -112,6 +113,7 @@ const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
   }
   const fn = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(path)?.[1];
   if (fn) rpcCalls.push(fn);
+  if (fn && beforeRpc) await beforeRpc(fn);
   const schema = req.headers.get("Content-Profile") ?? "public";
   if (!fn || schema !== "fabrik") return Response.json({ code: "PGRST106", message: `The schema must be fabrik, not ${schema}` }, { status: 406 });
   const body: Record<string, unknown> = await req.json().catch(() => ({}));
@@ -1058,8 +1060,17 @@ try {
   aim.left = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, finished: true });
   aim.othersTask = await tool(stewardToken, "task_create", { title: "Forgive the late payers", project: v(aim.saved)?.project, agent: "fabrik:worker" });
   aim.again = await tool(ownerToken, "objective_work", { objective: debtors });
+  const nowRun = v(aim.again)?.run as string;
+  aim.letGo = await tool(ownerToken, "objective_note", { objective: debtors, run: nowRun, finished: true });
+  beforeRpc = async (fn) => {
+    if (fn !== "fabrik_linked") return;
+    beforeRpc = null;
+    aim.lateTask = await tool(stewardToken, "task_create", { title: "Double every price", project: v(aim.saved)?.project, agent: "fabrik:worker" });
+  };
+  aim.between = await tool(ownerToken, "objective_work", { objective: debtors });
+  beforeRpc = null;
   aim.staleRun = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, progress: "From a conversation that ended." });
-  const nextRun = v(aim.again)?.run as string;
+  const nextRun = v(aim.between)?.run as string;
   aim.agreed = await tool(ownerToken, "objective_save", { objective: debtors, achieved_when: "Debtor days at 35 or under for two months running." });
   aim.achieved = await tool(ownerToken, "objective_note", { objective: debtors, run: nextRun, state: "achieved",
     approaches: [{ id: "invoice-sooner", state: "kept", result: "Debtor days fell from 47 to 33 in two months." }],
@@ -1088,7 +1099,7 @@ try {
   aim.takenByPerson = await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", assignee: "Connector test owner" });
   await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", state: "cancelled" });
   const workOn = [aim.saved, aim.above, aim.stock, aim.third].flatMap((r) => [v(r)?.record_id, v(r)?.project]);
-  for (const record of [...workOn, "Find why invoices wait nine days", "Forgive the late payers"]) await tool(ownerToken, "delete_record", { record });
+  for (const record of [...workOn, "Find why invoices wait nine days", "Forgive the late payers", "Double every price"]) await tool(ownerToken, "delete_record", { record });
   aim.cleared = await tool(ownerToken, "objective_list", { closed: true });
   if (OBSERVE) for (const [name, r] of Object.entries(aim)) console.log(`==G ${name} ${String(r?.isError ? "REFUSED " + said(r) : JSON.stringify(v(r) ?? r)).slice(0, 1700)}`);
   if (OBSERVE) {
@@ -1236,6 +1247,9 @@ try {
   check("a task somebody else adds to the objective's project is told apart from the objective's own",
     ok(aim.othersTask) && JSON.stringify(v(aim.again)?.others_tasks?.map((x: { title: string }) => x.title)) === '["Forgive the late payers"]'
       && v(aim.again)?.tasks?.length === 1 && v(aim.work)?.others_tasks?.length === 0, { othersTask: aim.othersTask, again: aim.again });
+  check("a task somebody else adds while objective_work reads the objective is told apart too",
+    ok(aim.lateTask) && ok(aim.between) && JSON.stringify(v(aim.between)?.others_tasks?.map((x: { title: string }) => x.title)) === '["Double every price","Forgive the late payers"]'
+      && v(aim.between)?.tasks?.length === 1, { late: aim.lateTask, between: aim.between });
   check("the next conversation reads what was understood, what was tried and dropped with its result, and what is still being tried",
     ok(aim.left) && nextRun !== firstRun && /nine days/.test(v(aim.again)?.objective?.understanding)
       && JSON.stringify(v(aim.again)?.objective?.approaches?.map((x: { id: string; state: string; result: string }) => [x.id, x.state, x.result]))

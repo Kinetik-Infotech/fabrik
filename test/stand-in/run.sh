@@ -244,7 +244,7 @@ step_database_summary() {
 
 step_objectives() {
   echo "== objectives.sql"
-  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0077-objectives.sql" -f "$HERE/objectives.sql" >"$WORK/out" 2>&1
+  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0077-objectives.sql" -v origin="$ROOT/setup/upgrades/0078-objective-task-origin.sql" -f "$HERE/objectives.sql" >"$WORK/out" 2>&1
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: objectives" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
