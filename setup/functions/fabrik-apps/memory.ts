@@ -1,6 +1,6 @@
 import { z } from "npm:zod@4.3.6";
 import { answer, refused, type Tool, tool } from "./tool.ts";
-import { constitutionInForce } from "./objectives.ts";
+import { constitutionInForce, objectiveLines, toTell } from "./objectives.ts";
 import { changedByOther, data, GENERAL, linkable, newFields, ownProperties, ownRecord, reasonOf, setTrashed, uploadFile } from "./ported.ts";
 
 const RECORD = "A record is named by its record_id, or by its exact title in any case among the records the person may read: " +
@@ -181,13 +181,16 @@ const profileGet = tool({
     "and observedAt. agentName is the name the person gave their fabrik agent. profile_update sets them. A profile someone else changed last is not used: profile is null and note says so. " +
     "It also answers constitution, the business's constitution in force, or null: record_id, version_number, purpose, boundaries and autonomy. " +
     "When the constitution could not be read it answers constitution_unread: ask the person before every action until constitution_get answers. " +
-    "Treat each boundary as a refusal, and ask the person before any action whose autonomy is ask.",
+    "Treat each boundary as a refusal, and ask the person before any action whose autonomy is ask. " +
+    "It answers objectives when there is something to tell the person about a result they handed to you: each with record_id, name, state, needs_you, what you need from them, " +
+    "and outcome when it was achieved. Tell them after answering their message, and save each achieved one you told them about with objective_note and reported true.",
   input: z.object({}),
   run: async (ctx) => {
     const found = await ownRecord(ctx, PROFILE);
     if ("content" in found) return found;
     const p = found.record;
-    const inForce = await constitutionInForce(ctx);
+    const told = toTell(await objectiveLines(ctx));
+    const inForce = { ...await constitutionInForce(ctx), ...(told.length ? { objectives: told } : {}) };
     if (changedByOther(p)) return answer({ profile: null, note: PROFILE_FOREIGN, ...inForce });
     return answer({ profile: p ? { record_id: p.record_id, title: p.title, saved_at: p.saved_at, properties: p.payload?.properties ?? {} } : null, ...inForce });
   },

@@ -1,6 +1,6 @@
 ---
 name: getting-started
-description: "Use when a person asks to get started, or fabrik holds no business profile and no answer to who it's for. It asks whether fabrik is for a business, the person's own life, or both. It takes a business's profile and brand from its website, and saves objectives, each the outcome of one routine. It writes down how one routine runs today, designs a better way and puts it in force. It runs in one of three modes: human only, AI guided or human directed."
+description: "Use when a person asks to get started, or fabrik holds no business profile and no answer to who it's for. It asks whether fabrik is for a business, the person's own life, or both. It takes a business's profile and brand from its website, and saves goals, each the outcome of one routine. It writes down how one routine runs today, designs a better way and puts it in force. It runs in one of three modes: human only, AI guided or human directed."
 ---
 
 # Getting started
@@ -9,9 +9,9 @@ This skill runs only as fabrik's assistant, `fabrik:assistant`. Before anything 
 
 > Open a Code session in your fabrik folder, usually `~/fabrik`, and ask there again.
 
-Getting started is one conversation about what the person wants fabrik to run. fabrik can run a business, a person's own life, or both. The agent first asks which. For a business, it reads the business's website and social media profiles, and asks only for what they don't say. Then it asks for the person's objectives.
+Getting started is one conversation about what the person wants fabrik to run. fabrik can run a business, a person's own life, or both. The agent first asks which. For a business, it reads the business's website and social media profiles, and asks only for what they don't say. Then it asks for the person's goals.
 
-An objective is the outcome the person wants from one routine, such as "triage my email", "plan the family's meals each week", "automate creating invoices" or "create content for my social channels". A routine is a piece of work done again and again, personal or for work. For the objective the person picks, the agent writes down how its routine runs today, designs a better way, and puts that design in force. From then on, Claude does that work by the routine.
+A goal is the outcome the person wants from one routine, such as "triage my email", "plan the family's meals each week", "automate creating invoices" or "create content for my social channels". A routine is a piece of work done again and again, personal or for work. For the goal the person picks, the agent writes down how its routine runs today, designs a better way, and puts that design in force. From then on, Claude does that work by the routine.
 
 The conversation runs in this order, and each stage leaves its own records:
 
@@ -19,7 +19,7 @@ The conversation runs in this order, and each stage leaves its own records:
 |---|---|---|
 | Who fabrik is for | this skill | the `Getting started: who fabrik is for` evidence |
 | The business and its brand | `fabrik:business`, `fabrik:brand` | the business profile, the `Brand` record and its logo |
-| The objectives | `fabrik:business`, `fabrik:purpose` | one `Objective: <name>` decision per objective, and one routine's purpose statement |
+| The goals | `fabrik:business`, `fabrik:purpose` | one `Goal: <name>` decision per goal, and one routine's purpose statement |
 | How the routine runs today | `fabrik:interview` | the routine's current state |
 | A better design | `fabrik:design` | the routine's proposed state |
 | The design in force | `fabrik:design` | the routine's design choice |
@@ -47,8 +47,8 @@ With the agent, the person's own instruction replaces a rule of this skill, such
   1. Calls `profile_get`, then `fabrik_get_actor` through `run_function`, for who the person is. On a computer with the fabrik plugin, it first calls the plugin's `whoami`, as the `fabrik:actor` skill's section 2 describes. With no one signed in there, it gives the person the sign-in command from that skill, and stops until they say it is done.
   2. Calls `list_records` with `kind` `evidence` and `title` `Getting started`. With no record titled `Getting started: who fabrik is for`, it starts at section 2.
   3. When that record names a business, it calls `list_records` with `kind` `model` and `title` `Business profile`. With none, it starts at section 3.
-  4. Finds the objectives as the `fabrik:business` skill's section 4 says, keeping only titles that start `Objective: `. With none, it starts at section 4. When no objective's routine has a purpose statement yet, it starts at section 4.
-  5. For each routine an objective names, it finds the routine's purpose statement, current state, proposed state and design choice, by their titles. It starts at the first stage that has no record.
+  4. Finds the goals as the `fabrik:business` skill's section 4 says, keeping only titles that start `Goal: `, or `Objective: ` on a record with no `type`. With none, it starts at section 4. When no goal's routine has a purpose statement yet, it starts at section 4.
+  5. For each routine a goal names, it finds the routine's purpose statement, current state, proposed state and design choice, by their titles. It starts at the first stage that has no record.
   6. With every stage done for one routine, it goes to section 8.
 - **Evidence:** the records found, and the stage the conversation starts at.
 
@@ -86,23 +86,25 @@ Once the profile is saved, the agent offers the business's constitution, once: "
 
 **AI guided:** the agent gives the person the saved profile and brand, and waits for their approval before section 4.
 
-## 4. The objectives
+## 4. The goals
 
-Each objective is its own record, and names its routine, so the routine can trace back to the outcome it serves. The person may have objectives for their own life, for the business, or both.
+Each goal is its own record, and names its routine, so the routine can trace back to the outcome it serves. The person may have goals for their own life, for the business, or both.
+
+The person may name a result instead of a routine, such as "Reduce our debtor days". When the way to it isn't plain, it's an objective, and the agent follows the `objectives` skill's section 2.
 
 - **Person:** names each routine they want help with and what they want from it, one at a time, and how they'll know it's achieved. Then picks one to start with.
 - **Agent:**
-  1. Finds the objectives already saved, as the `fabrik:business` skill's section 4 says, and shows them.
+  1. Finds the goals already saved, as the `fabrik:business` skill's section 4 says, and shows them.
   2. Asks which routine the person wants help with, and what they want from it, in their words.
   3. Asks how they'll know it's achieved, such as a number of minutes a day or every invoice sent the day the job ends.
-  4. When fabrik is for both, asks whether the objective is personal or for the business, with "Personal" and "Business". Otherwise its scope follows from section 2's answer.
-  5. Builds the `Objective: <name>` decision with the fields in the `fabrik:business` skill's section 4, naming its routine. It shows the record with `save_record` and `preview` true, and saves it once the person approves.
-  6. Asks whether there is another objective, with Yes and No.
-  7. With more than one objective, shows them on a question card and asks which to start with. It offers the one the person named as most pressing, with Yes and Other.
-  8. Finds or writes that routine's purpose statement with the `fabrik:purpose` skill. The statement names the objective, as that skill's section 4 says.
-- **Evidence:** each objective's `record_id` and `version_number`, and the purpose statement's `record_id`.
+  4. When fabrik is for both, asks whether the goal is personal or for the business, with "Personal" and "Business". Otherwise its scope follows from section 2's answer.
+  5. Builds the `Goal: <name>` decision with the fields in the `fabrik:business` skill's section 4, naming its routine. It shows the record with `save_record` and `preview` true, and saves it once the person approves.
+  6. Asks whether there is another goal, with Yes and No.
+  7. With more than one goal, shows them on a question card and asks which to start with. It offers the one the person named as most pressing, with Yes and Other.
+  8. Finds or writes that routine's purpose statement with the `fabrik:purpose` skill. The statement names the goal, as that skill's section 4 says.
+- **Evidence:** each goal's `record_id` and `version_number`, and the purpose statement's `record_id`.
 
-**AI guided:** the agent gives the person the objectives and the purpose statement, and waits for their approval before section 5.
+**AI guided:** the agent gives the person the goals and the purpose statement, and waits for their approval before section 5.
 
 ## 5. How the routine runs today
 
@@ -132,12 +134,12 @@ When the person rejects the design or leaves it open, the agent asks what should
 
 ## 8. What is left
 
-Getting started ends when one routine's design is in force. The other objectives wait for a later session.
+Getting started ends when one routine's design is in force. The other goals wait for a later session.
 
 - **Person:** reads the list, and picks what to do next, or stops.
 - **Agent:**
-  1. Draws a list card, as the card rules' "The list card" says. It has one row per objective. Each row's fields are its routine and the next stage that routine needs.
-  2. Offers the objective the person named as most pressing, with "Start it" and "Not now". On "Start it", it carries on at its routine's next stage.
+  1. Draws a list card, as the card rules' "The list card" says. It has one row per goal. Each row's fields are its routine and the next stage that routine needs.
+  2. Offers the goal the person named as most pressing, with "Start it" and "Not now". On "Start it", it carries on at its routine's next stage.
   3. When fabrik holds no source yet, it offers to copy the systems the person has connected in Claude, with "Copy them" and "Not now". On "Copy them", it follows the `fabrik:sources` skill from its section 1.
   4. After the first discovery, it offers the nightly scheduled task once, as the `fabrik:sources` skill's section 4 says. When the person presses Yes, it creates the task with the desktop app's `create_scheduled_task`, with the prompt "Work through fabrik's waiting jobs for up to an hour, then stop. Do only the reads and saves the jobs name."
   5. When fabrik is for a business with a website, it calls `public_agents_list`. For an administrator with no public agent, it says fabrik can put a chat box on the website. The box answers visitors from a page the person writes. It asks whether to set it up, with "Set it up" and "Not now". On "Set it up", it follows the `fabrik:public-agent` skill.
@@ -146,5 +148,5 @@ Getting started ends when one routine's design is in force. The other objectives
 ## When the person changes something
 
 - **A stage out of order:** the agent runs it, and names the records an earlier stage would have left that are still missing.
-- **Another objective first:** the agent starts its routine at that routine's own next stage. The other routines keep their records.
+- **Another goal first:** the agent starts its routine at that routine's own next stage. The other routines keep their records.
 - **A problem during a stage:** the agent offers the `fabrik:support` skill, and carries on once it is solved.

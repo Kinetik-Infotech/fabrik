@@ -1,6 +1,6 @@
 ---
 name: purpose
-description: "Use before a routine is designed or changed, or when a person asks why one exists. It finds why with five whys, and writes the purpose statement: the person, the real problem and the measure of success. It saves each answer as evidence and the statement as a decision, linked to the objective it serves. It holds each requirement against it. It runs in one of three modes: human only, AI guided or human directed."
+description: "Use before a routine is designed or changed, or when a person asks why one exists. It finds why with five whys, and writes the purpose statement: the person, the real problem and the measure of success. It saves each answer as evidence and the statement as a decision, linked to the goal it serves. It holds each requirement against it. It runs in one of three modes: human only, AI guided or human directed."
 ---
 
 # Purpose statement
@@ -80,7 +80,7 @@ It revises the draft until the person answers yes to all three. The statement re
 
 ## 4. Save the statement
 
-- **Person:** agrees the statement's wording, and names the objective the routine serves. Without the agent, saves it with `save_record`, as a `decision` record with the fields below. Links each why with `link_records`, `relation` `supports`, and the objective too when the routine is in General.
+- **Person:** agrees the statement's wording, and names the goal the routine serves. Without the agent, saves it with `save_record`, as a `decision` record with the fields below. Links each why with `link_records`, `relation` `supports`, and the goal too when the routine is in General.
 - **Agent:**
   1. Builds a `decision` record in the routine's scope, titled `<routine>: purpose`, such as `invoicing: purpose`.
      - `question`: `Why does <routine> exist, and for whom?`
@@ -90,9 +90,9 @@ It revises the draft until the person answers yes to all three. The statement re
      - `decided_on`: the day the person agrees it.
   2. Shows it with `save_record` and `preview` true, and saves it once the person approves.
   3. Calls `link_records` with a `supports` link to each why.
-  4. Finds the person's objectives as the `business` skill's section 4 says. It asks which one the routine serves, offering the objective that names the routine, with Yes and Other. With none saved, it asks for the objective first, as the `getting-started` skill's section 4 says.
-  5. Once the person approves, it saves a new version of the statement with `properties` `objective` set to the objective's title, such as `Objective: Triage my email`. When the routine is in General, it also calls `link_records` with a `supports` link to the objective. fabrik refuses a link to a record in another scope, so a routine in any other scope names its objective in `properties` only.
-- **Evidence:** the decision's `record_id`, `version_id` and `version_number`, and the objective it supports.
+  4. Finds the person's goals as the `business` skill's section 4 says. It asks which one the routine serves, offering the goal that names the routine, with Yes and Other. With none saved, it asks for the goal first, as the `getting-started` skill's section 4 says.
+  5. Once the person approves, it saves a new version of the statement with `properties` `goal` set to the goal's title, such as `Goal: Triage my email`. An earlier statement names it in `properties` `objective`, which still counts. When the routine is in General, it also calls `link_records` with a `supports` link to the goal. fabrik refuses a link to a record in another scope, so a routine in any other scope names its goal in `properties` only.
+- **Evidence:** the decision's `record_id`, `version_id` and `version_number`, and the goal it supports.
 
 **AI guided:** the agent gives the person the decision record and its links before saving, and waits for their approval.
 

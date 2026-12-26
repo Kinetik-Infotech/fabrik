@@ -21,6 +21,8 @@ The card ends with four buttons. New task adds a task on the card. Projects send
 
 Under the heading Waiting, the card shows a New row when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
 
+It shows an Objectives row there while the person has a result in the agent's hands. Each line says how one is going, and the first thing it needs from them. Its button sends "How are my objectives going?", which the `objectives` skill answers.
+
 It shows a Work row there while the business's own work waits in the scopes the person reads. That work is files waiting for their text, parts waiting to be found by meaning or read for connections, and jobs. Each line says how many were done in the last hour, and who does them. Its button sends "How far along is fabrik's work?", which section 3 answers.
 
 When `show_home` is refused, the agent's whole reply is fabrik's own message, as it came.

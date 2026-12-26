@@ -1,12 +1,14 @@
 <img src="../../brand/favicon.svg" width="40" height="40" alt="">
 
-# The constitution
+# The constitution and your objectives
 
-<!-- Also called: constitution; company constitution; company rules; purpose; boundaries; what Claude may do without asking; who owns fabrik; owner; pass ownership on -->
+<!-- Also called: constitution; company constitution; company rules; purpose; boundaries; what Claude may do without asking; who owns fabrik; owner; pass ownership on; objective; objectives; hand Claude a result; reduce our debtor days; improve our working capital; how are my objectives going; let Claude decide what to do -->
 
 A business's constitution says what the business is for and where its limits are. It is one record, and only the owner can change it. Claude reads it at the start of every conversation and works within it.
 
-This works in any Claude app with fabrik's connector.
+An objective is a result you hand to Claude when you don't know how to get it, such as "Reduce our debtor days". Claude works out how, and reports back once it's achieved.
+
+Both work in any Claude app with fabrik's connector.
 
 ## 1. What it holds
 
@@ -14,7 +16,6 @@ This works in any Claude app with fabrik's connector.
 - **The boundaries:** up to 20 things the business never does, such as "Never sell on credit".
 - **The risk:** the risk you accept.
 - **The capital:** how much is available, and over what period. You can leave it out.
-- **What Claude may do without asking:** see section 4.
 
 ## 2. Writing it
 
@@ -38,8 +39,36 @@ The audit log shows each naming and each transfer.
 
 Claude always asks before it sends, pays, books, buys, accepts terms or deletes. No constitution changes that.
 
-One choice is yours. When you approve a proposal, Claude can add its task without asking again. It asks each time unless the constitution says it may.
+Within an objective you've approved, Claude decides the tasks and gives them to agents without asking about each one.
 
 ## 5. Boundaries in a conversation
 
 Claude treats each boundary as a refusal. When you ask for something a boundary forbids, it says which boundary, and doesn't do the work. To allow it, the owner changes the constitution first.
+
+## 6. Handing Claude an objective
+
+Tell Claude the result you want: "Reduce our debtor days." You don't have to know how. Claude shows you what it will save, and starts once you approve.
+
+It finds out what is standing in the way first. For debtor days, it reads your invoices, payments, emails and customers' terms to see why customers pay late. It might find that invoices go out a week after the work is done, or that two large customers have 60-day terms. It decides what would help most, gives the work to agents, and checks whether debtor days are coming down. It keeps what works, drops what doesn't, and tries something else.
+
+Once Claude has seen where things stand, it tells you what it would count as achieving the result, such as "35 days or under, for two months running". You agree that once.
+
+When you already know the steps, such as "Chase the overdue invoices", ask for that instead. Claude does it as a task or a project.
+
+## 7. A bigger result
+
+"Improve our working capital" works the same way. Claude might find your money is tied up in slow stock as well as unpaid invoices. It then sets itself a smaller objective for each, tells you, and works on both.
+
+## 8. What Claude asks you
+
+Claude asks before it sends, pays, books, buys, accepts terms or deletes. It gets those ready together where it can. With twelve reminders to send, you see all twelve and approve them once.
+
+It can only find causes in what fabrik can read. When it needs something you have, such as your accounts system, it asks you to connect it.
+
+## 9. How it's going
+
+Ask "How are my objectives going?" The home card shows each one too, with anything Claude needs from you. When one is achieved, Claude tells you at the start of your next conversation. It says what made the difference and what it tried that didn't work.
+
+Claude works on an objective while you're in a conversation with it. To have it carry on while you're away, approve the scheduled task it offers, each weekday at 7am. That runs while your computer is on and the Claude desktop app is open, and it uses your Claude plan. A run you aren't watching never sends, pays, books, buys, accepts terms or deletes: it leaves those for you.
+
+To stop, say "Stop working on our debtor days". Only the person who set an objective, or fabrik's owner, can change or stop it.

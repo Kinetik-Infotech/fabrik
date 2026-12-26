@@ -2,7 +2,7 @@
 
 # Routines and their design
 
-<!-- Also called: getting started; business profile; process; workflow; sop; standard operating procedure; how we do things; automate my work; improve a process; objective -->
+<!-- Also called: getting started; business profile; process; workflow; sop; standard operating procedure; how we do things; automate my work; improve a process; goal -->
 
 
 A routine is a piece of work you do again and again, such as invoicing or planning the week's meals. It can be for your business or your own life. fabrik writes down how you do it today, helps you design a better way, and Claude follows the design you choose.
@@ -11,17 +11,19 @@ These work in any Claude app with fabrik's connector, which gives Claude the rou
 
 ## Getting started
 
-Say "Let's get started". Claude first asks whether fabrik is for a business, your own life, or both. For a business, it reads your website and social media profiles, then asks about your objectives. For the objective you pick, it writes down how its routine runs today, and which applications must stay. Then it designs a better way, and once you approve it, Claude does that work by the new routine.
+Say "Let's get started". Claude first asks whether fabrik is for a business, your own life, or both. For a business, it reads your website and social media profiles, then asks about your goals. For the goal you pick, it writes down how its routine runs today, and which applications must stay. Then it designs a better way, and once you approve it, Claude does that work by the new routine.
 
-At the end, Claude lists the objectives and routines still to do, and you can pick one up in any later session. You can stop after any step, and Claude carries on from what it saved.
+At the end, Claude lists the goals and routines still to do, and you can pick one up in any later session. You can stop after any step, and Claude carries on from what it saved.
 
 ## Your business
 
 Claude first reads your business profile: what you sell, your industry, your size, your customers and the applications you use. With none, it asks for your website and social media profiles, and fills the profile and your brand from what they say. You correct anything it read wrong. Then it asks only for what the pages didn't say, one question at a time, and saves each answer.
 
-## Your objectives
+## Your goals
 
-An objective is the outcome you want from one routine, such as "triage my email", "plan the family's meals each week", "automate creating invoices" or "create content for my social channels". Claude saves each one as a record of its own, marked personal or business, with how you'll know it's achieved. Each objective names its routine, and the routine's purpose statement names the objective.
+A goal is the outcome you want from one routine, such as "triage my email", "plan the family's meals each week", "automate creating invoices" or "create content for my social channels". Claude saves each one as a record of its own, marked personal or business, with how you'll know it's achieved. Each goal names its routine, and the routine's purpose statement names the goal.
+
+To hand Claude a result when you don't know how to get it, such as "Reduce our debtor days", see [The constitution and your objectives](29-constitution-and-objectives.md).
 
 ## Writing down a routine
 

@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4.3.6";
-import { answer, type Ctx, refused, type Tool, tool } from "./tool.ts";
-import { data, GENERAL, reasonOf } from "./ported.ts";
+import { answer, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
+import { data, GENERAL, isTrashed, named, newFields, reasonOf } from "./ported.ts";
+import { item, OPEN_STATES, tasksOf } from "./work.ts";
 
 export const ALWAYS_ASK = ["send", "pay", "book", "buy", "accept_terms", "delete"] as const;
 export const NEW_CONSTITUTION = {
@@ -18,23 +19,25 @@ export async function constitutionInForce(ctx: Ctx): Promise<{ constitution: any
   const { data: found, error } = await ctx.fabrik.rpc("fabrik_constitution");
   if (error) return { constitution: null, constitution_unread: CONSTITUTION_UNREAD };
   if (!found) return { constitution: null };
-  return { constitution: { record_id: found.record_id, version_number: found.version_number, purpose: found.purpose, boundaries: found.boundaries, autonomy: found.autonomy } };
+  return { constitution: { record_id: found.record_id, version_number: found.version_number, purpose: found.purpose, boundaries: found.boundaries, autonomy: askedOf(found.autonomy) } };
 }
+
+const askedOf = (autonomy: Record<string, unknown> | undefined) => Object.fromEntries(Object.entries(autonomy ?? {}).filter(([action]) => action !== "create_task"));
 
 const constitutionGet = tool({
   name: "constitution_get",
   description: "Read the business's constitution, its one record of purpose and limits, and who owns fabrik here. Every person reads it. " +
     "Answers constitution, null while none is in force, else record_id, version_number, title, saved_at, purpose, boundaries (each with id and text) " +
-    "and autonomy: for each action, ask or allowed. Treat each boundary as a refusal, and ask the person before any action that is ask. " +
+    "and autonomy: each action fabrik asks about first. Treat each boundary as a refusal, and ask the person before each of those actions. " +
     "It also answers owner: name, since and you, true when the signed-in person is the owner, or null while no owner is named. " +
-    "get_record with record_id reads the risk accepted, the capital and the review limits, for a person who reads General's decisions.",
+    "get_record with record_id reads the risk accepted and the capital, for a person who reads General's decisions.",
   input: z.object({}),
   run: async (ctx) => {
     const found = await data(ctx, "fabrik_constitution");
     if (!found.ok) return found.result;
     const owner = await data(ctx, "fabrik_get_owner");
     if (!owner.ok) return owner.result;
-    return answer({ constitution: found.data ?? null, owner: owner.data ?? null });
+    return answer({ constitution: found.data ? { ...found.data, autonomy: askedOf(found.data.autonomy) } : null, owner: owner.data ?? null });
   },
 });
 
@@ -56,10 +59,10 @@ export function withIds(given: { id?: string; text: string }[]): { id: string; t
 
 const constitutionSave = tool({
   name: "constitution_save",
-  description: "Save the business's constitution as its owner: the purpose, the boundaries, the risk accepted, the capital available and what fabrik may do " +
-    "without asking. A project has one constitution, a decision record in General titled Constitution: <business name>. Only the owner saves it, " +
+  description: "Save the business's constitution as its owner: the purpose, the boundaries, the risk accepted and the capital available. " +
+    "A project has one constitution, a decision record in General titled Constitution: <business name>. Only the owner saves it, " +
     "and fabrik refuses anyone else. The first save needs name and purpose. A later save changes only the parts given and keeps the rest; " +
-    "boundaries, when given, replaces the whole list. autonomy sets create_task alone: fabrik always asks before it sends, pays, books, buys, " +
+    "boundaries, when given, replaces the whole list. Whatever it says, fabrik always asks before it sends, pays, books, buys, " +
     "accepts terms or deletes. Show the owner the whole constitution with preview true and wait for their approval before saving. " +
     "Without preview the answer is the saved version.",
   input: z.object({
@@ -72,12 +75,6 @@ const constitutionSave = tool({
       currency: z.string().regex(/^[A-Z]{3}$/).describe("The currency's three-letter code, such as GBP."),
       period: z.enum(["month", "quarter", "year", "total"]).describe("What the amount covers: a month, a quarter, a year, or total for one sum."),
     }).nullable().optional().describe("The capital available, or null for none stated."),
-    autonomy: z.object({ create_task: z.enum(["ask", "allowed"]).describe("allowed lets fabrik add a task for an approved proposal without asking again.") })
-      .optional().describe("What fabrik may do without asking. Only create_task can be allowed."),
-    review: z.object({
-      proposals_per_objective: z.number().int().min(1).max(3).optional().describe("How many proposals one review of an objective may save, 1 to 3."),
-      open_proposals: z.number().int().min(1).max(50).optional().describe("How many proposals may wait for a decision at once, 1 to 50."),
-    }).optional().describe("Limits on reviews of objectives."),
     reason: z.string().min(1).optional().describe("Why the constitution changes, in the owner's words. It is kept with the version."),
     preview: z.boolean().optional().describe("true to save nothing and get back what would be saved."),
   }),
@@ -94,8 +91,6 @@ const constitutionSave = tool({
       ...(a.boundaries !== undefined ? { boundaries: withIds(a.boundaries) } : {}),
       ...(a.risk !== undefined ? { risk: a.risk } : {}),
       ...(a.capital !== undefined ? { capital: a.capital } : {}),
-      ...(a.autonomy !== undefined ? { autonomy: { ...(was.autonomy as Record<string, unknown>), ...a.autonomy } } : {}),
-      ...(a.review !== undefined ? { review: { ...(was.review as Record<string, unknown>), ...a.review } } : {}),
     });
     if (current.data) {
       const shown = await data(ctx, "fabrik_show_record", { p_record: current.data.record_id });
@@ -121,4 +116,302 @@ const constitutionSave = tool({
   },
 });
 
-export const OBJECTIVES_TOOLS: Tool[] = [constitutionGet, constitutionSave];
+const OBJECTIVE = "objective";
+const PREFIX = "Objective: ";
+const OBJECTIVE_QUESTION = "What result does this person want?";
+const APPROACHES = 30;
+const PROGRESS = 100;
+const OPEN_OBJECTIVES = ["working", "waiting", "stuck"];
+const today = () => new Date().toISOString().slice(0, 10);
+const DATE = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/);
+const WHICH = "The objective, by its record_id or its exact title.";
+
+type Approach = { id: string; what: string; why: string; state: "trying" | "kept" | "dropped"; result: string };
+type Objective = {
+  version: 1; achieved_when: string; by: string | null; parent: string | null; project: string | null;
+  state: "working" | "waiting" | "stuck" | "achieved" | "stopped"; look_again: string | null; understanding: string;
+  approaches: Approach[]; progress: { on: string; says: string }[]; needs_you: string[]; outcome: string; reported: boolean;
+};
+const NEW_OBJECTIVE: Objective = {
+  version: 1, achieved_when: "", by: null, parent: null, project: null, state: "working", look_again: null, understanding: "",
+  approaches: [], progress: [], needs_you: [], outcome: "", reported: false,
+};
+
+// deno-lint-ignore no-explicit-any
+const partsOf = (record: any): Objective => record.payload?.properties?.objective;
+// deno-lint-ignore no-explicit-any
+const isObjective = (record: any) => record?.payload?.type === OBJECTIVE && !!partsOf(record) && !isTrashed(record.payload);
+const dueNow = (o: Objective) => o.state === "working" || (OPEN_OBJECTIVES.includes(o.state) && !!o.look_again && o.look_again <= today());
+const nameOf = (title: string) => title.startsWith(PREFIX) ? title.slice(PREFIX.length) : title;
+
+// deno-lint-ignore no-explicit-any
+const brief = (r: any) => {
+  const o = partsOf(r);
+  return {
+    record_id: r.record_id, name: nameOf(r.title), result: r.payload.decision, state: o.state, due: dueNow(o), look_again: o.look_again, by: o.by,
+    achieved_when: o.achieved_when, part_of: o.parent, latest: o.progress.at(-1) ?? null, needs_you: o.needs_you, outcome: o.outcome, reported: o.reported,
+  };
+};
+// deno-lint-ignore no-explicit-any
+const whole = (r: any) => {
+  const o = partsOf(r);
+  return { ...brief(r), why: r.payload.rationale, scope_id: r.scope_id, version_number: r.version_number, project: o.project,
+    understanding: o.understanding, approaches: o.approaches, progress: o.progress };
+};
+
+// deno-lint-ignore no-explicit-any
+async function objectiveOf(ctx: Ctx, record: string): Promise<{ ok: true; record: any } | { ok: false; result: Result }> {
+  let id = await named(ctx, record, OBJECTIVE);
+  if (!id.ok && !record.startsWith(PREFIX)) id = await named(ctx, PREFIX + record.trim(), OBJECTIVE);
+  if (!id.ok) return id;
+  const shown = await data(ctx, "fabrik_show_record", { p_record: id.id });
+  if (!shown.ok) return shown;
+  if (shown.data.payload?.type !== OBJECTIVE) return { ok: false, result: refused(`"${shown.data.title}" is not an objective.`) };
+  if (isTrashed(shown.data.payload)) return { ok: false, result: refused(`"${shown.data.title}" is deleted. restore_record brings it back.`) };
+  return { ok: true, record: shown.data };
+}
+
+// deno-lint-ignore no-explicit-any
+async function objectives(ctx: Ctx, own: boolean): Promise<{ ok: true; items: any[] } | { ok: false; result: Result }> {
+  const found = await data(ctx, "fabrik_find_typed", { p_type: OBJECTIVE, p_match: {}, p_words: null, p_trashed: false, p_limit: 200, p_own: own });
+  return found.ok ? { ok: true, items: found.data.items.filter(isObjective) } : found;
+}
+
+export type ObjectiveLine = { record_id: string; name: string; state: string; needs_you: string[]; outcome: string };
+export async function objectiveLines(ctx: Ctx): Promise<ObjectiveLine[]> {
+  const found = await objectives(ctx, true);
+  if (!found.ok) return [];
+  return found.items.map(brief).filter((o) => OPEN_OBJECTIVES.includes(o.state) || (o.state === "achieved" && !o.reported))
+    .map(({ record_id, name, state, needs_you, outcome }) => ({ record_id, name, state, needs_you, outcome }));
+}
+export const toTell = (lines: ObjectiveLine[]) => lines.filter((o) => o.state === "achieved" || o.needs_you.length > 0);
+
+const keep = (ctx: Ctx, record: string, objective: Objective, reason: string, fields: Record<string, unknown> = {}, title: string | null = null, preview = false) =>
+  data(ctx, "fabrik_change_properties", { p_record: record, p_reason: reason, p_properties: { objective }, p_fields: fields, p_title: title, p_preview: preview });
+
+// deno-lint-ignore no-explicit-any
+async function withProject(ctx: Ctx, record: any, reason: string): Promise<{ ok: true; record: any } | { ok: false; result: Result }> {
+  const o = partsOf(record);
+  if (o.project) return { ok: true, record };
+  const project = await data(ctx, "fabrik_add_record", {
+    p_scope: record.scope_id, p_kind: "activity", p_title: `Work on: ${nameOf(record.title)}`, p_reason: reason,
+    p_fields: newFields("activity", "Project", `The work towards the objective "${nameOf(record.title)}".`, {}, { activity_kind: "plan" }),
+  });
+  if (!project.ok) return project;
+  const linked = await data(ctx, "fabrik_link_many", { p_record: project.data.record_id, p_links: [{ target: record.record_id, relation: "supports" }], p_reason: reason });
+  if (!linked.ok) return linked;
+  const saved = await keep(ctx, record.record_id, { ...o, project: project.data.record_id }, reason);
+  return saved.ok ? { ok: true, record: saved.data } : saved;
+}
+
+const objectiveSave = tool({
+  name: "objective_save",
+  description: "Save a result the person wants for their business or their life and has handed to you to bring about, such as Reduce our debtor days. " +
+    "You find out what stands in the way, decide what to do, give the work to agents and report back once it is achieved. " +
+    "When the steps are plain from what they said, such as Chase the overdue invoices, it is a task or a project: use task_create or project_create. " +
+    "Read the objectives skill first. Without objective it saves a new one, which needs name and result, and makes the project its work goes in. " +
+    "With objective it changes that one: its name, result, why, what counts as achieving it, date, what it is part of, or stopped. " +
+    "Show the person what will be saved, with preview true, and wait for their approval. " +
+    "A smaller objective you set yourself under one they approved, with part_of, needs no approval. " +
+    "Only the person who set an objective, or fabrik's owner, changes it. Answers the objective as saved.",
+  input: z.object({
+    objective: z.string().min(1).optional().describe("The objective to change, by its record_id or its exact title. Leave it out for a new one."),
+    name: z.string().trim().min(1).max(200).optional().describe("A short name, such as Reduce our debtor days."),
+    result: z.string().trim().min(1).max(4000).optional().describe("The result wanted, in the person's own words."),
+    why: z.string().max(4000).optional().describe("Why they want it, in their words, when they said."),
+    achieved_when: z.string().max(1000).optional().describe("What the person agreed would count as achieving it. Leave it out until you have seen where things stand."),
+    by: DATE.nullable().optional().describe("The date they want it by, such as 2027-03-31, or null for none."),
+    part_of: z.string().min(1).optional().describe("The bigger objective this one is part of, by its record_id or its exact title."),
+    scope: z.string().min(1).optional().describe("The scope to save a new one in, by its scope_id, code or name. General when left out, or the bigger objective's scope."),
+    stopped: z.boolean().optional().describe("true to stop work on it for good, false to start again on one stopped or achieved."),
+    reason: z.string().min(1).optional().describe("Why this is saved, in the person's words. It is kept with the version."),
+    preview: z.boolean().optional().describe("true to save nothing and get back what would be saved."),
+  }),
+  run: async (ctx, a) => {
+    const reason = reasonOf(a.reason, "objective_save");
+    const above = a.part_of ? await objectiveOf(ctx, a.part_of) : null;
+    if (above && !above.ok) return above.result;
+    const given = {
+      ...(a.achieved_when !== undefined ? { achieved_when: a.achieved_when } : {}),
+      ...(a.by !== undefined ? { by: a.by } : {}),
+      ...(above ? { parent: above.record.record_id as string } : {}),
+    };
+    if (a.objective) {
+      const found = await objectiveOf(ctx, a.objective);
+      if (!found.ok) return found.result;
+      const was = partsOf(found.record);
+      const moved: Partial<Objective> = a.stopped === true ? { state: "stopped", look_again: null, needs_you: [] }
+        : a.stopped === false ? { state: "working", look_again: null, outcome: "", reported: false } : {};
+      const fields = { ...(a.result !== undefined ? { decision: a.result } : {}), ...(a.why !== undefined ? { rationale: a.why } : {}) };
+      if (!Object.keys({ ...given, ...moved, ...fields }).length && a.name === undefined) {
+        return refused("Nothing to change: give name, result, why, achieved_when, by, part_of or stopped.");
+      }
+      const saved = await keep(ctx, found.record.record_id, { ...was, ...given, ...moved }, reason, fields, a.name ? PREFIX + a.name : null, a.preview ?? false);
+      if (!saved.ok) return saved.result;
+      if (a.preview) return answer(saved.data);
+      if (above && !was.parent) {
+        const linked = await data(ctx, "fabrik_link_many", { p_record: found.record.record_id, p_links: [{ target: above.record.record_id, relation: "supports" }], p_reason: reason });
+        if (!linked.ok) return refused(`The objective was saved, but not its link to the bigger one: ${linked.result.content[0].text}`);
+      }
+      return answer(whole(saved.data));
+    }
+    const missing = (["name", "result"] as const).filter((k) => a[k] === undefined);
+    if (missing.length) return refused(`A new objective needs ${missing.join(" and ")}.`);
+    if (a.stopped) return refused("A new objective is not saved as stopped.");
+    const saved = await data(ctx, "fabrik_add_record", {
+      p_scope: a.scope ?? above?.record.scope_id ?? GENERAL, p_kind: "decision", p_title: PREFIX + a.name, p_reason: reason, p_preview: a.preview ?? false,
+      p_fields: {
+        question: OBJECTIVE_QUESTION, alternatives: [], decision: a.result, rationale: a.why ?? "", decided_on: today(),
+        type: OBJECTIVE, properties: { objective: { ...NEW_OBJECTIVE, ...given } },
+      },
+    });
+    if (!saved.ok) return saved.result;
+    if (a.preview) return answer(saved.data);
+    if (above) {
+      const linked = await data(ctx, "fabrik_link_many", { p_record: saved.data.record_id, p_links: [{ target: above.record.record_id, relation: "supports" }], p_reason: reason });
+      if (!linked.ok) return refused(`The objective was saved, as record ${saved.data.record_id}, but not its link to the bigger one: ${linked.result.content[0].text}`);
+    }
+    const ready = await withProject(ctx, saved.data, reason);
+    if (!ready.ok) return refused(`The objective was saved, as record ${saved.data.record_id}, but not its project, which objective_work makes: ${ready.result.content[0].text}`);
+    return answer(whole(ready.record));
+  },
+});
+
+const objectiveList = tool({
+  name: "objective_list",
+  description: "List the objectives the signed-in person set: the results they handed to you to bring about. Each gives record_id, name, result, state " +
+    "(working, waiting, stuck, achieved or stopped), due, true when it is time to carry on with it, look_again, by, achieved_when, part_of, the bigger " +
+    "objective's record_id, latest, the last sign of how it is going, needs_you, what you are waiting for from the person, outcome and reported. " +
+    "Open ones, and achieved ones the person hasn't been told about, unless closed is true. objective_work reads one whole and starts work on it.",
+  input: z.object({
+    closed: z.boolean().optional().describe("true to list every achieved and stopped one too."),
+    everyone: z.boolean().optional().describe("true to list every objective the person may read, whoever set it."),
+  }),
+  run: async (ctx, a) => {
+    const found = await objectives(ctx, !a.everyone);
+    if (!found.ok) return found.result;
+    const items = found.items.map(brief).filter((o) => a.closed || OPEN_OBJECTIVES.includes(o.state) || (o.state === "achieved" && !o.reported));
+    return answer({ items: items.sort((x, y) => Number(y.due) - Number(x.due) || x.name.localeCompare(y.name)) });
+  },
+});
+
+const objectiveWork = tool({
+  name: "objective_work",
+  description: "Start or carry on with work on one of the person's objectives. It holds the objective for this conversation for an hour, and each objective_note starts " +
+    "the hour again, so two conversations never work on it at once. Answers run, which objective_note takes; objective, with what is understood so far, each approach tried " +
+    "and what it did, how things are moving and what the person is needed for; part_of, the bigger objectives above it; smaller, the ones under it; " +
+    "tasks, the open tasks in its project; and constitution. Read all of it before you act, and never repeat an approach that was dropped. " +
+    "When another conversation holds it, the answer says whose and until when.",
+  input: z.object({
+    objective: z.string().min(1).describe(WHICH),
+    take_over: z.boolean().optional().describe("true only when the person says the other conversation has ended, or to take it from there."),
+  }),
+  run: async (ctx, a) => {
+    const found = await objectiveOf(ctx, a.objective);
+    if (!found.ok) return found.result;
+    const held = await data(ctx, "fabrik_hold_objective", { p_record: found.record.record_id, p_take_over: a.take_over ?? false });
+    if (!held.ok) return held.result;
+    const current = await objectiveOf(ctx, found.record.record_id);
+    if (!current.ok) return current.result;
+    const ready = await withProject(ctx, current.record, "The project for this objective's work");
+    if (!ready.ok) return ready.result;
+    const o = partsOf(ready.record);
+    const above = [];
+    for (let up = o.parent; up && above.length < 2;) {
+      const bigger = await objectiveOf(ctx, up);
+      if (!bigger.ok) break;
+      above.push(brief(bigger.record));
+      up = partsOf(bigger.record).parent;
+    }
+    const under = await data(ctx, "fabrik_find_typed", { p_type: OBJECTIVE, p_match: { properties: { objective: { parent: ready.record.record_id } } },
+      p_words: null, p_trashed: false, p_limit: 100, p_own: false });
+    if (!under.ok) return under.result;
+    const tasks = await tasksOf(ctx, o.project!);
+    if (!tasks.ok) return tasks.result;
+    return answer({
+      run: held.data.run, held_until: held.data.held_until, objective: whole(ready.record), part_of: above, smaller: under.data.items.filter(isObjective).map(brief),
+      tasks: tasks.data.filter((t) => OPEN_STATES.includes(t.payload?.state)).map(item), ...(await constitutionInForce(ctx)),
+    });
+  },
+});
+
+const approach = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).describe("A short id, such as invoice-sooner. The id of one already there changes it."),
+  what: z.string().trim().min(1).max(500).optional().describe("What is being tried."),
+  why: z.string().trim().min(1).max(1000).optional().describe("Why it should help, from what was found."),
+  state: z.enum(["trying", "kept", "dropped"]).optional().describe("trying while it runs, kept when it helped, dropped when it didn't."),
+  result: z.string().max(1000).optional().describe("What it did. Needed for kept and dropped."),
+});
+
+const objectiveNote = tool({
+  name: "objective_note",
+  description: "Write down where an objective stands, so the next conversation carries on from here. It needs no approval while the objective is the person's. " +
+    "Give run from objective_work and only what changed. Save after each thing you learn or finish, never only at the end. " +
+    "needs_you replaces the list of what the person is needed for, and an empty list clears it. waiting needs look_again, stuck needs needs_you, " +
+    "and achieved needs achieved_when to have been agreed, an outcome, and progress that shows it. " +
+    "When you have told the person it was achieved, call it with objective and reported true alone, which needs no run. Answers the objective as saved.",
+  input: z.object({
+    objective: z.string().min(1).describe(WHICH),
+    run: z.string().uuid().optional().describe("The run objective_work gave."),
+    understanding: z.string().max(6000).optional().describe("What you now understand about why things are as they are, with where each fact came from. Replaces what was there."),
+    approaches: z.array(approach).max(10).optional().describe("Approaches to add or change."),
+    progress: z.string().trim().min(1).max(500).optional().describe("Where the result stands today, with the figure and where it was read, such as Debtor days are 47, from the invoices to 28 February."),
+    needs_you: z.array(z.string().trim().min(1).max(500)).max(10).optional().describe("Each thing the person must decide, approve or do."),
+    state: z.enum(["working", "waiting", "stuck", "achieved"]).optional().describe("waiting when nothing can be done until look_again. stuck when nothing can go on without the person."),
+    look_again: DATE.nullable().optional().describe("The date to look again, such as 2027-02-01."),
+    outcome: z.string().max(4000).optional().describe("What was achieved, what made the difference, and what else could explain it."),
+    reported: z.boolean().optional().describe("true once the person has been told the outcome."),
+    finished: z.boolean().optional().describe("true when this conversation stops work on it, so another can start at once."),
+    reason: z.string().min(1).optional().describe("Why this is saved. It is kept with the version."),
+  }),
+  run: async (ctx, a) => {
+    const found = await objectiveOf(ctx, a.objective);
+    if (!found.ok) return found.result;
+    const id = found.record.record_id as string, reason = reasonOf(a.reason, "objective_note");
+    const { objective: _o, run, reported, finished, reason: _r, ...work } = a;
+    const working = Object.values(work).some((v) => v !== undefined);
+    if (!run) {
+      if (working || finished || reported !== true) return refused("Give run, from objective_work. Only reported true is saved without it.");
+      if (partsOf(found.record).state !== "achieved") return refused("Only an achieved objective is marked as reported.");
+      const told = await keep(ctx, id, { ...partsOf(found.record), reported: true }, reason);
+      return told.ok ? answer(whole(told.data)) : told.result;
+    }
+    const held = await data(ctx, "fabrik_hold_objective", { p_record: id, p_run: run });
+    if (!held.ok) return held.result;
+    const current = await objectiveOf(ctx, id);
+    if (!current.ok) return current.result;
+    let saved = current.record;
+    if (working || reported !== undefined) {
+      const was = partsOf(current.record);
+      if (!OPEN_OBJECTIVES.includes(was.state)) return refused(`"${current.record.title}" is ${was.state}, so no work is saved on it. The person starts it again with objective_save and stopped false.`);
+      const approaches = [...was.approaches];
+      for (const one of a.approaches ?? []) {
+        const at = approaches.findIndex((x) => x.id === one.id);
+        if (at < 0 && (!one.what || !one.why)) return refused(`The approach ${one.id} is new, so it needs what and why.`);
+        const next = { state: "trying", result: "", ...(at < 0 ? {} : approaches[at]), ...Object.fromEntries(Object.entries(one).filter(([, v]) => v !== undefined)) } as Approach;
+        if (at < 0) approaches.push(next); else approaches[at] = next;
+      }
+      if (approaches.length > APPROACHES) return refused(`An objective holds ${APPROACHES} approaches. Change one of them, or set a smaller objective for the new one.`);
+      const progress = a.progress ? [...was.progress, { on: today(), says: a.progress }] : was.progress;
+      const state = a.state ?? was.state;
+      const next: Objective = {
+        ...was, state, approaches, progress: progress.length > PROGRESS ? [progress[0], ...progress.slice(1 - PROGRESS)] : progress,
+        look_again: a.look_again !== undefined ? a.look_again : state === was.state ? was.look_again : null,
+        ...(a.understanding !== undefined ? { understanding: a.understanding } : {}),
+        ...(a.needs_you !== undefined ? { needs_you: a.needs_you } : state === "achieved" ? { needs_you: [] } : {}),
+        ...(a.outcome !== undefined ? { outcome: a.outcome } : {}),
+        ...(reported !== undefined ? { reported } : {}),
+      };
+      const done = await keep(ctx, id, next, reason);
+      if (!done.ok) return done.result;
+      saved = done.data;
+    }
+    if (finished || partsOf(saved).state === "achieved") {
+      const left = await data(ctx, "fabrik_leave_objective", { p_record: id, p_run: run });
+      if (!left.ok) return left.result;
+    }
+    return answer(whole(saved));
+  },
+});
+
+export const OBJECTIVES_TOOLS: Tool[] = [constitutionGet, constitutionSave, objectiveSave, objectiveList, objectiveWork, objectiveNote];

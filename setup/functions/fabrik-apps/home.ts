@@ -1,5 +1,6 @@
 import { z } from "npm:zod@4.3.6";
 import { appTool, cardUri, withCardData } from "./cards.ts";
+import { objectiveLines } from "./objectives.ts";
 import { data, GENERAL, isTrashed, newFields } from "./ported.ts";
 import { allScopes, answer, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
 import { activities, complete } from "./work.ts";
@@ -47,7 +48,7 @@ export function rowsOf(me: { actor_id: string; owner_id: string }, assigned: any
   const projectOf = (parent: string | undefined) => parent ? byId.get(parent)?.title ?? null : null;
   for (const t of assigned) {
     const full = byId.get(t.record_id);
-    if (full && isTrashed(full.payload)) continue;
+    if (full && (isTrashed(full.payload) || full.payload?.properties?.agent)) continue;
     const due = t.forecast_finish_at ?? t.baseline_finish_at ?? null;
     rows.set(t.record_id, {
       record_id: t.record_id, version_id: t.version_id, title: String(t.title ?? ""), state: stateOf(t.state), due,
@@ -57,7 +58,7 @@ export function rowsOf(me: { actor_id: string; owner_id: string }, assigned: any
   }
   for (const x of all) {
     const p = x.payload ?? {};
-    if (rows.has(x.record_id) || p.activity_kind !== "task" || isTrashed(p) || !OPEN.includes(stateOf(p.state))) continue;
+    if (rows.has(x.record_id) || p.activity_kind !== "task" || isTrashed(p) || p.properties?.agent || !OPEN.includes(stateOf(p.state))) continue;
     const mine = p.assignee_actor_id === me.actor_id;
     const ownedUnassigned = !p.assignee_actor_id && (p.owner_actor_id === me.owner_id || p.owner_actor_id === me.actor_id);
     if (!mine && !ownedUnassigned) continue;
@@ -89,7 +90,7 @@ async function assigned(ctx: Ctx): Promise<any[] | Result> {
 async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
   const me = await data(ctx, "fabrik_get_actor");
   if (!me.ok) return me.result;
-  const [mine, all, systems, news, work] = await Promise.all([assigned(ctx), activities(ctx), sourceTiles(ctx), newItems(ctx), projectWork(ctx)]);
+  const [mine, all, systems, news, work, objectives] = await Promise.all([assigned(ctx), activities(ctx), sourceTiles(ctx), newItems(ctx), projectWork(ctx), objectiveLines(ctx)]);
   if (!Array.isArray(mine)) return mine;
   if (!Array.isArray(all)) return all;
   const tasks = rowsOf({ actor_id: me.data.actor_id, owner_id: me.data.accountable_human_id ?? me.data.actor_id }, mine, all);
@@ -109,7 +110,7 @@ async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
     };
   });
   return answer({
-    title: String(me.data.display_name ?? ""), administrator: me.data.authority_class === "administrator", day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work,
+    title: String(me.data.display_name ?? ""), administrator: me.data.authority_class === "administrator", day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work, objectives,
     counts: { open: rows.length, overdue: rows.filter((r) => r.tone === "late").length, week: rows.filter((r) => r.week).length },
     rows,
   });
@@ -224,7 +225,7 @@ const showHome = tool({
     "business, what waits for them, tabs that count their open, overdue and due-this-week tasks, and a row for each open task assigned " +
     "to them or owned by them with nobody assigned. On the card the person opens a task, starts, pauses or completes it, opens its " +
     "project's board, adds a task, and asks for their projects, the Login card and help. A row under Waiting counts the " +
-    "items that have arrived the person hasn't been shown; its button sends \"Show what's new.\". It takes no arguments. " +
+    "items that have arrived the person hasn't been shown; its button sends \"Show what's new.\". A row for the person's objectives says how each is going and what it needs from them. It takes no arguments. " +
     "The card reads fabrik itself, as the person. After the card is shown, end the turn with no question.",
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri("home") } },
