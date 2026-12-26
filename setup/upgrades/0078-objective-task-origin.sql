@@ -7,15 +7,17 @@ create or replace function fabrik_private.objective_others(p_record uuid, p_proj
 language sql stable security definer set search_path=pg_catalog as $$
  with trusted as materialized (select fabrik_private.objective_person(p_record) person, fabrik_private.current_owner() owner),
  own as (select v.version_id,v.previous_version_id,v.accountable_human_id from fabrik.record_version v where v.record_id=p_project),
- held as materialized (select distinct own.version_id,own.previous_version_id,own.accountable_human_id,t.record_id
-   from own join fabrik.version_link l on l.source_version_id=own.version_id and l.relation='has_task'
-   join fabrik.record_version t on t.version_id=l.target_version_id),
- brought as (select h.record_id from held h cross join trusted
-   where h.accountable_human_id is distinct from trusted.person and h.accountable_human_id is distinct from trusted.owner
-    and not exists(select 1 from held b where b.version_id=h.previous_version_id and b.record_id=h.record_id)),
+ brought as (select b.record_id from own cross join trusted cross join lateral (
+   select t.record_id from fabrik.version_link l join fabrik.record_version t on t.version_id=l.target_version_id
+    where l.source_version_id=own.version_id and l.relation='has_task'
+   except
+   select t.record_id from fabrik.version_link l join fabrik.record_version t on t.version_id=l.target_version_id
+    where l.source_version_id=own.previous_version_id and l.relation='has_task') b
+  where own.accountable_human_id is distinct from trusted.person and own.accountable_human_id is distinct from trusted.owner),
  task as (select s.record_id from own join fabrik.version_link l on l.target_version_id=own.version_id and l.relation='parent'
     join fabrik.record_version s on s.version_id=l.source_version_id
-   union select record_id from held)
+   union select t.record_id from own join fabrik.version_link l on l.source_version_id=own.version_id and l.relation='has_task'
+    join fabrik.record_version t on t.version_id=l.target_version_id)
  select coalesce(array_agg(task.record_id order by task.record_id),'{}') from task cross join trusted
  where task.record_id in (select record_id from brought) or exists(select 1 from fabrik.record_version v where v.record_id=task.record_id
   and v.accountable_human_id is distinct from trusted.person and v.accountable_human_id is distinct from trusted.owner)
