@@ -43,6 +43,7 @@ export function uploadProblems(folder, lines = LOG_LINES) {
 export const FABRIK_PLUGIN = "fabrik";
 export const ASSISTANT = `${FABRIK_PLUGIN}:assistant`;
 const KNOWN_AGENTS = [ASSISTANT];
+const STARTED_BY_THE_ASSISTANT = [`${FABRIK_PLUGIN}:worker`];
 
 export function fabrikAgents(folder) {
   let files = [];
@@ -51,7 +52,7 @@ export function fabrikAgents(folder) {
     let name = file.slice(0, -3);
     try { name = /^---\r?\n[\s\S]*?^name:\s*(\S+)\s*$/m.exec(readFileSync(join(folder, "agents", file), "utf-8"))?.[1] ?? name; } catch { }
     return `${FABRIK_PLUGIN}:${name}`;
-  });
+  }).filter(agent => !STARTED_BY_THE_ASSISTANT.includes(agent));
 }
 
 export function installedAgents(configDir = configFolder()) {

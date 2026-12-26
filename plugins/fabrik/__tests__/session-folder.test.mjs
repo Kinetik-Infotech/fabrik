@@ -58,7 +58,7 @@ test("the reconnect command names fabrik's assistant when the folder named anoth
   const installed = name => [{ scope: "user", installPath: join(root, "plugins", name), version: "1.0.0" }];
   writeFileSync(join(configDir, "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: {
     "fabrik@fabrik": installed("fabrik"), "trip-agent@fabrik": installed("trip-agent"), "animator@fabrik": installed("animator") } }));
-  for (const agent of ["trip-agent:travel-agent", "animator:animator"]) {
+  for (const agent of ["trip-agent:travel-agent", "animator:animator", "fabrik:worker"]) {
     const r = reconnectCommand("/x/trips", { setting: agent, earlier: { email: "a@b.c", agent }, configDir, platform: "darwin" });
     assert.equal(r.agent, "fabrik:assistant");
     assert.equal(r.agentFrom, "fabrik's own agent");
