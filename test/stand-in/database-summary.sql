@@ -286,4 +286,82 @@ begin
  raise notice 'ok - Pat''s summary touches % of the % pages of fabrik.record, with 100,000 records in a scope Pat may not read', r.touched, r.pages;
 end $t$;
 
+reset role;
+do $f$
+declare adm uuid:=(select actor from summary_check.who where k='admin'); sa uuid:=(select scope_id from fabrik.scope where code='sum_a');
+ sb uuid:=(select scope_id from fabrik.scope where code='sum_b'); w text; h uuid; who uuid; s uuid;
+begin
+ foreach w in array array['own','one','none'] loop
+  h:=gen_random_uuid();
+  insert into auth.users(id) values (h);
+  who:=fabrik_private.provision_actor(adm, h, 'Summary '||w, 'human', null, 'restricted', false);
+  insert into summary_check.who values (w, h, who);
+  if w='own' then
+   foreach s in array array[sa, sb] loop
+    perform fabrik_private.provision_grant(adm, gen_random_uuid(), who, s, array['decision','evidence'], null::uuid, array['read'],
+     null::timestamptz, 'Summary check', true);
+   end loop;
+  elsif w='one' then
+   perform fabrik_private.provision_grant(adm, gen_random_uuid(), who, sb, array['decision'], null::uuid, array['read'],
+    null::timestamptz, 'Summary check', false);
+  end if;
+ end loop;
+ set local session_replication_role=replica;
+ update fabrik.authorisation set record_id=(select record_id from fabrik.record where scope_id=sb and kind='decision' limit 1)
+  where executor_actor_id=(select actor from summary_check.who where k='one');
+ insert into fabrik.record(record_id, kind, created_by, scope_id, deleted_at)
+  select gen_random_uuid(), x.kind, (select actor from summary_check.who where k='own'), x.scope_id, x.deleted_at
+  from (values ('evidence', sa, null::timestamptz), ('evidence', sb, null), ('decision', sb, null), ('decision', sb, null),
+   ('model', sb, null), ('evidence', sb, clock_timestamp())) x(kind, scope_id, deleted_at);
+end $f$;
+set role postgres;
+create table summary_check.reads (k text primary key, before bigint, after bigint, got jsonb);
+create function pg_temp.touched() returns bigint language sql volatile as $$
+ select heap_blks_read+heap_blks_hit+coalesce(idx_blks_read+idx_blks_hit,0) from pg_statio_all_tables where relid='fabrik.record'::regclass $$;
+select pg_stat_force_next_flush();
+insert into summary_check.reads(k, before) values ('own', pg_temp.touched());
+update summary_check.reads set got=pg_temp.summary('own') where k='own';
+select pg_stat_force_next_flush();
+update summary_check.reads set after=pg_temp.touched() where k='own';
+select pg_stat_force_next_flush();
+insert into summary_check.reads(k, before) values ('one', pg_temp.touched());
+update summary_check.reads set got=pg_temp.summary('one') where k='one';
+select pg_stat_force_next_flush();
+update summary_check.reads set after=pg_temp.touched() where k='one';
+select pg_stat_force_next_flush();
+insert into summary_check.reads(k, before) values ('none', pg_temp.touched());
+update summary_check.reads set got=pg_temp.summary('none') where k='none';
+select pg_stat_force_next_flush();
+update summary_check.reads set after=pg_temp.touched() where k='none';
+select pg_stat_force_next_flush();
+insert into summary_check.reads(k, before) values ('admin', pg_temp.touched());
+update summary_check.reads set got=pg_temp.summary('admin') where k='admin';
+select pg_stat_force_next_flush();
+update summary_check.reads set after=pg_temp.touched() where k='admin';
+do $t$
+declare r record; pages bigint:=(select relpages from pg_class where oid='fabrik.record'::regclass);
+ live bigint:=(select count(*) from fabrik.record where deleted_at is null);
+begin
+ for r in select x.k, x.after-x.before as touched, x.got from summary_check.reads x where x.k<>'admin' loop
+  if r.touched>pages/10 then
+   perform pg_temp.fail('the summary of '||r.k||' read records they may not read', jsonb_build_object('pages', pages, 'touched', r.touched)); end if;
+  raise notice 'ok - the summary of % touches % of the % pages of fabrik.record', r.k, r.touched, pages;
+ end loop;
+ select x.after-x.before as touched, x.got into r from summary_check.reads x where x.k='admin';
+ if r.touched>live*3/2 then
+  perform pg_temp.fail('the administrator''s summary counts a record more than once', jsonb_build_object('records', live, 'touched', r.touched)); end if;
+ raise notice 'ok - the administrator''s summary touches % pages for % records', r.touched, live;
+ select x.got into r from summary_check.reads x where x.k='own';
+ if pg_temp.scope(r.got, 'sum_a')->'records'<>'{"activity":0,"decision":0,"model":0,"evidence":1,"at_least":false}'::jsonb
+  or pg_temp.scope(r.got, 'sum_b')->'records'<>'{"activity":0,"decision":2,"model":0,"evidence":1,"at_least":false}'::jsonb then
+  perform pg_temp.fail('a person limited to their own decisions and evidence does not see 1 in sum_a and 3 in sum_b', r.got->'scopes'); end if;
+ select x.got into r from summary_check.reads x where x.k='one';
+ if pg_temp.scope(r.got, 'sum_b')->'records'<>'{"activity":0,"decision":1,"model":0,"evidence":0,"at_least":false}'::jsonb
+  or pg_temp.scope(r.got, 'sum_a') is not null then
+  perform pg_temp.fail('a person with one record does not see that one alone', r.got->'scopes'); end if;
+ select x.got into r from summary_check.reads x where x.k='none';
+ if r.got->'scopes'<>'[]'::jsonb then perform pg_temp.fail('a person with no grant sees a scope', r.got->'scopes'); end if;
+ raise notice 'ok - a person limited to their own records, one with a single record and one with no grant see those records alone';
+end $t$;
+
 do $$ begin raise notice 'PASS: database summary'; end $$;

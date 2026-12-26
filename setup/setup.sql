@@ -10005,16 +10005,23 @@ begin
  readable:=array(select fabrik_storage.usable_buckets('read'));
  if to_regprocedure('file_search.scope_counts(text[])') is not null then fs:=file_search.scope_counts(readable); end if;
 
- with g as materialized (select x.scope_id, x.record_kinds, x.record_id, x.own_records from fabrik_private.read_grants() x),
- recs as (
+ with g as materialized (select x.actor_id, x.scope_id, x.record_kinds, x.record_id, x.own_records from fabrik_private.read_grants() x),
+ own as materialized (select fabrik_private.own_records_of(x.actor_id) as record_id from (select distinct g.actor_id from g where g.own_records) x),
+ narrow as materialized (
+  select r.scope_id, r.kind, count(*) as n
+  from (select g.record_id from g where g.record_id is not null and not g.own_records union select o.record_id from own o) c
+   cross join lateral (select x.record_id, x.scope_id, x.kind from fabrik.record x where x.record_id=c.record_id and x.deleted_at is null limit 1) r
+  where exists (select 1 from g where g.scope_id=r.scope_id and (g.record_kinds is null or r.kind=any(g.record_kinds))
+    and (g.record_id is null or g.record_id=r.record_id)
+    and (not g.own_records or r.record_id in (select o.record_id from own o)))
+  group by r.scope_id, r.kind),
+ recs as materialized (
   select s.scope_id, s.code, s.display_name, s.is_private, k.kind,
    case when exists (select 1 from g where g.scope_id=s.scope_id and g.record_id is null and not g.own_records
      and (g.record_kinds is null or k.kind=any(g.record_kinds)))
    then (select count(*) from (select 1 from fabrik.record r where r.scope_id=s.scope_id and r.kind=k.kind
      and r.deleted_at is null limit cap+1) c)
-   when exists (select 1 from g where g.scope_id=s.scope_id and (g.record_kinds is null or k.kind=any(g.record_kinds)))
-   then (select count(*) from (select 1 from fabrik_private.readable_records(s.scope_id, k.kind, null, null, null) x
-     join fabrik.record r on r.record_id=x and r.deleted_at is null limit cap+1) c) else 0 end as n
+   else coalesce((select w.n from narrow w where w.scope_id=s.scope_id and w.kind=k.kind), 0) end as n
   from fabrik.scope s cross join (values ('activity'), ('decision'), ('model'), ('evidence')) k(kind)
   where s.enabled),
  per as (
