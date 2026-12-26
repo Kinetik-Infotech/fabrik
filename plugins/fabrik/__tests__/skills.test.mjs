@@ -84,7 +84,7 @@ test("every browser tool a skill names is one of Claude in Chrome's or the built
 test("every skill the agent loads is a folder of the plugin's skills, and every skill it reads is one the connector serves", () => {
   const agent = read(PLUGIN, "agents", "assistant.md");
   const loaded = [...new Set([...agent.matchAll(/fabrik:([a-z][a-z-]*)/g)].map((m) => m[1]))];
-  assert.deepEqual(loaded.filter((name) => !existsSync(join(PLUGIN_SKILLS, name, "SKILL.md"))), []);
+  assert.deepEqual(loaded.filter((name) => !existsSync(join(PLUGIN_SKILLS, name, "SKILL.md")) && !existsSync(join(PLUGIN, "agents", `${name}.md`))), []);
   const read_ = [...new Set([...agent.matchAll(/the `([a-z][a-z-]*)` skill/g)].map((m) => m[1]))];
   for (const name of [...ROUTINE_SKILLS, ...GUIDE_SKILLS]) assert.ok(read_.includes(name), `the agent never reads the ${name} skill`);
   assert.deepEqual(read_.filter((name) => !SERVED_NAMES.includes(name)), []);
@@ -268,12 +268,12 @@ test("getting started is one conversation, with no lessons, its stages running f
   const first = skills.map((skill) => all.findIndex((s) => s.text.includes(`\`${skill}\``)));
   first.forEach((at, i) => assert.ok(at >= 0, `no stage names ${skills[i]}`));
   assert.deepEqual([...first].sort((a, b) => a - b), first, `the stages name ${skills.join(", ")} out of order`);
-  const order = ["who", "business", "objective", "today", "design", "in force"];
+  const order = ["who", "business", "goal", "today", "design", "in force"];
   const at = order.map((word) => all.findIndex((s) => s.heading.toLowerCase().includes(word)));
   order.forEach((word, i) => assert.ok(at[i] >= 0, `no stage's heading names ${word}`));
   assert.deepEqual([...at].sort((a, b) => a - b), at, `the stages' headings run out of order: ${all.map((s) => s.heading).join(" / ")}`);
-  assert.match(text, /`Objective: <name>`/);
-  assert.match(all[0].text, /When no objective's routine has a purpose statement yet, it starts at section 4/, "section 1 has no stage for objectives without a routine");
+  assert.match(text, /`Goal: <name>`/);
+  assert.match(all[0].text, /When no goal's routine has a purpose statement yet, it starts at section 4/, "section 1 has no stage for goals without a routine");
   assert.match(all.at(-1)?.text ?? "", /list card/, "the last stage shows no list card");
 });
 
@@ -288,16 +288,16 @@ test("the agent offers getting started when it finds no business profile, with S
   assert.doesNotMatch(read(PLUGIN, "card-rules.md"), /Start lesson/);
 });
 
-test("objectives are their own records, and a routine's purpose statement supports its objective", () => {
+test("goals are their own records, a routine's purpose statement supports its goal, and one saved as an objective is still found", () => {
   const business = read(SKILLS, "business", "SKILL.md");
-  assert.doesNotMatch(business, /`objective`/, "the profile's graph still holds objective nodes");
-  assert.match(business, /`Objective: <name>`/);
+  assert.doesNotMatch(business, /`goal`/, "the profile's graph still holds goal nodes");
+  assert.match(business, /`Goal: <name>`/);
   assert.match(business, /`properties`[^\n]*`outcome`[^\n]*`measure`/);
   const purpose = read(SKILLS, "purpose", "SKILL.md");
-  assert.match(purpose, /`properties` `objective`/, "the purpose statement doesn't name its objective");
-  assert.match(purpose, /in General[^\n]*`supports` link to the objective/, "the link to the objective isn't limited to General");
-  assert.match(business, /keeps only the records whose title starts `Objective: `/);
-  assert.match(read(SKILLS, "getting-started", "SKILL.md"), /keeping only titles that start `Objective: `/);
+  assert.match(purpose, /`properties` `goal`[^\n]*An earlier statement names it in `properties` `objective`/, "the purpose statement doesn't name its goal");
+  assert.match(purpose, /in General[^\n]*`supports` link to the goal/, "the link to the goal isn't limited to General");
+  assert.match(business, /keeps only the records whose title starts `Goal: `, and those whose title starts `Objective: ` and that have no `type`/);
+  assert.match(read(SKILLS, "getting-started", "SKILL.md"), /keeping only titles that start `Goal: `, or `Objective: ` on a record with no `type`/);
   assert.match(business, /replaces `properties` whole/);
 });
 
@@ -325,23 +325,39 @@ test("the business skill asks for the website and social media profiles before a
   assert.match(section, /can't be read/, "a page that can't be read is not named");
 });
 
-test("an objective is the outcome of one routine, with a personal or business scope", () => {
+test("a goal is the outcome of one routine, with a personal or business scope", () => {
   for (const name of ["business", "getting-started"]) {
     const text = read(SKILLS, name, "SKILL.md");
-    assert.match(text, /An objective is the outcome (the person wants from|of) one routine/, name);
+    assert.match(text, /A goal is the outcome (the person wants from|of) one routine/, name);
     for (const example of ["triage my email", "plan the family's meals each week", "automate creating invoices", "create content for my social channels"])
       assert.ok(text.includes(example), `${name} lacks the example ${example}`);
   }
   const business = read(SKILLS, "business", "SKILL.md");
   assert.match(business, /`properties`[^\n]*`scope`, `personal` or `business`/);
-  assert.doesNotMatch(business, /be paid for every job within a month/, "an objective is still a business result");
+  assert.doesNotMatch(business, /be paid for every job within a month/, "a goal is still a business result");
 });
 
-test("no stage asks which activities serve an objective", () => {
+test("an objective is a result handed over whole: the person gives no measure or steps, and the agent finds the way, reports back and still asks before it acts outside", () => {
+  const skill = read(SKILLS, "objectives", "SKILL.md");
+  const section = skill.slice(skill.indexOf("\n## 2. Objectives"));
+  assert.match(section, /"Reduce our debtor days" is an objective/);
+  assert.match(section, /"Chase the overdue invoices" is a task/);
+  assert.match(section, /"Improve our working capital" is the same thing one level up/);
+  assert.match(section, /The person doesn't have to say how it will be measured/);
+  assert.match(section, /Sending, paying, booking, buying, accepting terms and deleting always wait for the person/);
+  assert.match(section, /The approval covers those twelve and nothing else/);
+  assert.doesNotMatch(skill, /\bproposals?\b|\bcadence\b|\bKPI\b|\btarget\b/i);
+  const agent = read(PLUGIN, "agents", "assistant.md");
+  assert.match(agent, /it's an objective\. Read the connector's `objectives` skill/);
+  assert.match(agent, /When `profile_get` gives `objectives`, tell the person/);
+  assert.match(read(PLUGIN, "agents", "worker.md"), /Never send, pay, book, buy, accept terms or delete/);
+});
+
+test("no stage asks which activities serve a goal", () => {
   for (const name of ["business", "getting-started", "purpose"]) {
     const text = read(SKILLS, name, "SKILL.md");
     assert.doesNotMatch(text, /activities (that )?serve|activities behind|which activities/i, name);
-    assert.doesNotMatch(text, /`activities`/, `${name} still saves activities on an objective`);
+    assert.doesNotMatch(text, /`activities`/, `${name} still saves activities on a goal`);
   }
 });
 

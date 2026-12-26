@@ -8,7 +8,7 @@ const RECORD = "named by its record_id, or by its exact title in any case among 
 const SCOPE = "The scope to save in, by its scope_id, code or name, from list_scopes.";
 const reasonFor = (name: string) => z.string().min(1).optional().describe(`Why this is saved, in the person's words. It is kept with the version. "Saved with ${name}" when left out.`);
 const properties = z.record(z.string(), z.unknown());
-const OPEN_STATES = ["pending", "in_progress", "paused"];
+export const OPEN_STATES = ["pending", "in_progress", "paused"];
 const STATES = ["pending", "in_progress", "paused", "completed", "cancelled"] as const;
 const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 const DUE = "When it is due: a date and time with its time zone, such as 2026-12-01T17:00:00Z. fabrik keeps it as the forecast finish.";
@@ -16,9 +16,10 @@ const FINISH_ORDER = "fabrik refuses a due date that falls before the due date o
   "naming both, so a project's due date is moved first.";
 
 // deno-lint-ignore no-explicit-any
-const item = (x: { record_id: string; title: string; scope_id?: string; payload: any }) => ({
+export const item = (x: { record_id: string; title: string; scope_id?: string; payload: any }) => ({
   record_id: x.record_id, title: x.title, type: x.payload?.type ?? null, state: x.payload?.state ?? null,
-  due: x.payload?.forecast_finish_at ?? null, priority: x.payload?.properties?.priority ?? null, ...(x.scope_id ? { scope_id: x.scope_id } : {}),
+  due: x.payload?.forecast_finish_at ?? null, priority: x.payload?.properties?.priority ?? null,
+  ...(x.payload?.properties?.agent ? { agent: x.payload.properties.agent } : {}), ...(x.scope_id ? { scope_id: x.scope_id } : {}),
 });
 
 // deno-lint-ignore no-explicit-any
@@ -49,7 +50,7 @@ async function activity(ctx: Ctx, record: string, kind: "plan" | "task"): Promis
 }
 
 // deno-lint-ignore no-explicit-any
-async function tasksOf(ctx: Ctx, project: string): Promise<{ ok: true; data: any[] } | { ok: false; result: Result }> {
+export async function tasksOf(ctx: Ctx, project: string): Promise<{ ok: true; data: any[] } | { ok: false; result: Result }> {
   const linked = await data(ctx, "fabrik_linked", { p_record: project, p_relations: ["has_task", "parent"], p_direction: "both" });
   if (!linked.ok) return linked;
   const seen = new Set<string>();
@@ -229,7 +230,7 @@ const blockers = (what: string) => z.array(z.string().min(1)).min(1).max(50).opt
 const taskCreate = tool({
   name: "task_create",
   description: "Add a task in fabrik, as the signed-in person: a task record of type Task, pending, owned by the person, and assigned to assignee, " +
-    "or to the person when no assignee is named; an agent's task with no assignee goes to the person accountable for the agent. With project, it is saved in the project's " +
+    "or to the person when no assignee is named; an agent's task with no assignee goes to the person accountable for the agent. With agent, the task is that agent's and is assigned to nobody. With project, it is saved in the project's " +
     "scope as part of it, so project_get, task_list and the project's board show it; without, in General unless scope names another. blocked_by names tasks " +
     "that must finish before this one can start, and blocks the tasks that wait on this one; each must be in the same scope. " + FINISH_ORDER + " " +
     "When the task is saved but not its links or its assignment, the answer says so and names the task. " +
@@ -244,11 +245,13 @@ const taskCreate = tool({
     blocked_by: blockers("Tasks that must finish before this one can start."),
     blocks: blockers("Tasks that cannot start until this one finishes."),
     assignee: z.string().min(1).max(200).optional().describe(ASSIGNEE + " The signed-in person when left out."),
+    agent: z.string().trim().min(1).max(100).optional().describe("The agent doing the task, such as fabrik:worker, when no person does it. It is then assigned to nobody and stays off the person's own list."),
     properties: properties.optional().describe("Anything else to keep about the task, as names and values."),
     scope: z.string().min(1).optional().describe(SCOPE + " The project's scope when project is given, else General."),
     reason: reasonFor("task_create"),
   }),
   run: async (ctx, a) => {
+    if (a.agent && a.assignee) return refused("Give agent or assignee, not both: a task is one agent's or one person's.");
     const reason = reasonOf(a.reason, "task_create");
     const project = a.project ? await activity(ctx, a.project, "plan") : null;
     if (project && !project.ok) return project.result;
@@ -258,7 +261,7 @@ const taskCreate = tool({
     if (!after.ok) return after.result;
     const saved = await data(ctx, "fabrik_add_record", {
       p_scope: a.scope ?? project?.data.scope_id ?? GENERAL, p_kind: "activity", p_title: a.title, p_reason: reason,
-      p_fields: newFields("activity", "Task", a.description ?? "", { ...(a.properties ?? {}), ...(a.priority ? { priority: a.priority } : {}) }, fieldsOf(a)),
+      p_fields: newFields("activity", "Task", a.description ?? "", { ...(a.properties ?? {}), ...(a.priority ? { priority: a.priority } : {}), ...(a.agent ? { agent: a.agent } : {}) }, fieldsOf(a)),
       p_parent: project?.data.record_id ?? null,
     });
     if (!saved.ok) return saved.result;
@@ -273,7 +276,7 @@ const taskCreate = tool({
       return null;
     };
     const unlinked = await links();
-    const assigned = await assign(ctx, id, saved.data.scope_id, a.assignee, reason);
+    const assigned = a.agent ? null : await assign(ctx, id, saved.data.scope_id, a.assignee, reason);
     const missed = [
       ...(unlinked ? [`not all its links: ${unlinked.content[0].text}`] : []),
       ...(assigned ? [`not assigned: ${assigned.content[0].text}`] : []),
@@ -286,7 +289,7 @@ const taskCreate = tool({
 const taskUpdate = tool({
   name: "task_update",
   description: "Change a fabrik task, as a new version, as the signed-in person: its title, description, due date, priority, deliverables, state and properties, " +
-    "and add tasks that block it. assignee reassigns it. A property given a value sets it, given null removes it, and one not given is kept. A state moves only pending to " +
+    "and add tasks that block it. assignee reassigns it to a person, and an agent's task is then no longer the agent's. A property given a value sets it, given null removes it, and one not given is kept. A state moves only pending to " +
     "in_progress or cancelled, in_progress to paused or cancelled, and paused to in_progress or cancelled; task_complete completes it. " + FINISH_ORDER + " Answers as task_get.",
   input: z.object({
     task: z.string().min(1).describe("The task, " + RECORD),
@@ -303,8 +306,8 @@ const taskUpdate = tool({
   }),
   run: async (ctx, a) => {
     const fields = fieldsOf(a);
-    const props = { ...(a.properties ?? {}), ...(a.priority ? { priority: a.priority } : {}) };
-    const changes = a.title !== undefined || Object.keys(props).length > 0 || Object.keys(fields).length > 0;
+    const props: Record<string, unknown> = { ...(a.properties ?? {}), ...(a.priority ? { priority: a.priority } : {}) };
+    let changes = a.title !== undefined || Object.keys(props).length > 0 || Object.keys(fields).length > 0;
     if (!changes && !a.blocked_by && a.assignee === undefined) {
       return refused("Nothing to change: give title, description, due, priority, deliverables, state, properties, blocked_by or assignee.");
     }
@@ -312,6 +315,7 @@ const taskUpdate = tool({
     if (!shown.ok) return shown.result;
     const before = await linkableAll(ctx, a.blocked_by ?? []);
     if (!before.ok) return before.result;
+    if (a.assignee !== undefined && shown.data.payload?.properties?.agent) { props.agent = null; changes = true; }
     const reason = reasonOf(a.reason, "task_update");
     if (changes) {
       const saved = await data(ctx, "fabrik_change_properties", { p_record: shown.data.record_id, p_reason: reason, p_properties: props, p_fields: fields, p_title: a.title ?? null });

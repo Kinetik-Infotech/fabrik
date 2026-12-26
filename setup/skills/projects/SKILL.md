@@ -36,7 +36,7 @@ These always start a project, with no question: "let's sprint on", "run a projec
 3. It calls `project_create` with the title, the description, the due date and the deliverables.
 4. It adds each piece of work with `task_create`, naming the project. A task that waits on another names it in `blocked_by`. A task's priority is low, normal, high or urgent.
 
-`task_create` assigns each new task to the person who made it, unless `assignee` names someone else. A task an agent makes goes to the person accountable for the agent. The assignee must be able to read the project's scope. When fabrik refuses the assignment, it still saves the task, and the answer says it is not assigned. `task_update` with `assignee` reassigns a task.
+`task_create` assigns each new task to the person who made it, unless `assignee` names someone else. A task an agent makes goes to the person accountable for the agent. The assignee must be able to read the project's scope. A task an agent does for one of the person's objectives names it in `agent`. It's assigned to nobody and stays off their own list. When fabrik refuses the assignment, it still saves the task, and the answer says it is not assigned. `task_update` with `assignee` reassigns a task.
 
 When the person asks what is theirs to do, the agent lists the tasks assigned to them with `fabrik_get_assigned`, not the tasks they own.
 

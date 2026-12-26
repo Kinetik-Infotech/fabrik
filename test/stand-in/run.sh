@@ -14,7 +14,7 @@ NO_BUILD="versions upgrades setup-flow"
 OWN_DATABASE="upgrades setup-flow"
 ALONE="permission-times"
 FIRST="fabrik-apps jobs search-backlog file-search"
-STEPS="versions claim-once claim-backlog connections-device database-summary constitution replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar chess poker"
+STEPS="versions claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar chess poker"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -240,6 +240,25 @@ step_database_summary() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: database summary" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+}
+
+step_objectives() {
+  echo "== objectives.sql"
+  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0077-objectives.sql" -f "$HERE/objectives.sql" >"$WORK/out" 2>&1
+  status=$?
+  sed -n 's/^.*NOTICE:  //p' "$WORK/out"
+  [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: objectives" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+  echo "== objectives side by side"
+  admin() { psql -U supabase_admin -q -v ON_ERROR_STOP=1 "$@"; }
+  as="select set_config('request.jwt.claims',jsonb_build_object('sub',(select auth from objectives_check.who where k='cat'),'role','authenticated')::text,false); set role authenticated;"
+  top=$(admin -At -c "select v from objectives_check.kept where k='top'")
+  admin -c "$as" -c "begin; select fabrik.fabrik_hold_objective('$top'); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
+  sleep 1
+  admin -c "$as" -c "select fabrik.fabrik_hold_objective('$top')" >"$WORK/out" 2>&1
+  wait
+  grep -q '"run"' "$WORK/first" && grep -q "Another session, signed in as Cat Staff" "$WORK/out" \
+    || { echo "FAIL two conversations took one objective at once"; cat "$WORK/first" "$WORK/out"; exit 1; }
+  echo "ok - of two conversations that take one objective at once, the first holds it and the second is told so"
 }
 
 step_constitution() {

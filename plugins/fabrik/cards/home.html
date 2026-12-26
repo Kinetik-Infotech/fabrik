@@ -81,7 +81,7 @@ function drawHome(h) {
   home = h;
   var n = h.counts, where = business || "{{product}}";
   $("hc-line").textContent = (h.administrator ? "You are an administrator of " : "You are signed in to ") + where + ".";
-  $("hc-tiles").innerHTML = newRow(h.news) + workRow(h.work) + (h.tiles || []).map(function (t) {
+  $("hc-tiles").innerHTML = objectiveRow(h.objectives) + newRow(h.news) + workRow(h.work) + (h.tiles || []).map(function (t) {
     var name = String(t.system).toLowerCase();
     return waitingRow("", t.icon, "{{product}} learned your " + name, [counted(t.labels, "label") + " from " + Number(t.rows || 0).toLocaleString("en-GB") + " " + t.object],
       PLAIN_NAME.test(t.system) ? '<button type="button" class="fk-btn small" data-learned="' + esc(t.system) + '">See what it learned</button>' : "");
@@ -111,6 +111,14 @@ function workRow(w) {
     return k.label + ": " + Number(k.waiting).toLocaleString("en-GB") + (k.at_least ? " or more" : "") + " " + one(k.unit, k.waiting, k.at_least) +
       " waiting, " + Number(k.done_last_hour).toLocaleString("en-GB") + " done in the last hour" + (by.length ? ", by " + by.join(" and ") : "");
   }), '<button type="button" class="fk-btn small" data-act="work">How far along is it?</button>');
+}
+var GOING = { working: "being worked on", waiting: "waiting to see what changes", stuck: "stuck", achieved: "achieved" };
+function objectiveRow(list) {
+  if (!list || !list.length) return "";
+  var shown = list.slice(0, 5);
+  return waitingRow("hc-objectives", "folder", list.length === 1 ? "Your objective" : "Your objectives", shown.map(function (o) {
+    return o.name + ": " + (GOING[o.state] || o.state) + (o.needs_you && o.needs_you.length ? ". Needs you: " + o.needs_you[0] : "");
+  }).concat(list.length > 5 ? ["and " + (list.length - 5) + " more"] : []), '<button type="button" class="fk-btn small" data-act="objectives">How are they going?</button>');
 }
 function load() {
   return readFirst("home_state", {}).then(drawHome, function (e) { failed($("hc-rows"), e); });
@@ -206,6 +214,7 @@ $("hc").addEventListener("click", function (e) {
   if (act === "projects") return sends(el, "Show my projects.");
   if (act === "logins") return sends(el, "Show my shared logins.");
   if (act === "news") return sends(el, "Show what's new.");
+  if (act === "objectives") return sends(el, "How are my objectives going?");
   if (act === "work") return sends(el, "How far along is {{product}}'s work?");
   if (el.dataset.learned && PLAIN_NAME.test(el.dataset.learned)) return sends(el, "Show what {{product}} learned from my " + el.dataset.learned + ".");
 });

@@ -47,6 +47,9 @@ const ASKED = {
   "Write our constitution": "constitution-and-objectives",
   "Who owns fabrik?": "constitution-and-objectives",
   "What may Claude do without asking?": "constitution-and-objectives",
+  "Reduce our debtor days": "constitution-and-objectives",
+  "Improve our working capital": "constitution-and-objectives",
+  "How are my objectives going?": "constitution-and-objectives",
   "What is the weather in Paris?": null,
 };
 

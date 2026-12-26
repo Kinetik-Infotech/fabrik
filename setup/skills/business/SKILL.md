@@ -1,6 +1,6 @@
 ---
 name: business
-description: "Use when the agent needs to know the business it works for. It reads the business profile from one fabrik model record. With none, it reads the business's website and social media profiles, then asks only for what they don't say. It saves each fact as evidence and the profile as a new version, and keeps each objective as a decision record. It runs in one of three modes: human only, AI guided or human directed."
+description: "Use when the agent needs to know the business it works for. It reads the business profile from one fabrik model record. With none, it reads the business's website and social media profiles, then asks only for what they don't say. It saves each fact as evidence and the profile as a new version, and keeps each goal as a decision record. It runs in one of three modes: human only, AI guided or human directed."
 ---
 
 # The business profile
@@ -65,7 +65,7 @@ The profile needs these facts, each in the `business` node's `attributes`:
 
 The last six are for Making Tax Digital figures only. The `mtd` skill's sections 2 and 4 gather them when the person first wants those figures, never in the profile's first setup.
 
-The graph also holds nodes for what the business sells, its customers and the applications it uses. Objectives are their own records, as section 4 says.
+The graph also holds nodes for what the business sells, its customers and the applications it uses. Goals are their own records, as section 4 says.
 
 - **Person:** gives the business's website and social media profiles, and corrects what the agent read from them. Then answers each question about the rest, or says to skip it.
 - **Agent:**
@@ -104,22 +104,24 @@ A later answer is a new evidence record, and a new version of the profile with t
 
 **AI guided:** the agent gives the person the profile and its links before saving, and waits for their approval.
 
-## 4. The objectives
+## 4. The goals
 
-An objective is the outcome of one routine, personal or for work, such as "triage my email", "plan the family's meals each week", "automate creating invoices" or "create content for my social channels". Each one is a `decision` record in General, titled `Objective: <name>`, such as `Objective: Triage my email`. It names its routine, and the routine's purpose statement names the objective it serves, as the `purpose` skill's section 4 says.
+A goal is the outcome of one routine, personal or for work, such as "triage my email", "plan the family's meals each week", "automate creating invoices" or "create content for my social channels". Each one is a `decision` record in General, titled `Goal: <name>`, such as `Goal: Triage my email`. It names its routine, and the routine's purpose statement names the goal it serves, as the `purpose` skill's section 4 says. An earlier one is titled `Objective: <name>` and has no `type`: the agent reads it as a goal, and leaves its title as it is.
+
+A goal isn't an objective. An objective is a result the person hands to the agent without saying how to reach it, such as "Reduce our debtor days". The `objectives` skill covers those.
 
 - **Person:** names each routine they want help with, what they want from it, and how they'll know it's achieved. Without the agent, saves each with `save_record`, as a `decision` with the fields below.
 - **Agent:**
-  1. Calls `list_records` with `kind` `decision` and `title` `Objective`. It keeps only the records whose title starts `Objective: `, since `list_records` also finds other decisions with the word anywhere in their title. It reads each with `get_record`, and shows the person the objectives it found.
-  2. Asks for a new objective as the `fabrik:getting-started` skill's section 4 says, so a person with no business is asked the same way.
+  1. Calls `list_records` with `kind` `decision` and `title` `Goal`, then again with `title` `Objective`. It keeps only the records whose title starts `Goal: `, and those whose title starts `Objective: ` and that have no `type`. It reads each with `get_record`, and shows the person the goals it found.
+  2. Asks for a new goal as the `fabrik:getting-started` skill's section 4 says, so a person with no business is asked the same way.
   3. Builds the record, shows it with `save_record` and `preview` true, and saves it once the person approves.
-- **Evidence:** each objective's `record_id` and `version_number`.
+- **Evidence:** each goal's `record_id` and `version_number`.
 
-Each objective holds these fields:
+Each goal holds these fields:
 
 - `question`: `What does <person or business name> want from <routine>?`
 - `alternatives`: `[]`.
-- `decision`: the objective, in one sentence.
+- `decision`: the goal, in one sentence.
 - `rationale`: why it matters, in the person's own words, quoted.
 - `decided_on`: the day the person approves it.
 - `properties`: an object with `scope`, `personal` or `business`, and `routine`, the routine's name. It also holds `outcome`, in the person's words, and `measure`, how they'll know it's achieved.
@@ -130,9 +132,9 @@ A new version replaces `properties` whole. A change to one key, such as a new `m
 
 A `decision` takes `scope`, `routine`, `outcome` and `measure` only inside `properties`. fabrik refuses them as fields of their own.
 
-**A profile that holds objectives.** An earlier profile may hold objectives as nodes in its graph. The agent shows the person each one as an objective record, and saves it once they approve. It then saves a new version of the profile without those nodes, with a `reason` of "Objectives moved to their own records".
+**A profile that holds goals.** An earlier profile may hold goals as nodes in its graph. The agent shows the person each one as a goal record, and saves it once they approve. It then saves a new version of the profile without those nodes, with a `reason` of "Goals moved to their own records".
 
-**AI guided:** the agent gives the person each objective before saving it, and waits for their approval.
+**AI guided:** the agent gives the person each goal before saving it, and waits for their approval.
 
 ## Problems
 

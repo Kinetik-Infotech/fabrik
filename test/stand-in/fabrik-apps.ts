@@ -1007,7 +1007,7 @@ try {
   const constitution = v(m.conSaved)?.record_id as string;
   m.conGet = await tool(secondToken, "constitution_get", {});
   m.conProfile = await tool(secondToken, "profile_get", {});
-  m.conChanged = await tool(ownerToken, "constitution_save", { autonomy: { create_task: "allowed" }, reason: "The owner lets fabrik add an approved task" });
+  m.conChanged = await tool(ownerToken, "constitution_save", { capital: null, reason: "The owner states no capital" });
   m.conRecord = await tool(ownerToken, "get_record", { record: constitution });
   m.conSendAllowed = await tool(ownerToken, "save_record", { record: constitution, reason: "Connector check",
     fields: { properties: { constitution: { ...(v(m.conRecord)?.payload?.properties?.constitution ?? {}), autonomy: { ...(v(m.conRecord)?.payload?.properties?.constitution?.autonomy ?? {}), send: "allowed" } } } } });
@@ -1020,6 +1020,77 @@ try {
   m.conUnread = await tool(secondToken, "profile_get", {});
   await sql`grant execute on function fabrik.fabrik_constitution() to authenticated`;
   const [{ n: constitutionVersions }] = await sql`select count(*)::int as n from fabrik.record_version where payload->>'type' = 'constitution'`;
+  const aim: Record<string, Answer> = {};
+  const DEBTORS = "I want our customers to pay us sooner. Reduce our debtor days.";
+  aim.noResult = await tool(ownerToken, "objective_save", { name: "Reduce our debtor days" });
+  aim.preview = await tool(ownerToken, "objective_save", { name: "Reduce our debtor days", result: DEBTORS, preview: true });
+  aim.none = await tool(ownerToken, "objective_list", {});
+  aim.saved = await tool(ownerToken, "objective_save", { name: "Reduce our debtor days", result: DEBTORS, why: "Cash is short at the end of each month." });
+  const debtors = v(aim.saved)?.record_id as string;
+  aim.work = await tool(ownerToken, "objective_work", { objective: "Reduce our debtor days" });
+  const firstRun = v(aim.work)?.run as string;
+  aim.held = await tool(ownerToken, "objective_work", { objective: debtors });
+  aim.stewardWork = await tool(stewardToken, "objective_work", { objective: debtors });
+  aim.stewardSave = await tool(stewardToken, "objective_save", { objective: debtors, result: "Leave the debts alone." });
+  aim.found = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun,
+    understanding: "Debtor days are 47. Invoices go out nine days after the lamp is serviced, from the 40 invoices of October to December.",
+    progress: "Debtor days are 47, from the invoices to 31 December.",
+    approaches: [{ id: "remind", what: "Draft a reminder for each late invoice", why: "Twelve invoices are over 60 days old." },
+      { id: "invoice-sooner", what: "Send each invoice the day the lamp is serviced", why: "Nine of the 47 days pass before the customer has an invoice." }] });
+  aim.agentTask = await tool(ownerToken, "task_create", { project: v(aim.saved)?.project, title: "Find why invoices wait nine days", agent: "fabrik:worker" });
+  aim.agentAndPerson = await tool(ownerToken, "task_create", { title: "Two doers", agent: "fabrik:worker", assignee: "Connector test owner" });
+  aim.home = await tool(ownerToken, "show_home", {});
+  aim.dropped = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun,
+    approaches: [{ id: "remind", state: "dropped", result: "Two of twelve paid. Debtor days stayed at 47." }], needs_you: ["Approve twelve reminders, ready in Drafts."],
+    state: "waiting", look_again: "2999-01-31" });
+  aim.waitingUndated = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, state: "waiting", look_again: null });
+  aim.profileNeeds = await tool(ownerToken, "profile_get", {});
+  aim.otherProfile = await tool(stewardToken, "profile_get", {});
+  aim.early = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, state: "achieved", outcome: "Debtor days are 33." });
+  aim.above = await tool(ownerToken, "objective_save", { name: "Improve our working capital", result: "Improve our working capital." });
+  const capital = v(aim.above)?.record_id as string;
+  aim.joined = await tool(ownerToken, "objective_save", { objective: debtors, part_of: capital });
+  aim.stock = await tool(ownerToken, "objective_save", { name: "Hold less stock", result: "Free the money tied up in slow lamps.", part_of: "Improve our working capital" });
+  aim.third = await tool(ownerToken, "objective_save", { name: "Sell the old lamps", result: "Sell the lamps nobody has bought in a year.", part_of: v(aim.stock)?.record_id });
+  aim.fourth = await tool(ownerToken, "objective_save", { name: "Too deep", result: "Too deep.", part_of: v(aim.third)?.record_id });
+  aim.stewardUnder = await tool(stewardToken, "objective_save", { name: "Not yours", result: "Not yours.", part_of: capital });
+  aim.capitalWork = await tool(ownerToken, "objective_work", { objective: capital });
+  aim.left = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, finished: true });
+  aim.othersTask = await tool(stewardToken, "task_create", { title: "Forgive the late payers", project: v(aim.saved)?.project, agent: "fabrik:worker" });
+  aim.again = await tool(ownerToken, "objective_work", { objective: debtors });
+  aim.staleRun = await tool(ownerToken, "objective_note", { objective: debtors, run: firstRun, progress: "From a conversation that ended." });
+  const nextRun = v(aim.again)?.run as string;
+  aim.agreed = await tool(ownerToken, "objective_save", { objective: debtors, achieved_when: "Debtor days at 35 or under for two months running." });
+  aim.achieved = await tool(ownerToken, "objective_note", { objective: debtors, run: nextRun, state: "achieved",
+    approaches: [{ id: "invoice-sooner", state: "kept", result: "Debtor days fell from 47 to 33 in two months." }],
+    progress: "Debtor days are 33, from the invoices to 28 February.", outcome: "Debtor days fell from 47 to 33. Invoicing on the day made the difference." });
+  aim.profileAchieved = await tool(ownerToken, "profile_get", {});
+  aim.told = await tool(ownerToken, "objective_note", { objective: debtors, reported: true });
+  aim.listed = await tool(ownerToken, "objective_list", {});
+  aim.closed = await tool(ownerToken, "objective_list", { closed: true });
+  aim.workClosed = await tool(ownerToken, "objective_work", { objective: debtors });
+  aim.stopped = await tool(ownerToken, "objective_save", { objective: "Hold less stock", stopped: true });
+  aim.underStopped = await tool(ownerToken, "objective_save", { name: "Under a stopped one", result: "Nothing.", part_of: "Hold less stock" });
+  aim.reopened = await tool(ownerToken, "objective_save", { objective: debtors, stopped: false });
+  aim.sideWork = await tool(ownerToken, "objective_work", { objective: debtors });
+  const sideRun = v(aim.sideWork)?.run as string;
+  aim.side = await Promise.all([
+    tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, progress: "Debtor days are 31, from the invoices to 31 March." }),
+    tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, approaches: [{ id: "deposits", what: "Ask for a deposit on large orders", why: "Two customers owe half the total." }] }),
+    tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, needs_you: ["Choose the deposit."] }),
+    tool(ownerToken, "objective_save", { objective: debtors, by: "2999-03-31" }),
+  ]) as unknown as Answer;
+  aim.sideRead = await tool(ownerToken, "get_record", { record: debtors });
+  aim.toldEarly = await tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, reported: true });
+  aim.toldWithRun = await tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, state: "achieved", outcome: "Debtor days are 31." });
+  aim.toldAfter = await tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, reported: true });
+  aim.stoppedAbove = await tool(ownerToken, "objective_save", { objective: capital, stopped: true });
+  aim.takenByPerson = await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", assignee: "Connector test owner" });
+  await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", state: "cancelled" });
+  const workOn = [aim.saved, aim.above, aim.stock, aim.third].flatMap((r) => [v(r)?.record_id, v(r)?.project]);
+  for (const record of [...workOn, "Find why invoices wait nine days", "Forgive the late payers"]) await tool(ownerToken, "delete_record", { record });
+  aim.cleared = await tool(ownerToken, "objective_list", { closed: true });
+  if (OBSERVE) for (const [name, r] of Object.entries(aim)) console.log(`==G ${name} ${String(r?.isError ? "REFUSED " + said(r) : JSON.stringify(v(r) ?? r)).slice(0, 1700)}`);
   if (OBSERVE) {
     for (const [name, r] of Object.entries(m)) console.log(`== ${name}\n${String(JSON.stringify(r)).slice(0, 1500)}`);
     console.log(`== note's links: ${JSON.stringify(v(m.note)?.links)} version ${v(m.note)?.version_number} reason ${v(m.note)?.change_reason}`);
@@ -1107,6 +1178,7 @@ try {
     { outsiderByName: m.outsiderByName, outsiderRemember: m.outsiderRemember });
   const BOUNDARIES = '[{"id":"b1","text":"Never leave the lamp unlit."},{"id":"no-credit","text":"Never sell on credit."}]';
   const ALL_ASK = '{"buy":"ask","pay":"ask","book":"ask","send":"ask","delete":"ask","create_task":"ask","accept_terms":"ask"}';
+  const ASKED = '{"buy":"ask","pay":"ask","book":"ask","send":"ask","delete":"ask","accept_terms":"ask"}';
   check("constitution_get gives none before one is saved, with the owner's name, and you true only for the owner",
     v(m.conNone)?.constitution === null && v(m.conNone)?.owner?.name === "Connector test owner" && v(m.conNone)?.owner?.you === false
       && v(m.conAfterPreview)?.owner?.you === true, { conNone: m.conNone, conAfterPreview: m.conAfterPreview });
@@ -1124,17 +1196,17 @@ try {
       && JSON.stringify(v(m.conSaved)?.payload?.properties?.constitution?.capital) === '{"amount":2000,"period":"year","currency":"GBP"}', m.conSaved);
   check("a person with no grant on decisions reads the constitution with constitution_get and profile_get: its purpose, boundaries and autonomy, and no risk or capital",
     v(m.conGet)?.constitution?.purpose === PURPOSE && JSON.stringify(v(m.conGet)?.constitution?.boundaries) === BOUNDARIES
-      && JSON.stringify(v(m.conGet)?.constitution?.autonomy) === ALL_ASK && v(m.conGet)?.constitution?.version_number === 1
+      && JSON.stringify(v(m.conGet)?.constitution?.autonomy) === ASKED && v(m.conGet)?.constitution?.version_number === 1
       && JSON.stringify(v(m.conProfile)?.constitution) === JSON.stringify({ record_id: constitution, version_number: 1, purpose: PURPOSE,
-        boundaries: JSON.parse(BOUNDARIES), autonomy: JSON.parse(ALL_ASK) })
+        boundaries: JSON.parse(BOUNDARIES), autonomy: JSON.parse(ASKED) })
       && !/risk|capital|month of sales/.test(JSON.stringify([v(m.conGet), v(m.conProfile)?.constitution])), { conGet: m.conGet, conProfile: m.conProfile });
   check("profile_get says so when the constitution cannot be read, and never answers as though none were in force",
     ok(m.conUnread) && v(m.conUnread)?.constitution === null
       && v(m.conUnread)?.constitution_unread === "The constitution could not be read. Ask the person before every action until constitution_get answers."
       && v(m.conProfile)?.constitution_unread === undefined && v(m.noProfile)?.constitution_unread === undefined, m.conUnread);
   check("a later constitution_save changes only the part given and keeps the rest, as a new version",
-    ok(m.conChanged) && v(m.conRecord)?.version_number === 2 && v(m.conRecord)?.reason === "The owner lets fabrik add an approved task"
-      && v(m.conRecord)?.payload?.properties?.constitution?.autonomy?.create_task === "allowed" && v(m.conRecord)?.payload?.decision === PURPOSE
+    ok(m.conChanged) && v(m.conRecord)?.version_number === 2 && v(m.conRecord)?.reason === "The owner states no capital"
+      && v(m.conRecord)?.payload?.properties?.constitution?.capital === null && v(m.conRecord)?.payload?.decision === PURPOSE
       && JSON.stringify(v(m.conRecord)?.payload?.properties?.constitution?.boundaries) === BOUNDARIES
       && v(m.conRecord)?.payload?.properties?.constitution?.risk === "Lose no more than one month of sales on any one decision."
       && v(m.conOwner)?.constitution?.version_number === 2 && v(m.conOwner)?.constitution?.you_own === true, { conChanged: m.conChanged, conRecord: m.conRecord, conOwner: m.conOwner });
@@ -1144,6 +1216,57 @@ try {
       && said(m.conStewardRecord) === "Only the owner, Connector test owner, changes the constitution"
       && said(m.conStewardDelete) === "Only the owner, Connector test owner, changes the constitution" && constitutionVersions === 2,
     { conSendAllowed: m.conSendAllowed, conStewardSave: m.conStewardSave, conStewardRecord: m.conStewardRecord, conStewardDelete: m.conStewardDelete, constitutionVersions });
+
+  const aimNames = (r: Answer) => v(r)?.items?.map((x: { name: string }) => x.name);
+  // deno-lint-ignore no-explicit-any
+  const aimHome = (aim.home as any)?._meta?.card_data?.home_state ?? (aim.home as any)?._meta?.card_data;
+  check("objective_save takes a result in the person's own words, with nothing to say how or how it is measured, and preview saves nothing",
+    said(aim.noResult) === "A new objective needs result." && v(aim.preview)?.request?.payload?.decision === DEBTORS && JSON.stringify(aimNames(aim.none)) === "[]"
+      && v(aim.saved)?.result === DEBTORS && v(aim.saved)?.state === "working" && v(aim.saved)?.achieved_when === "" && !!v(aim.saved)?.project, { preview: aim.preview, saved: aim.saved });
+  check("objective_work gives the run, the objective, its tasks and the constitution, and a second conversation or another person is refused",
+    !!firstRun && v(aim.work)?.objective?.record_id === debtors && v(aim.work)?.constitution?.purpose === PURPOSE
+      && /^Another session, signed in as Connector test owner,/.test(said(aim.held) ?? "") && said(aim.stewardWork) === "Only Connector test owner, who set this objective, works on it"
+      && said(aim.stewardSave) === "Only Connector test owner, who set this objective, changes it", { work: aim.work, held: aim.held, stewardWork: aim.stewardWork, stewardSave: aim.stewardSave });
+  check("an agent's task is in the objective's project, assigned to nobody and off the person's home card, and goes to the person who takes it over",
+    ok(aim.agentTask) && v(aim.agentTask)?.assignee === null && v(aim.agentTask)?.projects?.[0]?.record_id === v(aim.saved)?.project
+      && v(aim.capitalWork)?.tasks?.length === 0 && v(aim.again)?.tasks?.[0]?.agent === "fabrik:worker" && Array.isArray(aimHome?.rows)
+      && !aimHome.rows.some((x: { title: string }) => x.title === "Find why invoices wait nine days") && aimHome.objectives?.[0]?.name === "Reduce our debtor days"
+      && said(aim.agentAndPerson) !== null && v(aim.takenByPerson)?.task?.payload?.properties?.agent === undefined && v(aim.takenByPerson)?.assignee?.display_name === "Connector test owner",
+    { agentTask: aim.agentTask, home: aimHome, again: v(aim.again)?.tasks, taken: aim.takenByPerson });
+  check("a task somebody else adds to the objective's project is told apart from the objective's own",
+    ok(aim.othersTask) && JSON.stringify(v(aim.again)?.others_tasks?.map((x: { title: string }) => x.title)) === '["Forgive the late payers"]'
+      && v(aim.again)?.tasks?.length === 1 && v(aim.work)?.others_tasks?.length === 0, { othersTask: aim.othersTask, again: aim.again });
+  check("the next conversation reads what was understood, what was tried and dropped with its result, and what is still being tried",
+    ok(aim.left) && nextRun !== firstRun && /nine days/.test(v(aim.again)?.objective?.understanding)
+      && JSON.stringify(v(aim.again)?.objective?.approaches?.map((x: { id: string; state: string; result: string }) => [x.id, x.state, x.result]))
+        === JSON.stringify([["remind", "dropped", "Two of twelve paid. Debtor days stayed at 47."], ["invoice-sooner", "trying", ""]])
+      && v(aim.again)?.part_of?.[0]?.name === "Improve our working capital" && /^Another session has taken this objective since/.test(said(aim.staleRun) ?? ""), { again: aim.again, staleRun: aim.staleRun });
+  check("profile_get tells the person what an objective needs from them, whatever its state, and tells nobody else",
+    v(aim.dropped)?.state === "waiting" && JSON.stringify(v(aim.profileNeeds)?.objectives?.map((x: { needs_you: string[] }) => x.needs_you)) === '[["Approve twelve reminders, ready in Drafts."]]'
+      && v(aim.otherProfile)?.objectives === undefined && said(aim.waitingUndated) === "An objective that waits says when to look again", { needs: aim.profileNeeds, other: aim.otherProfile });
+  check("an objective already there joins a bigger one, smaller ones go three levels deep, and nobody else sets one under it",
+    v(aim.joined)?.part_of === capital && v(aim.stock)?.part_of === capital && ok(aim.third) && said(aim.fourth) === "Objectives go three levels deep at most"
+      && /^Only Connector test owner/.test(said(aim.stewardUnder) ?? "")
+      && JSON.stringify(v(aim.capitalWork)?.smaller?.map((x: { name: string }) => x.name).sort()) === '["Hold less stock","Reduce our debtor days"]', { joined: aim.joined, smaller: aim.capitalWork });
+  check("an objective is achieved only once the person agreed what counts, and is reported at the next conversation until the person is told",
+    /^An objective is achieved once it holds/.test(said(aim.early) ?? "") && ok(aim.agreed) && v(aim.achieved)?.state === "achieved"
+      && v(aim.profileAchieved)?.objectives?.[0]?.outcome === "Debtor days fell from 47 to 33. Invoicing on the day made the difference."
+      && v(aim.told)?.reported === true && !aimNames(aim.listed)?.includes("Reduce our debtor days") && aimNames(aim.closed)?.includes("Reduce our debtor days"),
+    { early: aim.early, achieved: aim.achieved, profile: aim.profileAchieved, listed: aim.listed });
+  check("a stopped or achieved objective is not worked on until the person starts it again, and a deleted one is listed nowhere",
+    said(aim.workClosed) === "This objective is achieved. The person sets it going again first." && v(aim.stopped)?.state === "stopped"
+      && said(aim.underStopped) === "The objective above is no longer being worked on" && v(aim.reopened)?.state === "working" && JSON.stringify(aimNames(aim.cleared)) === "[]",
+    { workClosed: aim.workClosed, stopped: aim.stopped, underStopped: aim.underStopped, reopened: aim.reopened, cleared: aim.cleared });
+
+  const sides = aim.side as unknown as Answer[], sideNow = v(aim.sideRead)?.payload?.properties?.objective;
+  check("saves of one objective made at the same moment are all kept, whether they come from its work or from the person",
+    sides.every(ok) && sideNow?.progress?.at(-1)?.says === "Debtor days are 31, from the invoices to 31 March." && sideNow?.by === "2999-03-31"
+      && sideNow?.approaches?.at(-1)?.id === "deposits" && JSON.stringify(sideNow?.needs_you) === '["Choose the deposit."]', { side: aim.side, now: sideNow });
+  check("an objective is marked as reported only once it is achieved, and then with or without its run",
+    said(aim.toldEarly) === "Only an achieved objective is marked as reported." && v(aim.toldWithRun)?.state === "achieved" && v(aim.toldWithRun)?.reported === false
+      && v(aim.toldAfter)?.reported === true, { early: aim.toldEarly, achieved: aim.toldWithRun, after: aim.toldAfter });
+  check("stopping a bigger objective names the smaller ones under it, at every level, that are still being worked on",
+    v(aim.stoppedAbove)?.state === "stopped" && JSON.stringify(v(aim.stoppedAbove)?.still_open?.map((x: { name: string }) => x.name)) === '["Sell the old lamps"]', aim.stoppedAbove);
 
   const w: Record<string, Answer> = {};
   w.project = await tool(ownerToken, "project_create", { title: "Website refresh", description: "A new look for the website.", due: "2026-12-20T17:00:00Z" });
