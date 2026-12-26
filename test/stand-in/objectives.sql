@@ -6,6 +6,8 @@ create table objectives_check.kept (k text primary key, v text);
 reset role;
 \i :upgrade
 \i :upgrade
+\i :origin
+\i :origin
 set role postgres;
 
 do $f$
@@ -65,7 +67,7 @@ create function pg_temp.move(p_who text, p_record text) returns jsonb language s
  select pg_temp.as_person(p_who, format('select fabrik.fabrik_move_records(%L::jsonb)', pg_temp.as_person(p_who, format('select fabrik.fabrik_preview_move(array[%L], %L, %L)', p_record, 'Other', 'Objectives check')))) $$;
 
 do $f$
-declare got jsonb; bad record; top text; mid text; low text; fake text; project text; task text; run text; other text; n integer;
+declare got jsonb; bad record; top text; mid text; low text; fake text; project text; task text; run text; other text; low_own text; n integer;
 begin
  for bad in select * from (values
   ('an unknown part', '{"target":35}'::jsonb), ('a state nobody named', '{"state":"done"}'), ('a wait with no date', '{"state":"waiting"}'),
@@ -151,8 +153,16 @@ begin
    '{"activity_kind":"task"}'::jsonb))->>'record_id';
   perform pg_temp.as_person(bad.who, format('select fabrik.fabrik_link(%L, %L, %L, %L)', task, project, 'parent', 'Objectives check'));
  end loop;
+ fake:=pg_temp.as_person('cat', format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb)', 'General', 'activity', 'Cancel the old supplier', 'Objectives check',
+  '{"activity_kind":"task"}'::jsonb))->>'record_id';
+ low_own:=pg_temp.as_person('cat', format('select fabrik.fabrik_add_record(%L, %L, %L, %L, %L::jsonb)', 'General', 'activity', 'List the late invoices', 'Objectives check',
+  '{"activity_kind":"task"}'::jsonb))->>'record_id';
+ perform pg_temp.as_person('cat', format('select fabrik.fabrik_link(%L, %L, %L, %L)', project, low_own, 'has_task', 'Objectives check'));
+ perform pg_temp.as_person('ben', format('select fabrik.fabrik_link(%L, %L, %L, %L)', project, fake, 'has_task', 'Objectives check'));
  got:=pg_temp.hold('cat', top);
- perform pg_temp.want('a task somebody else added to its project is named apart', got->'others'=jsonb_build_array(task), got);
+ perform pg_temp.want('a task of the person''s own that somebody else linked to the project is named apart, and one they linked themselves is not',
+  got->'others' ? fake and not got->'others' ? low_own, got);
+ perform pg_temp.want('a task somebody else added to its project is named apart', got->'others' ? task and jsonb_array_length(got->'others')=2, got);
  perform pg_temp.as_person('cat', format('select to_jsonb(fabrik.fabrik_leave_objective(%L, %L))', top, got->>'run'));
 
  got:=pg_temp.erase('ben', pg_temp.approve_deletion('ben', low));
