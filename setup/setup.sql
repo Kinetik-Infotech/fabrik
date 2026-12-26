@@ -9997,7 +9997,7 @@ revoke all on function fabrik.fabrik_work_status() from public, anon;
 grant execute on function fabrik.fabrik_work_status() to authenticated;
 
 create or replace function fabrik.fabrik_database_summary() returns jsonb
-language plpgsql stable security definer set search_path=pg_catalog as $$
+language plpgsql stable security definer set search_path=pg_catalog set enable_seqscan to off set enable_bitmapscan to off as $$
 declare a fabrik.actor; cap constant integer:=100000; readable text[]; fs jsonb; admin boolean; scopes jsonb; whole jsonb;
 begin
  a:=fabrik_private.read_actor();
@@ -10005,16 +10005,23 @@ begin
  readable:=array(select fabrik_storage.usable_buckets('read'));
  if to_regprocedure('file_search.scope_counts(text[])') is not null then fs:=file_search.scope_counts(readable); end if;
 
- with g as materialized (select x.scope_id, x.record_kinds, x.record_id, x.own_records from fabrik_private.read_grants() x),
- recs as (
+ with g as materialized (select x.actor_id, x.scope_id, x.record_kinds, x.record_id, x.own_records from fabrik_private.read_grants() x),
+ own as materialized (select fabrik_private.own_records_of(x.actor_id) as record_id from (select distinct g.actor_id from g where g.own_records) x),
+ narrow as materialized (
+  select r.scope_id, r.kind, count(*) as n
+  from (select g.record_id from g where g.record_id is not null and not g.own_records union select o.record_id from own o) c
+   cross join lateral (select x.record_id, x.scope_id, x.kind from fabrik.record x where x.record_id=c.record_id and x.deleted_at is null limit 1) r
+  where exists (select 1 from g where g.scope_id=r.scope_id and (g.record_kinds is null or r.kind=any(g.record_kinds))
+    and (g.record_id is null or g.record_id=r.record_id)
+    and (not g.own_records or r.record_id in (select o.record_id from own o)))
+  group by r.scope_id, r.kind),
+ recs as materialized (
   select s.scope_id, s.code, s.display_name, s.is_private, k.kind,
    case when exists (select 1 from g where g.scope_id=s.scope_id and g.record_id is null and not g.own_records
      and (g.record_kinds is null or k.kind=any(g.record_kinds)))
    then (select count(*) from (select 1 from fabrik.record r where r.scope_id=s.scope_id and r.kind=k.kind
      and r.deleted_at is null limit cap+1) c)
-   when exists (select 1 from g where g.scope_id=s.scope_id and (g.record_kinds is null or k.kind=any(g.record_kinds)))
-   then (select count(*) from (select 1 from fabrik_private.readable_records(s.scope_id, k.kind, null, null, null) x
-     join fabrik.record r on r.record_id=x and r.deleted_at is null limit cap+1) c) else 0 end as n
+   else coalesce((select w.n from narrow w where w.scope_id=s.scope_id and w.kind=k.kind), 0) end as n
   from fabrik.scope s cross join (values ('activity'), ('decision'), ('model'), ('evidence')) k(kind)
   where s.enabled),
  per as (
@@ -14715,5 +14722,5 @@ reset role;
 revoke create on schema fabrik_private from fabrik_identity;
 revoke all on function fabrik_private.constitution_guard(jsonb,boolean) from public, anon, authenticated;
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index');
 
