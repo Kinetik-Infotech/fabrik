@@ -37,6 +37,11 @@
       "name": "trip-agent",
       "description": "A trip planner that works like a travel agent across the desk. It learns your taste from pairs of hotel photos, then suggests countries, hotels and flights one at a time. It's the plugin behind tripagent.me.",
       "source": "./plugins/trip-agent"
+    },
+    {
+      "name": "moonlight",
+      "description": "Runs your Moonlight, the private messenger on your own computer, from Claude. Catch up, message people, post, and find people by topic or username. What it sends, publishes, changes or deletes waits for your approval on Moonlight's own page. Messages and posts in words alone skip that only if you turn on \"Messages and posts without asking\". It's the plugin behind mymoonlight.social.",
+      "source": "./plugins/moonlight"
     }
   ]
 }

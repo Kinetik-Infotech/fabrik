@@ -21,6 +21,7 @@ docs/guides/*                          plugins/fabrik/__tests__/skills.test.mjs 
 setup/sign-in/*                        plugins/fabrik/__tests__/sign-in-page.test.mjs
 plugins/fabrik/*                       none
 plugins/animator/*                     none
+plugins/moonlight/*                    plugins/moonlight/__tests__/moonlight.test.mjs
 plugins/trip-agent/*                   none
 plugins/whatsapp/*                     none
 plugins/cloudflare/*                   none
