@@ -15190,6 +15190,57 @@ begin
  return actions;
 end $function$
 ;
+
+create or replace function fabrik_private.move_facts(p_records uuid[], p_to uuid) returns jsonb
+language sql stable security definer set search_path=pg_catalog as $$
+ with recs as (
+  select r.record_id,r.kind,r.scope_id,r.deleted_at,
+   (select v.title from fabrik.record_version v where v.record_id=r.record_id order by v.change_no desc limit 1) title
+  from fabrik.record r where r.record_id=any(p_records)),
+ mine as (select v.version_id,v.record_id from fabrik.record_version v where v.record_id in (select record_id from recs)),
+ outside as (
+  select distinct m.record_id,ov.record_id linked_record_id,l.relation,
+   case when l.source_version_id=m.version_id then 'links_to' else 'linked_from' end direction
+  from mine m join fabrik.version_link l on m.version_id in (l.source_version_id,l.target_version_id)
+  join fabrik.record_version ov on ov.version_id=case when l.source_version_id=m.version_id then l.target_version_id else l.source_version_id end
+  where ov.record_id not in (select record_id from recs)),
+ refused as (
+  select record_id,'The record was deleted' reason from recs where deleted_at is not null
+  union all
+  select record_id,'The record holds a glossary term or a record kind of the data dictionary' from recs
+   where exists(select 1 from fabrik.glossary_term g where g.record_id=recs.record_id) or exists(select 1 from fabrik.dictionary_table d where d.record_id=recs.record_id)
+  union all
+  select record_id,'The record is the constitution, which stays in General' from recs where fabrik_private.is_constitution(recs.record_id)
+  union all
+  select record_id,'The record is an objective, which only '||fabrik_private.actor_name(fabrik_private.objective_person(recs.record_id))||', who set it, or fabrik''s owner moves'
+   from recs where fabrik_private.is_objective(recs.record_id)
+    and (fabrik_private.current_actor()).accountable_human_id not in (fabrik_private.objective_person(recs.record_id),coalesce(fabrik_private.current_owner(),fabrik_private.objective_person(recs.record_id)))
+  union all
+  select record_id,'A live grant or an unused approval names the record: '||string_agg(z.authorisation_id::text,', ' order by z.authorisation_id)
+  from recs join fabrik.authorisation z using(record_id)
+  where z.revoked_at is null and (z.expires_at is null or z.expires_at>clock_timestamp())
+   and z.consumed_version_id is null and z.consumed_deletion_id is null
+  group by record_id),
+ access as (
+  select a.actor_id,a.display_name,r.record_id,
+   fabrik_private.scope_read_for(a.actor_id,r.scope_id,r.kind,r.record_id) before,
+   fabrik_private.scope_read_for(a.actor_id,p_to,r.kind,r.record_id) after
+  from fabrik.actor a cross join recs r where a.enabled)
+ select jsonb_build_object(
+  'from_scope_id',case when (select count(distinct scope_id) from recs)=1 then (select min(scope_id::text) from recs)::uuid end,
+  'from_scope_name',case when (select count(distinct scope_id) from recs)=1 then fabrik_private.scope_name((select min(scope_id::text) from recs)::uuid) end,
+  'to_scope_name',fabrik_private.scope_name(p_to),
+  'records',coalesce((select jsonb_agg(jsonb_build_object('record_id',record_id,'kind',kind,'title',title) order by record_id) from recs),'[]'::jsonb),
+  'outside_links',coalesce((select jsonb_agg(jsonb_build_object('record_id',o.record_id,'linked_record_id',o.linked_record_id,
+     'linked_title',(select v.title from fabrik.record_version v where v.record_id=o.linked_record_id order by v.change_no desc limit 1),
+     'linked_scope_name',(select fabrik_private.scope_name(x.scope_id) from fabrik.record x where x.record_id=o.linked_record_id),
+     'relation',o.relation,'direction',o.direction) order by o.record_id,o.linked_record_id,o.relation,o.direction) from outside o),'[]'::jsonb),
+  'refused',coalesce((select jsonb_agg(jsonb_build_object('record_id',record_id,'reason',reason) order by record_id,reason) from refused),'[]'::jsonb),
+  'losing_access',coalesce((select jsonb_agg(x order by x->>'actor_id') from (select jsonb_build_object('actor_id',actor_id,'name',display_name,
+     'record_ids',jsonb_agg(record_id order by record_id)) x from access where before and not after group by actor_id,display_name) q),'[]'::jsonb),
+  'gaining_access',coalesce((select jsonb_agg(x order by x->>'actor_id') from (select jsonb_build_object('actor_id',actor_id,'name',display_name,
+     'record_ids',jsonb_agg(record_id order by record_id)) x from access where after and not before group by actor_id,display_name) q),'[]'::jsonb))
+$$;
 reset role;
 revoke create on schema fabrik_private from fabrik_identity;
 revoke all on function fabrik_private.objective_guard(jsonb,jsonb) from public, anon, authenticated;

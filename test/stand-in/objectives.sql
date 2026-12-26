@@ -61,6 +61,8 @@ create function pg_temp.erase(p_who text, p_approval jsonb) returns jsonb langua
  select pg_temp.as_person(p_who, format('select fabrik.fabrik_delete_record(%L::jsonb, %L)', p_approval->'request_payload', p_approval->>'authorisation_id')) $$;
 create function pg_temp.hold(p_who text, p_record text, p_run text default null, p_take_over boolean default false) returns jsonb language sql as $$
  select pg_temp.as_person(p_who, format('select fabrik.fabrik_hold_objective(%L, %L, %L)', p_record, p_run, p_take_over)) $$;
+create function pg_temp.move(p_who text, p_record text) returns jsonb language sql as $$
+ select pg_temp.as_person(p_who, format('select fabrik.fabrik_move_records(%L::jsonb)', pg_temp.as_person(p_who, format('select fabrik.fabrik_preview_move(array[%L], %L, %L)', p_record, 'Other', 'Objectives check')))) $$;
 
 do $f$
 declare got jsonb; bad record; top text; mid text; low text; fake text; project text; task text; run text; other text; n integer;
@@ -160,6 +162,10 @@ begin
  task:=pg_temp.add('ben', '{}', 'Objective: Answer sooner')->>'record_id';
  got:=pg_temp.erase('ben', pg_temp.approve_deletion('ben', task));
  perform pg_temp.want('an administrator erases one they set', got->>'record_id'=task, got);
+ got:=pg_temp.move('ben', other);
+ perform pg_temp.want('another administrator does not move it to another scope', pg_temp.said(got) like '%an objective, which only Cat Staff, who set it, or fabrik''s owner moves%', got);
+ got:=pg_temp.move('ada', other);
+ perform pg_temp.want('fabrik''s owner moves it', not got ? 'raised' and (select r.scope_id from fabrik.record r where r.record_id=other::uuid)=(select s.scope_id from fabrik.scope s where s.code='obj_other'), got);
  insert into objectives_check.kept values ('top', top);
  raise notice 'PASS: objectives';
 end $f$;

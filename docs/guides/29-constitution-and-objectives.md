@@ -10,14 +10,14 @@ An objective is a result you hand to Claude when you don't know how to get it, s
 
 Both work in any Claude app with fabrik's connector.
 
-## 1. What it holds
+## 1. What the constitution holds
 
 - **The purpose:** what the business is for, in your words.
 - **The boundaries:** up to 20 things the business never does, such as "Never sell on credit".
 - **The risk:** the risk you accept.
 - **The capital:** how much is available, and over what period. You can leave it out.
 
-## 2. Writing it
+## 2. Writing the constitution
 
 Say "Write our constitution". Claude asks for each part, one question at a time. It then shows you the whole constitution, and saves it once you approve.
 
@@ -71,4 +71,4 @@ Ask "How are my objectives going?" The home card shows each one too, with anythi
 
 Claude works on an objective while you're in a conversation with it. To have it carry on while you're away, approve the scheduled task it offers, each weekday at 7am. That runs while your computer is on and the Claude desktop app is open, and it uses your Claude plan. A run you aren't watching never sends, pays, books, buys, accepts terms or deletes: it leaves those for you.
 
-To stop, say "Stop working on our debtor days". Only the person who set an objective, or fabrik's owner, can change or stop it.
+To stop, say "Stop working on our debtor days". When you stop a bigger objective, Claude tells you which smaller ones are still going and asks which of those to stop too. Only the person who set an objective, or fabrik's owner, can change or stop it.

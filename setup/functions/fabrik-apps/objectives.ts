@@ -186,8 +186,46 @@ export async function objectiveLines(ctx: Ctx): Promise<ObjectiveLine[]> {
 }
 export const toTell = (lines: ObjectiveLine[]) => lines.filter((o) => o.state === "achieved" || o.needs_you.length > 0);
 
-const keep = (ctx: Ctx, record: string, objective: Objective, reason: string, fields: Record<string, unknown> = {}, title: string | null = null, preview = false) =>
-  data(ctx, "fabrik_change_properties", { p_record: record, p_reason: reason, p_properties: { objective }, p_fields: fields, p_title: title, p_preview: preview });
+const SAVE_TRIES = 6;
+const CHANGED_SINCE = /changed by another save/i;
+type Change = { objective: Objective; fields?: Record<string, unknown>; title?: string | null };
+// deno-lint-ignore no-explicit-any
+async function keep(ctx: Ctx, id: string, reason: string, change: (record: any) => Change | string, preview = false): Promise<{ ok: true; record: any } | { ok: false; result: Result }> {
+  for (let attempt = 0; attempt < SAVE_TRIES; attempt++) {
+    const found = await objectiveOf(ctx, id);
+    if (!found.ok) return found;
+    const next = change(found.record);
+    if (typeof next === "string") return { ok: false, result: refused(next) };
+    const shown = await data(ctx, "fabrik_change_properties", { p_record: id, p_reason: reason, p_properties: { objective: next.objective },
+      p_fields: next.fields ?? {}, p_title: next.title ?? null, p_preview: true });
+    if (!shown.ok) return shown;
+    if (preview) return { ok: true, record: shown.data };
+    const saved = await data(ctx, "fabrik_save_version", { p_request: { ...shown.data.request, expected_previous_version_id: found.record.version_id },
+      p_authorisation_id: shown.data.authorisation_id ?? null });
+    if (saved.ok) return { ok: true, record: saved.data };
+    if (!CHANGED_SINCE.test(saved.result.content[0].text)) return saved;
+  }
+  return { ok: false, result: refused("This objective kept changing while it was saved. Save it again.") };
+}
+
+// deno-lint-ignore no-explicit-any
+async function smallerOf(ctx: Ctx, id: string): Promise<{ ok: true; items: any[] } | { ok: false; result: Result }> {
+  const under = await data(ctx, "fabrik_find_typed", { p_type: OBJECTIVE, p_match: { properties: { objective: { parent: id } } }, p_words: null, p_trashed: false, p_limit: 100, p_own: false });
+  return under.ok ? { ok: true, items: under.data.items.filter(isObjective) } : under;
+}
+
+// deno-lint-ignore no-explicit-any
+async function openUnder(ctx: Ctx, id: string): Promise<{ ok: true; items: any[] } | { ok: false; result: Result }> {
+  const first = await smallerOf(ctx, id);
+  if (!first.ok) return first;
+  const all = [...first.items];
+  for (const one of first.items) {
+    const next = await smallerOf(ctx, one.record_id);
+    if (!next.ok) return next;
+    all.push(...next.items);
+  }
+  return { ok: true, items: all.map(brief).filter((o) => OPEN_OBJECTIVES.includes(o.state)) };
+}
 
 // deno-lint-ignore no-explicit-any
 async function withProject(ctx: Ctx, record: any, reason: string): Promise<{ ok: true; record: any } | { ok: false; result: Result }> {
@@ -200,8 +238,7 @@ async function withProject(ctx: Ctx, record: any, reason: string): Promise<{ ok:
   if (!project.ok) return project;
   const linked = await data(ctx, "fabrik_link_many", { p_record: project.data.record_id, p_links: [{ target: record.record_id, relation: "supports" }], p_reason: reason });
   if (!linked.ok) return linked;
-  const saved = await keep(ctx, record.record_id, { ...o, project: project.data.record_id }, reason);
-  return saved.ok ? { ok: true, record: saved.data } : saved;
+  return await keep(ctx, record.record_id, reason, (r) => ({ objective: { ...partsOf(r), project: project.data.record_id } }));
 }
 
 const objectiveSave = tool({
@@ -213,7 +250,8 @@ const objectiveSave = tool({
     "With objective it changes that one: its name, result, why, what counts as achieving it, date, what it is part of, or stopped. " +
     "Show the person what will be saved, with preview true, and wait for their approval. " +
     "A smaller objective you set yourself under one they approved, with part_of, needs no approval. " +
-    "Only the person who set an objective, or fabrik's owner, changes it. Answers the objective as saved.",
+    "Only the person who set an objective, or fabrik's owner, changes it. Answers the objective as saved. " +
+    "When it is stopped, still_open gives the smaller ones under it that are still being worked on: ask the person which of those to stop too.",
   input: z.object({
     objective: z.string().min(1).optional().describe("The objective to change, by its record_id or its exact title. Leave it out for a new one."),
     name: z.string().trim().min(1).max(200).optional().describe("A short name, such as Reduce our debtor days."),
@@ -246,14 +284,17 @@ const objectiveSave = tool({
       if (!Object.keys({ ...given, ...moved, ...fields }).length && a.name === undefined) {
         return refused("Nothing to change: give name, result, why, achieved_when, by, part_of or stopped.");
       }
-      const saved = await keep(ctx, found.record.record_id, { ...was, ...given, ...moved }, reason, fields, a.name ? PREFIX + a.name : null, a.preview ?? false);
+      const saved = await keep(ctx, found.record.record_id, reason, (r) => ({ objective: { ...partsOf(r), ...given, ...moved }, fields, title: a.name ? PREFIX + a.name : null }), a.preview ?? false);
       if (!saved.ok) return saved.result;
-      if (a.preview) return answer(saved.data);
+      if (a.preview) return answer(saved.record);
       if (above && !was.parent) {
         const linked = await data(ctx, "fabrik_link_many", { p_record: found.record.record_id, p_links: [{ target: above.record.record_id, relation: "supports" }], p_reason: reason });
         if (!linked.ok) return refused(`The objective was saved, but not its link to the bigger one: ${linked.result.content[0].text}`);
       }
-      return answer(whole(saved.data));
+      if (a.stopped !== true) return answer(whole(saved.record));
+      const open = await openUnder(ctx, found.record.record_id);
+      if (!open.ok) return refused(`The objective was stopped, but the smaller ones under it could not be read: ${open.result.content[0].text}`);
+      return answer({ ...whole(saved.record), still_open: open.items });
     }
     const missing = (["name", "result"] as const).filter((k) => a[k] === undefined);
     if (missing.length) return refused(`A new objective needs ${missing.join(" and ")}.`);
@@ -323,14 +364,13 @@ const objectiveWork = tool({
       above.push(brief(bigger.record));
       up = partsOf(bigger.record).parent;
     }
-    const under = await data(ctx, "fabrik_find_typed", { p_type: OBJECTIVE, p_match: { properties: { objective: { parent: ready.record.record_id } } },
-      p_words: null, p_trashed: false, p_limit: 100, p_own: false });
+    const under = await smallerOf(ctx, ready.record.record_id);
     if (!under.ok) return under.result;
     const tasks = await tasksOf(ctx, o.project!);
     if (!tasks.ok) return tasks.result;
     const open = tasks.data.filter((t) => OPEN_STATES.includes(t.payload?.state)), others = new Set<string>(held.data.others);
     return answer({
-      run: held.data.run, held_until: held.data.held_until, objective: whole(ready.record), part_of: above, smaller: under.data.items.filter(isObjective).map(brief),
+      run: held.data.run, held_until: held.data.held_until, objective: whole(ready.record), part_of: above, smaller: under.items.map(brief),
       tasks: open.filter((t) => !others.has(t.record_id)).map(item), others_tasks: open.filter((t) => others.has(t.record_id)).map(item), ...(await constitutionInForce(ctx)),
     });
   },
@@ -343,6 +383,8 @@ const approach = z.object({
   state: z.enum(["trying", "kept", "dropped"]).optional().describe("trying while it runs, kept when it helped, dropped when it didn't."),
   result: z.string().max(1000).optional().describe("What it did. Needed for kept and dropped."),
 });
+
+const NOT_ACHIEVED = "Only an achieved objective is marked as reported.";
 
 const objectiveNote = tool({
   name: "objective_note",
@@ -371,41 +413,41 @@ const objectiveNote = tool({
     const id = found.record.record_id as string, reason = reasonOf(a.reason, "objective_note");
     const { objective: _o, run, reported, finished, reason: _r, ...work } = a;
     const working = Object.values(work).some((v) => v !== undefined);
-    if (!run) {
-      if (working || finished || reported !== true) return refused("Give run, from objective_work. Only reported true is saved without it.");
-      if (partsOf(found.record).state !== "achieved") return refused("Only an achieved objective is marked as reported.");
-      const told = await keep(ctx, id, { ...partsOf(found.record), reported: true }, reason);
-      return told.ok ? answer(whole(told.data)) : told.result;
+    const closed = partsOf(found.record).state === "achieved";
+    if (reported === true && !working && closed) {
+      const told = await keep(ctx, id, reason, (r) => partsOf(r).state === "achieved" ? { objective: { ...partsOf(r), reported: true } } : NOT_ACHIEVED);
+      return told.ok ? answer(whole(told.record)) : told.result;
     }
+    if (reported === true && a.state !== "achieved") return refused(NOT_ACHIEVED);
+    if (!run) return refused("Give run, from objective_work. Only reported true is saved without it.");
     const held = await data(ctx, "fabrik_hold_objective", { p_record: id, p_run: run });
     if (!held.ok) return held.result;
-    const current = await objectiveOf(ctx, id);
-    if (!current.ok) return current.result;
-    let saved = current.record;
+    let saved = found.record;
     if (working || reported !== undefined) {
-      const was = partsOf(current.record);
-      if (!OPEN_OBJECTIVES.includes(was.state)) return refused(`"${current.record.title}" is ${was.state}, so no work is saved on it. The person starts it again with objective_save and stopped false.`);
-      const approaches = [...was.approaches];
-      for (const one of a.approaches ?? []) {
-        const at = approaches.findIndex((x) => x.id === one.id);
-        if (at < 0 && (!one.what || !one.why)) return refused(`The approach ${one.id} is new, so it needs what and why.`);
-        const next = { state: "trying", result: "", ...(at < 0 ? {} : approaches[at]), ...Object.fromEntries(Object.entries(one).filter(([, v]) => v !== undefined)) } as Approach;
-        if (at < 0) approaches.push(next); else approaches[at] = next;
-      }
-      if (approaches.length > APPROACHES) return refused(`An objective holds ${APPROACHES} approaches. Change one of them, or set a smaller objective for the new one.`);
-      const progress = a.progress ? [...was.progress, { on: today(), says: a.progress }] : was.progress;
-      const state = a.state ?? was.state;
-      const next: Objective = {
-        ...was, state, approaches, progress: progress.length > PROGRESS ? [progress[0], ...progress.slice(1 - PROGRESS)] : progress,
-        look_again: a.look_again !== undefined ? a.look_again : state === was.state ? was.look_again : null,
-        ...(a.understanding !== undefined ? { understanding: a.understanding } : {}),
-        ...(a.needs_you !== undefined ? { needs_you: a.needs_you } : state === "achieved" ? { needs_you: [] } : {}),
-        ...(a.outcome !== undefined ? { outcome: a.outcome } : {}),
-        ...(reported !== undefined ? { reported } : {}),
-      };
-      const done = await keep(ctx, id, next, reason);
+      const done = await keep(ctx, id, reason, (r) => {
+        const was = partsOf(r);
+        if (!OPEN_OBJECTIVES.includes(was.state)) return `"${r.title}" is ${was.state}, so no work is saved on it. The person starts it again with objective_save and stopped false.`;
+        const approaches = [...was.approaches];
+        for (const one of a.approaches ?? []) {
+          const at = approaches.findIndex((x) => x.id === one.id);
+          if (at < 0 && (!one.what || !one.why)) return `The approach ${one.id} is new, so it needs what and why.`;
+          const next = { state: "trying", result: "", ...(at < 0 ? {} : approaches[at]), ...Object.fromEntries(Object.entries(one).filter(([, v]) => v !== undefined)) } as Approach;
+          if (at < 0) approaches.push(next); else approaches[at] = next;
+        }
+        if (approaches.length > APPROACHES) return `An objective holds ${APPROACHES} approaches. Change one of them, or set a smaller objective for the new one.`;
+        const progress = a.progress ? [...was.progress, { on: today(), says: a.progress }] : was.progress;
+        const state = a.state ?? was.state;
+        return { objective: {
+          ...was, state, approaches, progress: progress.length > PROGRESS ? [progress[0], ...progress.slice(1 - PROGRESS)] : progress,
+          look_again: a.look_again !== undefined ? a.look_again : state === was.state ? was.look_again : null,
+          ...(a.understanding !== undefined ? { understanding: a.understanding } : {}),
+          ...(a.needs_you !== undefined ? { needs_you: a.needs_you } : state === "achieved" ? { needs_you: [] } : {}),
+          ...(a.outcome !== undefined ? { outcome: a.outcome } : {}),
+          ...(reported !== undefined ? { reported } : {}),
+        } };
+      });
       if (!done.ok) return done.result;
-      saved = done.data;
+      saved = done.record;
     }
     if (finished || partsOf(saved).state === "achieved") {
       const left = await data(ctx, "fabrik_leave_objective", { p_record: id, p_run: run });

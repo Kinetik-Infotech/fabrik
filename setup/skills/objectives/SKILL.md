@@ -129,7 +129,7 @@ In a scheduled run, the agent takes each objective whose `due` is true, the smal
 1. The agent reads the result again, and holds it against `achieved_when`. When the person hasn't agreed that yet, it asks them first.
 2. In Claude Code, it gives a second agent the claim, the evidence and where each figure was read. It leaves out its own reasoning, and asks that agent to prove the claim wrong. Elsewhere it looks for what would prove the claim wrong itself.
 3. It calls `objective_note` with `state` `achieved` and an `outcome`. The outcome says where things were and where they are now, and what made the difference. It also says what was tried and dropped, and what else could explain the change.
-4. It tells the person, in this conversation or at the start of their next one, and then calls `objective_note` with `reported` true.
+4. It tells the person, in this conversation or at the start of their next one. Only then does it call `objective_note` with `reported` true. fabrik refuses `reported` on an objective that isn't achieved.
 
 When the evidence shows the result can't be reached within the limits, the agent sets `stuck`. It says what it tried, and what would have to change.
 
@@ -140,3 +140,7 @@ The agent calls `objective_list`, and says for each one where the result stands,
 ### Changing or stopping one
 
 The person who set an objective, or fabrik's owner, changes it. The agent saves a change to the result, the date or what counts as achieving it with `objective_save`, once they approve. "Stop working on our debtor days" is an approval: the agent saves it with `stopped` true. It also cancels the open tasks in its project with `task_update`, and says what was left unfinished.
+
+Stopping a bigger objective doesn't stop the smaller ones under it. The answer lists those still being worked on in `still_open`. The agent names them and asks which to stop too, then stops each one the person chooses in the same way.
+
+Only the person who set an objective, or fabrik's owner, moves it to another scope, and moving records there takes an administrator.

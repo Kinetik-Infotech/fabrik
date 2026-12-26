@@ -1072,6 +1072,19 @@ try {
   aim.stopped = await tool(ownerToken, "objective_save", { objective: "Hold less stock", stopped: true });
   aim.underStopped = await tool(ownerToken, "objective_save", { name: "Under a stopped one", result: "Nothing.", part_of: "Hold less stock" });
   aim.reopened = await tool(ownerToken, "objective_save", { objective: debtors, stopped: false });
+  aim.sideWork = await tool(ownerToken, "objective_work", { objective: debtors });
+  const sideRun = v(aim.sideWork)?.run as string;
+  aim.side = await Promise.all([
+    tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, progress: "Debtor days are 31, from the invoices to 31 March." }),
+    tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, approaches: [{ id: "deposits", what: "Ask for a deposit on large orders", why: "Two customers owe half the total." }] }),
+    tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, needs_you: ["Choose the deposit."] }),
+    tool(ownerToken, "objective_save", { objective: debtors, by: "2999-03-31" }),
+  ]) as unknown as Answer;
+  aim.sideRead = await tool(ownerToken, "get_record", { record: debtors });
+  aim.toldEarly = await tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, reported: true });
+  aim.toldWithRun = await tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, state: "achieved", outcome: "Debtor days are 31." });
+  aim.toldAfter = await tool(ownerToken, "objective_note", { objective: debtors, run: sideRun, reported: true });
+  aim.stoppedAbove = await tool(ownerToken, "objective_save", { objective: capital, stopped: true });
   aim.takenByPerson = await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", assignee: "Connector test owner" });
   await tool(ownerToken, "task_update", { task: "Find why invoices wait nine days", state: "cancelled" });
   const workOn = [aim.saved, aim.above, aim.stock, aim.third].flatMap((r) => [v(r)?.record_id, v(r)?.project]);
@@ -1244,6 +1257,16 @@ try {
     said(aim.workClosed) === "This objective is achieved. The person sets it going again first." && v(aim.stopped)?.state === "stopped"
       && said(aim.underStopped) === "The objective above is no longer being worked on" && v(aim.reopened)?.state === "working" && JSON.stringify(aimNames(aim.cleared)) === "[]",
     { workClosed: aim.workClosed, stopped: aim.stopped, underStopped: aim.underStopped, reopened: aim.reopened, cleared: aim.cleared });
+
+  const sides = aim.side as unknown as Answer[], sideNow = v(aim.sideRead)?.payload?.properties?.objective;
+  check("saves of one objective made at the same moment are all kept, whether they come from its work or from the person",
+    sides.every(ok) && sideNow?.progress?.at(-1)?.says === "Debtor days are 31, from the invoices to 31 March." && sideNow?.by === "2999-03-31"
+      && sideNow?.approaches?.at(-1)?.id === "deposits" && JSON.stringify(sideNow?.needs_you) === '["Choose the deposit."]', { side: aim.side, now: sideNow });
+  check("an objective is marked as reported only once it is achieved, and then with or without its run",
+    said(aim.toldEarly) === "Only an achieved objective is marked as reported." && v(aim.toldWithRun)?.state === "achieved" && v(aim.toldWithRun)?.reported === false
+      && v(aim.toldAfter)?.reported === true, { early: aim.toldEarly, achieved: aim.toldWithRun, after: aim.toldAfter });
+  check("stopping a bigger objective names the smaller ones under it, at every level, that are still being worked on",
+    v(aim.stoppedAbove)?.state === "stopped" && JSON.stringify(v(aim.stoppedAbove)?.still_open?.map((x: { name: string }) => x.name)) === '["Sell the old lamps"]', aim.stoppedAbove);
 
   const w: Record<string, Answer> = {};
   w.project = await tool(ownerToken, "project_create", { title: "Website refresh", description: "A new look for the website.", due: "2026-12-20T17:00:00Z" });
