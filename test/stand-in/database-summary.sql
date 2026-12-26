@@ -261,7 +261,13 @@ insert into fabrik.record(record_id, kind, created_by, scope_id)
  select gen_random_uuid(), (array['activity','decision','model','evidence'])[1+g%4], (select actor from summary_check.who where k='admin'),
   (select scope_id from fabrik.scope where code='sum_b') from generate_series(1,100000) g;
 set session_replication_role=origin;
+alter table fabrik.record alter column scope_id set (n_distinct=1);
 vacuum (analyze) fabrik.record;
+do $t$
+declare seen real:=(select n_distinct from pg_stats where schemaname='fabrik' and tablename='record' and attname='scope_id');
+begin
+ if seen is distinct from 1 then perform pg_temp.fail('the planner does not take fabrik.record for one scope''s records', seen); end if;
+end $t$;
 set role postgres;
 select pg_stat_force_next_flush();
 create table summary_check.records_before as select s.heap_blks_read+s.heap_blks_hit+coalesce(s.idx_blks_read+s.idx_blks_hit,0) as touched,
