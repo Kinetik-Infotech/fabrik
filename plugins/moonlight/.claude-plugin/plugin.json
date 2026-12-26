@@ -1,0 +1,15 @@
+{
+  "name": "moonlight",
+  "version": "0.1.0",
+  "description": "Runs your Moonlight, the private messenger on your own computer, by talking to Claude: catch up, message people, post, and find people by topic or username. What it sends, publishes, changes or deletes waits for your approval on Moonlight's own page.",
+  "author": {
+    "name": "Joel Smalley"
+  },
+  "keywords": [
+    "moonlight",
+    "messages",
+    "posts",
+    "mcp"
+  ],
+  "license": "MIT"
+}

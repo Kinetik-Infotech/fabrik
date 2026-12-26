@@ -119,6 +119,7 @@ plugins/humanizer/*                                 none
 plugins/cloudflare/*                                none
 plugins/animator/*                                  none
 plugins/trip-agent/*                                none
+plugins/moonlight/*                                 none
 scripts/__tests__/*                                 none
 scripts/test.mjs                                    none
 scripts/covers.mjs                                  none

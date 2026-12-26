@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "moonlight": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp/ai-mcp.mjs"
+      ]
+    }
+  }
+}
