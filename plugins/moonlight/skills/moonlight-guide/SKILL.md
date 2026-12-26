@@ -15,7 +15,7 @@ When a `moonlight` tool can do what they ask about, offer to do it.
 
 # Moonlight user guide
 
-This guide covers Moonlight 0.8.0.
+This guide covers Moonlight 0.10.0.
 
 ## What Moonlight is
 
@@ -67,9 +67,10 @@ You can close the browser page and leave Moonlight running. To come back, open `
 
 1. Enter your name and press Continue. This is the name other people see.
 2. Open Profile and press Edit. Add a short description, because you need one before you can search.
-3. Open Search and add a topic, or make a private code to give to one person.
-4. Press "Ask to connect" beside someone you want to talk to. Once they accept, they appear in Contacts and in Messages.
-5. Open Home and press "New post" to share your first post with your connections.
+3. Reserve your username before someone else does. See "Reserve your username".
+4. Open Search and add a topic, or make a private code to give to one person.
+5. Press "Ask to connect" beside someone you want to talk to. Once they accept, they appear in Contacts and in Messages.
+6. Open Home and press "New post" to share your first post with your connections.
 
 ## Your profile
 
@@ -82,6 +83,40 @@ Open Profile and press Edit to change what people see about you. Press Save when
 - **Photo and Background:** a JPEG, PNG or WebP picture for each.
 
 Anyone who searches one of your topics sees your name and your description. Write there only what a stranger may read. Your photo, background and title are shown only to people you are connected to and people who follow you.
+
+## Reserve your username
+
+A username, such as `@rowan`, leads people to you and nobody else. The first person to register a name holds it. The name is a free web address in your own Cloudflare account, such as `moonlight-rowan.pages.dev`, so there is no central list of names.
+
+You need Moonlight on your computer and a free Cloudflare account. If you don't have Moonlight yet, see "Install Moonlight".
+
+1. Open Settings on your computer and press "Register username".
+2. Type the name you want. Use 2 to 30 letters a to z, numbers and single dashes.
+3. Press "Get a token", then "Open Cloudflare". Sign in, or sign up free.
+4. In Cloudflare, press "Continue to summary", then "Create token". Copy the token.
+5. Go back to Moonlight, paste the token and press Register.
+
+If Moonlight asks for a Cloudflare account, your sign-in has more than one. Choose the one that should hold the name. If it says "Taken", someone else has the name, so try another. If it says the name looks taken, "Try anyway" checks with Cloudflare.
+
+Your username gets a small public page with your name, photo and description. To leave those off, untick "Show my name, photo and description" in Profile. People can find you by username while your computer is off.
+
+In Profile, "Copy username" and "Copy link" give you something to put on your website and your other profiles. "Add website" lets people check that a website is yours. Put your username link on that website's home page first.
+
+To change your name, press the pencil beside Username in Profile. Your old name still finds you, and you can keep one old name. To give a name up, press the bin beside it. Someone else could then take it. Give up the old name before you change again.
+
+A username says who holds the name now. It doesn't prove who they are, so compare it with the one on a website you trust.
+
+## Find one person by username
+
+1. Open Search.
+2. Type the username with its @, such as `@rowan`, and press the search button. Without the @, Moonlight searches a topic.
+3. Press "Ask to connect", or press Follow to get their public posts.
+
+This works while the other person is offline. Your request reaches them once you are both online. Cloudflare sees your internet address and the name you looked up, unless you use a VPN.
+
+If they added a website, press Check to see whether it links back to their username. "Has changed hands" means someone else held the name when your Moonlight first met it. Your conversations stay with the person you know, whatever happens to a name.
+
+If you see "Nobody has this username", check the spelling. "Couldn't look it up" means Moonlight couldn't reach Cloudflare, so try again.
 
 ## Find people by topic
 
@@ -123,9 +158,11 @@ Some pairs of networks can't connect directly. This happens mostly with mobile n
 
 ## Follow someone
 
-Following lets you see a person's posts without asking to connect. The person must allow it first. There are two ways.
+Following lets you see a person's posts without asking to connect. The person must allow it first. There are three ways.
 
 **From Search:** if a person allows followers, a Follow button shows beside their name. You must both be searching the same topic. Press Follow.
+
+**From their username:** search for their username, such as `@rowan`, and press Follow. You get their public posts, even while they are offline.
 
 **From their public page:** open Search, enter the page's address under "Follow a page" and press Follow. Their public posts appear on your Home screen straight away, even while they are offline. If they also let anyone follow them, the rest of their posts for followers arrive once you are both online.
 
@@ -182,13 +219,15 @@ When you untick someone, their copies of your posts are deleted the next time yo
 A public page is an ordinary website with your public posts on it. Anyone can open it in any browser, with no Moonlight and no account. It stays up while your computer is off, because it is kept in your own Cloudflare account. Cloudflare's free plan is enough.
 
 1. Open Settings on your computer and tick "Public page".
-2. Press "Get a token". Cloudflare opens a form that is already filled in. Create the token and copy it.
-3. Paste it into "Cloudflare API token", choose your address and press "Turn on". The address ends in `.pages.dev`.
+2. Press "Get a token", then "Open Cloudflare". Press "Continue to summary", then "Create token", and copy the token.
+3. Paste it into Moonlight, choose a username and press "Turn on". The page is then at your username's address. To choose another address ending in `.pages.dev`, press "Use an address without a username".
 4. When you write a post, choose Public.
+
+If you already have a username, tick "Public page" and skip steps 2 and 3.
 
 The page shows your name, photo, description and topics, and your public posts. A paid post shows its title and price only. Your messages, stories, connections and other posts are never uploaded.
 
-Changes reach the page within about a minute. You can add your own domain in Cloudflare. To take the page down, untick "Public page" in Settings and press Delete. Search engines and visitors can keep what they have already seen.
+Changes reach the page within about a minute. You can add your own domain in Cloudflare. To take the page down, untick "Public page" in Settings and confirm. Your username stays yours. Search engines and visitors can keep what they have already seen.
 
 ## Share a post
 
@@ -332,6 +371,8 @@ The Privacy screen has three choices:
 - **Open to new people:** anyone searching your topics can find you.
 - **Connections only:** only your connections can reach you.
 - **Hidden:** nobody can find or reach you, even with the page open.
+
+If you have a username, "Requests by username" lets anyone who finds it ask to connect. Untick it to stop those requests. "Connections only" stops them too.
 
 "Stay visible when the browser is closed" keeps you online while Moonlight is running, even with no page open. Choosing Hidden turns it off.
 
@@ -490,11 +531,26 @@ Open Settings and find Appearance. Choose Light, Dark or Auto. Auto follows your
 
 On a narrow screen, such as a phone, open Settings with the gear button on the Privacy screen. Open Contacts with the button on the Messages screen.
 
+## Delete Moonlight
+
+1. Open Settings on your computer and press the bin beside Delete Moonlight. It lists what will go.
+2. To be able to come back, tick "Keep a copy in Downloads". You can then keep your username too.
+3. Type your name and press Delete Moonlight.
+4. Put the folder it names in the bin.
+
+This deletes your messages, posts, contacts and keys from the computer. An AI app can't do this for you. It also deletes your public page and your username, and removes access from your other devices. If you sell subscriptions, or pay for one, Moonlight asks you to end those first and gives you the links.
+
+If Cloudflare or Stripe doesn't answer, everything stays on your computer so you can try again. Messages and posts that other people already have stay with them.
+
+A copy holds your private keys, so keep it safe. The note inside it says how to come back. If you connected another AI app, remove Moonlight from that app yourself.
+
 ## Limits
 
 - Messages, calls, purchases, tips and new subscriptions need both people online.
 - Your computer takes up to 20 requests to connect a day from people who follow you.
 - Tips, subscriptions and public pages have not been tried with a real Stripe or Cloudflare account yet.
+- Cloudflare holds your username. If you lose your Cloudflare account, the name finds nobody and someone else could take it. Your conversations stay.
+- Someone using a version before 0.9.0 can't look up a username.
 - Moonlight keeps the 50 newest posts from each person, and up to 500 MB of their photos and videos. Posts you bought are kept as well.
 - Up to 500 unread messages from one person are kept. Later ones wait on the sender's computer.
 - Moonlight takes no file that would leave less than 500 MB free on your disk.
