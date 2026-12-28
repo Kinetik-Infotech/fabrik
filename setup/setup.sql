@@ -14048,7 +14048,7 @@ declare b jsonb:=p->'payload'; c jsonb:=p->'payload'->'properties'->'constitutio
 begin
  if p->>'title' !~ '^Constitution: \S' then raise exception 'A constitution''s title starts "Constitution: "' using errcode='22023'; end if;
  if length(btrim(b->>'decision'))=0 then raise exception 'A constitution states the purpose' using errcode='22023'; end if;
- perform fabrik_private.require_object(c,array['version','boundaries','risk','capital','autonomy','review']);
+ perform fabrik_private.require_object(c,array['version','boundaries','risk','capital','autonomy','review'],array['principles']);
  if c->'version'<>'1'::jsonb then raise exception 'A constitution''s version is 1' using errcode='22023'; end if;
  perform fabrik_private.require_array(c,'boundaries',20);
  for x in select value from jsonb_array_elements(c->'boundaries') loop
@@ -14059,6 +14059,19 @@ begin
  end loop;
  if (select count(distinct y->>'id') from jsonb_array_elements(c->'boundaries') y)<>jsonb_array_length(c->'boundaries') then
   raise exception 'Each boundary has its own id' using errcode='22023';
+ end if;
+ if c ? 'principles' then
+  perform fabrik_private.require_array(c,'principles',7);
+  for x in select value from jsonb_array_elements(c->'principles') loop
+   perform fabrik_private.require_object(x,array['id','title','text']);
+   perform fabrik_private.require_text(x,'id',false,40,true);
+   perform fabrik_private.require_text(x,'title',false,60,true);
+   perform fabrik_private.require_text(x,'text',false,600,true);
+   if (x->>'id') !~ '^[a-z0-9][a-z0-9_-]*$' then raise exception 'A principle''s id holds lower-case letters, digits, - and _' using errcode='22023'; end if;
+  end loop;
+  if (select count(distinct y->>'id') from jsonb_array_elements(c->'principles') y)<>jsonb_array_length(c->'principles') then
+   raise exception 'Each principle has its own id' using errcode='22023';
+  end if;
  end if;
  perform fabrik_private.require_text(c,'risk',false,2000);
  if c->'capital'<>'null'::jsonb then
@@ -14519,7 +14532,8 @@ begin
  v:=fabrik_private.constitution_latest();
  if v.version_id is null or v.payload->'properties'->>'trashed_at' is not null then return null; end if;
  return jsonb_build_object('record_id',v.record_id,'version_id',v.version_id,'version_number',v.version_number,'title',v.title,
-  'purpose',v.payload->>'decision','boundaries',v.payload->'properties'->'constitution'->'boundaries',
+  'purpose',v.payload->>'decision','principles',coalesce(v.payload->'properties'->'constitution'->'principles','[]'::jsonb),
+  'boundaries',v.payload->'properties'->'constitution'->'boundaries',
   'autonomy',v.payload->'properties'->'constitution'->'autonomy','saved_at',v.recorded_at,
   'owner_actor_id',fabrik_private.current_owner(),'owner_name',fabrik_private.actor_name(fabrik_private.current_owner()),
   'you_own',fabrik_private.current_owner() is not distinct from a.actor_id);
@@ -15816,5 +15830,5 @@ revoke all on function fabrik_private.send_later_task(fabrik_private.send_later)
  fabrik_private.send_later_take(integer,text) from public, anon, authenticated, service_role;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles');
 

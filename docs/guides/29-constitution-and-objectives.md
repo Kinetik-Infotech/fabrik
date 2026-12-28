@@ -2,9 +2,9 @@
 
 # The constitution and your objectives
 
-<!-- Also called: constitution; company constitution; company rules; purpose; boundaries; what Claude may do without asking; who owns fabrik; owner; pass ownership on; objective; objectives; hand Claude a result; reduce our debtor days; improve our working capital; how are my objectives going; let Claude decide what to do -->
+<!-- Also called: constitution; company constitution; company rules; purpose; mission; mission statement; principles; values; what we want to be known for; reputation; boundaries; what Claude may do without asking; who owns fabrik; owner; pass ownership on; objective; objectives; hand Claude a result; reduce our debtor days; improve our working capital; how are my objectives going; let Claude decide what to do -->
 
-A business's constitution says what the business is for and where its limits are. It is one record, and only the owner can change it. Claude reads it at the start of every conversation and works within it.
+A business's constitution says what the business is for, how it behaves and where its limits are. It is one record, and only the owner can change it. Claude reads it at the start of every conversation and works by it.
 
 An objective is a result you hand to Claude when you don't know how to get it, such as "Reduce our debtor days". Claude works out how, and reports back once it's achieved.
 
@@ -12,16 +12,19 @@ Both work in any Claude app with fabrik's connector.
 
 ## 1. What the constitution holds
 
-- **The purpose:** what the business is for, in your words.
+- **Your mission:** what the business is for, in your words. fabrik's tools call it the purpose.
+- **Your principles:** up to 7 statements of how the business behaves and what you want it to be known for, such as "I only sell what I use myself". They are your reputation, written down.
 - **The boundaries:** up to 20 things the business never does, such as "Never sell on credit".
 - **The risk:** the risk you accept.
 - **The capital:** how much is available, and over what period. You can leave it out.
 
+A principle guides a choice, and a boundary rules one out. Say your principle is "Small and careful before big", and two makers both fit your boundaries. Claude recommends the one that takes a first order of 200 units over the one that wants 5,000, and says that principle decided it.
+
 ## 2. Writing the constitution
 
-Say "Write our constitution". Claude asks for each part, one question at a time. It then shows you the whole constitution, and saves it once you approve.
+Say "Write our constitution". Claude asks for each part, one question at a time. For your principles it asks what you want the business to be known for, and offers a draft for you to change. It then shows you the whole constitution, and saves it once you approve.
 
-To change it later, say what changes, such as "Add a boundary: never email a customer after 6pm". Claude shows the change, and saves it once you approve. Each save is a new version, and the earlier ones stay in the record's history.
+To change it later, say what changes, such as "Add a principle: honest about what the product does" or "Add a boundary: never email a customer after 6pm". Claude shows the change, and saves it once you approve. Each save is a new version, and the earlier ones stay in the record's history.
 
 ## 3. The owner
 
@@ -44,6 +47,8 @@ Within an objective you've approved, Claude decides the tasks and gives them to 
 ## 5. Boundaries in a conversation
 
 Claude treats each boundary as a refusal. When you ask for something a boundary forbids, it says which boundary, and doesn't do the work. To allow it, the owner changes the constitution first.
+
+A principle isn't a refusal. When you ask for something that goes against one, Claude says which principle and asks whether to go on.
 
 ## 6. Handing Claude an objective
 

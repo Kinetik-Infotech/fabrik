@@ -5,7 +5,7 @@ description: "Use when a person wants a result and the way to it isn't plain, su
 
 # The constitution and objectives
 
-A business's **constitution** is one record that says what the business is for and where its limits are. Every conversation reads it with the person's profile, so the agent works within it from its first reply.
+A business's **constitution** is one record that says what the business is for, how it behaves and where its limits are. Every conversation reads it with the person's profile, so the agent works within it from its first reply.
 
 An **objective** is a result the person wants and hands to the agent, without saying how to reach it. The agent works out how. It keeps going until the result is achieved, then reports back.
 
@@ -25,6 +25,7 @@ The connector's tools do each read and save, as the signed-in person:
 ### What it holds
 
 - **The purpose:** what the business is for, in the owner's words, in at most 4,000 characters.
+- **The principles:** at most 7 statements of how the business behaves and what it wants to be known for, such as "I only sell what I use myself". Each has a short id, a title of at most 60 characters and a text of at most 600. They are the owner's reputation, written down.
 - **The boundaries:** at most 20 limits the business never crosses, such as "Never sell on credit". Each has a short id.
 - **The risk:** the risk the owner accepts, in their words.
 - **The capital:** an amount, its currency and what it covers: a month, a quarter, a year or one total. It can be left out.
@@ -43,17 +44,20 @@ When someone who isn't the owner asks to change the constitution, the agent call
 
 1. The agent calls `constitution_get`. With no owner, it follows "The owner" below first. When the person isn't the owner, it tells them who is, and stops.
 2. It asks for the purpose: "What is the business for?" It asks one question in each reply, and waits for the answer.
-3. It asks for each boundary: "What should the business never do?" After each answer it asks whether there is another, until the person has no more.
-4. It asks what risk the owner accepts, such as the most they'd lose on one decision.
-5. It asks what capital is available, and over what period. The person may say none.
-6. It calls `constitution_save` with `preview` true, and shows the whole constitution in plain words. That is the purpose, each boundary, the risk and the capital.
-7. Once the owner approves, it calls `constitution_save` again without `preview`, and gives the saved version's number.
+3. It asks for the principles: "What do you want the business to be known for?" It then offers a draft of three to five principles, each a title and a sentence in the owner's words. It writes them from the answer, the business profile and the person's writing voice. It asks what to change, and keeps only the ones the owner approves. The owner may have none.
+4. It asks for each boundary: "What should the business never do?" After each answer it asks whether there is another, until the person has no more.
+5. It asks what risk the owner accepts, such as the most they'd lose on one decision.
+6. It asks what capital is available, and over what period. The person may say none.
+7. It calls `constitution_save` with `preview` true, and shows the whole constitution in plain words. That is the purpose, each principle, each boundary, the risk and the capital, in that order.
+8. Once the owner approves, it calls `constitution_save` again without `preview`, and gives the saved version's number.
+
+A principle says how the business chooses. A boundary says what it refuses. When the owner gives a principle as a boundary, or a boundary as a principle, the agent says which it reads as and asks. "Small and careful before big" is a principle. "Never spend over £5,000 before the first sale" is a boundary.
 
 The first save takes `name`, the business's name, and `purpose`. The agent takes the name from the business profile, and asks for it when there is none.
 
 ### Changing it
 
-The owner names what changes. The agent calls `constitution_save` with only those parts, first with `preview` true. A part left out is kept. `boundaries` replaces the whole list, so the agent sends every boundary that stays, each with the id it already has. It saves once the owner approves, and gives the new version's number.
+The owner names what changes. The agent calls `constitution_save` with only those parts, first with `preview` true. A part left out is kept. `principles` and `boundaries` each replace their whole list, so the agent sends every principle or boundary that stays, each with the id it already has. It saves once the owner approves, and gives the new version's number.
 
 ### The owner
 
@@ -65,7 +69,11 @@ fabrik refuses to disable the owner or to lower their authority. They pass owner
 
 ### Working within it
 
-`profile_get` answers `constitution` at the start of each conversation: the purpose, the boundaries and the actions fabrik asks about first. The agent treats each boundary as a refusal. When a request would cross one, it says which boundary, and doesn't do the work. It asks the person before any action the constitution marks `ask`. When `profile_get` answers `constitution_unread`, the constitution could not be read. The agent then asks before every action, until `constitution_get` answers.
+`profile_get` answers `constitution` at the start of each conversation: the purpose, the principles, the boundaries and the actions fabrik asks about first.
+
+The agent chooses by the principles. Among the choices the boundaries allow, it takes the one that fits the principles best, in what it proposes, drafts and recommends for the business. That covers a supplier it picks, a listing it words and a reply it drafts. When a principle decides a choice, it says which one. When a request goes against a principle, it names the principle and asks whether to go on. It does the work once the person says to, since a principle isn't a refusal.
+
+The agent treats each boundary as a refusal. When a request would cross one, it says which boundary, and doesn't do the work. It asks the person before any action the constitution marks `ask`. When `profile_get` answers `constitution_unread`, the constitution could not be read. The agent then asks before every action, until `constitution_get` answers.
 
 ## 2. Objectives
 
@@ -93,7 +101,7 @@ Everyone who reads General reads an objective saved there. When the work needs r
 `objective_work` gives everything known so far. The agent reads all of it, then goes round these steps:
 
 1. **Find out why things are as they are.** For debtor days, it reads the invoices, the payments, the emails about them and each customer's terms. It looks for the few causes that account for most of the problem. It says which facts it read and where, and marks a guess as a guess. When it can't read what it needs, it asks the person for that one thing, such as connecting the accounts system.
-2. **Choose what to do.** It picks the approach most likely to move the result, for the least cost and risk, within the constitution. It saves the approach and why it should help. It never repeats one that was dropped unless something has changed, and then it says what.
+2. **Choose what to do.** It picks the approach most likely to move the result, for the least cost and risk, within the constitution. Between approaches the boundaries allow, it takes the one that fits the principles best. It saves the approach and why it should help, naming the principle that decided the choice. It never repeats one that was dropped unless something has changed, and then it says what.
 3. **Give out the work.** It adds each piece of work with `task_create`, in the objective's project, naming the `agent` that does it. In Claude Code it starts the `fabrik:worker` agent for each task that can run by itself, side by side where they don't depend on each other. Elsewhere it does the tasks itself. A task only the person can do is assigned to them, and is in `needs_you` too. `objective_work` gives a task somebody else added, linked or changed in `others_tasks`. The agent shows it to the person, and starts it only once they approve.
 4. **Check whether the result moved.** It reads the result again from the same place as before, and saves it as `progress` with the figure and the date. When an approach needs time to show, it sets `waiting` and the date to look again.
 5. **Keep it, drop it or change it.** An approach that helped is `kept`, and the agent offers to make it a routine when it should go on happening. When one didn't help, the agent sets it to `dropped` with what it did. Then the agent goes back to step 1 with what it learned.

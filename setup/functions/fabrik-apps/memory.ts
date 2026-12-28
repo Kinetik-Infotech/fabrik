@@ -179,8 +179,9 @@ const profileGet = tool({
     "Answers profile, null when none is saved yet, else record_id, title, saved_at and properties: givenName, familyName, role, expertise, timezone, " +
     "locale, email, telephone and agentName where known, and preferences, each under category.key with its category, key, value, source (explicit or behavioural) " +
     "and observedAt. agentName is the name the person gave their fabrik agent. profile_update sets them. A profile someone else changed last is not used: profile is null and note says so. " +
-    "It also answers constitution, the business's constitution in force, or null: record_id, version_number, purpose, boundaries and autonomy. " +
+    "It also answers constitution, the business's constitution in force, or null: record_id, version_number, purpose, principles, boundaries and autonomy. " +
     "When the constitution could not be read it answers constitution_unread: ask the person before every action until constitution_get answers. " +
+    "Among the choices the boundaries allow, take the one that fits the principles best, and say which principle a request goes against before going on. " +
     "Treat each boundary as a refusal, and ask the person before any action whose autonomy is ask. " +
     "It answers objectives when there is something to tell the person about a result they handed to you: each with record_id, name, state, needs_you, what you need from them, " +
     "and outcome when it was achieved. Tell them after answering their message, and save each achieved one you told them about with objective_note and reported true.",
