@@ -16,14 +16,14 @@ function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const code = [/\nvar TURN_UNCLAIMED_MS[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
-    ...["turnNow", "turnWaits", "piecesOf", "personToMove", "over", "step", "stateLine", "linesBefore", "cpFor", "strayed"].map(take)].join("\n");
-  const calls = [];
+    ...["turnNow", "turnWaits", "piecesOf", "personToMove", "choosing", "over", "step", "stateLine", "linesBefore", "cpFor", "strayed"].map(take)].join("\n");
+  const calls = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const sandbox = {
     S, calls, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, GOOD_CP: 50, MATE_CP: 100000,
     board: { turn: () => (S.moves.length % 2 ? "b" : "w"), inCheck: () => false, fen: () => `fen after ${S.moves.length} moves` },
     engineMove: (fen, rating) => { calls.push(["engineMove", fen, rating]); return Promise.resolve("e7e5"); },
     read: (name, args) => { calls.push([name, args]); return Promise.resolve({ version_number: 4, claude_turn: { ply: args.ply, ready_at: new Date(NOW).toISOString() }, now: NOW }); },
-    tookClock() {}, tell() {}, spoken: (san) => san, ENDS: {}, PROGRESS: null, $: () => ({ textContent: "" }),
+    tookClock() {}, tell() {}, spoken: (san) => san, ENDS: {}, MARKS, PROGRESS: null, $: () => ({ textContent: "" }),
     analyse() { throw new Error("the position is scored already"); }, scoreAndSave() { throw new Error("the move is scored already"); },
   };
   sandbox.Date = class extends Date { static now() { return sandbox.clock; } };
@@ -63,6 +63,32 @@ test("Claude's turn button shows after 15 seconds unclaimed, or 60 seconds claim
   assert.equal(card.turnWaits(), true);
   card.S.moves.push({ ply: 2, uci: "e7e5", san: "e5", by: "claude" });
   assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Claude played e5. Your move."], "Claude's move ends its turn");
+});
+
+test("the card counts 15 seconds from the end of Claude's thinking time, and says Claude is thinking until then", async () => {
+  const card = cardParts(afterE4());
+  await card.step();
+  card.S.claude_turn.think_ms = 20_000;
+  card.clock = NOW + 34_999;
+  assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Claude is thinking…"]);
+  card.clock = NOW + 35_000;
+  assert.equal(card.turnWaits(), true);
+});
+
+test("in a training game, a marked move of the person's asks to take it back or play on, until they play on", async () => {
+  const S = afterE4();
+  S.training = true;
+  S.moves[0].mark = "blunder";
+  const card = cardParts(S);
+  await card.step();
+  card.S.claude_turn.claimed_at = new Date(NOW).toISOString();
+  card.clock = NOW + 300_000;
+  assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Blunder. Redo the move, or play on?"]);
+  card.S.claude_turn = { ply: 2, ready_at: new Date(card.clock).toISOString(), play_on: true };
+  assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Claude's move."]);
+  card.S.training = false;
+  delete card.S.claude_turn.play_on;
+  assert.equal(card.stateLine(), "Claude's move.", "a rated game never asks");
 });
 
 test("the card's review lists Claude's f6 over the advice e5, which cost 0.9 pawns and which Pat punished, as chess.ts's claude_play does", () => {

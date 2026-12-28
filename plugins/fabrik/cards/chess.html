@@ -192,10 +192,11 @@ var TURN_UNCLAIMED_MS = 15000, TURN_CLAIMED_MS = 60000;
 function turnNow() { var t = S && S.claude_turn; return t && t.ply === S.moves.length + 1 && !over() ? t : null; }
 function turnWaits() {
   var t = turnNow();
-  if (!t) return false;
+  if (!t || choosing()) return false;
   var now = Date.now() + SKEW;
-  return t.claimed_at ? now - Date.parse(t.claimed_at) >= TURN_CLAIMED_MS : now - Date.parse(t.ready_at) >= TURN_UNCLAIMED_MS;
+  return t.claimed_at ? now - Date.parse(t.claimed_at) >= TURN_CLAIMED_MS : now - Date.parse(t.ready_at) - (t.think_ms || 0) >= TURN_UNCLAIMED_MS;
 }
+function choosing() { var t = turnNow(), last = S && S.moves[S.moves.length - 1]; return !!(t && S.training && !t.play_on && last && last.mark && !isClaudes(last)); }
 function rebuild() {
   board = new Chess(S.start_fen);
   S.moves.forEach(function (m) { board.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] }); });
@@ -216,7 +217,7 @@ function clockNow() {
   var running = over() || !c.turn_started_at ? null : sideAt(c.ply);
   var until = movedLocal && S.moves.length > c.ply ? movedLocal : Date.now();
   var used = running ? Math.max(0, until + SKEW - Date.parse(c.turn_started_at)) : 0;
-  if (running && running !== S.person_colour) used = Math.min(used, CLAUDE_TURN_MOST_MS);
+  if (running && running !== S.person_colour) used = Math.min(used, CLAUDE_TURN_MOST_MS + ((S.claude_turn || {}).think_ms || 0));
   return { white: Math.max(0, c.white_ms - (running === "white" ? used : 0)), black: Math.max(0, c.black_ms - (running === "black" ? used : 0)), running: running };
 }
 function clockText(ms) { var t = Math.ceil(ms / 1000); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }
@@ -252,7 +253,7 @@ function levelOf(rating) {
 function drawSub() {
   var sub = $("cb-sub");
   if (S.kind === "lesson") { sub.textContent = "Find the best move."; return; }
-  sub.textContent = "You play " + S.person_colour + " against Claude at ";
+  sub.textContent = (S.training ? "Training. " : "") + "You play " + S.person_colour + " against Claude at ";
   if (!LEVELS.length) { sub.appendChild(document.createTextNode(S.rating + ".")); return; }
   var b = document.createElement("button");
   b.type = "button"; b.className = "cb-level"; b.id = "cb-level";
@@ -654,13 +655,14 @@ function stateLine() {
     var won = S.result === (S.person_colour === "white" ? "1-0" : "0-1");
     var who = S.result === "1/2-1/2" ? "" : won ? " You won." : " Claude won.";
     return "Game over. " + (ENDS[S.status] || S.status) + (S.status === "draw" && S.draw_reason ? " by " + S.draw_reason : "") + "." + who +
-      (PROGRESS ? " Your rating is " + PROGRESS.rating + "." : "");
+      (PROGRESS && !S.training ? " Your rating is " + PROGRESS.rating + "." : "");
   }
   var last = S.moves[S.moves.length - 1], played = isClaudes(last) && last.san ? "Claude played " + spoken(last.san) + ". " : "";
   if (personToMove()) return (busy && !played ? "Claude is looking at your move…" : played + "Your move.") + (board.inCheck() ? " You are in check." : "");
   var t = turnNow();
+  if (choosing()) return MARKS[last.mark] + ". Redo the move, or play on?";
   if (turnWaits()) return "Claude isn't answering. Press Claude's turn to tell Claude it's its move.";
-  return t && t.claimed_at ? "Claude is thinking…" : "Claude's move.";
+  return t && (t.claimed_at || t.think_ms) ? "Claude is thinking…" : "Claude's move.";
 }
 function draw() {
   if (!S) return;
@@ -669,7 +671,7 @@ function draw() {
   $("cb-question").hidden = S.kind !== "lesson";
   if (S.lesson) $("cb-question").textContent = S.lesson.question;
   drawBoard(); drawMoves(); drawClocks(); drawScore();
-  if (buttonsOver !== null && buttonsOver !== over()) buttons();
+  if (buttonsOver !== null && (buttonsOver !== over() || buttonsChoosing !== choosing())) buttons();
   $("cb-state").textContent = stateLine();
 }
 
@@ -854,7 +856,7 @@ function took(r) {
 }
 function takeBack(b) {
   if (!S || over() || S.kind !== "game") return;
-  if (busy || !personToMove()) { tell("Wait for my move first, then take yours back."); return; }
+  if (busy || (!personToMove() && !choosing())) { tell("Wait for my move first, then take yours back."); return; }
   var at = S.moves.length;
   while (at > 0 && isClaudes(S.moves[at - 1])) at--;
   if (!at) { tell("You have no move to take back."); return; }
@@ -885,9 +887,26 @@ function switchGame(b, name, args, said) {
     begin(r);
     $("fk-acts").hidden = true;
     tell(said(r));
-    reported(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new game" : "opened the game in play") + ", game_id " + r.game_id +
+    reported(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" : "opened the game in play") + ", game_id " + r.game_id +
       ": the person plays " + S.person_colour + ", " + counted(S.moves.length, "move") + " played.", { game_id: GAME });
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; b.disabled = false; advance(); });
+}
+function playOn(b) {
+  if (busy || !choosing()) return;
+  busy = true; b.disabled = true;
+  read("card_chess_play_on", { game_id: GAME, pass: PASS }).then(function (r) {
+    VERSION = r.version_number; S.claude_turn = r.claude_turn || undefined; tookClock(r);
+  }, function (e) { tell(String(e && e.message || e), true); return resync(); }).then(function () { busy = false; b.disabled = false; draw(); });
+}
+var trainAsked = false;
+function training(b) {
+  if (S.kind === "game" && !over() && S.moves.length && !trainAsked) {
+    trainAsked = true; tell("Press Training again to leave this game and start a training game.");
+    setTimeout(function () { trainAsked = false; }, 5000);
+    return;
+  }
+  trainAsked = false;
+  switchGame(b, "card_chess_new", { game_id: GAME, training: true, pass: PASS }, function () { return "A training game. You play " + S.person_colour + "."; });
 }
 var newAsked = false;
 function newGame(b) {
@@ -912,15 +931,19 @@ function resign(b) {
     reported("card_chess_save", true, "The person resigned the game.", { game_id: GAME });
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { b.disabled = false; });
 }
-var buttonsOver = null;
+var buttonsOver = null, buttonsChoosing = false;
 function buttons() {
-  buttonsOver = over();
+  buttonsOver = over(); buttonsChoosing = choosing();
   var row = $("cb-acts"), menu = $("fk-acts");
   row.innerHTML = "";
   var play = S.kind === "lesson" ? [
     { label: "Next lesson", icon: "plus", ask: "Give me my next chess lesson." },
     { label: "Back to my game", icon: "refresh", press: backToGame },
-  ] : buttonsOver ? [] : [
+  ] : buttonsOver ? [] : buttonsChoosing ? [
+    { label: "Redo move", icon: "undo", press: takeBack },
+    { label: "Play on", icon: "refresh", press: playOn },
+    { label: "Resign", king: true, press: resign },
+  ] : [
     { label: "Hint", icon: "clue", press: hint },
     { label: "Redo move", icon: "undo", press: takeBack },
     { label: "Resign", king: true, press: resign },
@@ -948,6 +971,7 @@ function buttons() {
   actions(S.kind === "lesson" ? [] : [
     { label: "Review the game", icon: "note", press: review, main: buttonsOver },
     { label: "New game", icon: "plus", press: newGame },
+    { label: "Training", icon: "clue", press: training },
     { label: SHOW_SCORE ? "Hide the score" : "Show the score", icon: SHOW_SCORE ? "close" : "search", press: function () { keepShowScore(!SHOW_SCORE); buttons(); draw(); } },
   ]);
   menu.hidden = !buttonsOver;

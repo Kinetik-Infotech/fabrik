@@ -2,7 +2,7 @@
 
 # Chess
 
-<!-- Also called: chess; play chess; chess lessons; chess coach; chess engine; what Claude noted about my chess -->
+<!-- Also called: chess; play chess; chess lessons; chess coach; chess engine; chess training; practice game; what Claude noted about my chess -->
 
 Claude plays chess with you on the chess card, and coaches you as you play. A chess engine advises Claude on each move and scores every position. Claude chooses its own moves, at your level, the way a person at that level would play. Claude explains your moves and sets you lessons.
 
@@ -18,7 +18,15 @@ Each game has a chess clock: 15 minutes each, plus 10 seconds for every move. Th
 
 The clock starts with your first move. When your time runs out, you lose. Claude reads the same clock as the card, so ask "How much time do I have?" whenever you like. Taking a move back gives no time back.
 
-The clock keeps running when you close the board. Claude moves only while the board is open, so Claude's clock counts at most 30 seconds of each turn. When you open a game whose time ran out meanwhile, Claude says so and starts a new one.
+The clock keeps running when you close the board. Claude moves only while the board is open, so Claude's clock counts its thinking time and at most 30 seconds more on each turn. When you open a game whose time ran out meanwhile, Claude says so and starts a new one.
+
+Claude takes time over its moves too, up to about a minute. A Master thinks longer than a Beginner. Claude answers faster in the opening, and slows down when it is ahead of you on the clock, so the two clocks stay close.
+
+### Training games
+
+Ask for a training game, such as "Let's play a training game", or press More, then Training. It has no clock, and it doesn't count towards your rating or your games won and lost.
+
+Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude tells you before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
 
 ## 2. Your level
 
@@ -70,11 +78,11 @@ Press Review the game. The card lists the move where the game turned and each mo
 
 The review also shows Where I played my own way. It lists each move where Claude chose other than the engine and it cost Claude something, or where Claude played against one of your habits. Each one gives the engine's move, Claude's reason, what it cost, and whether you punished it.
 
-Press New game to start another game at your level, with the same colour and clock. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
+Press New game to start another game at your level, with the same colour and clock, or Training for a training game. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
 
 ## 7. Claude's notes on you
 
-Claude keeps notes on how you play, such as "Brings the queen out early as white", and uses them in later games. After each game it reviews, it saves what it noticed beside your progress, and tells you in one line. It keeps at most 12 habits, each with a few moves from your games that showed it. The notes are in your private scope, so only you can read them.
+Claude keeps notes on how you play, such as "Brings the queen out early as white", and uses them in later games. After each game it reviews, except a training game, it saves what it noticed beside your progress, and tells you in one line. It keeps at most 12 habits, each with a few moves from your games that showed it. The notes are in your private scope, so only you can read them.
 
 Claude uses its notes more the stronger the level. A Beginner barely uses them, and a Master plays straight at a weakness they show. Ask Claude "What have you noticed about my play?" to hear them. Say "forget that" about one, or "forget your notes on me", and Claude deletes them.
 

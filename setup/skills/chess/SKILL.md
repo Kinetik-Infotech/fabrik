@@ -1,6 +1,6 @@
 ---
 name: chess
-description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers Claude choosing its own moves, the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, the review after a game, chess lessons and named openings. Covers the connector's chess tools and the chess card.
+description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers Claude choosing its own moves, the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, training games with coaching and no clock, the review after a game, chess lessons and named openings. Covers the connector's chess tools and the chess card.
 ---
 
 # Chess
@@ -23,7 +23,7 @@ The person may ask about a move that wasn't played, such as "what if I play bish
 - **Agent:**
   1. Calls `show_chess`. It gives `level` when the person names one, such as "play me at Expert", and `colour` as `white`, `black` or `random` when they choose one. It gives `rating` only when the person names a number, for that game alone.
   2. Without `game_id`, `show_chess` opens the person's newest game in play, or starts a new one. It gives `new_game` true when the person asks for a new game while one is in play.
-  3. A new game has a chess clock of 15 minutes each, plus 10 seconds a move. The agent gives `minutes` and `increment_s` only when the person names a time, such as "play me at 10 minutes", and `minutes` 0 when they ask for no clock.
+  3. A new game has a chess clock of 15 minutes each, plus 10 seconds a move. The agent gives `minutes` and `increment_s` only when the person names a time, such as "play me at 10 minutes", and `minutes` 0 when they ask for no clock. It gives `training` true when they ask for a training game, as section 14 says.
   4. Once in a conversation, before its first `chess_wait`, it calls `chess_progress`. When that gives won, lost and drawn all 0, the person has never finished a game. The agent then tells them once how to play without permission prompts. In Manual mode, Claude asks before it uses a tool set to **Needs approval**. In Auto mode, it asks when its own check flags the action as risky. In Claude's connectors, at claude.ai/customize/connectors, the person opens `fabrik`, then its **Permissions** tab. Under **Tool permissions**, they set the chess tools to **Always allow**. They are `show_chess`, `chess_move`, `chess_wait`, `chess_point`, `chess_game`, `chess_progress`, `chess_lesson` and `chess_opening`, and `read_skill`, which reads this skill.
   5. Says in one line what the card shows. In a game in play, it then listens for the person's moves, as section 4 says.
 - **Evidence:** the game's record, and `game_id` in the result.
@@ -32,7 +32,11 @@ On a voice call, `show_chess` isn't among the agent's tools, so the agent can't 
 
 ## 2. The chess clock
 
-fabrik keeps the clock by its own time, so the card and the agent read the same numbers. The clock starts with the first move. The side to move uses its time, and each move adds the increment to the mover's time. Claude moves only once the open card has saved its advice, so Claude's clock counts at most 30 seconds of each turn. The agent chooses its move promptly.
+fabrik keeps the clock by its own time, so the card and the agent read the same numbers. The clock starts with the first move. The side to move uses its time, and each move adds the increment to the mover's time. Claude's clock counts its thinking time, and at most 30 seconds more, since Claude moves only once the open card has saved its advice. The agent chooses its move promptly.
+
+Claude takes time over each move, as a person at its level would, so the person isn't always the one short of time.
+
+fabrik sets the thinking time when the card saves the advice, up to a minute. It grows with the level, with the time left and with Claude's lead on the clock. It is shorter in the opening and when one move is clearly best, and longer when several are close. Until it has passed, `chess_wait` gives `thinking_s` and no `your_turn`, and the listener prints nothing. The agent says nothing about it, and answers the person if they speak. A game with no clock has no thinking time.
 
 A take-back gives no time back. The person's time used on the current turn stays used, and each taken-back move's increment comes off. The person's turn then starts again. After the person's time ran out, a take-back ends the game on time.
 
@@ -70,7 +74,7 @@ The person moves on the card by dragging a piece or by tapping it and then its s
 - **Agent:**
   1. Calls `chess_move` with `game_id` and `move`, the move as the person said it, written in standard algebraic notation: `Nf3`, `exd5`, `O-O`.
   2. When `chess_move` refuses the move as illegal or ambiguous, says why in one line and asks again. It never picks another move for the person.
-  3. When the result has `your_turn`, plays Claude's move, as "Claude's turn" below says. When it has none, the card hasn't saved the advice yet: the agent calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave, and it gives `your_turn`.
+  3. When the result has `your_turn`, plays Claude's move, as "Claude's turn" below says. When it has none, the card hasn't saved the advice yet, or Claude is still thinking. In Claude Code, with the listener running, the agent ends its turn. Elsewhere, it calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave, and it gives `your_turn`.
 - **Evidence:** the move in `chess_game`, with `by` `claude_for_person`.
 
 ### Listening in Claude Code
@@ -126,7 +130,7 @@ It also gives each move in SAN and who made it: `person`, `claude`, `claude_for_
 
 The card marks a move as a blunder when it loses 3 pawns or more of the score. It marks a missed chance when the move loses 2 pawns or more, or misses a mate the engine found.
 
-While a game is in play, `chess_game` leaves out the lines of the position the person is about to move in. That way it never hands them the answer. An earlier move's lines stop at that position too. It also leaves out the lines of each position Claude moved in, and the advice, reason and habit of each of Claude's moves. Once the game is over, it gives them all.
+While a game is in play, `chess_game` leaves out the lines of the position the person is about to move in. That way it never hands them the answer. An earlier move's lines stop at that position too. It also leaves out the lines of each position Claude moved in, and the advice, reason and habit of each of Claude's moves. A training game gives the reasons. Once the game is over, it gives them all.
 
 The person may ask during the game why Claude played a move. The agent answers in character, from the reason it gave, as that player would put it. It never says what the engine preferred until the game is over.
 
@@ -236,3 +240,18 @@ In this order for a beginner:
 6. Checkmate patterns: the back-rank mate, the smothered mate, mate with a queen and king, and mate with a rook and king.
 7. Planning: weak squares, open files, pawn structure and a good piece against a bad one.
 8. Endgames: king and pawn against king, the opposition, rook endgames and the active king.
+
+## 14. Training games
+
+A training game has no clock and doesn't count towards the person's rating, their won, lost and drawn games, or the notes in section 9. The agent plays at the person's level, as in any game, and coaches as they play.
+
+- **Person:** asks for a training or practice game, or presses Training on the card.
+- **Agent:**
+  1. Calls `show_chess` with `training` true. It opens the training game in play, or starts one.
+  2. Listens for each move, as section 4 says. On Claude's turn, `your_turn` has `coaching`: the person's `move`, its `mark`, what it `cost`, `better_move` when it cost half a pawn or more, and `offer_take_back`.
+  3. When `offer_take_back` is false, says in a sentence or two what the person's move does. When it cost something, it names `better_move` and says why. Then it plays Claude's move, and explains what the move does and what it threatens.
+  4. When `offer_take_back` is true, doesn't move. It says kindly that the move is a serious mistake, and what it lets Claude do, from `lines`. It doesn't name the better move unless asked. Then it asks whether to take the move back or play on.
+  5. When the person takes it back, calls `chess_move` with `take_back` true. When they play on, plays Claude's move with `mine` true. The card's Redo move and Play on do the same, and the agent hears them as it hears a move.
+- **Evidence:** `training` in `chess_game`, and the same rating in `chess_progress`.
+
+The agent uses plain words, and explains a chess term the first time it says one. It points with `chess_point` as it explains. The person may ask anything between moves, for as long as they like. A hint works as section 6 says. When the game ends, the agent reviews it as section 8 says, and saves no notes.

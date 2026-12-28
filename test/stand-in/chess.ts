@@ -143,10 +143,13 @@ try {
       connector: async (name: string, args: Record<string, unknown>) => JSON.parse((await call(name, args)).content[0].text),
       sleep: (ms: number) => new Promise<void>((done) => { if (!over) setTimeout(done, ms); }) });
   });
-  let pass = "";
-  const card = async (name: string, args: Record<string, unknown>) => {
+  let pass = "", skipped = 0;
+  const realNow = Date.now;
+  Date.now = () => realNow() + skipped;
+  const card = async (name: string, args: Record<string, unknown>, asIs = false) => {
     const r = await call("card_call", { card: "chess", name, arguments: { ...args, pass } });
     if (v(r)?.pass) pass = v(r).pass;
+    if (name === "card_chess_advice" && !asIs) skipped += v(r)?.claude_turn?.think_ms ?? 0;
     return r;
   };
   const game = async (id: string, hint = false) => v(await call("chess_game", { game_id: id, ...(hint ? { hint } : {}) }));
@@ -567,13 +570,14 @@ try {
       && atStart?.clock?.you === "15:00" && atStart.clock.claude === "15:00" && atStart.clock.running === null, { card: fourthGame?.clock, text: textOf(fourth), clock: atStart?.clock });
   const opened = v(await card("card_chess_save", { game_id: fid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) }, moved_ms_ago: 0 }));
   await new Promise((r) => setTimeout(r, 1500));
-  const answeredAt = v((await claudePlays(fid, 2, "e7e5", { score: { score_cp: 25, lines: lines(["g1f3"]) } })).saved);
+  const answering = await claudePlays(fid, 2, "e7e5", { score: { score_cp: 25, lines: lines(["g1f3"]) } });
+  const answeredAt = v(answering.saved), thought = v(answering.advice)?.claude_turn?.think_ms;
   await new Promise((r) => setTimeout(r, 1200));
   const ticking = await game(fid);
   const clockPoll = v(await card("card_chess_poll", { game_id: fid, since_ply: 2 }));
-  check("Pat's first move starts the clock and adds 10 seconds; Claude's answer 1.5 seconds later uses that much of its 15 minutes and adds 10; then Pat's clock runs",
+  check("Pat's first move starts the clock and adds 10 seconds; Claude's answer 1.5 seconds later uses that and its thinking time from its 15 minutes and adds 10; then Pat's clock runs",
     opened?.clock?.white_ms === 910_000 && opened.clock.ply === 1 && typeof opened.clock.turn_started_at === "string"
-      && answeredAt?.clock?.black_ms <= 908_600 && answeredAt.clock.black_ms >= 907_000 && answeredAt.clock.ply === 2
+      && thought >= 0 && answeredAt?.clock?.black_ms + thought <= 908_600 && answeredAt.clock.black_ms + thought >= 907_000 && answeredAt.clock.ply === 2
       && ticking?.clock?.running === "you" && ticking.clock.you_s <= 909 && ticking.clock.you_s >= 905 && ticking.clock.claude_s === Math.ceil(answeredAt.clock.black_ms / 1000)
       && clockPoll?.clock?.white_ms === 910_000 && typeof clockPoll?.now === "number", { opened: opened?.clock, answered: answeredAt?.clock, ticking: ticking?.clock, clockPoll: clockPoll?.clock });
   const earlyFlag = await card("card_chess_save", { game_id: fid, flag: true });
@@ -712,6 +716,86 @@ try {
     typeof cardFresh?.game_id === "string" && cardFresh.game_id !== blackId && cardFresh.game?.person_colour === "black" && cardFresh.game?.clock?.base_s === 300
       && cardFresh.game?.clock?.increment_s === 5 && cardFresh.game?.moves?.length === 0 && typeof cardFresh?.pass === "string" && cardOpened?.game_id === cardFresh.game_id,
     { cardFresh: { id: cardFresh?.game_id, colour: cardFresh?.game?.person_colour, clock: cardFresh?.game?.clock }, cardOpened: cardOpened?.game_id });
+
+  const { thinkMs, newClock: clockOf, THINK_MOST_MS, LEVELS: levels, START_FEN: startFen } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  const clear9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 200 }, { uci: ["g7g6"], score_cp: 300 }];
+  const open9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 100 }, { uci: ["g7g6"], score_cp: 200 }];
+  const near9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 10 }, { uci: ["g7g6"], score_cp: 20 }];
+  const elevenMoves = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3", "g8f6", "d2d3", "d7d6", "b1d2"];
+  const at = (rating: number, o: { plies?: number; lines?: unknown; white?: number; black?: number; more?: Record<string, unknown> } = {}) => thinkMs({ version: 1, kind: "game", rating, person_colour: "white", start_fen: startFen,
+    status: "playing", side_lines: [], hints: [], moves: elevenMoves.slice(0, o.plies ?? 11).map((uci, i) => ({ ply: i + 1, uci, lines: o.lines ?? open9 })),
+    clock: { ...clockOf(15, 10), white_ms: o.white ?? 900_000, black_ms: o.black ?? 900_000, ply: o.plies ?? 11 }, ...o.more }, 0, 0.5);
+  const byLevel = levels.map((l: { rating: number }) => at(l.rating));
+  const pace = { opening: at(1600, { plies: 3 }), clear: at(1600, { lines: clear9 }), open: at(1600), near: at(1600, { lines: near9 }), lead: at(1600, { white: 600_000 }), short: at(1600, { white: 30_000, black: 30_000 }),
+    untimed: at(1600, { more: { clock: undefined } }), training: at(1600, { more: { training: true } }) };
+  check("Claude's thinking time grows with the level and with its lead on the clock, is shorter in the opening and with one clear move, longer between close moves, small when its time is short, and none without a clock",
+    byLevel.every((ms: number, i: number) => i === 0 || ms > byLevel[i - 1]) && byLevel[5] <= THINK_MOST_MS && pace.opening < pace.clear && pace.clear < pace.open && pace.open < pace.near
+      && pace.lead >= pace.open + 45_000 - 20_000 && pace.short === 0 && pace.untimed === 0 && pace.training === 0, { byLevel, pace });
+
+  const slow = await call("show_chess", { new_game: true, minutes: 180, rating: 2500 });
+  const slowId = v(slow)?.game_id as string;
+  pass = slow._meta?.pass ?? pass;
+  await card("card_chess_save", { game_id: slowId, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
+  const slowTurn = v(await card("card_chess_advice", { game_id: slowId, ply: 2, uci: "e7e5" }, true))?.claude_turn;
+  const slowHeard = listened("chess", slowId, 4000);
+  const stillThinking = v(await call("chess_wait", { game_id: slowId, after_ply: 0, seconds: 1 }));
+  const unclaimed = v(await card("card_chess_poll", { game_id: slowId, since_ply: 0 }))?.claude_turn;
+  const slowSilent = await slowHeard;
+  skipped += slowTurn?.think_ms ?? 0;
+  const slowReady = v(await call("chess_wait", { game_id: slowId, after_ply: 1, seconds: 1 }));
+  const slowClock = await game(slowId);
+  check("with a Master's 180-minute clock, chess_wait says Pat's move and that Claude is thinking, gives no your_turn, claims nothing and the listener is silent; once the time has passed it gives your_turn, and Claude's clock has used it",
+    slowTurn?.think_ms === 52_000 && stillThinking?.say === "You played pawn to e4." && stillThinking.thinking_s > 45 && stillThinking.your_turn === undefined && stillThinking.card_closed === undefined
+      && /still thinking/.test(stillThinking.next) && unclaimed?.claimed_at === undefined && slowSilent === null && slowReady?.your_turn?.ply === 2
+      && slowClock?.clock?.claude_s <= 10_800 - 52 && slowClock.clock.claude_s >= 10_800 - 82, { slowTurn, stillThinking, unclaimed, slowSilent, slowReady: slowReady?.next, clock: slowClock?.clock });
+
+  const ratedBefore = v(await call("chess_progress", {}));
+  const withClock = await call("show_chess", { training: true, minutes: 5 });
+  const train = await call("show_chess", { training: true });
+  const tid = v(train)?.game_id as string;
+  pass = train._meta?.pass ?? pass;
+  const trainAgain = v(await call("show_chess", { training: true }));
+  check("show_chess with training starts a game with no clock beside the rated game in play, opens it again when asked again, and refuses minutes",
+    withClock.isError === true && /no clock/.test(textOf(withClock)) && tid !== slowId && trainAgain?.game_id === tid && train._meta?.card_data?.game?.training === true
+      && train._meta.card_data.game.clock === undefined && /training game: you coach/.test(textOf(train)), { withClock: textOf(withClock), text: textOf(train), trainAgain });
+  await card("card_chess_save", { game_id: tid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
+  const trainPlay = v(await card("card_chess_advice", { game_id: tid, ply: 2, uci: "e7e5" }));
+  const coach1 = v(await call("chess_wait", { game_id: tid, after_ply: 0 }));
+  await call("chess_move", { game_id: tid, move: "e5", mine: true, reason: "I take my share of the centre." });
+  await card("card_chess_save", { game_id: tid, move: { ply: 2, uci: "e7e5", score_cp: 25, lines: lines(["g1f3", "b8c6"]) } });
+  const trainRead = await game(tid);
+  check("Claude thinks for no time in a training game, coaches a sound move and plays, and chess_game gives Claude's reason but not the best move for Pat's turn",
+    trainPlay?.claude_turn?.think_ms === 0 && coach1?.your_turn?.coaching?.move === "pawn to e4" && coach1.your_turn.coaching.offer_take_back === false && /coach first/.test(coach1.next)
+      && trainRead?.training === true && trainRead.moves[1].reason === "I take my share of the centre." && !JSON.stringify(trainRead).includes("Nf3"), { trainPlay, coach1, trainRead });
+  await card("card_chess_save", { game_id: tid, move: { ply: 3, uci: "g2g4", score_cp: -330, mark: "blunder", lines: lines(["d7d5"]) } });
+  await card("card_chess_advice", { game_id: tid, ply: 4, uci: "d7d5" });
+  const offered = v(await call("chess_wait", { game_id: tid, after_ply: 2 }));
+  const held = v(await call("chess_wait", { game_id: tid, after_ply: 3, seconds: 1 }));
+  const redone = v(await card("card_chess_take_back", { game_id: tid }));
+  check("a marked move makes Claude offer the take-back before it answers, chess_wait then waits for the choice, and Redo move takes back Pat's move alone",
+    offered?.your_turn?.coaching?.offer_take_back === true && offered.your_turn.coaching.mark === "blunder" && offered.your_turn.coaching.better_move === "knight to f3" && offered.your_turn.coaching.cost === "3.6 pawns"
+      && /Don't move yet/.test(offered.next) && held?.your_turn === undefined && held.waited_out === true && held.card_closed === undefined && /yet to choose/.test(held.next) && redone?.count === 2, { offered, held, redone });
+  await card("card_chess_save", { game_id: tid, move: { ply: 3, uci: "g2g4", score_cp: -330, mark: "blunder", lines: lines(["d7d5"]) } });
+  await card("card_chess_advice", { game_id: tid, ply: 4, uci: "d7d5" });
+  await call("chess_wait", { game_id: tid, after_ply: 2 });
+  const onHeard = listened("chess", tid);
+  await new Promise((r) => setTimeout(r, 1200));
+  const onCardPlay = v(await card("card_chess_play_on", { game_id: tid }));
+  const onLine = await onHeard;
+  const onAgain = await card("card_chess_play_on", { game_id: tid });
+  const goesOn = v(await call("chess_wait", { game_id: tid, after_ply: 3 }));
+  check("Play on wakes the listener, and chess_wait then gives your_turn with no offer; a second Play on is refused",
+    onCardPlay?.claude_turn?.play_on === true && onCardPlay.claude_turn.claimed_at === undefined && /^It's your turn/.test(onLine ?? "") && onAgain.isError === true
+      && goesOn?.your_turn?.coaching?.offer_take_back === false && goesOn.your_turn.coaching.mark === "blunder" && /coach first/.test(goesOn.next), { onCardPlay, onLine, onAgain: textOf(onAgain), goesOn });
+  const trainOver = v(await card("card_chess_save", { game_id: tid, resign: true }));
+  const ratedAfter = v(await call("chess_progress", {}));
+  check("a finished training game changes no rating, count, game list or review owed",
+    trainOver?.status === "resigned" && JSON.stringify(ratedAfter) === JSON.stringify(ratedBefore), { trainOver, ratedBefore, ratedAfter });
+  const rated = v(await card("card_chess_new", { game_id: tid }));
+  const cardTrain = v(await card("card_chess_new", { game_id: rated?.game_id, training: true }));
+  const ratedPlayOn = await card("card_chess_play_on", { game_id: rated?.game_id });
+  check("New game after a training game is a rated one with the usual clock, and the card's Training starts a training game; Play on is refused in a rated game",
+    rated?.game?.training === undefined && rated?.game?.clock?.base_s === 900 && cardTrain?.game?.training === true && cardTrain.game.clock === undefined && ratedPlayOn.isError === true, { rated: rated?.game, cardTrain: cardTrain?.game, ratedPlayOn: textOf(ratedPlayOn) });
 
   const { levelOf } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const named = [400, 800, 1050, 1400, 1800, 2200, 3190].map(levelOf);
