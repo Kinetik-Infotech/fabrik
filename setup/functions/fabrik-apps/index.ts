@@ -15,6 +15,7 @@ import { CONTACT_TOOLS } from "./contacts.ts";
 import { VOICE_TOOLS } from "./voice.ts";
 import { attachmentBytes, MAIL_TOOLS } from "./mail.ts";
 import { MAIL_SEND_TOOLS } from "./mail-send.ts";
+import { SEND_LATER_TOOLS } from "./send-later.ts";
 import { CONNECTIONS_TOOLS } from "./connections.ts";
 import { SOURCES_TOOLS } from "./sources.ts";
 import { CALENDAR_TOOLS } from "./calendar.ts";
@@ -502,6 +503,7 @@ export const TOOLS: Tool[] = [
   ...VOICE_TOOLS,
   ...MAIL_TOOLS,
   ...MAIL_SEND_TOOLS,
+  ...SEND_LATER_TOOLS,
   ...CONNECTIONS_TOOLS,
   ...SOURCES_TOOLS,
   ...CALENDAR_TOOLS,

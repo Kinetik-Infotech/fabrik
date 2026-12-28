@@ -1,4 +1,3 @@
-import MailComposer from "npm:nodemailer@6.10.1/lib/mail-composer/index.js";
 import { simpleParser } from "npm:mailparser@3.9.12";
 import { Buffer } from "node:buffer";
 import type { ImapFlow } from "npm:imapflow@2.12.1";
@@ -8,25 +7,30 @@ import { objectPath } from "./ported.ts";
 import { isoLocal, type StoredEvent } from "../_shared/ical/calendar.ts";
 import { invitationProblem, writeCalendar } from "../_shared/ical/write.ts";
 import {
-  ADDRESS, category, decodeHtml, examine, type Folder, folderPath, htmlText, line, list, type Mailbox, mailboxArg, mailboxRow, MAX_MESSAGES,
-  MESSAGE, onMailbox, Refusal, same, type Settings, smtpTransport, uidArg, uidValidityArg, using,
+  ADDRESS, examine, type Folder, folderPath, line, list, type Mailbox, mailboxArg, mailboxRow, MAX_MESSAGES,
+  MESSAGE, onMailbox, Refusal, same, uidArg, uidValidityArg, using,
 } from "./mail.ts";
+import {
+  afterSending, type Attachment, bare, compose, filed, fileInSent, MAX_RECIPIENTS, type Parent, send, unsafeSignature, why,
+} from "../_shared/mail-out.ts";
+export {
+  crlf, htmlFromPlainText, MAX_RECIPIENTS, readSignature, signatureText, signed, typography, unsafeSignature, withoutBcc,
+} from "../_shared/mail-out.ts";
 
 export const MAX_ATTACHMENTS = 10;
 export const ATTACHMENT_BYTES = 20 * 1024 * 1024;
-export const MAX_RECIPIENTS = 50;
 const BODY_CHARS = 200_000;
 const SIGNATURE_CHARS = 2000;
 const SIGNATURE_HTML_CHARS = 50_000;
 
 
-const RECIPIENT = /^(?:[^\r\n<>,;"]{0,200}<[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+>|[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+)$/;
-const recipients = (what: string) => z.array(z.string().trim().regex(RECIPIENT, "An email address, or a name and an address in angle brackets"))
+export const RECIPIENT = /^(?:[^\r\n<>,;"]{0,200}<[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+>|[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+)$/;
+export const recipients = (what: string) => z.array(z.string().trim().regex(RECIPIENT, "An email address, or a name and an address in angle brackets"))
   .max(MAX_RECIPIENTS).optional().describe(`${what}: each an email address, such as ann@example.com, or Ann Lee <ann@example.com>.`);
 // deno-lint-ignore no-control-regex
-const subjectArg = z.string().max(998).refine((s) => !/[\u0000-\u001F\u007F]/.test(s), { message: "A subject of one line" })
+export const subjectArg = z.string().max(998).refine((s) => !/[\u0000-\u001F\u007F]/.test(s), { message: "A subject of one line" })
   .describe("The subject, one line.");
-const bodyArg = z.string().max(BODY_CHARS).describe(`The message's text, plain text, at most ${BODY_CHARS} characters, with no signature: the mailbox's signature is added under it.`);
+export const bodyArg = z.string().max(BODY_CHARS).describe(`The message's text, plain text, at most ${BODY_CHARS} characters, with no signature: the mailbox's signature is added under it.`);
 const attachmentsArg = z.array(z.object({
   scope: z.string().min(1).describe("The file's scope, by its scope_id, code or name, from list_scopes."),
   path: z.string().min(1).describe("The file's path in the scope, as upload_file or search gives it."),
@@ -75,8 +79,7 @@ async function invitationOf(ctx: Ctx, box: Mailbox, inv: NonNullable<Message["in
   return { method, content: writeCalendar(events, { name: data?.calendar?.name ?? "Calendar", method }), summary: events[0].summary,
     attendees: [...new Set(events.flatMap((e) => (e.attendees ?? []).map((a) => a.email)))] };
 }
-type Attachment = { filename: string; content: Buffer; contentType: string };
-type Parent = { messageId: string; references: string[]; subject: string; replyTo: string[]; others: string[] };
+
 
 
 async function filesOf(ctx: Ctx, wanted: { scope: string; path: string }[]): Promise<Attachment[]> {
@@ -111,251 +114,11 @@ async function filesOf(ctx: Ctx, wanted: { scope: string; path: string }[]): Pro
 }
 
 
-const SIGNATURE_TAGS = new Set(("a abbr b bdi bdo big blockquote br caption center cite code col colgroup dd del dfn div dl dt em font " +
-  "h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s samp small span strike strong style sub sup table tbody td tfoot th thead " +
-  "tr tt u ul wbr").split(" "));
-const LOADS = new Set(["iframe", "frame", "frameset", "object", "embed", "applet", "form", "meta", "base", "link"]);
-const RAW = new Set(["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"]);
-const ADDRESSED = new Set(["href", "src", "background", "action", "formaction", "poster", "cite", "longdesc", "lowsrc", "dynsrc",
-  "srcset", "data", "codebase", "ping", "xlink:href"]);
-const SCHEMES = new Set(["http", "https", "mailto", "tel", "cid"]);
-const SPACE = /[\t\n\f\r ]/;
-
-type Tag = { name: string; end: boolean; attrs: [string, string][]; from: number; to: number };
-type Raw = { raw: string; text: string; from: number; to: number };
-type Note = { note: true; from: number; to: number };
-
-// deno-lint-ignore no-control-regex
-const asAddress = (value: string) => decodeHtml(value, true).replace(/[\u0000-\u0020\u007F]+/g, "").toLowerCase();
-
-const schemeOf = (value: string) => /^([a-z][a-z0-9+.-]*):/.exec(asAddress(value))?.[1] ?? "";
-
-function badAddress(attr: string, value: string): string | null {
-  const urls = attr === "srcset" ? value.split(",").map((c) => c.trim().split(/\s+/)[0]) : [value];
-  for (const url of urls) {
-    const scheme = schemeOf(url);
-    if (!scheme || SCHEMES.has(scheme)) continue;
-    if (scheme === "data" && (attr === "src" || attr === "background") && /^data:image\/(png|gif|jpeg|webp)[;,]/i.test(decodeHtml(url, true).trim())) continue;
-    return `a ${scheme}: address`;
-  }
-  return null;
-}
-
-function badStyle(css: string): string | null {
-  const read = css.replace(/\/\*[\s\S]*?(\*\/|$)/g, "").replace(/\s+/g, "").toLowerCase();
-  if (read.includes("\\") || /expression\(|-moz-binding|behavior:|javascript:|vbscript:/.test(read)) return "a style that can run code";
-  if (read.includes("@import")) return "a style that loads another stylesheet";
-  for (const m of read.matchAll(/url\(['"]?([^'")]*)/g)) {
-    const bad = badAddress("src", m[1]);
-    if (bad) return bad;
-  }
-  return null;
-}
-
-function tokens(html: string): (Tag | Raw | Note)[] | string {
-  const out: (Tag | Raw | Note)[] = [];
-  const n = html.length;
-  let i = 0;
-  while (true) {
-    const lt = html.indexOf("<", i);
-    if (lt < 0) return out;
-    if (html.startsWith("<!--", lt)) {
-      let end: number;
-      if (html.startsWith(">", lt + 4)) end = lt + 5;
-      else if (html.startsWith("->", lt + 4)) end = lt + 6;
-      else {
-        const close = /--!?>/g;
-        close.lastIndex = lt + 4;
-        const m = close.exec(html);
-        if (!m) return "a comment left open";
-        end = m.index + m[0].length;
-      }
-      out.push({ note: true, from: lt, to: end });
-      i = end;
-      continue;
-    }
-    const next = html[lt + 1] ?? "";
-    const end = next === "/";
-    const start = end ? lt + 2 : lt + 1;
-    if (next === "!" || next === "?" || (end && !/[a-zA-Z]/.test(html[start] ?? ""))) {
-      const gt = html.indexOf(">", lt + 2);
-      if (gt < 0) return "a tag left open";
-      out.push({ note: true, from: lt, to: gt + 1 });
-      i = gt + 1;
-      continue;
-    }
-    if (!/[a-zA-Z]/.test(html[start] ?? "")) { i = lt + 1; continue; }
-    let j = start;
-    while (j < n && !/[\t\n\f\r />]/.test(html[j])) j++;
-    const tag: Tag = { name: html.slice(start, j).toLowerCase(), end, attrs: [], from: lt, to: 0 };
-    while (true) {
-      while (j < n && /[\t\n\f\r /]/.test(html[j])) j++;
-      if (j >= n) return "a tag left open";
-      if (html[j] === ">") { j++; break; }
-      let k = j + 1;
-      while (k < n && !/[\t\n\f\r />=]/.test(html[k])) k++;
-      const name = html.slice(j, k).toLowerCase();
-      j = k;
-      while (j < n && SPACE.test(html[j])) j++;
-      let value = "";
-      if (html[j] === "=") {
-        j++;
-        while (j < n && SPACE.test(html[j])) j++;
-        const quote = html[j];
-        if (quote === '"' || quote === "'") {
-          const close = html.indexOf(quote, j + 1);
-          if (close < 0) return "a tag left open";
-          value = html.slice(j + 1, close);
-          j = close + 1;
-        } else {
-          k = j;
-          while (k < n && !/[\t\n\f\r >]/.test(html[k])) k++;
-          value = html.slice(j, k);
-          j = k;
-        }
-      }
-      tag.attrs.push([name, value]);
-    }
-    tag.to = j;
-    out.push(tag);
-    i = j;
-    if (!end && (RAW.has(tag.name) || tag.name === "plaintext")) {
-      const close = new RegExp(`</${tag.name}[\\t\\n\\f\\r />]`, "gi");
-      close.lastIndex = j;
-      const m = tag.name === "plaintext" ? null : close.exec(html);
-      if (!m) return `a <${tag.name}> element left open`;
-      out.push({ raw: tag.name, text: html.slice(j, m.index), from: j, to: m.index });
-      i = m.index;
-    }
-  }
-}
-
-function badTag(tag: Tag): string | null {
-  if (tag.end) return null;
-  if (tag.name === "script") return "a script";
-  if (LOADS.has(tag.name)) return "an element that loads or runs another page";
-  if (!SIGNATURE_TAGS.has(tag.name)) return `a <${tag.name}> element`;
-  for (const [name, value] of tag.attrs) {
-    if (/^on/.test(name)) return "an on…= attribute";
-    const bad = ADDRESSED.has(name) ? badAddress(name, value) : name === "style" ? badStyle(decodeHtml(value, true)) : null;
-    if (bad) return bad;
-    const script = /(javascript|vbscript):/.exec(asAddress(value));
-    if (script) return `a ${script[1]}: address`;
-  }
-  return null;
-}
-
-export function readSignature(html: string): { body: string; rootStyle: string | null } | { unsafe: string } {
-  const all = tokens(html);
-  if (typeof all === "string") return { unsafe: all };
-  const opened = all.findIndex((t) => "name" in t && t.name === "body" && !t.end);
-  const from = opened < 0 ? 0 : opened + 1;
-  const closed = all.findIndex((t, x) => x >= from && "name" in t && t.name === "body" && t.end);
-  const sent = all.slice(from, closed < 0 ? all.length : closed);
-  const head = all.slice(0, Math.max(opened, 0)).filter((t): t is Raw => "raw" in t && t.raw === "style");
-  for (const t of [...head, ...sent]) {
-    const bad = "raw" in t ? (t.raw === "style" ? badStyle(t.text) : null) : "name" in t ? badTag(t) : null;
-    if (bad) return { unsafe: bad };
-  }
-  const start = opened < 0 ? 0 : all[opened].to;
-  const body = html.slice(start, closed < 0 ? html.length : all[closed].from).trim();
-  let rootStyle: string | null = null;
-  let at = start;
-  for (const t of sent) {
-    if (html.slice(at, t.from).trim()) break;
-    if ("note" in t) { at = t.to; continue; }
-    const style = "name" in t && !t.end ? t.attrs.find(([a]) => a === "style") : undefined;
-    if (style) rootStyle = decodeHtml(style[1], true);
-    break;
-  }
-  return { body: head.map((s) => `<style>${s.text}</style>`).join("") + body, rootStyle };
-}
-
-export function unsafeSignature(html: string): string | null {
-  const read = readSignature(html);
-  return "unsafe" in read ? read.unsafe : null;
-}
-
-export const signatureText = (html: string) =>
-  htmlText(html.replace(/\s+/g, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(div|p|tr|td|li|h[1-6]|table)\s*>/gi, "$&\n"));
-
-export function htmlFromPlainText(text: string): string {
-  const escaped = text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const spaced = (line: string) => line.replace(/^ /, "&nbsp;").replace(/ {2}/g, " &nbsp;");
-  return escaped.split(/\n[^\S\n]*\n(?:[^\S\n]*\n)*/).map((p) => `<p>${p.split("\n").map(spaced).join("<br>")}</p>`).join("");
-}
-
-export function typography(style: string | null): string | null {
-  if (!style) return null;
-  const kept = style.split(";").map((d) => [d.slice(0, d.indexOf(":")).trim().toLowerCase(), d.slice(d.indexOf(":") + 1).trim()])
-    .filter(([p, v]) => v && ["font-family", "font-size", "line-height", "color"].includes(p)).map(([p, v]) => `${p}:${v}`);
-  return kept.length ? kept.join(";") : null;
-}
-
-export function signed(body: string, box: Pick<Settings, "signature" | "signature_html">): { text: string; html?: string } {
-  const sig = box.signature_html ? readSignature(box.signature_html) : null;
-  if (sig && "unsafe" in sig) throw new Refusal(`The mailbox's HTML signature holds ${sig.unsafe}, so nothing is drafted or sent. Set the signature again with mail_signature_set.`);
-  const sigHtml = sig?.body ?? "";
-  const sigText = box.signature || (sigHtml ? signatureText(sigHtml) : "");
-  const trimmed = body.replace(/\s+$/, "");
-  const text = sigText ? `${trimmed}\n\n-- \n${sigText}\n` : body;
-  if (!sig || !sigHtml) return { text };
-  const type = typography(sig.rootStyle);
-  const inner = `${htmlFromPlainText(trimmed)}<br>${sigHtml}`;
-  return { text, html: type ? `<div style="${type.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">${inner}</div>` : `<div>${inner}</div>` };
-}
-
-
-const bare = (r: string) => (/<([^>]+)>$/.exec(r)?.[1] ?? r).trim().toLowerCase();
-const domainOf = (address: string) => address.split("@")[1] ?? "fabrik.invalid";
-
-export const crlf = (raw: Buffer) => Buffer.from(raw.toString("latin1").replace(/\r?\n/g, "\r\n"), "latin1");
-
-function compose(options: Record<string, unknown>): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const node = new MailComposer(options).compile();
-    node.keepBcc = true;
-    node.build((err: Error | null, message: Buffer) => err ? reject(err) : resolve(crlf(message)));
-  });
-}
-
-export function withoutBcc(raw: Buffer): Buffer {
-  const text = crlf(raw).toString("latin1");
-  const end = text.indexOf("\r\n\r\n");
-  const head = end < 0 ? text : text.slice(0, end);
-  const kept: string[] = [];
-  let dropping = false;
-  for (const l of head.split("\r\n")) {
-    if (/^[ \t]/.test(l)) { if (!dropping) kept.push(l); continue; }
-    dropping = /^\s*bcc\s*:/i.test(l);
-    if (!dropping) kept.push(l);
-  }
-  if (kept.some((l) => /^\s*bcc\s*:/i.test(l))) throw new Refusal("The message's Bcc header could not be taken out, so it is not sent.");
-  return Buffer.from(kept.join("\r\n") + (end < 0 ? "" : text.slice(end)), "latin1");
-}
-
-async function build(ctx: Ctx, box: Mailbox, m: Message, parent: Parent | null) {
-  if (!box.address || !ADDRESS.test(box.address)) throw new Refusal(`The mailbox ${box.name} has no From address. Set it up again on the mail setup card.`);
-  const to = m.to ?? [], cc = m.cc ?? [], bcc = m.bcc ?? [];
-  if (!to.length && !cc.length && !bcc.length) throw new Refusal("Give at least one recipient, in to, cc or bcc.");
-  if (to.length + cc.length + bcc.length > MAX_RECIPIENTS) throw new Refusal(`A message goes to ${MAX_RECIPIENTS} recipients at most.`);
-  const files = await filesOf(ctx, m.attachments ?? []);
-  const invite = m.invitation ? await invitationOf(ctx, box, m.invitation) : null;
-  const messageId = `<${crypto.randomUUID()}@${domainOf(box.address)}>`;
-  const { text, html } = signed(m.body, box);
-  const raw = await compose({
-    from: box.address, to, cc: cc.length ? cc : undefined, bcc: bcc.length ? bcc : undefined, subject: m.subject, text, html, messageId,
-    inReplyTo: parent?.messageId, references: parent ? [...parent.references, parent.messageId].join(" ") : undefined,
-    attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
-    ...(invite ? { icalEvent: { method: invite.method, filename: "invite.ics", content: invite.content } } : {}),
-  });
-  return {
-    raw, messageId, envelope: { from: box.address, to: [...to, ...cc, ...bcc].map(bare) },
-    shown: { from: box.address, to, cc, bcc, envelope_to: [...to, ...cc, ...bcc].map(bare), subject: m.subject, message_id: messageId,
-      attachments: files.map((f) => ({ filename: f.filename, size: f.content.length })),
-      ...(invite ? { invitation: { method: invite.method.toLowerCase(), event: invite.summary, attendees: invite.attendees } } : {}) },
-  };
-}
+const build = (ctx: Ctx, box: Mailbox, m: Message, parent: Parent | null) =>
+  compose(box, m, parent, async () => ({
+    files: await filesOf(ctx, m.attachments ?? []),
+    invite: m.invitation ? await invitationOf(ctx, box, m.invitation) : null,
+  }));
 
 async function parentOf(client: ImapFlow, box: Mailbox, p: z.infer<typeof parentArg>): Promise<Parent> {
   return await examine(client, p.folder as Folder, async (name, uidValidity) => {
@@ -402,36 +165,8 @@ async function draftSource(client: ImapFlow, uid: number): Promise<Buffer> {
   return Buffer.from(got.source);
 }
 
-async function fileInSent(client: ImapFlow, raw: Buffer, messageId: string): Promise<string> {
-  try {
-    const { path } = await folderPath(client, "sent");
-    const there = await examine(client, "sent", async () => ((await client.search({ header: { "message-id": messageId } }, { uid: true })) || []).length > 0);
-    if (there) return "already in Sent";
-    await client.append(path, raw, ["\\Seen"]);
-    return "filed in Sent";
-  } catch (error) {
-    return `sent, but not filed in Sent: ${why(error)}`;
-  }
-}
-
-async function send(box: Mailbox, raw: Buffer, envelope: { from: string; to: string[] }) {
-  const transport = await smtpTransport(box);
-  try { await transport.sendMail({ raw: withoutBcc(raw), envelope }); }
-  finally { try { transport.close(); } catch { } }
-}
-
 const onImap = (ctx: Ctx, named: string | undefined, fn: (box: Mailbox, client: ImapFlow) => Promise<unknown>): Promise<Result> =>
   onMailbox(ctx, named, (box) => using(box, (client) => fn(box, client)), "reached");
-
-const why = (error: unknown) => error instanceof Refusal ? error.message : category(error);
-
-async function afterSending<T>(box: Mailbox, fn: (client: ImapFlow) => Promise<T>, otherwise: (why: string) => T): Promise<T> {
-  try { return await using(box, fn); } catch (error) { return otherwise(why(error)); }
-}
-
-const filed = (box: Mailbox, raw: Buffer, messageId: string) =>
-  afterSending(box, (client) => fileInSent(client, raw, messageId), (w) => `sent, but not filed in Sent: ${w}`);
-
 
 const draft = tool({
   name: "mail_draft",

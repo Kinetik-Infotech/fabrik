@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4.3.6";
 import { appTool, cardUri, withCardData } from "./cards.ts";
 import { objectiveLines } from "./objectives.ts";
+import { waitingToGo } from "./send-later.ts";
 import { data, GENERAL, isTrashed, newFields } from "./ported.ts";
 import { allScopes, answer, type Ctx, refused, type Result, type Tool, tool } from "./tool.ts";
 import { activities, complete } from "./work.ts";
@@ -90,7 +91,7 @@ async function assigned(ctx: Ctx): Promise<any[] | Result> {
 async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
   const me = await data(ctx, "fabrik_get_actor");
   if (!me.ok) return me.result;
-  const [mine, all, systems, news, work, objectives] = await Promise.all([assigned(ctx), activities(ctx), sourceTiles(ctx), newItems(ctx), projectWork(ctx), objectiveLines(ctx)]);
+  const [mine, all, systems, news, work, objectives, sends] = await Promise.all([assigned(ctx), activities(ctx), sourceTiles(ctx), newItems(ctx), projectWork(ctx), objectiveLines(ctx), waitingToGo(ctx)]);
   if (!Array.isArray(mine)) return mine;
   if (!Array.isArray(all)) return all;
   const tasks = rowsOf({ actor_id: me.data.actor_id, owner_id: me.data.accountable_human_id ?? me.data.actor_id }, mine, all);
@@ -110,7 +111,7 @@ async function homeState(ctx: Ctx, now = new Date()): Promise<Result> {
     };
   });
   return answer({
-    title: String(me.data.display_name ?? ""), administrator: me.data.authority_class === "administrator", day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work, objectives,
+    title: String(me.data.display_name ?? ""), administrator: me.data.authority_class === "administrator", day: longDay(now), sources: systems.lines, tiles: systems.tiles, news, work, objectives, sends,
     counts: { open: rows.length, overdue: rows.filter((r) => r.tone === "late").length, week: rows.filter((r) => r.week).length },
     rows,
   });
@@ -225,7 +226,7 @@ const showHome = tool({
     "business, what waits for them, tabs that count their open, overdue and due-this-week tasks, and a row for each open task assigned " +
     "to them or owned by them with nobody assigned. On the card the person opens a task, starts, pauses or completes it, opens its " +
     "project's board, adds a task, and asks for their projects, the Login card and help. A row under Waiting counts the " +
-    "items that have arrived the person hasn't been shown; its button sends \"Show what's new.\". A row for the person's objectives says how each is going and what it needs from them. It takes no arguments. " +
+    "items that have arrived the person hasn't been shown; its button sends \"Show what's new.\". A row for the person's objectives says how each is going and what it needs from them. Waiting to go lists what they approved to be sent later, where they cancel one, or approve a repeating email's next one. It takes no arguments. " +
     "The card reads fabrik itself, as the person. After the card is shown, end the turn with no question.",
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri("home") } },

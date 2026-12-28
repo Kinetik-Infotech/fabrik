@@ -25,6 +25,10 @@ It shows an Objectives row there while the person has a result in the agent's ha
 
 It shows a Work row there while the business's own work waits in the scopes the person reads. That work is files waiting for their text, parts waiting to be found by meaning or read for connections, and jobs. Each line says how many were done in the last hour, and who does them. Its button sends "How far along is fabrik's work?", which section 3 answers.
 
+Under the heading Waiting to go, the card lists the emails an administrator approved to go later, each with its subject and its time. Cancel stops one. A repeating email's next one shows Not approved yet, and goes only once the person presses Approve. An email that failed is one of the person's tasks, named Email not sent or Email may not have gone.
+
+When the person asks in words what failed or what waits for approval, the agent calls `send_later_list`. It names each one that failed, with its reason, and each whose state is `to_approve`.
+
 When `show_home` is refused, the agent's whole reply is fabrik's own message, as it came.
 
 ## 2. Show what's new

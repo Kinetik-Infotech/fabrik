@@ -14,6 +14,7 @@ export const OWNER_CODE_FILE = ".fabrik-owner-code";
 
 const EXTRACT = ["extract.ts", "kinds.ts", "pdf-guard.ts", "pdf-crypt.ts", "vendor/sheetjs-0.20.3/xlsx.mjs", "vendor/sheetjs-0.20.3/types/index.d.ts"];
 const IMAP = ["imap.ts"];
+const MAIL_OUT = [...IMAP, "mail-out.ts"];
 const PARQUET = ["parquet.ts"];
 const INTAKE = ["intake.ts", "chunk.ts", "kinds.ts", "suspect.ts", ...PARQUET];
 const ICAL = ["ical/feed.ts", "ical/parse.ts", "ical/recurrence.ts", "ical/instant.ts", "ical/calendar.ts", "ical/write.ts"];
@@ -33,7 +34,8 @@ export const FUNCTIONS = [
   { name: "source-query", verify_jwt: true, files: ["index.ts", "query.ts"] },
   { name: "calendar-feed", verify_jwt: false, files: ["index.ts"], shared: ICAL },
   { name: "poker-seat", verify_jwt: false, files: ["index.ts"] },
-  { name: "fabrik-apps", verify_jwt: false, files: ["index.ts", "tool.ts", "cards.ts", "card.ts", "brand.ts", "brand-core.mjs", "ported.ts", "memory.ts", "objectives.ts", "work.ts", "workflows.ts", "contacts.ts", "voice.ts", "mail.ts", "mail-send.ts", "guides.ts", "guide-match.ts", "served.ts", "skills.ts", "functions.ts", "humanizer-checks.mjs", "annotations.ts", "connections.ts", "sources.ts", "calendar.ts", "chess.ts", "chess-engine.ts", "chess-openings.ts", "poker.ts", "poker-rules.ts", "poker-lessons.ts", "poker-engine.ts", "public-agent.ts", "slack.ts", "logins.ts", "home.ts", "help.ts", "show-card.ts", "people.ts", "content.ts", "content-serial.ts", "upgrade-key.ts"], content: ["card.ts", "guides.ts", "content-serial.ts"], shared: [...new Set([...EXTRACT, ...IMAP, ...INTAKE, ...ICAL, ...CHESS])] },
+  { name: "send-later", verify_jwt: false, files: ["index.ts"], shared: MAIL_OUT },
+  { name: "fabrik-apps", verify_jwt: false, files: ["index.ts", "tool.ts", "cards.ts", "card.ts", "brand.ts", "brand-core.mjs", "ported.ts", "memory.ts", "objectives.ts", "work.ts", "workflows.ts", "contacts.ts", "voice.ts", "mail.ts", "mail-send.ts", "send-later.ts", "guides.ts", "guide-match.ts", "served.ts", "skills.ts", "functions.ts", "humanizer-checks.mjs", "annotations.ts", "connections.ts", "sources.ts", "calendar.ts", "chess.ts", "chess-engine.ts", "chess-openings.ts", "poker.ts", "poker-rules.ts", "poker-lessons.ts", "poker-engine.ts", "public-agent.ts", "slack.ts", "logins.ts", "home.ts", "help.ts", "show-card.ts", "people.ts", "content.ts", "content-serial.ts", "upgrade-key.ts"], content: ["card.ts", "guides.ts", "content-serial.ts"], shared: [...new Set([...EXTRACT, ...MAIL_OUT, ...INTAKE, ...ICAL, ...CHESS])] },
 ];
 
 export const USAGE = `Usage: node build.mjs approve --ref <project reference> --folder <setup folder> [--reset]

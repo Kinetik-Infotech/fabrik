@@ -2,7 +2,7 @@
 
 # Email
 
-<!-- Also called: email; mailbox; inbox; imap; smtp; email signature; reply to an email; send mail; reply to my accountant -->
+<!-- Also called: email; mailbox; inbox; imap; smtp; email signature; reply to an email; send mail; reply to my accountant; schedule an email; send later; send tomorrow -->
 
 
 fabrik connects to a mailbox you set up in it, for a provider Claude has no connector for, such as StartMail or Namecheap Private Email. It reads mail over IMAP and sends over SMTP, the standard ways mail programs do. Claude reads and searches the inbox, Sent and Drafts. It writes drafts, sends, replies and moves messages to Trash, each only once you approve it.
@@ -46,6 +46,22 @@ Ask Claude to save an attachment, such as a PDF invoice. It tells you the file's
 Ask "Email Ann the October invoice". Claude writes it as a draft in the mailbox's Drafts folder and tells you it's there. You can open it in your own mail program. It sends the draft once you approve. To send without a draft, ask Claude to send it straight away. A file you attach comes from fabrik, so Claude uploads a file from your computer to a scope first.
 
 Before Claude sends, replies or moves a message to Trash, it shows you the From address, every recipient, the subject, the text and each attachment. It goes ahead only once you approve. A sent email is filed in Sent. When Claude changes or sends a draft, the old draft goes to Trash too. A message moved to Trash stays there until you empty it.
+
+## Sending later
+
+Ask "Send this to Ann on Friday at 9". Claude shows a card with the From address, every recipient, the subject, the whole text and the time. Press **Approve**, and fabrik sends the email at that time, with your computer off. Until you press it, nothing is scheduled. Only an administrator can send later.
+
+The time is at least 2 minutes and at most 60 days ahead. An email can go once, or repeat each day, week or month. fabrik asks you to approve each repeat, on your home card. A repeat you haven't approved by its time isn't sent, and the repeats end there.
+
+An email to send later has no attachment, and isn't a reply or an invitation. Ask Claude for a draft instead.
+
+Your home card lists what is waiting to go. Press **Cancel** beside an email to stop it. To change one, tell Claude what to change, then approve the new card. The earlier email is cancelled when you do.
+
+fabrik tries each email once. When one doesn't go, you get a task on your home card that names the mailbox, the subject and the time. It also says whether to check Sent before you send the email again. An email that couldn't start within an hour of its time isn't sent.
+
+fabrik sends up to 20 emails a minute. A large batch set for one time goes out over several minutes.
+
+Supabase pauses a project on its Free Plan after about 7 days with little use, and a paused project sends nothing. A project on a paid plan is never paused.
 
 ## Which account Claude sends from
 

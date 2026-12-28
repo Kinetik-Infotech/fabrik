@@ -21,6 +21,7 @@ setup/upgrades/0075-constitution-register.*         versions upgrades setup-flow
 setup/upgrades/0076-summary-records-by-index.*      versions upgrades setup-flow fabrik-apps database-summary
 setup/upgrades/0077-objectives.*                    versions upgrades setup-flow fabrik-apps objectives constitution
 setup/upgrades/0078-objective-task-origin.*         versions upgrades setup-flow fabrik-apps objectives
+setup/upgrades/0079-send-later.*                    versions upgrades setup-flow fabrik-apps send-later
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary
@@ -39,9 +40,12 @@ setup/functions/_shared/vendor/stockfish*           versions chess fabrik-apps s
 setup/functions/_shared/vendor/rs_poker*            versions poker fabrik-apps setup-flow
 setup/functions/_shared/vendor/qrcode*              versions poker fabrik-apps setup-flow
 setup/functions/_shared/ical/*                      versions calendar keep-current fabrik-apps slack setup-flow
+setup/functions/_shared/mail-out.ts                 versions mail send-later fabrik-apps setup-flow
+setup/functions/_shared/imap.ts                     versions keep-current mail send-later fabrik-apps setup-flow
 setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
 setup/functions/fabrik-apps/chess*                 versions chess fabrik-apps setup-flow
 setup/functions/fabrik-apps/poker*                 versions poker fabrik-apps setup-flow
+setup/functions/fabrik-apps/send-later*            versions send-later fabrik-apps setup-flow
 setup/functions/fabrik-apps/*                       versions fabrik-apps relay routines mail public-agent setup-flow
 setup/functions/fabrik-setup/*                      versions setup-flow
 setup/functions/fabrik-upgrade/*                    versions fabrik-apps setup-flow
@@ -53,6 +57,7 @@ setup/functions/source-alert/*                      versions keep-current setup-
 setup/functions/source-watch/*                      versions keep-current setup-flow
 setup/functions/source-pull/*                       versions sources setup-flow
 setup/functions/source-query/*                      versions fabrik-apps setup-flow
+setup/functions/send-later/*                       versions send-later setup-flow
 setup/functions/calendar-feed/*                     versions calendar setup-flow
 setup/functions/poker-seat/*                        versions poker setup-flow
 setup/functions/*                                   versions fabrik-apps setup-flow
@@ -93,8 +98,9 @@ test/stand-in/find-by-source.sql                    maxy-import
 test/stand-in/cards/*                               fabrik-apps
 test/stand-in/mail-send.ts                          mail
 test/stand-in/slack.ts                              slack
-test/stand-in/fake-smtp.ts                          mail
-test/stand-in/fake-imap.ts                          mail keep-current
+test/stand-in/fake-smtp.ts                          mail send-later
+test/stand-in/send-later.ts                         send-later
+test/stand-in/fake-imap.ts                          mail keep-current send-later
 test/stand-in/*                                     file-named
 test/fixtures/*                                     none
 plugins/fabrik/__tests__/widgets/*                  versions fabrik-apps public-agent
@@ -105,6 +111,7 @@ plugins/fabrik/cards/make-chess.ts                  versions chess fabrik-apps
 plugins/fabrik/cards/make-openings.ts               versions chess fabrik-apps
 plugins/fabrik/cards/chess*                         versions chess fabrik-apps
 plugins/fabrik/cards/poker*                         versions poker fabrik-apps
+plugins/fabrik/cards/send-later*                    versions send-later fabrik-apps
 plugins/fabrik/cards/*                              versions fabrik-apps
 plugins/fabrik/public-agent/*                       versions public-agent
 plugins/fabrik/mcp/*                                versions relay

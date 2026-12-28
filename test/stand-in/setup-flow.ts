@@ -322,10 +322,10 @@ try {
 
   let ran = await run([BUILD, "functions"]);
   const listed = JSON.parse(ran.out) as { name: string; verify_jwt: boolean; entrypoint_path: string; files: { name: string; path: string }[] }[];
-  check("build.mjs functions lists fabrik-setup, file search's three functions, fabrik-upgrade, graph-reader, public-agent, slack-events, source-pull, source-watch, source-alert, source-query, calendar-feed, poker-seat and fabrik-apps, in the order setup deploys them",
-    listed.map(f => f.name).join(",") === "fabrik-setup,file-search-worker,file-search,file-search-purge,fabrik-upgrade,graph-reader,public-agent,slack-events,source-pull,source-watch,source-alert,source-query,calendar-feed,poker-seat,fabrik-apps", listed.map(f => f.name));
+  check("build.mjs functions lists fabrik-setup, file search's three functions, fabrik-upgrade, graph-reader, public-agent, slack-events, source-pull, source-watch, source-alert, source-query, calendar-feed, poker-seat, send-later and fabrik-apps, in the order setup deploys them",
+    listed.map(f => f.name).join(",") === "fabrik-setup,file-search-worker,file-search,file-search-purge,fabrik-upgrade,graph-reader,public-agent,slack-events,source-pull,source-watch,source-alert,source-query,calendar-feed,poker-seat,send-later,fabrik-apps", listed.map(f => f.name));
   const VERIFIED = ["file-search", "file-search-purge", "fabrik-upgrade", "source-query"];
-  const OPEN = ["fabrik-setup", "file-search-worker", "graph-reader", "public-agent", "slack-events", "source-pull", "source-watch", "source-alert", "calendar-feed", "poker-seat", "fabrik-apps"];
+  const OPEN = ["fabrik-setup", "file-search-worker", "graph-reader", "public-agent", "slack-events", "source-pull", "source-watch", "source-alert", "calendar-feed", "poker-seat", "send-later", "fabrik-apps"];
   for (const f of listed) {
     const own = f.entrypoint_path === "index.ts" ? "" : `${f.name}/`;
     const files = new Set(f.files.map(x => x.name));
