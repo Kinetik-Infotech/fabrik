@@ -270,8 +270,8 @@ try {
   check("the agent chat's first read moves the KNOWLEDGE.md the one chat box answered from to agents/chat/knowledge.md, and a read at the same moment gets it too",
     moved.body.text === KNOWLEDGE && movedToo.body.text === KNOWLEDGE && JSON.stringify([...files.keys()]) === '["agents/chat/knowledge.md"]',
     { moved, movedToo, files: [...files.keys()] });
-  res = await post({ action: "knowledge_save", agent: "chat", text: "x".repeat(100_001) }, admin);
-  check("a KNOWLEDGE.md over 100,000 characters is refused", res.status === 400 && files.get("agents/chat/knowledge.md") === KNOWLEDGE, res);
+  res = await post({ action: "knowledge_save", agent: "chat", text: "x".repeat(250_001) }, admin);
+  check("a KNOWLEDGE.md over 250,000 characters is refused", res.status === 400 && files.get("agents/chat/knowledge.md") === KNOWLEDGE, res);
   res = await post({ action: "knowledge_save", agent: "chat", text: KNOWLEDGE }, admin);
   const got = await post({ action: "knowledge_get", agent: "chat" }, admin);
   check("knowledge_save keeps KNOWLEDGE.md and knowledge_get reads it back", res.status === 200 && got.body.text === KNOWLEDGE, { res, got });
@@ -1091,6 +1091,29 @@ try {
     older.body.answer === "Opening hours: 8am to 4pm, Tuesday to Saturday." && withEffort?.output_config?.effort === "low" && without && !without.output_config,
     { older, withEffort: withEffort?.output_config, without: without?.output_config });
   await post({ action: "settings", agent: "chat", model: "claude-haiku-5-5" }, admin);
+
+  const LAST_LINE = "\nParking: free behind the bakery.";
+  const longest = KNOWLEDGE + "x".repeat(250_000 - KNOWLEDGE.length - LAST_LINE.length) + LAST_LINE;
+  const longestSaved = await post({ action: "knowledge_save", agent: "chat", text: longest }, admin);
+  const longestRead = await post({ action: "knowledge_get", agent: "chat" }, admin);
+  const parking = await ask("Where is the parking?");
+  check("a KNOWLEDGE.md of 250,000 characters is saved, read back whole and answered from to its last line",
+    longest.length === 250_000 && longestSaved.status === 200 && longestRead.body.text === longest
+      && parking.status === 200 && parking.body.answer === "Parking: free behind the bakery." && sent.at(-1).system.at(-1).text.includes(longest),
+    { longestSaved, read: longestRead.body.text?.length, parking });
+  const inChinese = "包".repeat(250_000 - LAST_LINE.length) + LAST_LINE;
+  const chineseSaved = await post({ action: "knowledge_save", agent: "chat", text: inChinese }, admin);
+  await post({ action: "settings", agent: "chat", daily_cap_tokens: 500_000 }, admin);
+  const callsAtStart = sent.length;
+  const noRoom = await ask("Where is the parking?");
+  const sentUnderStart = sent.length - callsAtStart;
+  await post({ action: "settings", agent: "chat", daily_cap_tokens: 1_000_000 }, admin);
+  const room = await ask("Where is the parking?");
+  check("a KNOWLEDGE.md of 250,000 characters in Chinese rests under the starting cap without calling Claude, and answers once the cap has room for its bytes",
+    chineseSaved.status === 200 && noRoom.body.answer === RESTING && sentUnderStart === 0 && room.body.answer === "Parking: free behind the bakery.",
+    { chineseSaved, noRoom, sentUnderStart, room });
+  await post({ action: "settings", agent: "chat", daily_cap_tokens: 500_000 }, admin);
+  await post({ action: "knowledge_save", agent: "chat", text: KNOWLEDGE }, admin);
 
   res = await post({ action: "remove_key" }, admin);
   const after = await ask("What are your opening hours?");

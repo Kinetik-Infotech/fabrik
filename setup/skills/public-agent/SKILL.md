@@ -67,7 +67,7 @@ When the owner drops a rule, say what that lets a visitor do before you save. Wi
 3. Write the file as short Markdown sections, one per subject, in the owner's words. End it with how to contact the owner. Open the draft as a Claude Doc, or write it into the Doc from step 1.
 4. Ask the owner to approve the Doc. Once they do, save its text with `public_knowledge_save`, as section 9 says. It replaces the file before it, which isn't kept.
 
-The file is at most 100,000 characters. Every question sends the agent's three files to Claude, so a shorter file costs less.
+The file is at most 250,000 characters. Every question sends the agent's three files to Claude, so a shorter file costs less. Claude Haiku 5.5 charges five times as much for a question that sends more than 100,000 tokens, the files and the conversation included. At three characters a token, a file of 250,000 characters is about 83,000 tokens. Text in some other languages takes more tokens, so keep a file in one of them shorter. Before you save a file over 100,000 characters, check that the agent's cap has room for it, as section 6 says.
 
 ## 4. The chat pages
 
@@ -151,6 +151,8 @@ Call `public_agent_settings` with an agent's slug to read its `model`, `daily_ca
 - Each agent's cap starts at 500,000 tokens a day, in UTC days. Once a day's tokens reach it, that agent answers "The assistant is resting until tomorrow." and Claude isn't called. Point to anthropic.com/pricing for the rates. Never work out a price.
 - Every agent is charged to the one Anthropic key, so the caps add up. Tell the owner this when they add an agent or raise a cap.
 - Each answer counts every token Claude read and wrote, the agent's three files included. When the agent's last question came within five minutes, Claude reads the files from its cache. The cap counts that read at a tenth, as Anthropic charges it. Otherwise the files count in full. So the bigger the files, the fewer questions a day the agent answers under its cap.
+- While Claude answers, fabrik holds one token of the cap for each byte sent, and about 4,000 for the answer. It then counts what Claude used instead. A question the cap has no room to hold gets the resting message, even when few tokens were used that day.
+- An English file of 250,000 characters holds about 250,000 tokens. Under the starting cap, a second visitor who asks at the same moment gets the resting message. A Chinese file that long is about 750,000 bytes, so under the starting cap the agent answers no one. Offer the owner a higher cap before you save a long file, and say it raises the most a day can cost.
 - Each model starts as `claude-haiku-5-5`. Change it only when the owner asks.
 
 Change either with `public_agent_settings_change`, once the owner approves the new value.

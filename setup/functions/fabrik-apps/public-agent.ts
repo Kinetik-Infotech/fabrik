@@ -181,7 +181,7 @@ const knowledgeGet = tool({
 
 const knowledgeSave = tool({
   name: "public_knowledge_save",
-  description: "Replace a public agent's KNOWLEDGE.md with the Markdown given, at most 100,000 characters. The file before it is not " +
+  description: "Replace a public agent's KNOWLEDGE.md with the Markdown given, at most 250,000 characters. The file before it is not " +
     "kept. Anything in it can reach any visitor. Administrators only.",
   input: z.object({ agent: AGENT, text: z.string() }),
   run: (ctx, { agent, text }) => run(ctx, { action: "knowledge_save", agent, text }),
