@@ -86,6 +86,25 @@ test("each of Claude's chess turns gives one line, and a turn claimed within 2 s
   assert.equal(ended, false);
 });
 
+test("the listener stays silent while Claude thinks, and speaks once the person plays on after a marked move", async () => {
+  const turn = more => chess(3, waitingAt(4, { ready_at: new Date(5_000).toISOString(), ...more }));
+  const { lines } = await heard("chess", [[0, chess(2)], [5_000, turn({ think_ms: 20_000 })], [28_000, turn({ think_ms: 20_000, claimed_at: "x" })],
+    [40_000, turn({ ready_at: new Date(40_000).toISOString(), play_on: true, think_ms: 0 })]]);
+  assert.deepEqual(lines.map(([at]) => at), [27_000, 42_000]);
+});
+
+test("a computer whose clock is 30 seconds ahead or behind waits out Claude's thinking time all the same", async () => {
+  for (const ahead of [30_000, -30_000]) {
+    const { lines } = await heard("chess", [[0, chess(2)], [5_000, chess(3, waitingAt(4, { ready_at: new Date(5_000 - ahead).toISOString(), think_ms: 20_000 }))]]);
+    assert.deepEqual(lines.map(([at]) => at), [27_000]);
+  }
+});
+
+test("a listener started while Claude thinks waits only for the time left", async () => {
+  const { lines } = await heard("chess", [[0, chess(3, waitingAt(4, { ready_at: new Date(-15_000).toISOString(), think_ms: 20_000 }))]]);
+  assert.deepEqual(lines.map(([at]) => at), [7_000]);
+});
+
 test("in poker the listener speaks on Claude's turn, on a person's turn another player's action led to, and when another player ends the hand", async () => {
   const { lines, asked } = await heard("poker", [
     [0, poker(1, [0, 2])], [5_000, poker(1, [0, 2, 0])], [15_000, poker(1, [0, 2, 0, 1])], [20_000, poker(1, [0, 2, 0, 1, 2])],
