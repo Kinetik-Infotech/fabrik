@@ -212,6 +212,8 @@ try {
 
   const game1 = await call("poker_game", { game_id: id });
   const rec1 = await call("get_record", { record: id });
+  check("show_poker says to start the listener in Claude Code before anything else in its next step",
+    /In Claude Code, start the listener on this game first, as the poker skill's section 4 says\. It's /.test(textOf(shown)), textOf(shown));
   const wait0 = await call("poker_wait", { game_id: id, after: v(shown).next_after, seconds: 1 });
   check("during a hand, no tool Claude calls gives a hidden card: show_poker, poker_game, poker_wait and get_record hold none",
     !game1.isError && !rec1.isError && !wait0.isError && !holds(textOf(shown) + JSON.stringify(v(shown)) + textOf(game1) + textOf(rec1) + textOf(wait0), allCards(hidden1)),
@@ -246,6 +248,7 @@ try {
     tooSoon.isError && /hasn't saved its advice/.test(textOf(tooSoon)) && byEngine.isError && /Claude chooses its own action/.test(textOf(byEngine))
       && closed?.card_closed === true && /Ask the person to open the poker card/.test(closed?.next) && !closed?.your_turn,
     { tooSoon: textOf(tooSoon), byEngine: textOf(byEngine), closed });
+  const noAdvice = await listened("poker", id, 3500);
   const advised = { action: "check", chance: 0.61, price: 0, players: 2, position: "the big blind" };
   const adv = v(await card("card_poker_advice", { game_id: id, hand: 1, index: 3, advice: advised }));
   const adv2 = v(await card("card_poker_advice", { game_id: id, hand: 1, index: 3, advice: { ...advised, action: "raise", to: 60 } }));
@@ -257,7 +260,8 @@ try {
       && pollTurn.claude_turn?.ready_at === adv?.claude_turn?.ready_at && !("advice" in pollTurn.claude_turn) && sameTurn?.same === true
       && sameTurn?.claude_turn?.index === 3 && !JSON.stringify(sameTurn).includes("0.61") && (await hiddenTurn()).claude_turn?.advice?.action === "check",
     { adv, adv2, wrongHand: textOf(wrongHand), poll: pollTurn.claude_turn, same: sameTurn });
-  const claudesTurn = await listened("poker", id);
+  const unclaimed = v(await call("poker_game", { game_id: id }))?.claude_turn;
+  const claudesTurn = await listened("poker", id, 14_000);
   check("the listener says nothing on the person's own turn, and once they have called it tells Claude to call poker_wait",
     personsTurn === null && /^It's your turn in the poker game\. Call poker_wait with game_id/.test(claudesTurn ?? ""), { personsTurn, claudesTurn });
   const yours = json(await call("poker_wait", { game_id: id, after: called.next_after, seconds: 3 }));
@@ -267,6 +271,10 @@ try {
       && yt?.advice?.chance === 0.61 && yt?.level === "Casual" && /loose player at a home game/.test(yt?.play_as) && Array.isArray(yt?.notes?.you)
       && /mine true/.test(yt?.then) && typeof (await hiddenTurn()).claude_turn?.claimed_at === "number",
     yours);
+  const nowClaimed = v(await call("poker_game", { game_id: id }))?.claude_turn;
+  check("poker_game says Claude's turn is unclaimed, then claimed, without the advice, and the listener says nothing of a turn before the advice or once claimed",
+    noAdvice === null && JSON.stringify(unclaimed) === '{"claimed":false}' && JSON.stringify(nowClaimed) === '{"claimed":true}' && await listened("poker", id, 4000) === null,
+    { noAdvice, unclaimed, nowClaimed });
   const noReason = await call("poker_act", { game_id: id, action: "check", mine: true });
   const badAgainst = await call("poker_act", { game_id: id, action: "check", mine: true, reason: "A hunch.", against: "Folds too much.", against_id: "no-such-habit" });
   const idAlone = await call("poker_act", { game_id: id, action: "check", mine: true, reason: "A hunch.", against_id: "no-such-habit" });
@@ -344,6 +352,7 @@ try {
     departures.join() === "false,false,true,false,true,false,true,true,true", departures);
 
   const table = await call("poker_table", { seats: [{ name: "Ana", kind: "person", me: true }, { name: "Bo", kind: "person" }, { name: "Cy", kind: "computer", style: { chart: "loose", play: "bold" } }] });
+  check("poker_table says to start the listener in Claude Code", /In Claude Code, start the listener on this game first/.test(textOf(table)), textOf(table));
   const tid = v(table)?.game_id as string;
   pass = table._meta?.pass ?? pass;
   const links = table._meta?.card_data?.links ?? [];

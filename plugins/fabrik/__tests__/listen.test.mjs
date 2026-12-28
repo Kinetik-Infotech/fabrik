@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,24 +17,27 @@ const ID = "11111111-2222-4333-8444-555555555555";
 const chess = (plies, more = {}) => ({ kind: "game", status: "playing", moves: Array.from({ length: plies }, (_, i) => ({ ply: i + 1 })), ...more });
 const waitingAt = (ply, more = {}) => ({ claude_turn: { ply, ready_at: "2026-01-01T00:00:00.000Z", advice_uci: "e7e5", ...more } });
 const poker = (number, seats, street = "preflop", status = "playing") => ({ kind: "game", status, seats: [{ kind: "person" }, { kind: "claude" }, { kind: "computer" }],
-  hands: [{ number, street, actions: seats.map(seat => ({ seat })) }] });
+  hands: [{ number, street, actions: seats.map(seat => typeof seat === "number" ? { seat, by: "card" } : seat) }] });
+const claudes = claimed => ({ kind: "claude", turn: { claimed } });
 
-async function heard(kind, steps, { ms = 60_000, toAct = [] } = {}) {
+async function heard(kind, steps, { ms = 60_000, toAct = [], sleeps = {}, limit, real = 100 } = {}) {
   let clock = 0;
   const lines = [], asked = [];
   const at = list => list.filter(([from]) => from <= clock).at(-1)?.[1];
   const ran = listen({
-    kind, id: ID, now: () => clock, say: line => lines.push([clock, line]),
-    sleep: async wait => { clock += wait; if (clock > ms) await new Promise(() => {}); },
+    kind, id: ID, limit, now: () => clock, say: line => lines.push([clock, line]),
+    sleep: async wait => { clock = sleeps[clock] ?? clock + wait; if (clock > ms) await new Promise(() => {}); },
     call: async (fn, args) => {
       asked.push([fn, args.p_record]);
       const state = at(steps);
       if (state instanceof Error) throw state;
+      if (state === "hangs") await new Promise(() => {});
       return { version_id: JSON.stringify(state), payload: { properties: { [kind]: state } } };
     },
-    connector: async (name, args) => { asked.push([name, args.game_id]); return { hand: { to_act: at(toAct) ? { kind: at(toAct) } : null } }; },
+    connector: async (name, args) => { asked.push([name, args.game_id]); const next = at(toAct);
+      return { hand: { to_act: next ? { kind: next.kind ?? next } : null }, ...(next?.kind ? { claude_turn: next.turn } : {}) }; },
   });
-  const ended = await Promise.race([ran.then(() => true), new Promise(done => setTimeout(() => done(false), 100))]);
+  const ended = await Promise.race([ran.then(() => true), new Promise(done => setTimeout(() => done(false), real))]);
   return { lines, asked, ended };
 }
 
@@ -87,12 +90,27 @@ test("in poker the listener speaks on Claude's turn, on a person's turn another 
   const { lines, asked } = await heard("poker", [
     [0, poker(1, [0, 2])], [5_000, poker(1, [0, 2, 0])], [15_000, poker(1, [0, 2, 0, 1])], [20_000, poker(1, [0, 2, 0, 1, 2])],
     [30_000, poker(1, [0, 2, 0, 1, 2, 0], "done")], [40_000, poker(2, [])], [45_000, poker(2, [0, 1], "done")],
-  ], { toAct: [[0, "person"], [5_000, "claude"], [15_000, "computer"], [20_000, "person"], [40_000, "person"]] });
+  ], { toAct: [[0, "person"], [5_000, claudes(false)], [8_000, claudes(true)], [15_000, "computer"], [20_000, "person"], [40_000, "person"]] });
   assert.deepEqual(lines.map(([at, line]) => [at, line.split(".")[0]]), [
     [7_000, "It's your turn in the poker game"], [22_000, "Something was played in the poker game"], [32_000, "Something was played in the poker game"],
   ]);
   assert.match(lines[0][1], /Call poker_wait with game_id \S+ and the last next_after you had/);
-  assert.equal(asked.filter(([name]) => name === "poker_game").length, 5, "the connector is asked once for each action, and not between hands");
+  assert.equal(asked.filter(([name]) => name === "poker_game").length, 14, "the connector is asked once for each action, each second of Claude's turn, and not between hands");
+});
+
+test("in poker a turn gives no line before the card's advice, nor once Claude has claimed it", async () => {
+  const waiting = await heard("poker", [[0, poker(1, [])], [5_000, poker(1, [0])]], { toAct: [[0, "person"], [5_000, { kind: "claude", turn: null }], [20_000, claudes(false)]] });
+  assert.deepEqual(waiting.lines.map(([at]) => at), [22_000]);
+  const claimed = await heard("poker", [[0, poker(1, [])], [5_000, poker(1, [0])]], { toAct: [[0, "person"], [5_000, claudes(false)], [6_000, claudes(true)]] });
+  assert.deepEqual(claimed.lines, []);
+});
+
+test("in poker an action the person said gives no line, and Claude has 10 seconds to claim the turn it leads to", async () => {
+  const said = { seat: 0, by: "voice" };
+  const over = await heard("poker", [[0, poker(1, [])], [5_000, poker(1, [said], "done")]], { toAct: [[0, "person"]] });
+  assert.deepEqual(over.lines, []);
+  const turn = await heard("poker", [[0, poker(1, [])], [5_000, poker(1, [said])]], { toAct: [[0, "person"], [5_000, claudes(false)]] });
+  assert.deepEqual(turn.lines.map(([at]) => at), [15_000]);
 });
 
 test("the listener stops after 20 minutes with nothing played, and asks to be started again after 29 minutes of play", async () => {
@@ -102,6 +120,8 @@ test("the listener stops after 20 minutes with nothing played, and asks to be st
   const long = await heard("chess", [[0, chess(2)], [15 * 60_000, chess(4)]], { ms: RUN_MS + 5_000 });
   assert.deepEqual([long.ended, long.lines.length, long.lines[0][0]], [true, 1, RUN_MS]);
   assert.match(long.lines[0][1], /Start this listener on the chess game again/);
+  const cards = await heard("poker", [[0, poker(1, [])], [15 * 60_000, poker(1, [0])]], { ms: RUN_MS + 5_000, toAct: [[0, "person"]] });
+  assert.match(cards.lines.at(-1)[1], /Start this listener on the poker game again.* Then call poker_wait once/);
 });
 
 test("a read that fails for a while is tried again, and one that fails for a minute ends the listener with the reason", async () => {
@@ -109,8 +129,30 @@ test("a read that fails for a while is tried again, and one that fails for a min
   assert.deepEqual([back.ended, back.lines.map(([at]) => at)], [false, [32_000]]);
   const gone = await heard("chess", [[0, chess(2)], [5_000, new Error("Your sign-in has ended.")]], { ms: 90_000 });
   assert.equal(gone.ended, true);
-  assert.equal(gone.lines[0][0], 4_000 + UNREAD_MS);
+  assert.equal(gone.lines[0][0], 5_000 + UNREAD_MS);
   assert.match(gone.lines[0][1], /couldn't be read: Your sign-in has ended\. Wait with chess_wait instead/);
+  const bare = await heard("chess", [[0, chess(2)], [5_000, new Error("fetch failed")]], { ms: 90_000 });
+  assert.match(bare.lines[0][1], /couldn't be read: fetch failed\. Wait with chess_wait instead/);
+});
+
+test("one failed read after the computer wakes doesn't end the listener, and reads that never answer do", async () => {
+  const woke = await heard("chess", [[0, chess(2)], [600_000, new Error("fetch failed")], [602_000, chess(3, waitingAt(4))]], { ms: 620_000, sleeps: { 10_000: 600_000 } });
+  assert.deepEqual([woke.ended, woke.lines.map(([at]) => at)], [false, [604_000]]);
+  const hung = await heard("chess", [[0, chess(2)], [5_000, "hangs"]], { ms: 90_000, limit: 2, real: 5_000 });
+  assert.equal(hung.ended, true);
+  assert.match(hung.lines[0][1], /couldn't be read: fabrik didn't answer in/);
+});
+
+test("the skills move the listener to a new game and name each call of the wait tool, and no guide says a move starts it again", () => {
+  const text = path => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  for (const kind of ["chess", "poker"]) {
+    const skill = text(`setup/skills/${kind}/SKILL.md`);
+    assert.match(skill, /The listener reads one game\. When the card says .* new `game_id`/);
+    assert.match(skill, new RegExp(`While the listener runs, the agent calls \`${kind}_wait\` only after a line`));
+    assert.doesNotMatch(skill, /never waits with/);
+  }
+  assert.doesNotMatch(text("docs/guides/27-chess.md"), /until you play/);
+  for (const guide of ["27-chess", "28-poker"]) assert.match(text(`docs/guides/${guide}.md`), /after 20 minutes with no.* To start it listening again/);
 });
 
 test("a lesson, or a game of the other kind, stops the listener at once", async () => {

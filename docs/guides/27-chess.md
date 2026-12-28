@@ -40,7 +40,7 @@ You can also say your move on a voice call with Claude, such as "knight to f3" o
 
 When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer.
 
-In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and answers each move by itself. After 20 minutes with no move, it stops until you play or speak again. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
+In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and answers each move by itself. It stops after 20 minutes with no move, and when you press New game on the card. To start it listening again, say something to Claude, or make your move and press **Claude's turn**. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
 
 When Claude isn't listening, a **Claude's turn** button appears after 15 seconds. Press it to send "It's your move", and Claude plays. The desktop app asks you to allow the message first. In claude.ai and on your phone, press Enter to send it.
 

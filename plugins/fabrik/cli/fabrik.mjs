@@ -530,8 +530,10 @@ if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(resolve(pro
   } else if (process.argv[2] === "listen") {
     const words = process.argv.slice(3);
     if (words.includes("--help") || words.includes("-h")) { process.stdout.write(`${LISTEN_USAGE}\n`); process.exit(0); }
+    let code = 0;
     try { await listenCommand(words, process.cwd(), homedir(), line => process.stdout.write(`${line}\n`)); }
-    catch (err) { process.stdout.write(`This listener didn't start: ${err instanceof Error ? err.message : err}\n`); process.exitCode = 1; }
+    catch (err) { process.stdout.write(`This listener didn't start: ${err instanceof Error ? err.message : err}\n`); code = 1; }
+    process.stdout.write("", () => process.exit(code));
   } else if (process.argv[2] === "query" || process.argv[2] === "to-parquet") {
     const words = process.argv.slice(3);
     const query = process.argv[2] === "query";

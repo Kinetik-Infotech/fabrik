@@ -1054,7 +1054,7 @@ const chessWait = tool({
         ...(got.card_closed && !s.claude_turn ? { card_closed: true } : {}),
         ...(kept && finished(s) ? { progress: progressView(kept.progress, 0), ...owedWords(kept.progress) } : {}),
         next: finished(s) ? "Say say aloud. The game is over, so stop calling chess_wait, and offer to review it."
-          : takenBack ? `Moves were taken back. Read the game with chess_game, then call chess_wait with after_ply ${s.moves.length}.`
+          : takenBack ? `Moves were taken back. Read the game with chess_game, then call chess_wait with after_ply ${s.moves.length}.${s.claude_turn ? "" : LISTENING}`
           : s.claude_turn ? (said.length ? "Say say aloud. " : "") + YOUR_TURN_NEXT
           : got.card_closed ? `Say say aloud. Then call chess_wait with after_ply ${s.moves.length} once the person says the board is open, or when they speak.`
           : said.length ? `Say say aloud, then call chess_wait with after_ply ${s.moves.length}.${LISTENING}`
