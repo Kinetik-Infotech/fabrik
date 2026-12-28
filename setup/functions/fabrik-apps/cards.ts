@@ -7,7 +7,7 @@ import { allScopes, answer, call, type Ctx, refused, type Result, scopeIn, scope
 
 export const CARD_TYPE = "text/html;profile=mcp-app";
 export const SHELL_VERSION = 2;
-export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "slack-setup", "slack-connect", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question", "calendar", "chess", "poker"] as const;
+export const CARD_NAMES = ["records", "board", "graph", "mail-setup", "connections-setup", "public-agent-setup", "slack-setup", "slack-connect", "login", "add-person", "home", "entity", "sources-setup", "learned", "help", "question", "calendar", "chess", "poker", "send-later"] as const;
 export type Card = typeof CARD_NAMES[number];
 export const cardUri = (card: Card, serial?: number) => serial === undefined ? `ui://fabrik-apps/${card}.html` : `ui://fabrik-apps/v${serial}/${card}.html`;
 // deno-lint-ignore no-explicit-any

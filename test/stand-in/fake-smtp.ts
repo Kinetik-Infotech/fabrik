@@ -48,7 +48,7 @@ function nodeChannel(socket: net.Socket, cert: string, key: string): Channel {
 
 const CRLF = "\r\n";
 
-export async function startFakeSmtp(o: { cert: string; key: string; user: string; password: string; onData?: () => void; starttls?: boolean }): Promise<FakeSmtp> {
+export async function startFakeSmtp(o: { cert: string; key: string; user: string; password: string; onData?: () => void | "drop" | "reject"; refuses?: (address: string) => boolean; starttls?: boolean }): Promise<FakeSmtp> {
   const sent: Sent[] = [];
   const commands: string[] = [];
   const open = new Set<Channel>();
@@ -114,6 +114,7 @@ export async function startFakeSmtp(o: { cert: string; key: string; user: string
       }
       if (!authed) { await write(`530 5.7.0 Authentication required${CRLF}`); continue; }
       if (verb === "MAIL") { from = /<([^>]*)>/.exec(text)?.[1] ?? ""; to = []; await write(`250 OK${CRLF}`); continue; }
+      if (verb === "RCPT" && o.refuses?.(/<([^>]*)>/.exec(text)?.[1] ?? "")) { await write(`550 5.1.1 No such person${CRLF}`); continue; }
       if (verb === "RCPT") { to.push(/<([^>]*)>/.exec(text)?.[1] ?? ""); await write(`250 OK${CRLF}`); continue; }
       if (verb === "DATA") {
         if (from === null || !to.length) { await write(`503 Need MAIL and RCPT first${CRLF}`); continue; }
@@ -126,7 +127,9 @@ export async function startFakeSmtp(o: { cert: string; key: string; user: string
           lines.push(l.startsWith(".") ? l.slice(1) : l);
         }
         sent.push({ from, to, data: lines.join(CRLF) + CRLF });
-        o.onData?.();
+        const then = o.onData?.();
+        if (then === "drop") break;
+        if (then === "reject") { sent.pop(); from = null; to = []; await write(`554 5.7.1 Message refused${CRLF}`); continue; }
         from = null; to = [];
         await write(`250 OK queued${CRLF}`);
         continue;

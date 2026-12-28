@@ -58,6 +58,8 @@ Once Claude has found your connected systems, it offers to set up one scheduled 
 
 Claude still asks before anything that sends, pays, books or deletes. So write the prompt to gather and draft, and approve the rest yourself.
 
+To send one email at a set time, don't use a scheduled task. Ask Claude to send it later, and approve it on the card. fabrik then sends it from your Supabase project, with your computer off. See "Sending later" in the email guide.
+
 ## A change to the connector
 
 When fabrik's tools change, Claude keeps the tool list it read when you connected. In **Settings**, then **Connectors**, disconnect fabrik and connect it again to read the new list.
