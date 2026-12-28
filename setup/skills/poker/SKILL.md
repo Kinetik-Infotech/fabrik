@@ -65,7 +65,7 @@ The person acts on the card with Fold, Check or Call, and Raise. Raise offers th
   1. Calls `poker_act` with `game_id`, `action` and, for a bet or a raise, `to`: the seat's whole bet on this street afterwards. "Raise to 200" gives `to` 200. For "raise by 100", it adds 100 to the bet to call.
   2. At a table, it gives `seat`, the number of the person who spoke. It takes the words spoken just after it asked a person to act as that person's.
   3. When `poker_act` refuses the action, says why in one line, from what the result says the seat may do, and asks again. It never picks an action for the person.
-  4. Says `said` aloud. In Claude Code, with the listener running, it ends its turn. Elsewhere, it calls `poker_wait` with `after` set to `next_after`.
+  4. Says `said` aloud, then follows `next`. When it's Claude's turn, it calls `poker_wait` at once, with `after` set to `next_after`. Otherwise, in Claude Code with the listener running, it ends its turn. Elsewhere, it calls `poker_wait`.
 - **Evidence:** the action in `poker_game`, with `by` `voice`.
 
 ### Listening in Claude Code
@@ -73,10 +73,12 @@ The person acts on the card with Fold, Check or Call, and Raise. Raise offers th
 In Claude Code, the agent doesn't call `poker_wait` over and over. It starts the listener once, right after `show_poker` or `poker_table`, with the `Monitor` tool and `timeout_ms` 1800000. The command is the fabrik plugin's `listen`, with `poker` and then the `game_id`.
 
   1. Ends its turn. The listener reads the game while the person plays, and each line it prints starts the agent's next turn.
-  2. A line says it's the agent's turn, or that something was played. The agent then calls `poker_wait` with `game_id` and `after`, the last `next_after` it had, and does what the result says. After its own action, it ends its turn. It never waits with `poker_wait` while the listener runs.
-  3. When `poker_wait` has nothing new, the agent already answered that action. It says nothing and ends its turn.
-  4. On a line that says to start the listener again, starts it again and says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. The agent starts it again when the person plays on.
-  5. When the session has no `Monitor` tool, or the listener didn't start, waits with `poker_wait` as below.
+  2. A line says it's the agent's turn, or that something was played. The agent then calls `poker_wait` with `game_id` and `after`, the last `next_after` it had, and does what the result says. After its own action, it ends its turn, unless `next` says it's Claude's turn again.
+  3. While the listener runs, the agent never calls `poker_wait` to wait for someone's action. It calls it after a line, or when the person sends "It's your move". It also calls it when `next` says it's Claude's turn, and once after starting the listener again.
+  4. When `poker_wait` has nothing new, the agent already answered that action. It says nothing and ends its turn.
+  5. On a line that says to start the listener again, starts it again, then calls `poker_wait` once for anything played meanwhile. With nothing new, it says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. An action on the card doesn't start it again. The agent does, when the person next speaks or sends "It's your move".
+  6. The listener reads one game. When the card says it started another game, the agent starts the listener with the new `game_id`.
+  7. When the session has no `Monitor` tool, or the listener didn't start, waits with `poker_wait` as below.
 
 ### Waiting in claude.ai and on the phone
 
@@ -94,9 +96,9 @@ On Claude's own turn, `poker_wait` returns `your_turn` once the card has saved t
   1. `your_turn` gives Claude's two cards in `cards_said`, the hand as the table sees it, and what Claude may do. It gives `advice`, the engine's action and the numbers behind it: the chance of winning, the price of a call, the players and the position. It gives `play_as`, the kind of player section 3 describes, and `notes`, Claude's notes on each person still in the hand.
   2. The agent chooses its own action as `play_as` describes. It follows the advice, or departs from it on a hunch, a bluff or a habit in its notes.
   3. It calls `poker_act` with `mine` true, the action, `to` for a bet or a raise, and `reason`, one private sentence on why. When the action plays against a habit, it gives the habit in a sentence as `against`. When its notes hold the habit, it gives its id as `against_id` too. A habit it noticed this match counts too, before any note is saved.
-  4. It says only the action aloud, in the first person, with a line in character if it likes. In Claude Code, with the listener running, it ends its turn. Elsewhere, it calls `poker_wait` again.
+  4. It says only the action aloud, in the first person, with a line in character if it likes. Then it follows `next`, as step 4 of playing a hand says.
 - When the card hasn't saved the advice after 10 seconds, `poker_wait` gives `card_closed`. The agent asks the person to open the poker card. `poker_act` with `mine` is refused until `your_turn` has come.
-- When the agent isn't listening, the card shows **Claude's turn** after 15 seconds. Its press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `poker_wait`, which gives `your_turn` at once. In Claude Code it also starts the listener again when none is running.
+- When the agent isn't listening, the card shows **Claude's turn** after 15 seconds. Its press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `poker_wait`, which gives `your_turn` at once. In Claude Code it also starts the listener when none is running on that game.
 - After a hand, it asks whether to deal the next one, and calls `poker_act` with `action` `deal`. The card's Next hand deals it too.
 
 A match ends when one seat has every chip, or heads-up when the person has none. `poker_wait` then says so, and fabrik counts the match in the person's progress. fabrik then copies Claude's decisions of the match into the game, as `claude_play`, for the review in section 6.

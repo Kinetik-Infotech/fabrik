@@ -82,10 +82,12 @@ The person moves on the card by dragging a piece or by tapping it and then its s
 In Claude Code, the agent doesn't call `chess_wait` over and over. It starts the listener once, right after `show_chess`, with the `Monitor` tool and `timeout_ms` 1800000. The command is the fabrik plugin's `listen`, with `chess` and then the `game_id`.
 
   1. Ends its turn. The listener reads the game while the person plays, and each line it prints starts the agent's next turn.
-  2. A line says it's the agent's turn, or that something was played. The agent then calls `chess_wait` with `game_id` and the last `after_ply` it had, and does what the result says. After its own move, it ends its turn. It never waits with `chess_wait` while the listener runs.
-  3. When `chess_wait` has nothing new, the agent already answered that move. It says nothing and ends its turn.
-  4. On a line that says to start the listener again, starts it again and says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. The agent starts it again when the person plays on.
-  5. When the session has no `Monitor` tool, or the listener didn't start, waits with `chess_wait` as below.
+  2. A line says it's the agent's turn. The agent then calls `chess_wait` with `game_id` and the last `after_ply` it had, and does what the result says. After its own move, it ends its turn.
+  3. While the listener runs, the agent never calls `chess_wait` to wait for the person's move. It calls it after a line, or when the person sends "It's your move". When a move the person said comes back with no `your_turn`, it ends its turn, and the listener's next line says when to move.
+  4. When `chess_wait` has nothing new, the agent already answered that move. It says nothing and ends its turn.
+  5. On a line that says to start the listener again, starts it again and says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. A move on the board doesn't start it again. The agent does, when the person next speaks or sends "It's your move".
+  6. The listener reads one game. When the card says it shows another game, the agent stops the old game's listener with `TaskStop`, and starts one with the new `game_id`.
+  7. When the session has no `Monitor` tool, or the listener didn't start, waits with `chess_wait` as below.
 
 ### Waiting in claude.ai and on the phone
 
@@ -120,7 +122,7 @@ A pawn that reaches the last rank becomes a queen on the card. To promote to ano
 
 `chess_move` with `mine` refuses on the person's turn, in a lesson, in a game that is over, and before the card has saved the advice. It never refuses a move for how good it is. Claude's moves are meant to be human, and a worse move chosen on purpose is part of the game.
 
-When the agent isn't listening, Claude's turn waits. After 15 seconds the card shows a **Claude's turn** button, whose press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `chess_wait` with the last `after_ply` it used, and it gives `your_turn` at once. In Claude Code it also starts the listener again when none is running.
+When the agent isn't listening, Claude's turn waits. After 15 seconds the card shows a **Claude's turn** button, whose press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `chess_wait` with the last `after_ply` it used, and it gives `your_turn` at once. In Claude Code it also starts the listener when none is running on that game.
 
 ## 5. Reading the game
 
@@ -162,10 +164,10 @@ The card's Hint button gives a hint itself, from the lines it saved, and the gam
 ## 7. Take-backs and resigning
 
 - **Person:** says "take that back", or that they resign.
-- **Agent:** calls `chess_move` with `take_back` true, or with `resign` true. A take-back removes the person's last move and Claude's answer. The game keeps them under `side_lines`. After a take-back, the agent says what was taken back and calls `chess_wait` with the `moves` count `chess_move` gave.
+- **Agent:** calls `chess_move` with `take_back` true, or with `resign` true. A take-back removes the person's last move and Claude's answer. The game keeps them under `side_lines`. After a take-back, the agent says what was taken back and follows `next`.
 - **Evidence:** `side_lines`, or the status `resigned`, in `chess_game`.
 
-The card's Redo move and Resign buttons do the same on the card, and tell the agent. After a Redo move, `chess_wait` returns with fewer moves: the agent says what was taken back and waits again from the new count.
+The card's Redo move and Resign buttons do the same on the card, and tell the agent. After a Redo move, `chess_wait` returns with fewer moves: the agent says what was taken back and follows `next`, from the new count.
 
 ## 8. The review after a game
 
@@ -182,7 +184,7 @@ Then the agent saves its notes on the person, as section 9 says.
 
 The card's Review the game lists the turning point and each marked move from the same scores. Once the game is over, it adds Where I played my own way, from the same moves as `claude_play`. Its Show, like Explain beside a marked move, shows that move's position with the best move there. Explain the score says who is ahead, each side's material and what the rest of the score comes from. The card tells the agent what it showed, and the agent answers any question about it from `chess_game`'s lines.
 
-New game on the card starts another game, and Back to my game, in a lesson, opens the game in play. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one.
+New game on the card starts another game, and Back to my game, in a lesson, opens the game in play. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one. In Claude Code it also moves the listener to the new game, as section 4 says.
 
 ## 9. Claude's notes on the person
 

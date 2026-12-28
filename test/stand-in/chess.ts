@@ -363,8 +363,8 @@ try {
   check("after a take-back said to Claude, chess_move leads back into chess_wait from 2 moves",
     /chess_wait with game_id and after_ply 2\b/.test(v(back)?.next ?? ""), v(back));
   const afterBack = v(await call("chess_wait", { game_id: id, after_ply: 4, seconds: 10 }));
-  check("after a take-back, chess_wait returns at once and says to read the game again from 2 moves",
-    afterBack?.waited_out === false && afterBack?.next_after_ply === 2 && /taken back/.test(afterBack?.next ?? ""), afterBack);
+  check("after a take-back, chess_wait returns at once and says to read the game again from 2 moves, and in Claude Code to end the turn",
+    afterBack?.waited_out === false && afterBack?.next_after_ply === 2 && /taken back.*In Claude Code, with the listener running, end your turn instead/.test(afterBack?.next ?? ""), afterBack);
   const polled = v(await card("card_chess_poll", { game_id: id, since_ply: 4 }));
   check("Nf3 is marked; a take-back removes Nf3 and Nc6 and keeps them as a side line; the poll then gives the game whole",
     marked && !back.isError && g.moves.length === 2 && g.side_lines.length === 1 && g.side_lines[0].from_ply === 3
