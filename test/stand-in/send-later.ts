@@ -378,6 +378,22 @@ try {
   const [{ hour }] = await sql`select to_char(run_at at time zone 'Europe/London', 'HH24:MI') as hour from fabrik_private.send_later where content ->> 'subject' = 'Clocks' and state = 'to_approve'`;
   check("a repeating email keeps its local time after the clocks change", hour === "09:00", hour);
 
+  const [january] = await sql`insert into fabrik_private.send_later(kind, approved_by, approved_at, run_at, repeat, content, content_sha256, state)
+    select 'email', ${actor}::uuid, now(), timestamptz '2027-01-31 09:00Z', 'monthly', c, fabrik_private.send_later_sha256(c), 'sending'
+    from (select content || '{"subject": "Month end"}'::jsonb as c from fabrik_private.send_later where send_id = ${weekly}::uuid) x returning send_id`;
+  const nextMonth = async (id: string) => {
+    await sql`select fabrik_private.send_later_finish(${id}::uuid, 'sent')`;
+    return (await sql`select send_id, run_at from fabrik_private.send_later where content ->> 'subject' = 'Month end' and state = 'to_approve'`)[0];
+  };
+  const february = await nextMonth(january.send_id);
+  await sql`update fabrik_private.send_later set run_at = date_trunc('minute', now()) + interval '10 minutes' where send_id = ${february.send_id}::uuid`;
+  const monthOpen = await press(ownerToken, "home", "send_later_open", { send_id: february.send_id });
+  const monthSaved = await press(ownerToken, "home", "send_later_save", { ...v(monthOpen)?.args, pass: monthOpen?._meta?.pass });
+  await sql`update fabrik_private.send_later set run_at = ${february.run_at}, state = 'sending' where send_id = ${v(monthSaved)?.send_id}::uuid`;
+  const march = await nextMonth(v(monthSaved)?.send_id);
+  check("a monthly email of the 31st goes on the last day of a shorter month, then on the 31st again",
+    february.run_at.toISOString() === "2027-02-28T09:00:00.000Z" && march?.run_at.toISOString() === "2027-03-31T08:00:00.000Z", { february: february.run_at, march: march?.run_at, monthSaved });
+
   await sql`alter function fabrik.fabrik_send_later_list(uuid) rename to fabrik_send_later_list_away`;
   const behind = said(await tool(ownerToken, "show_send_later", EMAIL("Too early"))), homeBehind = await press(ownerToken, "home", "home_state", {});
   await sql`alter function fabrik.fabrik_send_later_list_away(uuid) rename to fabrik_send_later_list`;
