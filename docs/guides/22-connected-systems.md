@@ -23,9 +23,9 @@ When a record is copied again, the newer copy replaces the older one in every an
 
 ## Your week
 
-fabrik imports your calendar copies into its own calendar, and Claude answers questions about your week from there, as guide 25 says. A calendar feed comes into a shared calendar of its own each time fabrik copies it.
+fabrik imports your calendar copies into its own calendar, and Claude answers questions about your week from there, as [Calendar](25-calendar.md) explains. A calendar feed comes into a shared calendar of its own each time fabrik copies it.
 
-While Keep my systems current is on, Claude fetches it again during your turns, as the next section says. Otherwise, when the copy is more than a day old, Claude offers to copy it again first.
+While Keep my systems current is on, Claude fetches it again during your turns, as "Keeping your own systems current" in this guide explains. Otherwise, when the copy is more than a day old, Claude offers to copy it again first.
 
 ## The data dictionary
 
