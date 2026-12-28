@@ -67,7 +67,7 @@ When the owner drops a rule, say what that lets a visitor do before you save. Wi
 3. Write the file as short Markdown sections, one per subject, in the owner's words. End it with how to contact the owner. Open the draft as a Claude Doc, or write it into the Doc from step 1.
 4. Ask the owner to approve the Doc. Once they do, save its text with `public_knowledge_save`, as section 9 says. It replaces the file before it, which isn't kept.
 
-The file is at most 100,000 characters. Every question sends the agent's three files to Claude, so a shorter file costs less.
+The file is at most 250,000 characters. Every question sends the agent's three files to Claude, so a shorter file costs less. Claude Haiku 5.5 charges five times as much for a question that sends more than 100,000 tokens. A file of 250,000 characters in English is about 83,000 tokens. Text in some other languages takes more tokens, so keep a file in one of them shorter.
 
 ## 4. The chat pages
 
