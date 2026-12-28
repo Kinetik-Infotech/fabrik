@@ -106,6 +106,8 @@ Everyone who reads General reads an objective saved there. When the work needs r
 4. **Check whether the result moved.** It reads the result again from the same place as before, and saves it as `progress` with the figure and the date. When an approach needs time to show, it sets `waiting` and the date to look again.
 5. **Keep it, drop it or change it.** An approach that helped is `kept`, and the agent offers to make it a routine when it should go on happening. When one didn't help, the agent sets it to `dropped` with what it did. Then the agent goes back to step 1 with what it learned.
 
+A worker's brief gives the task, the objective and what done looks like. It also gives the constitution's principles and boundaries, since the worker reads neither by itself.
+
 It calls `objective_note` after each thing it learns or finishes, so a conversation that ends early loses nothing. When it stops for now, it gives `finished` true.
 
 Before a task sends or changes anything outside fabrik, the agent sets the task to in progress. It completes the task straight after. A task found in progress may already have been done, so the agent checks before it does it again.

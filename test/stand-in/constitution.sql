@@ -285,6 +285,12 @@ begin
  seen:=pg_temp.constitution('dee');
  perform pg_temp.want('a constitution saved before the upgrade reads as having no principles',
   seen->'principles'='[]'::jsonb and seen->>'title'='Constitution: Green Fork kept' and seen->'boundaries'->0->>'id'='no-credit', seen);
+ got:=pg_temp.change('ben', seen->>'record_id', '{"decision":"Sell garden tools, seeds and gloves."}');
+ seen:=pg_temp.constitution('dee');
+ perform pg_temp.want('a constitution saved before the upgrade saves again with no principles',
+  got ? 'record_id' and seen->>'purpose'='Sell garden tools, seeds and gloves.' and seen->'principles'='[]'::jsonb
+  and not (select v.payload->'properties'->'constitution' ? 'principles' from fabrik.record_version v where v.version_id=(seen->>'version_id')::uuid),
+  jsonb_build_object('saved', got, 'read', seen));
  got:=pg_temp.with_principles('ada', pg_temp.principles(1));
  perform pg_temp.want('a person who is not the owner saves no principles', got->>'problem'='Only the owner, Ben Admin, changes the constitution', got);
  got:=pg_temp.with_principles('ben', pg_temp.principles(8));
