@@ -1,7 +1,7 @@
 import postgres from "npm:postgres@3.4.9";
 import { createHash } from "node:crypto";
 import { z } from "npm:zod@4.3.6";
-import { accountName, postArgs, type PostArgs, type PostContent, postContent, postFacts, postTitle } from "./social.ts";
+import { accountName, postArgs, type PostArgs, type PostContent, postContent, postFacts, postTitle, replacedFiles } from "./social.ts";
 import { appTool, cardUri, doneBox } from "./cards.ts";
 import { issuePass, passHolds } from "./connections.ts";
 import { ADDRESS, mailboxArg, mailboxRow, Refusal, type Settings } from "./mail.ts";
@@ -105,7 +105,7 @@ const drawn = (p: Prepared, a: EmailArgs) => ({
   run_at: p.run_at, zone: a.zone, repeat: p.repeat,
 });
 
-const drawnPost = (p: PreparedPost) => ({ kind: "post", facts: postFacts(p.content), subject: postTitle(p.content), text: p.content.caption, run_at: p.run_at, zone: p.content.zone, repeat: p.repeat });
+const drawnPost = (p: PreparedPost, replaced?: string[]) => ({ kind: "post", facts: postFacts(p.content, replaced), subject: postTitle(p.content), text: p.content.caption, run_at: p.run_at, zone: p.content.zone, repeat: p.repeat });
 
 const DONE = doneBox("show_send_later", "Press Done when you have chosen on the card.");
 
@@ -230,7 +230,7 @@ async function openPost(ctx: Ctx, item: Item & PostContent): Promise<Result> {
   const wrong = tooSoonOrFar(p.run_at, 0);
   if (wrong) return refused(wrong);
   const pass = await issuePass(ctx.person, Date.now(), passName(p));
-  return { ...answer({ send_id: item.send_id, ...drawnPost(p), args: { ...a, ...given } }), ...(pass ? { _meta: { pass } } : {}) };
+  return { ...answer({ send_id: item.send_id, ...drawnPost(p, replacedFiles(p.content, item)), args: { ...a, ...given } }), ...(pass ? { _meta: { pass } } : {}) };
 }
 
 const sendLaterOpen = appTool(["home"], {

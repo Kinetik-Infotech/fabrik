@@ -577,8 +577,8 @@ try {
   await until(() => postHome.text().includes("Approved: Every day"), "Approved", postHome.text);
   postHome.close();
   const nextPost = (await postRow("Every day")).find((r) => r.state === "waiting")!;
-  check("a repeating post's next one waits, and Approve on the home card takes the file as it is then",
-    tomorrow.state === "to_approve" && postOpened.includes("Harbour Office (Instagram)") && postOpened.includes("studio/reels/quay tour.mp4") && nextPost?.content.files[0].version !== tomorrow.content.files[0].version, { tomorrow, postOpened, next: nextPost });
+  check("a repeating post's next one waits, and the home card names the file replaced since and approves it as it is then",
+    tomorrow.state === "to_approve" && postOpened.includes("Harbour Office (Instagram)") && postOpened.includes("New versionstudio/reels/quay tour.mp4") && nextPost?.content.files[0].version !== tomorrow.content.files[0].version, { tomorrow, postOpened, next: nextPost });
   const listedPosts = JSON.stringify(v(await tool(ownerToken, "send_later_list")));
   check("send_later_list gives a waiting post's account and caption", ['"kind":"post"', "Every day", "Harbour Office"].every((x) => listedPosts.includes(x)), listedPosts);
   const offPass = (await tool(ownerToken, "show_social_setup"))?._meta?.pass, removed = v(await press(ownerToken, "social-setup", "social_off", { pass: offPass }));

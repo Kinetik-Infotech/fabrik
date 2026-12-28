@@ -157,11 +157,16 @@ export async function postContent(ctx: Ctx, a: PostArgs, given: { account_name: 
 
 const setting = (v: unknown) => typeof v === "string" ? v : JSON.stringify(v);
 export const postTitle = (p: { account_name: string; caption: string }) => p.caption.replace(/\s+/g, " ").trim().slice(0, 80) || `Post to ${p.account_name}`;
-export const postFacts = (p: PostContent): [string, string][] => ([
+export const replacedFiles = (now: PostContent, before: PostContent) => {
+  const was = new Map([...before.files, ...(before.cover ? [before.cover] : [])].map((f) => [nameOf(f), f.version]));
+  return [...now.files, ...(now.cover ? [now.cover] : [])].filter((f) => was.get(nameOf(f)) !== f.version).map(nameOf);
+};
+export const postFacts = (p: PostContent, replaced: string[] = []): [string, string][] => ([
   ["Account", `${p.account_name} (${networkName(p.network)})`],
   ["Type", labelOf(p)],
   [p.files.length > 1 ? "Files" : "File", p.files.map((f) => nameOf(f) + (f.alt_text ? `\nAlt text: ${f.alt_text}` : "")).join("\n")],
   ["Cover", p.cover ? nameOf(p.cover) : ""],
+  ["New version", [...new Set(replaced)].join("\n")],
   ["Settings", Object.entries(p.params).map(([k, v]) => `${k}: ${setting(v)}`).join("\n")],
 ] as [string, string][]).filter(([, v]) => v);
 

@@ -27,7 +27,7 @@ To stop fabrik posting, open the same card and press Remove key.
 
 Nothing is posted until you press one of them. You can choose a time from 2 minutes to 60 days ahead.
 
-A post can also repeat each day, week or month. You approve each one on the home card before it goes.
+A post can also repeat each day, week or month. You approve each one on the home card before it goes. If a file was replaced since the last one, the card names it beside New version.
 
 Leave the file where it is until the post is out. If someone replaces or deletes it first, or you may no longer read it, fabrik posts nothing and gives you a task that says why.
 
