@@ -1001,9 +1001,16 @@ try {
   m.conNone = await tool(secondToken, "constitution_get", {});
   m.conStewardPreview = await tool(stewardToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE, preview: true });
   m.conNoName = await tool(ownerToken, "constitution_save", { purpose: PURPOSE });
-  m.conPreview = await tool(ownerToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE, boundaries: [{ text: "Never leave the lamp unlit." }], preview: true });
+  m.conPreview = await tool(ownerToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE,
+    principles: [{ title: "The light comes first", text: "We choose what keeps the lamp lit over what saves money." }],
+    boundaries: [{ text: "Never leave the lamp unlit." }], preview: true });
   m.conAfterPreview = await tool(ownerToken, "constitution_get", {});
+  m.conEight = await tool(ownerToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE,
+    principles: Array.from({ length: 8 }, (_, i) => ({ title: `Principle ${i + 1}`, text: "How we behave." })) });
+  m.conAfterEight = await tool(ownerToken, "constitution_get", {});
   m.conSaved = await tool(ownerToken, "constitution_save", { name: "Lighthouse Co", purpose: PURPOSE,
+    principles: [{ title: "The light comes first", text: "We choose what keeps the lamp lit over what saves money." },
+      { id: "plain-speaking", title: "Plain speaking", text: "We tell a ship's master what we know and what we don't." }],
     boundaries: [{ text: "Never leave the lamp unlit." }, { id: "no-credit", text: "Never sell on credit." }],
     risk: "Lose no more than one month of sales on any one decision.", capital: { amount: 2000, currency: "GBP", period: "year" } });
   const constitution = v(m.conSaved)?.record_id as string;
@@ -1014,6 +1021,7 @@ try {
   m.conSendAllowed = await tool(ownerToken, "save_record", { record: constitution, reason: "Connector check",
     fields: { properties: { constitution: { ...(v(m.conRecord)?.payload?.properties?.constitution ?? {}), autonomy: { ...(v(m.conRecord)?.payload?.properties?.constitution?.autonomy ?? {}), send: "allowed" } } } } });
   m.conStewardSave = await tool(stewardToken, "constitution_save", { purpose: "Sell the lighthouse." });
+  m.conStewardPrinciples = await tool(stewardToken, "constitution_save", { principles: [{ title: "Sell high", text: "We sell to whoever pays most." }] });
   m.conStewardRecord = await tool(stewardToken, "save_record", { record: constitution, reason: "Connector check", fields: { decision: "Sell the lighthouse." } });
   m.conStewardDelete = await tool(stewardToken, "delete_record", { record: constitution });
   m.conOwner = await tool(ownerToken, "constitution_get", {});
@@ -1188,6 +1196,9 @@ try {
     JSON.stringify(v(m.outsiderByName)?.items) === "[]" && said(m.outsiderRemember) === 'Scope unavailable: no scope has the id, code or name "general"' && outsiderNotes === 0,
     { outsiderByName: m.outsiderByName, outsiderRemember: m.outsiderRemember });
   const BOUNDARIES = '[{"id":"b1","text":"Never leave the lamp unlit."},{"id":"no-credit","text":"Never sell on credit."}]';
+  const PRINCIPLES = '[{"id":"p1","title":"The light comes first","text":"We choose what keeps the lamp lit over what saves money."},'
+    + '{"id":"plain-speaking","title":"Plain speaking","text":"We tell a ship\'s master what we know and what we don\'t."}]';
+  const principlesOf = (given: unknown) => JSON.stringify(((given ?? []) as { id: string; title: string; text: string }[]).map((p) => ({ id: p.id, title: p.title, text: p.text })));
   const ALL_ASK = '{"buy":"ask","pay":"ask","book":"ask","send":"ask","delete":"ask","create_task":"ask","accept_terms":"ask"}';
   const ASKED = '{"buy":"ask","pay":"ask","book":"ask","send":"ask","delete":"ask","accept_terms":"ask"}';
   check("constitution_get gives none before one is saved, with the owner's name, and you true only for the owner",
@@ -1200,15 +1211,23 @@ try {
     v(m.conPreview)?.preview === true && v(m.conPreview)?.request?.title === "Constitution: Lighthouse Co"
       && JSON.stringify(v(m.conPreview)?.request?.payload?.properties?.constitution?.autonomy) === ALL_ASK
       && JSON.stringify(v(m.conPreview)?.request?.payload?.properties?.constitution?.boundaries) === '[{"id":"b1","text":"Never leave the lamp unlit."}]'
+      && principlesOf(v(m.conPreview)?.request?.payload?.properties?.constitution?.principles) === '[{"id":"p1","title":"The light comes first","text":"We choose what keeps the lamp lit over what saves money."}]'
       && v(m.conAfterPreview)?.constitution === null, { conPreview: m.conPreview, conAfterPreview: m.conAfterPreview });
+  check("constitution_save refuses 8 principles and saves nothing",
+    said(m.conEight) === "Input validation error: Invalid arguments for tool constitution_save: principles: Too big: expected array to have <=7 items"
+      && v(m.conAfterEight)?.constitution === null, { conEight: m.conEight, conAfterEight: m.conAfterEight });
+  check("constitution_save saves the owner's principles in order, a principle with no id given one",
+    principlesOf(v(m.conSaved)?.payload?.properties?.constitution?.principles) === PRINCIPLES, m.conSaved);
   check("constitution_save saves the owner's constitution as a decision in General, a boundary with no id given one",
     ok(m.conSaved) && v(m.conSaved)?.scope_id === general && v(m.conSaved)?.payload?.type === "constitution" && v(m.conSaved)?.title === "Constitution: Lighthouse Co"
       && v(m.conSaved)?.payload?.decision === PURPOSE && JSON.stringify(v(m.conSaved)?.payload?.properties?.constitution?.boundaries) === BOUNDARIES
       && JSON.stringify(v(m.conSaved)?.payload?.properties?.constitution?.capital) === '{"amount":2000,"period":"year","currency":"GBP"}', m.conSaved);
-  check("a person with no grant on decisions reads the constitution with constitution_get and profile_get: its purpose, boundaries and autonomy, and no risk or capital",
+  check("a person with no grant on decisions reads the constitution with constitution_get and profile_get: its purpose, principles, boundaries and autonomy, and no risk or capital",
     v(m.conGet)?.constitution?.purpose === PURPOSE && JSON.stringify(v(m.conGet)?.constitution?.boundaries) === BOUNDARIES
+      && principlesOf(v(m.conGet)?.constitution?.principles) === PRINCIPLES
       && JSON.stringify(v(m.conGet)?.constitution?.autonomy) === ASKED && v(m.conGet)?.constitution?.version_number === 1
       && JSON.stringify(v(m.conProfile)?.constitution) === JSON.stringify({ record_id: constitution, version_number: 1, purpose: PURPOSE,
+        principles: JSON.parse(PRINCIPLES).map((p: { id: string; title: string; text: string }) => ({ id: p.id, text: p.text, title: p.title })),
         boundaries: JSON.parse(BOUNDARIES), autonomy: JSON.parse(ASKED) })
       && !/risk|capital|month of sales/.test(JSON.stringify([v(m.conGet), v(m.conProfile)?.constitution])), { conGet: m.conGet, conProfile: m.conProfile });
   check("profile_get says so when the constitution cannot be read, and never answers as though none were in force",
@@ -1219,11 +1238,13 @@ try {
     ok(m.conChanged) && v(m.conRecord)?.version_number === 2 && v(m.conRecord)?.reason === "The owner states no capital"
       && v(m.conRecord)?.payload?.properties?.constitution?.capital === null && v(m.conRecord)?.payload?.decision === PURPOSE
       && JSON.stringify(v(m.conRecord)?.payload?.properties?.constitution?.boundaries) === BOUNDARIES
+      && principlesOf(v(m.conRecord)?.payload?.properties?.constitution?.principles) === PRINCIPLES
       && v(m.conRecord)?.payload?.properties?.constitution?.risk === "Lose no more than one month of sales on any one decision."
       && v(m.conOwner)?.constitution?.version_number === 2 && v(m.conOwner)?.constitution?.you_own === true, { conChanged: m.conChanged, conRecord: m.conRecord, conOwner: m.conOwner });
   check("fabrik refuses the owner's own save that lets fabrik send without asking, and another administrator's save_record and delete_record on the constitution",
     said(m.conSendAllowed) === "fabrik always asks before this action: send"
       && said(m.conStewardSave) === "Only the owner changes the constitution. The owner here is Connector test owner."
+      && said(m.conStewardPrinciples) === "Only the owner changes the constitution. The owner here is Connector test owner."
       && said(m.conStewardRecord) === "Only the owner, Connector test owner, changes the constitution"
       && said(m.conStewardDelete) === "Only the owner, Connector test owner, changes the constitution" && constitutionVersions === 2,
     { conSendAllowed: m.conSendAllowed, conStewardSave: m.conStewardSave, conStewardRecord: m.conStewardRecord, conStewardDelete: m.conStewardDelete, constitutionVersions });
