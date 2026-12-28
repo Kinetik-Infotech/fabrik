@@ -3,7 +3,7 @@ import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17"
 import { Window } from "npm:happy-dom@20.0.10";
 import { type Folder, startFakeImap } from "./fake-imap.ts";
 import { startFakeSmtp } from "./fake-smtp.ts";
-import { ACCOUNT, PAGE, startFakeWindsor } from "./fake-windsor.ts";
+import { ACCOUNT, COMPANY, PAGE, startFakeWindsor, THREADS } from "./fake-windsor.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const CERTS = Deno.env.get("STAND_IN_CERTS")!;
@@ -425,7 +425,7 @@ try {
   check("a key Windsor.ai refuses is not kept, and the card says so without repeating it", wrongKey.kept === 0 && wrongKey.text.includes("Not kept: Windsor.ai refused the key. Nothing was kept.")
     && !wrongKey.text.includes("another-made-up-key") && unconnected?.includes("not connected") === true, { wrongKey, unconnected });
   typeKey(windsor.key);
-  await until(() => socialSetup.line().includes("Connected: 2 accounts"), "Connected", socialSetup.line);
+  await until(() => socialSetup.line().includes("Connected: 4 accounts"), "Connected", socialSetup.line);
   check("a key Windsor.ai takes is kept in the Vault, and the card lists the accounts",
     await keptKeys() === 1 && socialSetup.text().includes("Harbour Office Page") && socialSetup.doc.getElementById("so-key").value === "", socialSetup.text());
   socialSetup.close();
@@ -433,7 +433,7 @@ try {
   check("the key is saved only from the card, and only an administrator sees it", noPass?.includes("Only the social setup card") === true && notAdmin?.includes("Only an administrator") === true, { noPass, notAdmin });
   const accounts = v(await tool(ownerToken, "social_accounts"));
   check("social_accounts gives each account's network, id and name, and none fabrik does not post to",
-    accounts.accounts.length === 2 && accounts.accounts[0].network === "instagram" && accounts.accounts[0].account === ACCOUNT && accounts.accounts[1].name === "Harbour Office Page", accounts);
+    accounts.accounts.length === 4 && accounts.accounts[0].network === "instagram" && accounts.accounts[0].account === ACCOUNT && accounts.accounts[1].name === "Harbour Office Page", accounts);
 
   const REEL = "A made-up tour of the quay.";
   const POST = (caption: string, more: Record<string, unknown> = {}, post: Record<string, unknown> = {}) => ({ zone: ZONE, at: local(Date.now() + 3 * MINUTE),
@@ -578,6 +578,10 @@ try {
   check("a carousel's files go in order, each with its own link", album.row.outcome === "sent" && items?.length === 2 && items[0].alt_text === "The front" && items[0].image_url.includes("front.jpg")
     && items[1].video_url.includes("quay%20tour.mp4"), { album, items });
 
+  const paper = await go("A document", { network: "linkedin_organic", account: COMPANY, action: "create_document_post", params: { title: "Quay notes" }, files: [{ scope: "studio", path: "reels/notes.pdf" }] });
+  const papered = windsor.posts.at(-1)!.params;
+  check("a LinkedIn document goes with its title and the link to its file", paper.row.outcome === "sent" && papered.title === "Quay notes" && papered.document_url?.includes("notes.pdf"), { paper, papered });
+
   const reached = windsor.changes, no: [string, Record<string, unknown>, RegExp][] = [
     ["an account Windsor.ai does not have", { account: "1" }, /has no Instagram account/], ["a file that is not there", { files: [{ scope: "studio", path: "none.mp4" }] }, /is not there/],
     ["a PDF as a reel", { files: [{ scope: "studio", path: "reels/notes.pdf" }] }, /takes a video/], ["a cover that is no JPEG", { cover: { scope: "studio", path: "reels/notes.pdf" } }, /is a JPEG/],
@@ -585,6 +589,10 @@ try {
     ["a link deep in params", { params: { user_tags: [{ image_url: "https://elsewhere.example.test/x.jpg" }] } }, /holds image_url/], ["a time in params", { params: { scheduled_publish_time: "2027-01-10T10:00:00Z" } }, /scheduled_publish_time/],
     ["the caption in params", { caption: undefined, params: { caption: "Hidden" } }, /Give the post's text as caption/], ["a carousel of one", { action: "create_carousel_post" }, /2 to 10 files/],
     ["an action of another network", { action: "create_reel" }, /the action is one of/],
+    ["a caption longer than Instagram takes", { caption: "x".repeat(2201) }, /up to 2200 characters, and this one has 2201/],
+    ["a caption longer than Threads takes", { network: "threads", account: THREADS, action: "create_text_post", files: [], caption: "x".repeat(501) }, /up to 500 characters/],
+    ["a Threads post of a link alone", { network: "threads", account: THREADS, action: "create_text_post", files: [], caption: undefined, params: { link: "https://example.com" } }, /Give the post's text/],
+    ["a LinkedIn document with no title", { network: "linkedin_organic", account: COMPANY, action: "create_document_post", files: [{ scope: "studio", path: "reels/notes.pdf" }] }, /needs a title/],
   ];
   const wrongly: Record<string, string | null> = {};
   for (const [what, post, why] of no) {

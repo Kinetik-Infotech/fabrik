@@ -20,17 +20,17 @@ const KINDS: Record<Kind, string[]> = {
   document: ["pdf", "ppt", "pptx", "doc", "docx"],
 };
 type Takes = Partial<Record<Kind, string>>;
-export type Shape = { label: string; caption?: string; alt?: true; one?: Takes; cover?: string; instead?: string; many?: Takes; field?: string; min?: number; max?: number };
+export type Shape = { label: string; caption?: string; alt?: true; one?: Takes; cover?: string; instead?: string; many?: Takes; field?: string; min?: number; max?: number; needs?: string };
 const IMAGE: Takes = { image: "image_url" }, VIDEO: Takes = { video: "video_url" };
 
-export const NETWORKS: Record<string, { name: string; posts: Record<string, Shape> }> = {
-  instagram: { name: "Instagram", posts: {
+export const NETWORKS: Record<string, { name: string; caption: number; posts: Record<string, Shape> }> = {
+  instagram: { name: "Instagram", caption: 2200, posts: {
     create_image_post: { label: "Image", caption: "caption", alt: true, one: IMAGE },
     create_video_post: { label: "Reel", caption: "caption", one: VIDEO, cover: "cover_url" },
     create_carousel_post: { label: "Carousel", caption: "caption", alt: true, many: { ...IMAGE, ...VIDEO }, field: "items", min: 2, max: 10 },
     create_story: { label: "Story", one: { ...IMAGE, ...VIDEO } },
   } },
-  facebook_organic: { name: "Facebook", posts: {
+  facebook_organic: { name: "Facebook", caption: 63_206, posts: {
     create_post: { label: "Text", caption: "message" },
     create_photo_post: { label: "Photo", caption: "caption", one: IMAGE },
     create_multi_photo_post: { label: "Photos", caption: "message", many: IMAGE, field: "photos", min: 2, max: 20 },
@@ -39,15 +39,15 @@ export const NETWORKS: Record<string, { name: string; posts: Record<string, Shap
     create_photo_story: { label: "Photo story", one: IMAGE },
     create_video_story: { label: "Video story", one: VIDEO },
   } },
-  linkedin_organic: { name: "LinkedIn", posts: {
+  linkedin_organic: { name: "LinkedIn", caption: 3000, posts: {
     create_post: { label: "Text", caption: "commentary" },
     create_image_post: { label: "Image", caption: "commentary", alt: true, one: IMAGE },
     create_multi_image_post: { label: "Images", caption: "commentary", alt: true, many: IMAGE, field: "images", min: 2, max: 20 },
-    create_document_post: { label: "Document", caption: "commentary", one: { document: "document_url" }, instead: "document_urn" },
+    create_document_post: { label: "Document", caption: "commentary", one: { document: "document_url" }, instead: "document_urn", needs: "title" },
     create_video_post: { label: "Video", caption: "commentary", one: VIDEO, instead: "video_urn" },
   } },
-  tiktok_organic: { name: "TikTok", posts: { create_video_post: { label: "Video", caption: "caption", one: VIDEO } } },
-  threads: { name: "Threads", posts: {
+  tiktok_organic: { name: "TikTok", caption: 2200, posts: { create_video_post: { label: "Video", caption: "caption", one: VIDEO } } },
+  threads: { name: "Threads", caption: 500, posts: {
     create_text_post: { label: "Text", caption: "text" },
     create_image_post: { label: "Image", caption: "text", one: IMAGE },
     create_video_post: { label: "Video", caption: "text", one: VIDEO },
@@ -96,6 +96,9 @@ export function layOut(p: Post, links?: Map<PostFile, string>): Record<string, u
   const params = structuredClone(p.params), link = (f: PostFile) => links?.get(f) ?? "";
   if (shape.caption && params[shape.caption] !== undefined) throw new PostRefusal(`params holds ${shape.caption}. Give the post's text as caption.`);
   if (p.caption && !shape.caption) throw new PostRefusal("A story takes no caption.");
+  const length = [...p.caption].length, most = NETWORKS[p.network].caption;
+  if (length > most) throw new PostRefusal(`${networkName(p.network)} takes a caption of up to ${most} characters, and this one has ${length}.`);
+  if (shape.needs && !(typeof params[shape.needs] === "string" && (params[shape.needs] as string).trim())) throw new PostRefusal(`This post needs a ${shape.needs}. Give it as ${shape.needs}, in params.`);
   if (p.caption) params[shape.caption!] = p.caption;
   if (!shape.alt && p.files.some((f) => f.alt_text)) throw new PostRefusal("This post takes no alt_text.");
   if (p.cover && !shape.cover) throw new PostRefusal("Only an Instagram reel takes a cover.");
@@ -116,7 +119,7 @@ export function layOut(p: Post, links?: Map<PostFile, string>): Record<string, u
     }
   } else {
     if (p.files.length) throw new PostRefusal("This post takes no file.");
-    if (!p.caption && !params.link) throw new PostRefusal("Give the post's text, as caption.");
+    if (!p.caption && !(p.action === "create_post" && params.link)) throw new PostRefusal("Give the post's text, as caption.");
   }
   return params;
 }

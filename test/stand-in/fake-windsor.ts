@@ -1,8 +1,10 @@
-export const ACCOUNT = "17840000000000001", PAGE = "100000000000001";
+export const ACCOUNT = "17840000000000001", PAGE = "100000000000001", COMPANY = "20000001", THREADS = "30000001";
 const ACTIONS = "https://connectors.windsor.ai", ACCOUNTS = "https://onboard.windsor.ai";
 const HELD = [
   { datasource: "instagram", account_name: "Harbour Office", account_id: `instagram__${ACCOUNT}` },
   { datasource: "facebook_organic", account_name: "Harbour Office Page", account_id: `facebook_organic__${PAGE}`, status: "ok" },
+  { datasource: "linkedin_organic", account_name: "Harbour Office Company", account_id: `linkedin_organic__${COMPANY}` },
+  { datasource: "threads", account_name: "Harbour Office Threads", account_id: `threads__${THREADS}` },
   { datasource: "google_ads", account_name: "Harbour Office Ads", account_id: "google_ads__1" },
 ];
 type Next = "" | "writes-off" | "refused" | "long" | "wait" | "bad-key" | "down" | "moved" | "cut" | "empty";

@@ -116,7 +116,7 @@ export const postArgs = z.object({
   files: z.array(z.object({ ...fileFields, alt_text: z.string().max(2000).optional().describe("What an image shows, for people who can't see it. Instagram and LinkedIn images only.") }))
     .max(20).optional().describe("The post's images, video or document, in the order they are shown."),
   cover: z.object(fileFields).optional().describe("An Instagram reel's cover, a JPEG."),
-  params: z.record(z.string(), z.unknown()).optional().describe("The network's other settings, such as share_to_feed, or link for a Facebook or LinkedIn text post. No link to a file and no time."),
+  params: z.record(z.string(), z.unknown()).optional().describe("The network's other settings, such as share_to_feed, or link for a Facebook or LinkedIn text post. A LinkedIn document needs title. No link to a file and no time."),
 });
 export type PostArgs = z.infer<typeof postArgs>;
 export type PostContent = Post & { kind: "post"; account_name: string; zone: string; card: string };
