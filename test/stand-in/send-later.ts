@@ -402,7 +402,11 @@ try {
   check("the mailbox's password is in no answer and no log", ![...answers, ...logged].some((t) => t.includes(PASSWORD)), logged);
 
   await sql`delete from fabrik_private.send_later`;
+  await sql.end();
   const quiet = postgres(DB, { max: 1, prepare: false, onnotice() {} });
+  const connected = async () => Number((await quiet`select count(*)::int as n from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid()`)[0].n);
+  for (let i = 0; i < 100 && await connected(); i++) await new Promise((r) => setTimeout(r, 100));
+  check("no other connection is open while the pages read are counted", await connected() === 0, await connected());
   await quiet`insert into fabrik_private.send_later(kind, approved_by, approved_at, run_at, repeat, content, content_sha256, state)
     select 'email', ${actor}::uuid, now(), now() + interval '1 day' + n * interval '1 second', 'once', c, fabrik_private.send_later_sha256(c), 'waiting'
     from (select n, jsonb_build_object('kind', 'email', 'mailbox', 'harbour', 'subject', 'Waiting ' || n, 'zone', 'Europe/London', 'text', repeat('x', 300)) as c from generate_series(1, 50000) n) x`;
