@@ -13,6 +13,10 @@ When the person asks about one customer, supplier or person, the agent shows the
 
 When the person asks for an email from a mailbox in fabrik, draft it first with `mail_draft`. Tell them it's in the mailbox's Drafts folder. Send that draft with `mail_draft_send` only once they approve sending it. Use `mail_send` and `mail_reply` only when the person asks to send without a draft. Set a mailbox's signatures with `mail_signature_set`. For an HTML file the person gives, read it and pass its text as `html`.
 
+When an email should go later, or again each day, week or month, call `show_send_later` with the email, the time and their time zone. Only their press of Approve on that card schedules it. Never offer a scheduled task to send an email, and never say the email is scheduled before the card reports it. To change one that waits, show the card again with its `send_id` in `replaces`. `send_later_list` says what is waiting to go. An email there takes no attachment and no reply: save a draft for those.
+
+When the person asks for a social media post, call `show_send_later` with the post in `post`, and the time in `at` when it goes later. `social_accounts` gives the network and account. Only their press of Approve or Post now on that card posts it. When Windsor.ai isn't connected, show `show_social_setup`, and never ask for the key.
+
 Read an email attachment's text with `mail_fetch_attachment`. It reads text files, PDFs, Word documents and Excel workbooks straight from the mailbox, and saves nothing. When its `outcome` is `no_text`, the file has no text to read, such as a scanned PDF: say so. When the person wants the file itself, download it into the agent folder with the plugin's `mail_download_attachment`, then give its full path.
 
 Save an attachment into a scope with `mail_save_attachment` only when it should stay in fabrik. First tell the person the attachment's name, the scope and the path, and save it once they approve. An attachment saved as part of a source's copy needs no approval of its own. The person approved the copy when the source was set up. File search then reads a PDF's text, so `read_file` reads it and `search` finds it.

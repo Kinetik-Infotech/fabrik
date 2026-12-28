@@ -15,12 +15,14 @@ import { CONTACT_TOOLS } from "./contacts.ts";
 import { VOICE_TOOLS } from "./voice.ts";
 import { attachmentBytes, MAIL_TOOLS } from "./mail.ts";
 import { MAIL_SEND_TOOLS } from "./mail-send.ts";
+import { SEND_LATER_TOOLS } from "./send-later.ts";
 import { CONNECTIONS_TOOLS } from "./connections.ts";
 import { SOURCES_TOOLS } from "./sources.ts";
 import { CALENDAR_TOOLS } from "./calendar.ts";
 import { CHESS_TOOLS } from "./chess.ts";
 import { POKER_TOOLS } from "./poker.ts";
 import { PUBLIC_AGENT_TOOLS } from "./public-agent.ts";
+import { SOCIAL_TOOLS } from "./social.ts";
 import { SLACK_TOOLS } from "./slack.ts";
 import { LOGIN_TOOLS } from "./logins.ts";
 import { HOME_TOOLS } from "./home.ts";
@@ -502,12 +504,14 @@ export const TOOLS: Tool[] = [
   ...VOICE_TOOLS,
   ...MAIL_TOOLS,
   ...MAIL_SEND_TOOLS,
+  ...SEND_LATER_TOOLS,
   ...CONNECTIONS_TOOLS,
   ...SOURCES_TOOLS,
   ...CALENDAR_TOOLS,
   ...CHESS_TOOLS,
   ...POKER_TOOLS,
   ...PUBLIC_AGENT_TOOLS,
+  ...SOCIAL_TOOLS,
   ...SLACK_TOOLS,
   ...LOGIN_TOOLS,
   ...HOME_TOOLS,

@@ -14,7 +14,7 @@ NO_BUILD="versions upgrades setup-flow"
 OWN_DATABASE="upgrades setup-flow"
 ALONE="permission-times"
 FIRST="fabrik-apps jobs search-backlog file-search"
-STEPS="versions claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail keep-current public-agent slack calendar chess poker"
+STEPS="versions claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack calendar chess poker"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -263,7 +263,7 @@ step_objectives() {
 
 step_constitution() {
   echo "== constitution.sql"
-  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0074-constitution.sql" -v register="$ROOT/setup/upgrades/0075-constitution-register.sql" -f "$HERE/constitution.sql" >"$WORK/out" 2>&1
+  psql -U supabase_admin -q -v upgrade="$ROOT/setup/upgrades/0074-constitution.sql" -v register="$ROOT/setup/upgrades/0075-constitution-register.sql" -v principles="$ROOT/setup/upgrades/0081-constitution-principles.sql" -f "$HERE/constitution.sql" >"$WORK/out" 2>&1
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: constitution" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
@@ -777,6 +777,13 @@ step_mail() {
   make_certs
   DENO_CERT="$certs/ca.pem" STAND_IN_CERTS="$certs" STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
     --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys --allow-import "$HERE/mail.ts" || exit 1
+}
+
+step_send_later() {
+  echo "== send-later"
+  make_certs
+  DENO_CERT="$certs/ca.pem" STAND_IN_CERTS="$certs" STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-write --allow-sys --allow-import "$HERE/send-later.ts" || exit 1
 }
 
 step_keep_current() {

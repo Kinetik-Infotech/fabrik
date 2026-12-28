@@ -1,10 +1,7 @@
 import type { ImapFlow } from "npm:imapflow@2.12.1";
 import { issuePass, passHolds } from "./connections.ts";
-import nodemailer from "npm:nodemailer@6.10.1";
 import { simpleParser } from "npm:mailparser@3.9.12";
 import iconv from "npm:iconv-lite@0.7.3";
-import { Buffer } from "node:buffer";
-import { Duplex } from "node:stream";
 import postgres from "npm:postgres@3.4.9";
 import { z } from "npm:zod@4.3.6";
 import { answer, call, type Ctx, refused, type Result, scopeOf, type Tool, tool } from "./tool.ts";
@@ -12,34 +9,31 @@ import { notAPath, objectPath, putFile } from "./ported.ts";
 import { appTool, cardUri, doneBox } from "./cards.ts";
 import { keepSourceRecord } from "./sources.ts";
 import {
-  addressOf, attachments, category, checked, closeQuietly, connectTls, examine, type Folder, folderPath, handshaken, htmlText, limits, line, logFailure,
-  type Mailbox, MAILBOX_NAME, HOST, newest, readPart, Refusal, scrubbed, type Settings, text, timed, traces, unwrap, using,
+  attachments, category, examine, type Folder, htmlText, limits, line, logFailure, type Mailbox, MAILBOX_NAME, HOST, newest, readPart, Refusal, scrubbed, type Settings, text, traces, unwrap, using,
 } from "../_shared/imap.ts";
+import { ADDRESS, secretName, smtpTransport, withPassword } from "../_shared/mail-out.ts";
 export {
   addressOf, attachments, category, connectTls, decodeHtml, examine, type Folder, folderPath, HOST, htmlText, limits, line, logFailure, type Mailbox,
   MAILBOX_NAME, newest, publicAddress, Refusal, scrubbed, type Settings, text, type Trace, using,
 } from "../_shared/imap.ts";
+export { ADDRESS, CHANGED, connectStartTls, DenoSocket, smtpTransport, STARTTLS_PORTS } from "../_shared/mail-out.ts";
 
 export const MAX_MESSAGES = 50;
 export const TEXT_BYTES = 200 * 1024;
 const ATTACHMENT_SOURCE_BYTES = 3 * TEXT_BYTES;
 const PREVIEW_CHARS = 500;
 const PREVIEW_SOURCE_BYTES = 64 * 1024;
-export const CHANGED = "Set the mailbox up again: its settings changed since its password was saved";
-
-export const ADDRESS = /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$/;
 
 
 let sql: ReturnType<typeof postgres> | undefined;
 const db = () => sql ??= postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false, idle_timeout: 1, connection: { application_name: "fabrik-apps mail" } });
-const secretName = (name: string) => `imap_${name}`;
 
 async function vaultRead(name: string): Promise<string> {
   const [row] = await db()`select decrypted_secret from vault.decrypted_secrets where name = ${name}`;
   return row?.decrypted_secret ?? "";
 }
 // deno-lint-ignore no-explicit-any
-async function vaultWrite(tx: any, name: string, value: string, description: string) {
+export async function vaultWrite(tx: any, name: string, value: string, description: string) {
   const [row] = await tx`select id from vault.secrets where name = ${name}`;
   if (row) await tx`select vault.update_secret(${row.id}::uuid, ${value})`;
   else await tx`select vault.create_secret(${value}, ${name}, ${description})`;
@@ -47,156 +41,9 @@ async function vaultWrite(tx: any, name: string, value: string, description: str
 
 
 
-const REPLY_BYTES = 64 * 1024;
-const greetings = new WeakMap<Deno.Conn, Uint8Array>();
-
-export function connectStartTls(hostname: string, port: number): Promise<Deno.TlsConn> {
-  return timed(async (keep) => {
-    const plain = checked(await Deno.connect({ hostname, port }));
-    keep(plain);
-    try {
-      let buffer = new Uint8Array(0);
-      const chunk = new Uint8Array(16 * 1024);
-      const reply = async (): Promise<string[]> => {
-        for (;;) {
-          const lines = new TextDecoder("latin1").decode(buffer).split("\r\n");
-          const last = lines.slice(0, -1).findIndex((l) => /^\d{3}( |$)/.test(l));
-          if (last >= 0) {
-            buffer = buffer.subarray(lines.slice(0, last + 1).join("\r\n").length + 2);
-            return lines.slice(0, last + 1);
-          }
-          if (buffer.length > REPLY_BYTES) throw new Error("The SMTP server's reply is too long");
-          const n = await plain.read(chunk);
-          if (n === null) throw new Error("The SMTP server closed the connection");
-          const next = new Uint8Array(buffer.length + n);
-          next.set(buffer); next.set(chunk.subarray(0, n), buffer.length);
-          buffer = next;
-        }
-      };
-      const expect = async (code: string, stage: string) => {
-        const lines = await reply();
-        if (!lines.at(-1)!.startsWith(code)) throw new Error(`The SMTP server refused ${stage} with ${lines.at(-1)!.slice(0, 3)}`);
-        return lines;
-      };
-      const send = async (text: string) => {
-        const bytes = new TextEncoder().encode(text);
-        for (let at = 0; at < bytes.length;) at += await plain.write(bytes.subarray(at));
-      };
-      const greeting = await expect("220", "the connection");
-      await send("EHLO [127.0.0.1]\r\n");
-      const offered = await expect("250", "EHLO");
-      if (!offered.some((l) => /^250[ -]STARTTLS\b/i.test(l))) throw new Error("The SMTP server does not offer TLS");
-      await send("STARTTLS\r\n");
-      await expect("220", "STARTTLS");
-      if (buffer.length) throw new Error("The SMTP server sent more after STARTTLS");
-      const secure = await Deno.startTls(plain, { hostname });
-      keep(secure);
-      greetings.set(secure, new TextEncoder().encode(greeting.join("\r\n") + "\r\n"));
-      return await handshaken(secure);
-    } catch (error) {
-      closeQuietly(plain);
-      throw error;
-    }
-  });
-}
-
-
 export async function probe(s: Mailbox): Promise<{ ok: true } | { ok: false; category: string }> {
   try { await using(s, (c) => c.list()); return { ok: true }; }
   catch (error) { return { ok: false, category: error instanceof Refusal ? error.message : category(error) }; }
-}
-
-export class DenoSocket extends Duplex {
-  remoteAddress: string;
-  remotePort: number;
-  #conn: Deno.Conn;
-  #first: Uint8Array | undefined;
-  #chunk = new Uint8Array(16 * 1024);
-  #reading = false;
-  #timeout = 0;
-  #last = Date.now();
-  #timer: ReturnType<typeof setTimeout> | undefined;
-
-  constructor(conn: Deno.Conn, first?: Uint8Array) {
-    super({ allowHalfOpen: false });
-    this.#conn = conn;
-    this.#first = first;
-    const remote = conn.remoteAddr as Deno.NetAddr;
-    this.remoteAddress = remote.hostname;
-    this.remotePort = remote.port;
-  }
-
-  override _read() {
-    if (this.#first) { const first = this.#first; this.#first = undefined; this.#touch(); this.push(Buffer.from(first)); return; }
-    if (this.#reading) return;
-    this.#reading = true;
-    this.#conn.read(this.#chunk).then((n) => {
-      this.#reading = false;
-      if (this.destroyed) return;
-      if (n === null) { this.push(null); return; }
-      this.#touch();
-      this.push(Buffer.from(this.#chunk.subarray(0, n)));
-    }, (error) => {
-      this.#reading = false;
-      if (!this.destroyed) this.destroy(error);
-    });
-  }
-
-  override _write(chunk: Buffer, _encoding: string, callback: (error?: Error | null) => void) {
-    this.#touch();
-    const write = async () => { for (let at = 0; at < chunk.length;) at += await this.#conn.write(chunk.subarray(at)); };
-    write().then(() => callback(), callback);
-  }
-
-  override _destroy(error: Error | null, callback: (error?: Error | null) => void) {
-    clearTimeout(this.#timer);
-    closeQuietly(this.#conn);
-    callback(error);
-  }
-
-  setTimeout(ms: number) {
-    this.#timeout = ms;
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
-    this.#touch();
-    return this;
-  }
-
-  setKeepAlive() { return this; }
-
-  #touch() {
-    this.#last = Date.now();
-    if (this.#timer === undefined && this.#timeout > 0) this.#arm(this.#timeout);
-  }
-
-  #arm(ms: number) {
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined;
-      if (this.destroyed) return;
-      const idle = Date.now() - this.#last;
-      if (idle >= this.#timeout) this.emit("timeout");
-      else this.#arm(this.#timeout - idle);
-    }, ms);
-    Deno.unrefTimer(this.#timer as unknown as number);
-  }
-}
-
-export const STARTTLS_PORTS = new Set([25, 587, 2525]);
-
-export async function smtpTransport(s: Mailbox) {
-  if (!s.smtp_host) throw new Refusal(`The mailbox ${s.name} has no SMTP host, so it drafts but does not send. Set it up again with one.`);
-  const host = s.smtp_host;
-  await addressOf(host);
-  const port = s.smtp_port ?? 465;
-  const open = STARTTLS_PORTS.has(port) ? connectStartTls : connectTls;
-  return nodemailer.createTransport({
-    host, port, secure: true, auth: { user: s.username, pass: s.password },
-    connectionTimeout: limits.timeout, greetingTimeout: limits.timeout, socketTimeout: limits.timeout, logger: false, debug: false,
-    getSocket: (_options: unknown, callback: (error: Error | null, socket?: { connection: DenoSocket; secured: true }) => void) => {
-      open(host, port).then((conn) => callback(null, { connection: new DenoSocket(conn, greetings.get(conn)), secured: true }), (error) => callback(error));
-    },
-  // deno-lint-ignore no-explicit-any
-  } as any);
 }
 
 export async function smtpProbe(s: Mailbox): Promise<{ ok: true } | { ok: false; category: string }> {
@@ -272,13 +119,8 @@ export async function mailboxFor(ctx: Ctx, named: string | undefined): Promise<M
   let kept: string;
   try { kept = await vaultRead(secretName(row.name)); }
   catch { return refused(`The mailbox ${row.name}'s saved password could not be read. Try again.`); }
-  let saved: { host?: unknown; port?: unknown; username?: unknown; smtp_host?: unknown; smtp_port?: unknown; password?: unknown } = {};
-  try { saved = JSON.parse(kept || "{}"); }
-  catch { saved = {}; }
-  if (typeof saved.password !== "string" || !saved.password) return refused(`The mailbox ${row.name} has no saved password. ${CHANGED}.`);
-  if (saved.host !== row.host || saved.port !== row.port || saved.username !== row.username
-    || (saved.smtp_host ?? null) !== (row.smtp_host ?? null) || (saved.smtp_port ?? 465) !== (row.smtp_port ?? 465)) return refused(`${CHANGED}.`);
-  return { ...row, password: saved.password };
+  const box = withPassword(row, kept);
+  return typeof box === "string" ? refused(box) : box;
 }
 
 export async function onMailbox(ctx: Ctx, named: string | undefined, fn: (box: Mailbox) => Promise<unknown>, failed = "read"): Promise<Result> {

@@ -143,7 +143,7 @@ export const SKILL_OF: Readonly<Record<string, string>> = Object.freeze({
   search: "records", get_record: "records", list_records: "records", save_record: "records", link_records: "records",
   unlink_records: "records", list_scopes: "records", read_file: "records", upload_file: "records", list_files: "records",
   tag_file: "records", tagged_files: "records", delete_record: "records", restore_record: "records", run_function: "records",
-  show_logins: "records", show_add_person: "records", mail_draft: "records", mail_draft_send: "records", mail_send: "records",
+  show_logins: "records", show_add_person: "records", mail_draft: "records", mail_draft_send: "records", mail_send: "records", show_send_later: "records", send_later_list: "records", show_social_setup: "records", social_accounts: "records",
   mail_reply: "records", mail_signature_set: "records", mail_save_attachment: "records", mail_fetch_attachment: "records",
   show_board: "board", show_graph: "graph", show_home: "outstanding",
   get_reference: "reference", save_term: "reference", save_relation_type: "reference",

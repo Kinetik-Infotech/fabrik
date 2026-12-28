@@ -19,16 +19,17 @@ export async function constitutionInForce(ctx: Ctx): Promise<{ constitution: any
   const { data: found, error } = await ctx.fabrik.rpc("fabrik_constitution");
   if (error) return { constitution: null, constitution_unread: CONSTITUTION_UNREAD };
   if (!found) return { constitution: null };
-  return { constitution: { record_id: found.record_id, version_number: found.version_number, purpose: found.purpose, boundaries: found.boundaries, autonomy: askedOf(found.autonomy) } };
+  return { constitution: { record_id: found.record_id, version_number: found.version_number, purpose: found.purpose, principles: found.principles ?? [], boundaries: found.boundaries, autonomy: askedOf(found.autonomy) } };
 }
 
 const askedOf = (autonomy: Record<string, unknown> | undefined) => Object.fromEntries(Object.entries(autonomy ?? {}).filter(([action]) => action !== "create_task"));
 
 const constitutionGet = tool({
   name: "constitution_get",
-  description: "Read the business's constitution, its one record of purpose and limits, and who owns fabrik here. Every person reads it. " +
-    "Answers constitution, null while none is in force, else record_id, version_number, title, saved_at, purpose, boundaries (each with id and text) " +
-    "and autonomy: each action fabrik asks about first. Treat each boundary as a refusal, and ask the person before each of those actions. " +
+  description: "Read the business's constitution, its one record of purpose, principles and limits, and who owns fabrik here. Every person reads it. " +
+    "Answers constitution, null while none is in force, else record_id, version_number, title, saved_at, purpose, principles (each with id, title and text), " +
+    "boundaries (each with id and text) and autonomy: each action fabrik asks about first. Among the choices the boundaries allow, take the one that fits " +
+    "the principles best. Treat each boundary as a refusal, and ask the person before each of those actions. " +
     "It also answers owner: name, since and you, true when the signed-in person is the owner, or null while no owner is named. " +
     "get_record with record_id reads the risk accepted and the capital, for a person who reads General's decisions.",
   input: z.object({}),
@@ -46,28 +47,35 @@ const boundary = z.object({
   text: z.string().trim().min(1).max(500).describe("The limit, in the owner's words, such as Never sell on credit."),
 });
 
-export function withIds(given: { id?: string; text: string }[]): { id: string; text: string }[] {
+const principle = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).optional().describe("The principle's short id, such as use-it-myself. Keep the id a principle already has. One is made when left out."),
+  title: z.string().trim().min(1).max(60).describe("A few words that name the principle, such as I use what I sell."),
+  text: z.string().trim().min(1).max(600).describe("How the business behaves, in the owner's words, such as I only sell what I use myself."),
+});
+
+export function withIds<T extends { id?: string }>(given: T[], letter = "b"): (T & { id: string })[] {
   const used = new Set(given.map((b) => b.id).filter((id): id is string => id !== undefined));
   let n = 0;
   return given.map((b) => {
-    if (b.id !== undefined) return { id: b.id, text: b.text };
-    do n += 1; while (used.has(`b${n}`));
-    used.add(`b${n}`);
-    return { id: `b${n}`, text: b.text };
+    if (b.id !== undefined) return { ...b, id: b.id };
+    do n += 1; while (used.has(`${letter}${n}`));
+    used.add(`${letter}${n}`);
+    return { ...b, id: `${letter}${n}` };
   });
 }
 
 const constitutionSave = tool({
   name: "constitution_save",
-  description: "Save the business's constitution as its owner: the purpose, the boundaries, the risk accepted and the capital available. " +
+  description: "Save the business's constitution as its owner: the purpose, the principles, the boundaries, the risk accepted and the capital available. " +
     "A project has one constitution, a decision record in General titled Constitution: <business name>. Only the owner saves it, " +
     "and fabrik refuses anyone else. The first save needs name and purpose. A later save changes only the parts given and keeps the rest; " +
-    "boundaries, when given, replaces the whole list. Whatever it says, fabrik always asks before it sends, pays, books, buys, " +
+    "principles and boundaries, when given, each replace their whole list. Whatever it says, fabrik always asks before it sends, pays, books, buys, " +
     "accepts terms or deletes. Show the owner the whole constitution with preview true and wait for their approval before saving. " +
     "Without preview the answer is the saved version.",
   input: z.object({
     name: z.string().trim().min(1).max(200).optional().describe("The business's name, for the title of a first save, or to retitle the constitution."),
     purpose: z.string().trim().min(1).max(4000).optional().describe("What the business is for, in the owner's words."),
+    principles: z.array(principle).max(7).optional().describe("How the business behaves and what it wants to be known for, at most 7. fabrik chooses by them among what the boundaries allow. Replaces the whole list."),
     boundaries: z.array(boundary).max(20).optional().describe("The limits fabrik never crosses, at most 20. Replaces the whole list."),
     risk: z.string().max(2000).optional().describe("The risk the owner accepts, in their words."),
     capital: z.object({
@@ -88,6 +96,7 @@ const constitutionSave = tool({
     const reason = reasonOf(a.reason, "constitution_save");
     const given = (was: Record<string, unknown>) => ({
       ...was,
+      ...(a.principles !== undefined ? { principles: withIds(a.principles, "p") } : {}),
       ...(a.boundaries !== undefined ? { boundaries: withIds(a.boundaries) } : {}),
       ...(a.risk !== undefined ? { risk: a.risk } : {}),
       ...(a.capital !== undefined ? { capital: a.capital } : {}),

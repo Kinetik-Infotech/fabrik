@@ -261,6 +261,67 @@ begin
  insert into constitution_check.kept values ('plain', to_jsonb(second));
 end $f$;
 
+do $f$
+declare got jsonb;
+begin
+ got:=pg_temp.properties('ben', (pg_temp.constitution('cat'))->>'record_id', jsonb_build_object('constitution',
+  pg_temp.fields('{"principles":[{"id":"use-it","title":"I use what I sell","text":"I only sell what I use myself."}]}')->'properties'->'constitution'));
+ perform pg_temp.want('before the upgrade, a constitution with principles is refused', got->>'raised'='Missing or unknown JSON fields', got);
+end $f$;
+
+reset role;
+\i :principles
+set role postgres;
+
+create function pg_temp.with_principles(p_who text, p_principles jsonb) returns jsonb language sql as $$
+ select pg_temp.properties(p_who, (pg_temp.constitution('cat'))->>'record_id', jsonb_build_object('constitution',
+  pg_temp.fields(jsonb_build_object('principles', p_principles))->'properties'->'constitution')) $$;
+create function pg_temp.principles(p_count integer) returns jsonb language sql as $$
+ select jsonb_agg(jsonb_build_object('id', 'p'||n, 'title', 'Principle '||n, 'text', 'How the business behaves, '||n||'.') order by n) from generate_series(1, p_count) n $$;
+
+do $f$
+declare got jsonb; seen jsonb;
+begin
+ seen:=pg_temp.constitution('dee');
+ perform pg_temp.want('a constitution saved before the upgrade reads as having no principles',
+  seen->'principles'='[]'::jsonb and seen->>'title'='Constitution: Green Fork kept' and seen->'boundaries'->0->>'id'='no-credit', seen);
+ got:=pg_temp.change('ben', seen->>'record_id', '{"decision":"Sell garden tools, seeds and gloves."}');
+ seen:=pg_temp.constitution('dee');
+ perform pg_temp.want('a constitution saved before the upgrade saves again with no principles',
+  got ? 'record_id' and seen->>'purpose'='Sell garden tools, seeds and gloves.' and seen->'principles'='[]'::jsonb
+  and not (select v.payload->'properties'->'constitution' ? 'principles' from fabrik.record_version v where v.version_id=(seen->>'version_id')::uuid),
+  jsonb_build_object('saved', got, 'read', seen));
+ got:=pg_temp.with_principles('ada', pg_temp.principles(1));
+ perform pg_temp.want('a person who is not the owner saves no principles', got->>'problem'='Only the owner, Ben Admin, changes the constitution', got);
+ got:=pg_temp.with_principles('ben', pg_temp.principles(8));
+ perform pg_temp.want('8 principles are refused', got->>'raised'='Too many items: principles', got);
+ got:=pg_temp.with_principles('ben', '[{"id":"a","title":"One","text":"One."},{"id":"a","title":"Two","text":"Two."}]');
+ perform pg_temp.want('two principles with one id are refused', got->>'raised'='Each principle has its own id', got);
+ got:=pg_temp.with_principles('ben', '[{"id":"Use It","title":"One","text":"One."}]');
+ perform pg_temp.want('a principle''s id holds no capital or space', got->>'raised'='A principle''s id holds lower-case letters, digits, - and _', got);
+ got:=pg_temp.with_principles('ben', jsonb_build_array(jsonb_build_object('id', 'a', 'title', repeat('t', 61), 'text', 'One.')));
+ perform pg_temp.want('a principle''s title of 61 characters is refused', got->>'raised'='Invalid text field: title', got);
+ got:=pg_temp.with_principles('ben', jsonb_build_array(jsonb_build_object('id', 'a', 'title', 'One', 'text', repeat('t', 601))));
+ perform pg_temp.want('a principle''s text of 601 characters is refused', got->>'raised'='Invalid text field: text', got);
+ got:=pg_temp.with_principles('ben', '[{"id":"a","text":"One."}]');
+ perform pg_temp.want('a principle with no title is refused', got->>'raised'='Missing or unknown JSON fields', got);
+ got:=pg_temp.with_principles('ben', '[{"id":"a","title":"One","text":"One.","weight":2}]');
+ perform pg_temp.want('a principle with an unknown part is refused', got->>'raised'='Missing or unknown JSON fields', got);
+ got:=pg_temp.with_principles('ben', '{"a":"One"}');
+ perform pg_temp.want('principles that are no list are refused', got->>'raised'='Expected array: principles', got);
+ seen:=pg_temp.constitution('dee');
+ perform pg_temp.want('a refused save leaves the constitution as it was', seen->'principles'='[]'::jsonb, seen);
+ got:=pg_temp.with_principles('ben', pg_temp.principles(7));
+ seen:=pg_temp.constitution('dee');
+ perform pg_temp.want('the owner saves 7 principles, and a person with no grant reads them in order with the boundaries',
+  got ? 'record_id' and jsonb_array_length(seen->'principles')=7 and seen->'principles'->0='{"id":"p1","title":"Principle 1","text":"How the business behaves, 1."}'::jsonb
+  and seen->'principles'->6->>'id'='p7' and seen->'boundaries'->0->>'id'='no-credit' and not seen ?| array['risk','capital','review'],
+  jsonb_build_object('saved', got, 'read', seen));
+ got:=pg_temp.with_principles('ben', '[]');
+ seen:=pg_temp.constitution('dee');
+ perform pg_temp.want('the owner removes every principle', got ? 'record_id' and seen->'principles'='[]'::jsonb, seen);
+end $f$;
+
 reset role;
 update fabrik_private.constitution set record_id=(select (v#>>'{}')::uuid from constitution_check.kept where k='plain');
 \i :register

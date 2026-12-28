@@ -1,4 +1,4 @@
--- fabrik_tests 1.26.0
+-- fabrik_tests 1.27.0
 
 drop schema if exists fabrik_tests cascade;
 create schema fabrik_tests;
@@ -1155,7 +1155,7 @@ begin
  select string_agg(p.oid::regprocedure::text,', ') into bad from pg_proc p join pg_namespace n on n.oid=p.pronamespace
   where n.nspname='fabrik' and p.proname like 'fabrik\_%' escape '\'
   and p.proname not in ('fabrik_open_login','fabrik_save_login','fabrik_vault',
-   'fabrik_poker_deal','fabrik_poker_board','fabrik_poker_link','fabrik_poker_hidden','fabrik_poker_play','fabrik_poker_claude','fabrik_poker_claude_play')
+   'fabrik_send_later','fabrik_poker_deal','fabrik_poker_board','fabrik_poker_link','fabrik_poker_hidden','fabrik_poker_play','fabrik_poker_claude','fabrik_poker_claude_play')
   and (not has_function_privilege('authenticated',p.oid,'EXECUTE') or has_function_privilege('anon',p.oid,'EXECUTE'));
  if bad is not null then raise exception 'FAIL fabrik_* execute grants: %',bad; end if;
  select string_agg(p.oid::regprocedure::text,', ') into bad from pg_proc p join pg_namespace n on n.oid=p.pronamespace
@@ -5131,4 +5131,4 @@ end $run$;
 
 revoke execute on all functions in schema fabrik_tests from public, anon, authenticated, service_role;
 
-comment on function fabrik_tests.run() is 'fabrik_tests 1.26.0';
+comment on function fabrik_tests.run() is 'fabrik_tests 1.27.0';

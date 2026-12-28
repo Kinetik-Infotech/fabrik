@@ -2,7 +2,7 @@
 .hc { container-type: inline-size; }
 .hc * { box-sizing: border-box; }
 .hc-waiting { margin: 0; padding: 0; list-style: none; display: grid; }
-.hc-waiting:empty, #hc-tiles:empty { display: none; }
+.hc-waiting:empty, #hc-tiles:empty, #hc-sends:empty { display: none; }
 .hc-tabs { display: flex; flex-wrap: wrap; gap: 0 20px; border-bottom: 1px solid var(--line); }
 .hc-tab { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 0 0 8px; cursor: pointer; }
 .hc-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fk-accent); }
@@ -39,6 +39,8 @@
     <h3 class="fk-h" id="hc-waiting" hidden>Waiting</h3>
     <div class="fk-list" id="hc-tiles"></div>
     <ul class="hc-waiting" id="hc-sources"></ul>
+    <h3 class="fk-h" id="hc-going" hidden>Waiting to go</h3>
+    <div class="fk-list" id="hc-sends"></div>
     <div>
       <div class="hc-tabs" role="tablist" id="hc-tabs" hidden></div>
       <div class="hc-rows" id="hc-rows"><p class="fk-empty fk-wait">Reading your tasks…</p></div>
@@ -88,6 +90,7 @@ function drawHome(h) {
   }).join("");
   $("hc-sources").innerHTML = (h.sources || []).map(function (line) { return '<li class="fk-row"><span>' + esc(line) + "</span></li>"; }).join("");
   $("hc-waiting").hidden = !$("hc-tiles").innerHTML && !$("hc-sources").innerHTML;
+  drawSends(h.sends);
   $("hc-tabs").hidden = !n.open;
   $("hc-tabs").innerHTML = TABS.map(function (t) {
     return '<button type="button" class="hc-tab" role="tab" data-tab="' + t[0] + '" aria-selected="' + (t[0] === tab) + '">' + esc(t[1]) + "<i>" + esc(n[t[2]]) + "</i></button>";
@@ -119,6 +122,53 @@ function objectiveRow(list) {
   return waitingRow("hc-objectives", "folder", list.length === 1 ? "Your objective" : "Your objectives", shown.map(function (o) {
     return o.name + ": " + (GOING[o.state] || o.state) + (o.needs_you && o.needs_you.length ? ". Needs you: " + o.needs_you[0] : "");
   }).concat(list.length > 5 ? ["and " + (list.length - 5) + " more"] : []), '<button type="button" class="fk-btn small" data-act="objectives">How are they going?</button>');
+}
+var REPEATS = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" }, sendOpen = null;
+function sendTime(iso, zone) {
+  return new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: zone }) + " (" + zone + ")";
+}
+function drawSends(s) {
+  var items = (s && s.items) || [];
+  $("hc-going").hidden = !items.length;
+  $("hc-sends").innerHTML = items.map(function (x) {
+    var lines = [[sendTime(x.run_at, x.zone), REPEATS[x.repeat]].filter(Boolean).join(" \u00b7 ")];
+    if (x.state === "to_approve") lines.push(x.past ? "Not approved in time" : "Not approved yet");
+    var id = esc(x.send_id), buttons = x.state === "sending" ? "" :
+      (x.state === "to_approve" && !x.past ? '<button type="button" class="fk-btn small" data-approve="' + id + '">Approve</button>' : "") +
+      '<button type="button" class="fk-btn small" data-cancel="' + id + '">Cancel</button>';
+    return waitingRow("", "message", x.subject || "No subject", lines, x.state === "sending" ? "<small>Sending</small>" : '<span class="hc-acts">' + buttons + "</span>");
+  }).join("") + (s && s.more ? '<p class="fk-sub">And more.</p>' : "");
+}
+function openSend(id) {
+  openTask = null;
+  show('<p class="fk-sub fk-wait">Opening\u2026</p>');
+  tell("");
+  card.call("send_later_open", { send_id: id }).then(function (r) {
+    if (!r || r.isError) { close(); return tell(textOf(r) || "{{product}} gave nothing back.", true); }
+    var m = r.structuredContent;
+    sendOpen = { args: m.args, pass: (r._meta || {}).pass || "", id: id, subject: m.subject };
+    var facts = (m.kind === "post" ? m.facts : [["From", m.from], ["To", m.to.join("\n")], ["Cc", m.cc.join("\n")], ["Bcc", m.bcc.join("\n")]]).concat([["Time", sendTime(m.run_at, m.zone)], ["Repeats", REPEATS[m.repeat]], ["Text", m.text]])
+      .filter(function (f) { return f[1]; });
+    show("<h3>" + esc(m.subject || "No subject") + '</h3><dl class="hc-facts">' + facts.map(function (f) { return "<dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" +
+      '<div class="hc-acts"><button type="button" class="fk-btn small" data-act="approve-send">Approve</button><button type="button" class="fk-btn small" data-act="close">Not now</button></div>');
+  }, function (e) { close(); tell(String(e && e.message || e), true); });
+}
+function sendDone(name, args, said, ids) {
+  [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = true; });
+  card.call(name, args).then(function (r) {
+    if (!r || r.isError) throw new Error(textOf(r) || "{{product}} gave nothing back.");
+    close(); tell(said); reported(name, true, said, ids);
+    return read("home_state", {}).then(drawHome);
+  }).catch(function (e) {
+    var why = String(e && e.message || e);
+    [].forEach.call(box().querySelectorAll("button"), function (b) { b.disabled = false; });
+    tell(why, true); reported(name, false, why, ids);
+  });
+}
+function askCancel(id) {
+  var x = home.sends.items.filter(function (i) { return i.send_id === id; })[0];
+  sendOpen = { id: id, subject: x.subject };
+  show('<p class="hc-ask">' + esc("Cancel \u201c" + (x.subject || "No subject") + "\u201d?") + '</p><div class="hc-acts"><button type="button" class="fk-btn small" data-act="cancel-send">Yes</button><button type="button" class="fk-btn small" data-act="close">No</button></div>');
 }
 function load() {
   return readFirst("home_state", {}).then(drawHome, function (e) { failed($("hc-rows"), e); });
@@ -207,7 +257,11 @@ $("hc").addEventListener("click", function (e) {
   if (el.dataset.yes) return move(el.dataset.yes, el);
   if (el.dataset.no) { box().querySelector(".hc-confirm").innerHTML = ""; return; }
   var act = el.dataset.act;
+  if (el.dataset.approve) return openSend(el.dataset.approve);
+  if (el.dataset.cancel) return askCancel(el.dataset.cancel);
   if (act === "close") return close();
+  if (act === "approve-send") return sendDone("send_later_save", Object.assign({ pass: sendOpen.pass }, sendOpen.args), "Approved: " + sendOpen.subject, { send_id: sendOpen.id });
+  if (act === "cancel-send") return sendDone("send_later_cancel", { send_id: sendOpen.id }, "Cancelled: " + sendOpen.subject, { send_id: sendOpen.id });
   if (act === "new") return newTask();
   if (act === "save") return saveTask(el);
   if (act === "board" && /^[0-9a-f-]{36}$/i.test(openTask.project_id || "")) return sends(el, "Show the board for the project with record id " + openTask.project_id + ".");
