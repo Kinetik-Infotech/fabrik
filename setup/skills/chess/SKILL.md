@@ -95,7 +95,7 @@ While a game is in play, the agent waits for the person's moves on the board:
 
   1. Calls `chess_wait` with `game_id` and `after_ply`. It returns with `your_turn` once the person has moved and the card has saved the advice, or once the game ends. It also returns after 5 seconds with nothing new, so the agent hears the person between waits.
   2. Says `say` aloud as it is, such as "You played pawn to c4." With nothing new, it says nothing.
-  3. When the result has `your_turn`, plays Claude's move, as below.
+  3. When the result has `your_turn`, plays Claude's move, as below. In a training game, it does what `next` says first.
   4. When the result has `card_closed` true, it is Claude's turn but the card has saved no advice for 10 seconds. The agent says `say`, which asks the person to open the board, and waits again once they say it is open.
   5. Otherwise calls `chess_wait` again with `next_after_ply` and `quiet_s`, until the game ends. When moves were taken back, it reads the game with `chess_game` first.
   6. After 2 minutes with no move, `chess_wait` says to stop. The agent stops waiting. When the person speaks, it answers them, then calls `chess_wait` with `next_after_ply` and `quiet_s` 0. That call gives any moves the person made on the board meanwhile.
@@ -116,13 +116,13 @@ A pawn that reaches the last rank becomes a queen on the card. To promote to ano
 - **Agent:**
   1. Chooses Claude's move as the player `level.play_as` describes would, against this person. It may play the engine's move or another line. It may also play a move of its own, such as a risky attack, when that player would. It uses the notes as section 3 says for the level.
   2. Calls `chess_move` with `game_id`, `mine` true, `move` and `reason`: why it chose the move, in one sentence, in character, such as "Your bishop has been lazy all game, so I'm going after the king". When it plays against a habit in the notes, it adds `against`, the habit in one sentence, and `against_id`, its id. A habit it noticed in this game, not yet in the notes, goes as `against` alone: `chess_move` refuses an `against_id` the notes don't hold.
-  3. Says `said` aloud as its own move, such as "I played knight to f6". It may add its reason in a few words when that suits the moment. It never says the engine's move.
+  3. Says `said` aloud as its own move, such as "I played knight to f6". It may add its reason in a few words when that suits the moment. In a training game it explains the move, as section 14 says. It never says the engine's move.
   4. In Claude Code, with the listener running, ends its turn. Elsewhere, calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave.
 - **Evidence:** the move in `chess_game`, with `by` `claude`.
 
-`chess_move` with `mine` refuses on the person's turn, in a lesson, in a game that is over, and before the card has saved the advice. It never refuses a move for how good it is. Claude's moves are meant to be human, and a worse move chosen on purpose is part of the game.
+`chess_move` with `mine` refuses on the person's turn, in a lesson and in a game that is over. It also refuses before the card has saved the advice, and while Claude is still thinking. In a training game it won't answer a marked move until `chess_wait` or `chess_move` has given `offer_take_back`. It never refuses a move for how good it is. Claude's moves are meant to be human, and a worse move chosen on purpose is part of the game.
 
-When the agent isn't listening, Claude's turn waits. After 15 seconds the card shows a **Claude's turn** button, whose press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `chess_wait` with the last `after_ply` it used, and it gives `your_turn` at once. In Claude Code it also starts the listener when none is running on that game.
+When the agent isn't listening, Claude's turn waits. At 15 seconds after Claude's thinking time ends, the card shows a **Claude's turn** button, whose press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `chess_wait` with the last `after_ply` it used, and it gives `your_turn` at once. In Claude Code it also starts the listener when none is running on that game.
 
 ## 5. Reading the game
 
@@ -180,11 +180,11 @@ When a game ends, or the person asks how they played, the agent reads it with `c
 
 A move with `by` `engine`, in a game played before Claude chose its moves, was the engine's own choice, and the agent says so.
 
-Then the agent saves its notes on the person, as section 9 says.
+Then the agent saves its notes on the person, as section 9 says, except after a training game.
 
 The card's Review the game lists the turning point and each marked move from the same scores. Once the game is over, it adds Where I played my own way, from the same moves as `claude_play`. Its Show, like Explain beside a marked move, shows that move's position with the best move there. Explain the score says who is ahead, each side's material and what the rest of the score comes from. The card tells the agent what it showed, and the agent answers any question about it from `chess_game`'s lines.
 
-New game on the card starts another game, and Back to my game, in a lesson, opens the game in play. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one. In Claude Code it also moves the listener to the new game, as section 4 says.
+New game or Training on the card starts another game, and Back to my game, in a lesson, opens the game in play. A new game keeps the clock of the game the card showed, and after a training game it has the usual one. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one. In Claude Code it also moves the listener to the new game, as section 4 says.
 
 ## 9. Claude's notes on the person
 
@@ -251,9 +251,9 @@ A training game has no clock and doesn't count towards the person's rating, thei
 - **Agent:**
   1. Calls `show_chess` with `training` true. It opens the training game in play, or starts one.
   2. Listens for each move, as section 4 says. On Claude's turn, `your_turn` has `coaching`: the person's `move`, its `mark`, what it `cost`, `better_move` when it cost half a pawn or more, and `offer_take_back`.
-  3. When `offer_take_back` is false, says in a sentence or two what the person's move does. When it cost something, it names `better_move` and says why. Then it plays Claude's move, and explains what the move does and what it threatens.
+  3. When Claude has the first move, there is no `coaching`: plays, and explains the move. Otherwise, when `offer_take_back` is false, says in a sentence or two what the person's move does. When it cost something, it names `better_move` and says why. Then it plays Claude's move, and explains what the move does and what it threatens.
   4. When `offer_take_back` is true, doesn't move. It says kindly that the move is a serious mistake, and what it lets Claude do, from `lines`. It doesn't name the better move unless asked. Then it asks whether to take the move back or play on.
-  5. When the person takes it back, calls `chess_move` with `take_back` true. When they play on, plays Claude's move with `mine` true. The card's Redo move and Play on do the same, and the agent hears them as it hears a move.
+  5. When the person takes it back, calls `chess_move` with `take_back` true. When they play on, plays Claude's move with `mine` true. The card's Redo move and Play on do the same, and the card tells the agent. After Play on, `chess_wait` gives `your_turn` again, with `offer_take_back` false.
 - **Evidence:** `training` in `chess_game`, and the same rating in `chess_progress`.
 
 The agent uses plain words, and explains a chess term the first time it says one. It points with `chess_point` as it explains. The person may ask anything between moves, for as long as they like. A hint works as section 6 says. When the game ends, the agent reviews it as section 8 says, and saves no notes.

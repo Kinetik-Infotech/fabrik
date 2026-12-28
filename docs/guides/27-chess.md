@@ -20,7 +20,7 @@ The clock starts with your first move. When your time runs out, you lose. Claude
 
 The clock keeps running when you close the board. Claude moves only while the board is open, so Claude's clock counts its thinking time and at most 30 seconds more on each turn. When you open a game whose time ran out meanwhile, Claude says so and starts a new one.
 
-Claude takes time over its moves too, up to about a minute. A Master thinks longer than a Beginner. Claude answers faster in the opening, and slows down when it is ahead of you on the clock, so the two clocks stay close.
+In a game with a clock, Claude takes time over its moves too, up to about a minute. A Master thinks longer than a Beginner. Claude answers faster in the opening, and slows down when it is ahead of you on the clock.
 
 ### Training games
 
@@ -48,9 +48,9 @@ You can also say your move on a voice call with Claude, such as "knight to f3" o
 
 When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer.
 
-In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and answers each move by itself. It stops after 20 minutes with no move, and when you press New game on the card. To start it listening again, say something to Claude, or make your move and press **Claude's turn**. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
+In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and answers each move by itself. It stops after 20 minutes with no move, and when you press New game or Training on the card. To start it listening again, say something to Claude, or make your move and press **Claude's turn**. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
 
-When Claude isn't listening, a **Claude's turn** button appears after 15 seconds. Press it to send "It's your move", and Claude plays. The desktop app asks you to allow the message first. In claude.ai and on your phone, press Enter to send it.
+When Claude isn't listening, a **Claude's turn** button appears 15 seconds after Claude's thinking time ends. Press it to send "It's your move", and Claude plays. The desktop app asks you to allow the message first. In claude.ai and on your phone, press Enter to send it.
 
 A pawn that reaches the last rank becomes a queen. To make it another piece, say so, such as "e8, make it a knight".
 
@@ -62,7 +62,7 @@ When Claude talks about squares or moves, the card lights those squares up in gr
 
 The engine scores every move you make. The card marks a move that loses a lot as a blunder, and one that misses a win as a missed chance. Press Explain beside a marked move. The board shows the position before it, with the best move there as a green arrow and the move played as a grey one. The card says what the move cost. Press Back to the game, or the board, to see the game again.
 
-Claude judges your moves only from the engine's scores and lines, which the card saves with each move. While you play, Claude keeps its own reasons to itself, and never tells you what the engine advised.
+Claude judges your moves only from the engine's scores and lines, which the card saves with each move. While you play, Claude keeps its own reasons to itself, except in a training game. It never tells you what the engine advised it to play.
 
 ## 5. Hints and take-backs
 
@@ -78,7 +78,7 @@ Press Review the game. The card lists the move where the game turned and each mo
 
 The review also shows Where I played my own way. It lists each move where Claude chose other than the engine and it cost Claude something, or where Claude played against one of your habits. Each one gives the engine's move, Claude's reason, what it cost, and whether you punished it.
 
-Press New game to start another game at your level, with the same colour and clock, or Training for a training game. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
+Press New game to start another game at your level, with the same colour and clock, or Training for a training game. After a training game, New game starts a game that counts, with 15 minutes each. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
 
 ## 7. Claude's notes on you
 

@@ -21,7 +21,10 @@ export function chessWaits(game) {
   return turn && !turn.claimed_at && turn.ply === game.moves.length + 1 ? `turn ${turn.ply}${turn.play_on ? " on" : ""}` : null;
 }
 
-export const chessThinks = (game, at) => game.claude_turn?.think_ms ? Math.max(0, Date.parse(game.claude_turn.ready_at) + game.claude_turn.think_ms - at) : 0;
+export function chessThinks(game, startedAt) {
+  const { think_ms = 0, ready_at } = game.claude_turn ?? {};
+  return startedAt === null ? think_ms : Math.min(think_ms, Math.max(0, Date.parse(ready_at) + think_ms - startedAt));
+}
 
 export function pokerWaits(game, seen) {
   const hand = last(game.hands ?? []);
@@ -34,7 +37,7 @@ export function pokerWaits(game, seen) {
 }
 
 const GAMES = {
-  chess: { read: async (game, _connector, _id, at) => ({ waits: chessWaits(game), thinks: chessThinks(game, at), settled: SETTLED_MS, again: false }), wait: "chess_wait", from: "after_ply", missed: "" },
+  chess: { read: async (game, _connector, _id, startedAt) => ({ waits: chessWaits(game), thinks: game.claude_turn ? chessThinks(game, startedAt) : 0, settled: SETTLED_MS, again: false }), wait: "chess_wait", from: "after_ply", missed: "" },
   poker: {
     read: async (game, connector, id) => {
       const hand = last(game.hands ?? []), played = last(hand?.actions ?? []);
@@ -70,7 +73,7 @@ export async function listen({ kind, id, call, connector, say, now = Date.now, s
       const changed = record.version_id !== version;
       if (changed && game.status !== "playing") return say(`The ${kind} game is over, so this listener stopped. If you haven't said how it ended, call ${wait} with game_id ${id} and the last ${from} you had.`);
       if (changed || again) {
-        const next = await within(limit, read(game, connector, id, now()));
+        const next = await within(limit, read(game, connector, id, version === null ? now() : null));
         if (next.waits !== waiting) { said = version === null && next.waits?.startsWith("news") ? next.waits : null; waiting = next.waits; since = now() + (next.thinks ?? 0); }
         if (changed && version !== null) playedAt = now();
         ({ settled, again } = next);

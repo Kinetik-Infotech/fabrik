@@ -896,7 +896,8 @@ function playOn(b) {
   busy = true; b.disabled = true;
   read("card_chess_play_on", { game_id: GAME, pass: PASS }).then(function (r) {
     VERSION = r.version_number; S.claude_turn = r.claude_turn || undefined; tookClock(r);
-  }, function (e) { tell(String(e && e.message || e), true); return resync(); }).then(function () { busy = false; b.disabled = false; draw(); });
+    reported("Play on", true, "The person keeps their move and plays on. It is Claude's move.", { game_id: GAME });
+  }, function (e) { tell(String(e && e.message || e), true); return resync().catch(function () {}); }).then(function () { busy = false; b.disabled = false; draw(); return advance(); });
 }
 var trainAsked = false;
 function training(b) {

@@ -270,14 +270,14 @@ export async function readGame(ctx: Ctx, id: string, own?: { scope_id: string },
   return { record_id: r.record_id, version_id: r.version_id, version_number: r.version_number, title: r.title, payload: r.payload, chess };
 }
 
-async function newestGame(ctx: Ctx, kind?: "game" | "lesson"): Promise<GameRecord | string | null> {
+async function newestGame(ctx: Ctx, kind?: "game" | "lesson", training = false): Promise<GameRecord | string | null> {
   const scope = await privateScope(ctx);
   if (typeof scope === "string") return scope;
   const found = await rpcOf(ctx, "fabrik_find_records", { p_kind: "evidence", p_scope_id: scope.scope_id, p_title: "Chess", p_cutoff: null, p_cursor: null, p_limit: NEWEST_READ });
   let newest: GameRecord | null = null;
   for (const item of found?.items ?? []) {
     const g = await readGame(ctx, item.record_id, scope);
-    if (typeof g === "string" || (kind && g.chess.kind !== kind)) continue;
+    if (typeof g === "string" || (kind && g.chess.kind !== kind) || (training && !g.chess.training)) continue;
     newest ??= g;
     if (g.chess.status === "playing" || g.chess.status === "waiting") return g;
   }
@@ -660,6 +660,7 @@ const cardTurn = (t: ClaudeTurn) => ({ ply: t.ply, ready_at: t.ready_at, think_m
 
 
 const LISTENING = " In Claude Code, with the listener running, end your turn instead: it tells you when the person has played.";
+const LISTENING_TURN = " In Claude Code, with the listener running, end your turn instead: it tells you when it is time to move.";
 const ratingArg = z.number().int().min(LOWEST_RATING).max(HIGHEST_RATING);
 const gameIdArg = z.string().uuid();
 const SKILL = "Read the chess skill first: read_skill {\"name\": \"chess\"}. " +
@@ -729,9 +730,9 @@ const showChess = tool({
       let g: GameRecord | string | null = null;
       if (a.game_id) g = await readGame(ctx, a.game_id);
       else if (!a.new_game) {
-        const newest = await newestGame(ctx, "game");
+        const newest = await newestGame(ctx, "game", a.training);
         if (typeof newest === "string") return refused(newest);
-        g = newest && newest.chess.status === "playing" && (!a.training || newest.chess.training) ? newest : null;
+        g = newest && newest.chess.status === "playing" ? newest : null;
       }
       if (typeof g === "string") return refused(g);
       let ended = "";
@@ -779,13 +780,20 @@ async function gameNamed(ctx: Ctx, id?: string): Promise<GameRecord | string> {
 }
 
 const REPLY_WAIT_MS = 12_000, REPLY_READ_MS = 500;
+function costSaid(best: Score, after: Score, colour: "w" | "b"): string {
+  const from = cpFor(best, colour), to = cpFor(after, colour), cost = Math.max(0, from - to);
+  if (cost < GOOD_ANSWER_CP) return "little or nothing";
+  if (to >= MATE_CP / 2) return "a slower forced mate";
+  if (from <= -MATE_CP / 2) return "a quicker forced mate against them";
+  return dropSaid(cost);
+}
 export function coachingOf(s: ChessState) {
   const move = s.moves[s.moves.length - 1];
   if (!s.training || !move || isClaudes(move)) return null;
   const you: "w" | "b" = s.person_colour === "white" ? "w" : "b", from = s.moves[s.moves.length - 2], best = from?.lines?.[0];
   const cost = best && scored(move) ? Math.max(0, cpFor(best, you) - cpFor(move, you)) : null;
   return {
-    move: spokenMove(move.san), ...(move.mark ? { mark: move.mark } : {}), cost: cost === null ? null : cost < GOOD_ANSWER_CP ? "little or nothing" : dropSaid(cost),
+    move: spokenMove(move.san), ...(move.mark ? { mark: move.mark } : {}), cost: best && cost !== null ? costSaid(best, move, you) : null,
     ...(best && cost !== null && cost >= GOOD_ANSWER_CP ? { better_move: spokenMove(sanLine(from.fen_after, best.uci)[0] ?? best.uci[0]) } : {}),
     offer_take_back: offerStands(s),
   };
@@ -838,14 +846,18 @@ const YOUR_TURN_NEXT = "It is your move. Read your_turn: the engine's move is ad
   "add against and against_id when you play against one of the person's habits in your notes. Never tell the person what the engine preferred.";
 const COACH_NEXT = "It is your move in a training game, so coach first. Say in a sentence or two of plain words what the person's last move does, from your_turn.coaching: " +
   "what it cost, and better_move with why when it cost something. Point at the squares with chess_point. Then choose your move as the player your_turn.level.play_as describes, " +
-  "and call chess_move with game_id, mine true, move and reason. Say your move, and explain in plain words what it does and what it threatens.";
+  "and call chess_move with game_id, mine true, move and reason. Then say your move, and explain in plain words what it does and what it threatens.";
+const OPEN_NEXT = "It is your move, the first of a training game. Choose it as the player your_turn.level.play_as describes, and call chess_move with game_id, mine true, move and reason. " +
+  "Then say your move, and explain in plain words what it does and what it threatens.";
+const CHOICE_ACTS = "To take it back, call chess_move with take_back true. To play on, choose your move from your_turn and call chess_move with mine true. ";
 const OFFER_NEXT = "It is a training game, and the person's last move was a serious mistake. Don't move yet. Say so kindly, and say in plain words what it lets you do, from your_turn.lines. " +
-  "Show it with chess_point. Don't name the better move unless they ask. Then ask whether they want to take the move back or play on. To take it back, call chess_move with take_back true. " +
-  "To play on, choose your move and call chess_move with mine true. They can also press Redo move or Play on on the card. ";
+  "Show it with chess_point. Don't name the better move unless they ask. Then ask whether they want to take the move back or play on. " + CHOICE_ACTS +
+  "They can also press Redo move or Play on on the card. ";
 const turnNext = (s: ChessState) => !s.training ? YOUR_TURN_NEXT
+  : !s.moves.length ? OPEN_NEXT
   : offerStands(s) ? OFFER_NEXT + `Otherwise wait for their choice with chess_wait and after_ply ${s.moves.length}.${LISTENING}` : COACH_NEXT;
 const THINKING_NEXT = (plies: number) => `You are still thinking, as a player at your level would, and your clock is running. Say nothing about it, and call chess_wait again with after_ply ${plies}: ` +
-  `it gives your_turn when it is time to move. If the person speaks, answer them first.${LISTENING}`;
+  `it gives your_turn when it is time to move. If the person speaks, answer them first.${LISTENING_TURN}`;
 const CARD_CLOSED_SAY = "Open the chess board so I can move: the engine I read runs on it.";
 
 const WAIT_READ_MS = 1000, WAIT_MOST_S = 10, WAIT_USUAL_S = 5;
@@ -909,6 +921,8 @@ export function withClaudeMove(s: ChessState, move: string, why: { reason: strin
   if (turnOf(board, s.person_colour) !== "claude") return "It is the person's turn, not yours. Call chess_wait for their move.";
   const t = s.claude_turn;
   if (!t || t.ply !== s.moves.length + 1) return "The card hasn't saved the engine's advice for this move yet. Call chess_wait, which gives your_turn once it has.";
+  if (thinkLeft(s, now)) return "You are still thinking, as a player at your level would. Call chess_wait, which gives your_turn when it is time to move.";
+  if (offerStands(s) && !t.claimed_at) return "The person's last move was a serious mistake, and they haven't been asked whether to take it back. Call chess_wait, which gives what to say first.";
   const advice = sanLine(board.fen(), [t.advice_uci])[0];
   const m = played(board, move);
   if (typeof m === "string") return m;
@@ -926,7 +940,7 @@ const chessMove = tool({
   name: "chess_move",
   description: SKILL + "Play a move in the person's chess game or lesson. Without mine, it is the person's move as they said it, such as \"knight to f3\" given as Nf3: " +
     "it checks the move is legal and that it is the person's turn, and saves it. The card then scores it and saves the engine's advice for your answer; " +
-    "in a game it waits up to 12 seconds for that and gives your_turn. With mine true, it is your own move, chosen on your_turn: give reason, and against " +
+    "in a game it waits up to 12 seconds for that and gives your_turn, unless your thinking time lasts longer: chess_wait then gives it. With mine true, it is your own move, chosen on your_turn: give reason, and against " +
     "and against_id when you play against one of the person's habits. It gives said, the move in words to say aloud. " +
     "take_back true takes back the person's last move and your answer after it, and keeps them as a side line. " +
     "resign true ends the game as the person's resignation. A move in a lesson is the person's answer, which the card judges.",
@@ -934,7 +948,7 @@ const chessMove = tool({
     game_id: gameIdArg.describe("The game, as show_chess or chess_game gave it."),
     move: z.string().min(2).max(12).optional().describe("The move in standard algebraic notation, such as Nf3, exd5 or O-O, or in UCI, such as g1f3."),
     mine: z.boolean().optional().describe("True when move is your own, Claude's, chosen on your_turn."),
-    reason: z.string().min(3).max(REASON_MOST).optional().describe("With mine: why you chose the move, in one sentence, as the player you play as. The person reads it after the game."),
+    reason: z.string().min(3).max(REASON_MOST).optional().describe("With mine: why you chose the move, in one sentence, as the player you play as. The person can read it after the game, and in a training game as they play."),
     against: z.string().min(5).max(REASON_MOST).optional().describe("With mine: the person's habit you played against, in one sentence, when you did."),
     against_id: habitId.optional().describe("With against: that habit's id in your notes, when it is there. An id your notes don't hold is refused."),
     take_back: z.boolean().optional().describe("True to take back the person's last move and your answer."),
@@ -1003,9 +1017,9 @@ const chessMove = tool({
         next: turn ? turnNext(turn.chess)
           : s.kind === "lesson" ? s.status === "waiting" ? "The card judges the answer. Read it with chess_game." : null
           : s.status !== "playing" ? `${mine ? "Say your move aloud, then say" : "Say"} say aloud. The game is over: offer to review it.`
-          : mine ? `Say your move aloud in the first person, such as "I played ${spokenMove(mine.san)}", with your reason in a few words if it suits the moment. Then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.${LISTENING}`
+          : mine ? `Say your move aloud in the first person, such as "I played ${spokenMove(mine.san)}", ${s.training ? "and explain in plain words what it does and what it threatens" : "with your reason in a few words if it suits the moment"}. Then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.${LISTENING}`
           : a.take_back ? `Say what was taken back, then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.${LISTENING}`
-          : `It isn't time for your answer yet: the card is still reading the position, or you are thinking. Call chess_wait with game_id and after_ply ${s.moves.length}: it gives your_turn when it is.${LISTENING}` });
+          : `It isn't time for your answer yet: the card is still reading the position, or you are thinking. Call chess_wait with game_id and after_ply ${s.moves.length}: it gives your_turn when it is.${LISTENING_TURN}` });
     } catch (err) { return refused((err as Error).message); }
   },
 });
@@ -1072,8 +1086,8 @@ const chessWait = tool({
   name: "chess_wait",
   description: SKILL + "Wait for the person's next move in their chess game, made on the card or said, and give it in words to say aloud, with your_turn once the card " +
     "has saved the engine's advice for your answer. The card can't start your turn, so without this a move dragged on the board goes unanswered. In Claude Code, the listener in the chess skill's section 4 says when to call it. Elsewhere, call it after show_chess and after " +
-    "each of your moves, with after_ply, the number of moves already said. It returns with your_turn once the card has saved the advice, or once the game has ended or moves were taken back, " +
-    "or after 5 seconds with nothing new. On your turn with no advice after 10 seconds, it gives card_closed true: ask the person to open the board. " +
+    "each of your moves, with after_ply, the number of moves already said. It returns with your_turn once the card has saved the advice and your thinking time has passed, or once the game has ended or moves were taken back, " +
+    "or after 5 seconds with nothing new. While you are thinking, in a game with a clock, it gives thinking_s, the seconds left, and no your_turn. On your turn with no advice after 10 seconds, it gives card_closed true: ask the person to open the board. " +
     "After 2 minutes with no move it says to stop waiting until the person speaks. When the person speaks, answer them before waiting again.",
   input: z.object({
     game_id: gameIdArg.describe("The game, as show_chess or chess_game gave it."),
@@ -1089,28 +1103,29 @@ const chessWait = tool({
       let g = got.g;
       const open = turnOpen(g.chess);
       if (open) { const c = await claimTurn(ctx, g); if (typeof c !== "string") g = c; }
-      const s = g.chess, thinking = thinkLeft(s, Date.now()), choosing = !open && offerStands(s), fresh = s.moves.slice(Math.min(a.after_ply, s.moves.length));
+      const s = g.chess, thinking = thinkLeft(s, Date.now()), choosing = !open && offerStands(s), given = open || (choosing && a.quiet_s === undefined), fresh = s.moves.slice(Math.min(a.after_ply, s.moves.length));
       const said = fresh.map((m) => isClaudes(m) ? `I played ${spokenMove(m.san)}.` : `You played ${spokenMove(m.san)}.`);
       if (finished(s)) said.push(endSaid(s));
       if (got.card_closed && !s.claude_turn) said.push(CARD_CLOSED_SAY);
       const takenBack = s.moves.length < a.after_ply;
-      const read = finished(s) || open ? await notesOf(ctx).catch(() => null) : null;
+      const read = finished(s) || given ? await notesOf(ctx).catch(() => null) : null;
       const kept = read && typeof read !== "string" ? read : null;
       const quiet_s = fresh.length || takenBack || open || thinking ? 0 : (a.quiet_s ?? 0) + Math.round((Date.now() - began) / 1000);
       return answer({
         game_id: g.record_id, status: s.status, ...(s.result ? { result: s.result } : {}), moves: s.moves.length, next_after_ply: s.moves.length,
         played: fresh.map((m) => ({ ply: m.ply, by: isClaudes(m) ? "claude" : "person", move: m.san, said: spokenMove(m.san) })),
         say: said.join(" "), waited_out: got.waited_out, quiet_s, clock: clockView(s, Date.now()),
-        ...(open && s.claude_turn ? { your_turn: yourTurn(g, kept?.notes) } : {}), ...(thinking ? { thinking_s: Math.ceil(thinking / 1000) } : {}),
+        ...(given && s.claude_turn ? { your_turn: yourTurn(g, kept?.notes) } : {}), ...(thinking ? { thinking_s: Math.ceil(thinking / 1000) } : {}),
         ...(got.card_closed && !s.claude_turn ? { card_closed: true } : {}),
         ...(kept && finished(s) ? { progress: progressView(kept.progress, 0), ...owedWords(kept.progress) } : {}),
         next: finished(s) ? "Say say aloud. The game is over, so stop calling chess_wait, and offer to review it."
-          : takenBack ? `Moves were taken back. Read the game with chess_game, then call chess_wait with after_ply ${s.moves.length}.${s.claude_turn ? "" : LISTENING}`
+          : takenBack && open ? "Moves were taken back, and the person has moved since: your_turn.board gives the board now. " + turnNext(s)
+          : takenBack ? `Moves were taken back. Read the game with chess_game, then call chess_wait with after_ply ${s.moves.length}.${LISTENING}`
           : open ? (said.length ? "Say say aloud. " : "") + turnNext(s)
           : thinking ? (said.length ? "Say say aloud. " : "") + THINKING_NEXT(s.moves.length)
           : got.card_closed ? `Say say aloud. Then call chess_wait with after_ply ${s.moves.length} once the person says the board is open, or when they speak.`
           : said.length ? `Say say aloud, then call chess_wait with after_ply ${s.moves.length}.${LISTENING}`
-          : choosing && quiet_s < QUIET_STOP_S ? `The person has yet to choose between taking the move back and playing on. Call chess_wait again with after_ply ${s.moves.length} and quiet_s ${quiet_s}, unless they have spoken: answer them first.${LISTENING}`
+          : choosing && quiet_s < QUIET_STOP_S ? `The person has yet to choose between taking the move back and playing on. When they say which, act on it. ${CHOICE_ACTS}Until then, call chess_wait again with after_ply ${s.moves.length} and quiet_s ${quiet_s}, unless they have spoken: answer them first.${LISTENING}`
           : quiet_s >= QUIET_STOP_S ? `No move for 2 minutes. Stop calling chess_wait. When the person speaks, answer them, then call chess_wait with after_ply ${s.moves.length} and quiet_s 0.`
           : `Nothing new. Call chess_wait again with after_ply ${s.moves.length} and quiet_s ${quiet_s}, unless the person has spoken: answer them first.${LISTENING}`,
       });
@@ -1128,7 +1143,7 @@ const chessGame = tool({
     "Scores are from white's side, in pawns, or mate in n. While the game is in play, each line stops at the position the person is about to move in, " +
     "and that position's lines are left out unless hint is true. hint true gives them whole and notes the hint in the game, on the person's turn once the card " +
     "has scored the position; otherwise hint_problem says why, and last_move_cost says what your last move gave away when you chose other than the engine. " +
-    "Ask for a hint only when the person asks for one. Once the game is over, each of your moves gives engine_move and your reason, and claude_play lists where you " +
+    "Ask for a hint only when the person asks for one. A training game gives your reasons as you play. Once the game is over, each of your moves gives engine_move and your reason, and claude_play lists where you " +
     "chose other than the engine and it cost you, or you played against a habit. Without game_id it reads the newest game.",
   input: z.object({
     game_id: gameIdArg.optional().describe("The game or lesson. The person's newest when left out."),
@@ -1554,7 +1569,7 @@ async function cardMoved(ctx: Ctx, g: GameRecord, first: number, said: string, p
 
 const cardNew = appTool([CARD], {
   name: "card_chess_new",
-  description: "Start a new chess game from the chess card's New game, at the person's level, with the colour and clock of the game the card showed, or from its Training, with no clock. The game left keeps its state.",
+  description: "Start a new chess game from the chess card's New game, at the person's level, with the colour and clock of the game the card showed, and the usual clock after a training game, or from its Training, with no clock. The game left keeps its state.",
   input: z.object({ game_id: gameIdArg, training: z.boolean().optional(), pass: passArg }),
   run: async (ctx, a) => {
     const first = await cardFirst(a.pass, ctx.person);

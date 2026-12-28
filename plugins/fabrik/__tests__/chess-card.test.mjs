@@ -16,7 +16,7 @@ function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const code = [/\nvar TURN_UNCLAIMED_MS[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
-    ...["turnNow", "turnWaits", "piecesOf", "personToMove", "choosing", "over", "step", "stateLine", "linesBefore", "cpFor", "strayed"].map(take)].join("\n");
+    ...["turnNow", "turnWaits", "piecesOf", "personToMove", "choosing", "over", "step", "stateLine", "linesBefore", "cpFor", "strayed", "playOn"].map(take)].join("\n");
   const calls = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const sandbox = {
     S, calls, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, GOOD_CP: 50, MATE_CP: 100000,
@@ -27,7 +27,7 @@ function cardParts(S) {
     analyse() { throw new Error("the position is scored already"); }, scoreAndSave() { throw new Error("the move is scored already"); },
   };
   sandbox.Date = class extends Date { static now() { return sandbox.clock; } };
-  vm.runInNewContext(`${code}\nthis.step = step; this.turnWaits = turnWaits; this.stateLine = stateLine; this.strayed = strayed;`, sandbox);
+  vm.runInNewContext(`${code}\nthis.step = step; this.turnWaits = turnWaits; this.stateLine = stateLine; this.strayed = strayed; this.playOn = playOn;`, sandbox);
   return sandbox;
 }
 
@@ -89,6 +89,37 @@ test("in a training game, a marked move of the person's asks to take it back or 
   card.S.training = false;
   delete card.S.claude_turn.play_on;
   assert.equal(card.stateLine(), "Claude's move.", "a rated game never asks");
+});
+
+test("Play on leaves the card free when neither it nor the read after it goes through, and goes on with the game when either does", async () => {
+  for (const [readFails, resyncFails] of [[true, true], [true, false], [false, false]]) {
+    const S = afterE4();
+    Object.assign(S, { training: true, claude_turn: { ply: 2, ready_at: new Date(NOW).toISOString() } });
+    S.moves[0].mark = "blunder";
+    const card = cardParts(S), b = { disabled: false }, said = [];
+    let advanced = 0;
+    Object.assign(card, {
+      read: () => readFails ? Promise.reject(new Error("offline")) : Promise.resolve({ version_number: 5, claude_turn: { ply: 2, ready_at: new Date(NOW).toISOString(), play_on: true } }),
+      resync: () => resyncFails ? Promise.reject(new Error("offline")) : Promise.resolve(), advance: () => { advanced++; return Promise.resolve(); },
+      draw() {}, reported: (action, done) => said.push([action, done]), tell() {},
+    });
+    card.playOn(b);
+    await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual([card.busy, b.disabled, advanced], [false, false, 1], `read fails: ${readFails}, resync fails: ${resyncFails}`);
+    assert.deepEqual(said, readFails ? [] : [["Play on", true]]);
+  }
+});
+
+test("the chess guide and skill say what a training game and Claude's thinking time change", () => {
+  const text = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const guide = text("docs/guides/27-chess.md"), skill = text("setup/skills/chess/SKILL.md");
+  for (const words of [guide, skill]) assert.match(words, /15 seconds after Claude's thinking time ends/);
+  assert.match(guide, /While you play, Claude keeps its own reasons to itself, except in a training game/);
+  assert.match(guide, /In a game with a clock, Claude takes time over its moves too/);
+  assert.doesNotMatch(guide, /so the two clocks stay close/);
+  assert.match(guide, /After a training game, New game starts a game that counts, with 15 minutes each/);
+  assert.match(skill, /Then the agent saves its notes on the person, as section 9 says, except after a training game/);
+  assert.match(skill, /refuses on the person's turn.*while Claude is still thinking/);
 });
 
 test("the card's review lists Claude's f6 over the advice e5, which cost 0.9 pawns and which Pat punished, as chess.ts's claude_play does", () => {
