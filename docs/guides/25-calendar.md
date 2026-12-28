@@ -32,7 +32,7 @@ To change one time, name it, such as "Move next Monday's team call to 10:00". To
 
 ## 4. Inviting people
 
-Name the people to invite when you add the event, with their email addresses. Claude drafts the invitation as an email from your fabrik mailbox, and sends it once you approve. Each person's calendar shows the invitation with Accept and Decline. You need a fabrik mailbox that sends email, as guide 10 says.
+Name the people to invite when you add the event, with their email addresses. Claude drafts the invitation as an email from your fabrik mailbox, and sends it once you approve. Each person's calendar shows the invitation with Accept and Decline. You need a fabrik mailbox that sends email, as [Email](10-email.md) explains.
 
 When someone answers, fabrik marks them as accepted, declined or maybe. Ask Claude who is coming. When you change or cancel the event, ask Claude to send the change to the people invited.
 
@@ -54,4 +54,4 @@ Anyone who has the address can see the calendar, so keep it private. Press Turn 
 
 To bring in a calendar copied through a connector, ask Claude, such as "Import my work calendar". To bring in a file ending .ics, which most calendars export, add it to the chat and ask Claude to import it. Claude says how many events it would add and replace, and imports them once you approve.
 
-An event imported again replaces the earlier copy only when it is newer. A calendar feed your administrator adds, as guide 22 says, comes into a shared calendar of its own, and stays current on its own.
+An event imported again replaces the earlier copy only when it is newer. A calendar feed your administrator adds, as [Connected systems](22-connected-systems.md) explains, comes into a shared calendar of its own, and stays current on its own.
