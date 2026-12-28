@@ -410,7 +410,7 @@ try {
   await quiet`insert into fabrik_private.send_later(kind, approved_by, approved_at, run_at, repeat, content, content_sha256, state)
     select 'email', ${actor}::uuid, now(), now() + interval '1 day' + n * interval '1 second', 'once', c, fabrik_private.send_later_sha256(c), 'waiting'
     from (select n, jsonb_build_object('kind', 'email', 'mailbox', 'harbour', 'subject', 'Waiting ' || n, 'zone', 'Europe/London', 'text', repeat('x', 300)) as c from generate_series(1, 50000) n) x`;
-  await quiet`analyze fabrik_private.send_later`;
+  await quiet`vacuum (index_cleanup on, analyze) fabrik_private.send_later`;
   const blocks = async () => {
     await quiet`select pg_stat_force_next_flush()`;
     const [b] = await quiet`select heap_blks_read + heap_blks_hit as heap, idx_blks_read + idx_blks_hit as idx,
