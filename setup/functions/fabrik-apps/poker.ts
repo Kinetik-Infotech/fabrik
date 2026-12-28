@@ -851,6 +851,7 @@ async function newHeadsUp(ctx: Ctx, progress?: Progress): Promise<{ g: GameRecor
   return typeof dealt === "string" ? dealt : { g: dealt.game, progress };
 }
 
+const LISTENING = " In Claude Code, with the listener running, end your turn instead: it tells you when something is played.";
 function nextStepWords(s: PokerState): string {
   const h = handInPlay(s);
   const after = saidText(saidOf(s));
@@ -858,11 +859,11 @@ function nextStepWords(s: PokerState): string {
   if (!h) return `No hand is in play. Ask whether to deal the next one, then call poker_act with action deal. The card's Next hand button deals it too.`;
   const c = choicesOf(s, h);
   if (c && s.seats[c.seat].kind === "person") {
-    return s.format === "heads_up" ? `It's the person's turn: ${c.said} Wait for their action, then call poker_wait with after ${after}.`
-      : `It's ${c.name}'s turn: say "${c.name}, ${c.call ? `${chipsText(c.call)} to call` : "your action"}." Take the next words spoken as ${c.name}'s, and call poker_act with seat ${c.seat}. Call poker_wait with after ${after} meanwhile.`;
+    return s.format === "heads_up" ? `It's the person's turn: ${c.said} Wait for their action, then call poker_wait with after ${after}.${LISTENING}`
+      : `It's ${c.name}'s turn: say "${c.name}, ${c.call ? `${chipsText(c.call)} to call` : "your action"}." Take the next words spoken as ${c.name}'s, and call poker_act with seat ${c.seat}. Call poker_wait with after ${after} meanwhile.${LISTENING}`;
   }
   if (c && s.seats[c.seat].kind === "claude") return `It's my turn. Call poker_wait with after ${after}: it gives your_turn once the card has saved its advice.`;
-  return `The card is playing ${c ? c.name : "the hand"}. Call poker_wait with after ${after}.`;
+  return `The card is playing ${c ? c.name : "the hand"}. Call poker_wait with after ${after}.${LISTENING}`;
 }
 
 const showPoker = tool({
@@ -871,7 +872,7 @@ const showPoker = tool({
     "Beginner, Casual, Club or Strong, or Automatic, which starts at Casual and moves with their results. level sets it and keeps it for later games. " +
     "With game_id it opens that game, a table or a lesson. Without it, it opens the person's game in play, or starts a new heads-up game; new_game true starts one anyway, " +
     "and the game left counts as left. Every seat starts with 2,000 chips, and the blinds are 10 and 20. To seat people and computer players at a table, call poker_table instead. " +
-    "Say in one line what the card shows, then call poker_wait.",
+    "Say in one line what the card shows, then call poker_wait. In Claude Code, start the listener instead, as the poker skill's section 4 says.",
   input: z.object({
     level: z.enum(LEVEL_CHOICES).optional().describe("The person's level, when they name one: kept for later games too, as poker_progress keeps it."),
     game_id: gameIdArg.optional().describe("A game, table or lesson to open, as poker_game or this tool gave it."),
@@ -1120,7 +1121,7 @@ async function yourTurn(ctx: Ctx, g: GameRecord, turn: ClaudeTurn) {
 const pokerWait = tool({
   name: "poker_wait",
   description: SKILL + "Wait for what happens next in the poker game: actions on the card, Claude's and the computer players' actions, the board and the showdown, and give them in words to say aloud. " +
-    "The card can't start Claude's turn, so without it an action tapped on the card goes unsaid. Call it after show_poker or poker_table, and after saying each action, with after, " +
+    "The card can't start Claude's turn, so without it an action tapped on the card goes unsaid. In Claude Code, the listener in the poker skill's section 4 says when to call it. Elsewhere, call it after show_poker or poker_table, and after saying each action, with after, " +
     "the next_after the last poker tool gave. It returns once it is a person's turn or the hand is over, or after 5 seconds with nothing new. " +
     "On Claude's own turn it returns your_turn, with Claude's two cards and the engine's advice: Claude then chooses its action with poker_act and mine true. " +
     "Say say aloud, then follow next. After 2 minutes with nothing new it says to stop waiting until someone speaks. When someone speaks, answer them before waiting again.",
@@ -1163,7 +1164,7 @@ const pokerWait = tool({
         ...(progress && typeof progress !== "string" ? { progress: progressView(progress, 0), ...owedView(progress) } : {}),
         next: said.length || s.status !== "playing" ? `Say say aloud. ${nextStepWords(s)}`
           : quiet_s >= QUIET_STOP_S ? `Nothing for 2 minutes. Stop calling poker_wait. When someone speaks, answer them, then call poker_wait with after ${saidText(saidOf(s))} and quiet_s 0.`
-          : `Nothing new. Call poker_wait again with after ${saidText(saidOf(s))} and quiet_s ${quiet_s}, unless someone has spoken: answer them first.`,
+          : `Nothing new. Call poker_wait again with after ${saidText(saidOf(s))} and quiet_s ${quiet_s}, unless someone has spoken: answer them first.${LISTENING}`,
       });
     } catch (err) { return refused((err as Error).message); }
   },

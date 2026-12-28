@@ -174,7 +174,7 @@ var SLOTS = { 2: ["b", "t"], 3: ["b", "tl", "tr"], 4: ["b", "l", "t", "r"], 5: [
 var TABLE_PAUSE_MS = 1000;
 var DEALS = 2000;
 var ENGINE_TRIES = 3;
-var UNCLAIMED_MS = 5000, CLAIMED_MS = 60000;
+var UNCLAIMED_MS = 15000, CLAIMED_MS = 60000;
 var YOUR_MOVE = "It's your move";
 ACT_ICONS.fold = "<path class=\"g\" d=\"M11 9H29V39H11Z\"/><path d=\"M10 8Q20 7.5 30 8V40Q20 40.5 10 40Z\"/><path d=\"M28 27L41 40M41 27L28 40\"/>";
 ACT_ICONS.chips = "<path class=\"g\" d=\"M10 14Q10.5 8.6 24 8.5Q37.5 8.6 38 14Q37.5 19.4 24 19.5Q10.5 19.4 10 14Z\"/><path d=\"M10 14Q10.5 8.6 24 8.5Q37.5 8.6 38 14Q37.5 19.4 24 19.5Q10.5 19.4 10 14Z\"/>" +
@@ -994,7 +994,7 @@ function drawHelp() {
   $("pk-help").innerHTML = "<p>You play No-Limit Texas Hold'em for play chips, against Claude or at a table of up to six. Every seat starts with 2,000 chips, and the blinds are 10 and 20.</p>" +
     "<h3>Playing a hand</h3><ul><li>On your turn, press Fold, Check or Call, or Raise. Raise offers set sizes, or an amount you type.</li>" +
     "<li>You can also say your action to Claude on a voice call, such as \"call\" or \"raise to 200\".</li>" +
-    "<li>On its turn, Claude chooses its own action in the chat. When it hasn't after 5 seconds, press Claude's turn, then send what it fills in.</li>" +
+    "<li>On its turn, Claude chooses its own action in the chat. When it hasn't after 15 seconds, press Claude's turn.</li>" +
     "<li>After a hand, press Next hand. A match ends when one player has every chip.</li></ul>" +
     "<h3>Your level</h3><ul><li>Claude plays like someone new to poker at Beginner, a loose home-game player at Casual, a steady regular at Club, and a strong player at Strong.</li>" +
     "<li>Automatic starts at Casual. It moves up a level after a match you win, and down after two you lose in a row.</li>" +

@@ -314,7 +314,7 @@ function sends(button, ask) {
   }, 1200);
   var typed = function () { tell("Type this to Claude: " + ask); return false; };
   if (!card.ask) return Promise.resolve(typed());
-  return card.ask(ask).then(function () { tell("It's in your message box. Press Enter to send it."); return true; }, typed);
+  return card.ask(ask).then(function () { tell("Press Allow if Claude asks, or Enter if it's in your message box."); return true; }, typed);
 }
 function actButton(a) {
   var b = document.createElement("button");

@@ -16,7 +16,7 @@ Fold, Check or Call, and Raise sit under your cards. Raise offers the smallest r
 
 Claude says each action aloud, such as "I raised to 60", and the cards as they come: the flop, the turn and the river. After a hand, press Next hand, or ask Claude to deal. The match ends when one player has every chip.
 
-Claude acts only when it is taking its turn in the chat. When Claude hasn't acted after 5 seconds, the card shows Claude's turn. Press it, and "It's your move" is filled in for you: press Enter to send it. Where the card can't fill it in, type or say "It's your move".
+In Claude's desktop app, in the Code tab, Claude listens while you play, and answers each action by itself. When Claude hasn't acted after 15 seconds, the card shows Claude's turn. Press it to send "It's your move". The desktop app asks you to allow the message first. In claude.ai and on your phone, press Enter to send it. Where the card can't send it, type or say "It's your move".
 
 On a voice call, Claude can't open the table. Type "Let's play poker" in the chat to open it, then carry on by voice.
 

@@ -141,6 +141,21 @@ try {
   await sql`select fabrik_private.add_scope('poker_lee', 'Lee private', 'Stand-in private scope', true, ${l}::uuid, ${h}::uuid, 'Stand-in')`;
   const patToken = await tokenOf(pat), leeToken = await tokenOf(lee);
   const call = (name: string, args: Record<string, unknown>) => tool(patToken, name, args);
+  const { listen } = await import(new URL("../../plugins/fabrik/cli/listen.mjs", import.meta.url).href);
+  const listened = (kind: string, game: string, within = 6000) => new Promise<string | null>((resolve) => {
+    let over = false;
+    const end = (line: string | null) => { over = true; resolve(line); };
+    setTimeout(() => end(null), within);
+    listen({ kind, id: game, say: end,
+      call: async (fn: string, args: Record<string, unknown>) => {
+        const res = await fetch(`http://127.0.0.1:${api.addr.port}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(args),
+          headers: { Authorization: `Bearer ${patToken}`, "Content-Profile": "fabrik", "Content-Type": "application/json" } });
+        if (!res.ok) throw new Error(await res.text());
+        return await res.json();
+      },
+      connector: async (name: string, args: Record<string, unknown>) => JSON.parse((await call(name, args)).content[0].text),
+      sleep: (ms: number) => new Promise<void>((done) => { if (!over) setTimeout(done, ms); }) });
+  });
   let pass = "";
   const card = async (name: string, args: Record<string, unknown>) => {
     const r = await call("card_call", { card: "poker", name, arguments: { ...args, pass } });
@@ -221,6 +236,7 @@ try {
     JSON.stringify(hint?.hint?.your_cards) === JSON.stringify(hidden1.cards["0"]) && hint?.hint?.numbers?.chance === 0.42 && hint?.hint?.numbers?.position === "the button and small blind"
       && (await state(id)).game.hands[0].hints.includes(2), hint?.hint);
 
+  const personsTurn = await listened("poker", id, 3500);
   const called = json(await call("poker_act", { game_id: id, action: "call" }));
   const hiddenTurn = async () => (await sql`select claude_turn, claude_play from fabrik_private.poker_hidden where record_id = ${id}::uuid`)[0];
   const tooSoon = await call("poker_act", { game_id: id, action: "check", mine: true, reason: "Too soon." });
@@ -241,6 +257,9 @@ try {
       && pollTurn.claude_turn?.ready_at === adv?.claude_turn?.ready_at && !("advice" in pollTurn.claude_turn) && sameTurn?.same === true
       && sameTurn?.claude_turn?.index === 3 && !JSON.stringify(sameTurn).includes("0.61") && (await hiddenTurn()).claude_turn?.advice?.action === "check",
     { adv, adv2, wrongHand: textOf(wrongHand), poll: pollTurn.claude_turn, same: sameTurn });
+  const claudesTurn = await listened("poker", id);
+  check("the listener says nothing on the person's own turn, and once they have called it tells Claude to call poker_wait",
+    personsTurn === null && /^It's your turn in the poker game\. Call poker_wait with game_id/.test(claudesTurn ?? ""), { personsTurn, claudesTurn });
   const yours = json(await call("poker_wait", { game_id: id, after: called.next_after, seconds: 3 }));
   const yt = yours?.your_turn;
   check("poker_wait gives Claude its turn: its own two cards, what it may do, the advice, the kind of player it plays as, and its notes on the person; and claims the turn",

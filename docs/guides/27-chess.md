@@ -38,9 +38,11 @@ Drag a piece to its square, or tap the piece and then the square. The card shows
 
 You can also say your move on a voice call with Claude, such as "knight to f3" or "castle kingside". Claude plays it, and the board shows it within a second or two. When the move isn't legal, Claude says why and asks again.
 
-When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer. Between moves Claude checks for yours every 5 seconds, so it hears you within 5 seconds when you speak. After 2 minutes with no move, Claude stops checking until you speak again. Then it says any moves you made on the board meanwhile.
+When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer.
 
-Claude can only move while it's listening. When it isn't, as when it's still answering a question, a **Claude's turn** button appears after 5 seconds. Press it, then press Enter to send "It's your move", and Claude plays.
+In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and answers each move by itself. After 20 minutes with no move, it stops until you play or speak again. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
+
+When Claude isn't listening, a **Claude's turn** button appears after 15 seconds. Press it to send "It's your move", and Claude plays. The desktop app asks you to allow the message first. In claude.ai and on your phone, press Enter to send it.
 
 A pawn that reaches the last rank becomes a queen. To make it another piece, say so, such as "e8, make it a knight".
 

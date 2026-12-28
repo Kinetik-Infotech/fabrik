@@ -219,11 +219,11 @@ test("on Claude's turn the card works out the engine's advice for Claude's cards
   assert.equal(c.calls.length, 3, "once the advice for this action is saved, the card works out none again");
 });
 
-test("the card shows Claude's turn once the advice has stood unclaimed for 5 seconds, or claimed with no action for 60", () => {
+test("the card shows Claude's turn once the advice has stood unclaimed for 15 seconds, or claimed with no action for 60", () => {
   const c = claudeParts({ action: "check" });
   const now = Date.now(), turn = { hand: 2, index: 4, seat: 1 };
-  assert.deepEqual(JSON.parse(JSON.stringify(c.at({ ...turn, ready_at: now - 4000 }).status)), { said: "", now: "Claude is thinking", cost: "", mine: false, thinking: true });
-  const late = c.at({ ...turn, ready_at: now - 6000 });
+  assert.deepEqual(JSON.parse(JSON.stringify(c.at({ ...turn, ready_at: now - 14000 }).status)), { said: "", now: "Claude is thinking", cost: "", mine: false, thinking: true });
+  const late = c.at({ ...turn, ready_at: now - 16000 });
   assert.equal(late.late, true);
   assert.equal(late.status.claude, true);
   assert.equal(c.at({ ...turn, ready_at: now - 90000, claimed_at: now - 30000 }).late, false, "claimed 30 seconds ago, Claude is still thinking");
@@ -232,7 +232,7 @@ test("the card shows Claude's turn once the advice has stood unclaimed for 5 sec
   assert.equal(c.at(null).status.now, "Claude is thinking", "before the advice is saved");
 });
 
-test("Claude's turn puts It's your move in the message box", () => {
+test("Claude's turn sends It's your move", () => {
   const html = readFileSync(POKER_HTML, "utf8");
   assert.match(html, /\nvar YOUR_MOVE = "It's your move";\n/);
   assert.match(html, /\$\("pk-claude"\)\.addEventListener\("click", function \(\) \{ sends\(this, YOUR_MOVE\); \}\)/);

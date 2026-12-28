@@ -3531,7 +3531,7 @@ try {
   await until(() => newsCard.doc.querySelector("#hc-new [data-act=news]") !== null, "the New row", newsCard);
   const newsTile = within(newsCard, "#hc-new");
   newsCard.press(newsCard.doc.querySelector("#hc-new [data-act=news]"));
-  await until(() => within(newsCard, "#fk-said").startsWith("It's in your message box"), "the New row's question to Claude", newsCard);
+  await until(() => within(newsCard, "#fk-said").startsWith("Press Allow if Claude asks"), "the New row's question to Claude", newsCard);
   const newsAsked = within(newsCard, "#fk-said");
   await newsCard.close();
   await sql`insert into fabrik_private.item_notice(item_id, actor_id) select item_id, ${actor} from fabrik_private.new_item where source = 'mail_home' on conflict do nothing`;
@@ -3539,7 +3539,7 @@ try {
   check("the home card's New row is hidden while nothing waits, counts what waits by class with the noise, asks Claude \"Show what's new.\", and is gone once the items are shown",
     v(home.noNews)?.news === null && JSON.stringify(v(home.news)?.news) === JSON.stringify({ suspect: 0, action: 1, promise: 1, know: 2, noise: 1, total: 4, more: false })
       && newsTile.startsWith("4 new items") && newsTile.includes("1 to act on, 1 promise, 2 to know and 1 noise")
-      && newsAsked === "It's in your message box. Press Enter to send it." && newsCard.asked.at(-1) === "Show what's new." && v(home.newsShown)?.news === null,
+      && newsAsked === "Press Allow if Claude asks, or Enter if it's in your message box." && newsCard.asked.at(-1) === "Show what's new." && v(home.newsShown)?.news === null,
     { noNews: v(home.noNews)?.news, news: v(home.news)?.news, newsTile, newsAsked, shown: v(home.newsShown)?.news });
 
   const workFile = `notes/work-tile-${Date.now()}.md`;
@@ -3554,7 +3554,7 @@ try {
   await until(() => workCard.doc.querySelector("#hc-work [data-act=work]") !== null, "the Work row", workCard);
   const workTileText = within(workCard, "#hc-work");
   workCard.press(workCard.doc.querySelector("#hc-work [data-act=work]"));
-  await until(() => within(workCard, "#fk-said").startsWith("It's in your message box"), "the Work row's question to Claude", workCard);
+  await until(() => within(workCard, "#fk-said").startsWith("Press Allow if Claude asks"), "the Work row's question to Claude", workCard);
   await workCard.close();
   console.log(`  fabrik_work_status's waiting kinds: ${JSON.stringify(waitingKinds.map((w) => [w.kind, w.waiting, w.done_last_hour, w.now]))}`);
   console.log(`  the home card's Work row: ${workTileText}`);
@@ -3572,7 +3572,7 @@ try {
   const helpTiles = [...helpCard.doc.querySelectorAll("#hp-tiles [data-item]")] as any[];
   helpCard.press(helpTiles[0]);
   helpCard.press(helpTiles[1]);
-  await until(() => within(helpCard, "#fk-said") === "It's in your message box. Press Enter to send it.", "the first tile's request asked", helpCard);
+  await until(() => within(helpCard, "#fk-said") === "Press Allow if Claude asks, or Enter if it's in your message box.", "the first tile's request asked", helpCard);
   const helpRested = { asked: [...helpCard.asked], off: helpTiles.filter((t) => t.disabled).length };
   const helpAskedSaid = within(helpCard, "#fk-said");
   await until(() => helpTiles.every((t) => !t.disabled), "the buttons on again after their rest", helpCard);
@@ -3609,7 +3609,7 @@ try {
   check("a press on each tile sends that tile's request to Claude as the person, and the page holds every request",
     helpSeen.asked.length === 13 && new Set(helpSeen.asked).size === 13 && helpSeen.asked.includes("What is outstanding?")
       && helpSeen.asked.includes("Something went wrong in fabrik.") && helpSeen.asked.every((t) => helpScript.includes(JSON.stringify(t)))
-      && helpSeen.askedSaid === "It's in your message box. Press Enter to send it." && helpScript.includes("card.ask("), helpSeen.asked);
+      && helpSeen.askedSaid === "Press Allow if Claude asks, or Enter if it's in your message box." && helpScript.includes("card.ask("), helpSeen.asked);
   check("after a press every button rests, so a second press straight after sends nothing",
     helpSeen.rested.asked.length === 1 && helpSeen.rested.off === 13, helpSeen.rested);
   check("where Claude takes no message from the card, the card says what to type",
@@ -3690,7 +3690,7 @@ try {
   check("a new item's buttons put their requests in the message box once each, call nothing, and a suspect item has only the card's Delete email, named by its sender's address",
     JSON.stringify(pressed.labels) === JSON.stringify(["Delete email", "Draft reply", "Make a task"])
       && JSON.stringify(pressed.asked) === JSON.stringify(["Draft a reply to Alex Example about draft v5 of the supply agreement.", "Move the email from billing@examp1e.test of 2026-12-04T09:05:00Z to Trash."])
-      && pressed.called.length === 0 && pressed.disabled === 2 && pressed.said === "It's in your message box. Press Enter to send it.", pressed);
+      && pressed.called.length === 0 && pressed.disabled === 2 && pressed.said === "Press Allow if Claude asks, or Enter if it's in your message box.", pressed);
   check("each of a new item's buttons shows the full request it puts in the message box under it, before it is pressed",
     pressed.shown.length === 3 && pressed.shown.every((t: string | null, i: number) => t !== null && t.length > 0 && (i > 1 || pressed.asked.includes(t)))
       && pressed.shown[0] === pressed.asked[1] && pressed.shown[1] === pressed.asked[0], pressed.shown);

@@ -20,6 +20,7 @@ import { checkEmbedding, EMBED_USAGE, runEmbed } from "./embed.mjs";
 import { connectionsHandler, driftHandler, embedHandler, extractHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
 import { connectionCalls } from "./connections.mjs";
 import { keepCurrent, watchFolders } from "./watch.mjs";
+import { listen, LISTEN_USAGE } from "./listen.mjs";
 import { QUERY_USAGE, runQuery, toParquet, TO_PARQUET_USAGE } from "./query.mjs";
 import { embeddingReady, loadModel } from "./lib/embedding.mjs";
 import { exportMarkdown, EXPORT_USAGE } from "./lib/export-markdown.mjs";
@@ -39,6 +40,7 @@ export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <
        node fabrik.mjs chat-page [--domain <address>] [--project <ref> --email <email>]
        node fabrik.mjs embed [--project <ref> --email <email>]
        node fabrik.mjs work [--project <ref> --email <email>]
+       node fabrik.mjs listen chess|poker <game_id> [--project <ref> --email <email>]
        node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
        node fabrik.mjs export [--to <folder>] [--project <ref> --email <email>]
        node fabrik.mjs backup [--to <folder>] [--every <days>] [--project <ref> --email <email>]
@@ -86,6 +88,9 @@ node fabrik.mjs embed --help says more.
 
 work runs fabrik's device jobs on this computer, one at a time, for up to 5 minutes: the jobs that need no Claude, such
 as making file search's vectors. fabrik starts it after each of your turns. node fabrik.mjs work --help says more.
+
+listen watches one chess or poker game, and prints a line each time Claude has something to do in it. Claude runs it in
+the background while you play. node fabrik.mjs listen --help says more.
 
 watch_folders lists, adds or removes a folder on this computer that fabrik keeps current while the fabrik plugin's
 watch setting is on: after each of your turns, fabrik work sends the files in it that changed to your private scope, at
@@ -405,6 +410,14 @@ function splitOptions(argv, named = []) {
   return { sign, words, options };
 }
 
+export async function listenCommand(argv, cwd = process.cwd(), home = homedir(), say = () => {}) {
+  const { sign, words } = splitOptions(argv);
+  const [kind, id] = words;
+  if (words.length !== 2 || !["chess", "poker"].includes(kind) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error(LISTEN_USAGE);
+  const { call, connector } = signedInTools(sign, LISTEN_USAGE, cwd, home);
+  return listen({ kind, id, call, connector, say });
+}
+
 export async function queryCommand(argv, cwd = process.cwd(), home = homedir()) {
   const { sign, words } = splitOptions(argv);
   if (words.length !== 1) return { ok: false, problem: QUERY_USAGE };
@@ -514,6 +527,11 @@ if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(resolve(pro
     if (words.includes("--help") || words.includes("-h")) { process.stdout.write(`${WORK_USAGE}\n`); process.exit(0); }
     try { process.exitCode = await workCommand(words, process.cwd(), homedir(), { say: line => process.stderr.write(`${line}\n`) }); }
     catch (err) { process.stderr.write(`${err instanceof Error ? err.message : err}\n`); process.exitCode = 1; }
+  } else if (process.argv[2] === "listen") {
+    const words = process.argv.slice(3);
+    if (words.includes("--help") || words.includes("-h")) { process.stdout.write(`${LISTEN_USAGE}\n`); process.exit(0); }
+    try { await listenCommand(words, process.cwd(), homedir(), line => process.stdout.write(`${line}\n`)); }
+    catch (err) { process.stdout.write(`This listener didn't start: ${err instanceof Error ? err.message : err}\n`); process.exitCode = 1; }
   } else if (process.argv[2] === "query" || process.argv[2] === "to-parquet") {
     const words = process.argv.slice(3);
     const query = process.argv[2] === "query";

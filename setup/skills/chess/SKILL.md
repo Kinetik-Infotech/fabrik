@@ -25,7 +25,7 @@ The person may ask about a move that wasn't played, such as "what if I play bish
   2. Without `game_id`, `show_chess` opens the person's newest game in play, or starts a new one. It gives `new_game` true when the person asks for a new game while one is in play.
   3. A new game has a chess clock of 15 minutes each, plus 10 seconds a move. The agent gives `minutes` and `increment_s` only when the person names a time, such as "play me at 10 minutes", and `minutes` 0 when they ask for no clock.
   4. Once in a conversation, before its first `chess_wait`, it calls `chess_progress`. When that gives won, lost and drawn all 0, the person has never finished a game. The agent then tells them once how to play without permission prompts. In Manual mode, Claude asks before it uses a tool set to **Needs approval**. In Auto mode, it asks when its own check flags the action as risky. In Claude's connectors, at claude.ai/customize/connectors, the person opens `fabrik`, then its **Permissions** tab. Under **Tool permissions**, they set the chess tools to **Always allow**. They are `show_chess`, `chess_move`, `chess_wait`, `chess_point`, `chess_game`, `chess_progress`, `chess_lesson` and `chess_opening`, and `read_skill`, which reads this skill.
-  5. Says in one line what the card shows. In a game in play, it then calls `chess_wait`, as section 4 says.
+  5. Says in one line what the card shows. In a game in play, it then listens for the person's moves, as section 4 says.
 - **Evidence:** the game's record, and `game_id` in the result.
 
 On a voice call, `show_chess` isn't among the agent's tools, so the agent can't open the board. It calls `chess_game` without `game_id` instead. When that gives a game with status `playing`, the agent carries on with it, as section 4 says. Otherwise it tells the person in one sentence to type "Let's play chess" in the chat to open the board, then carry on by voice. Claude moves only once the open card has saved the engine's advice. When `chess_wait` gives `card_closed` true, the card isn't open, and the agent gives the same tip.
@@ -64,7 +64,7 @@ Claude's moves at a level differ from the engine's on purpose. The person may as
 
 ## 4. Moving
 
-The person moves on the card by dragging a piece or by tapping it and then its square. The card saves the move and scores it. On Claude's turn it saves the engine's move at the game's level as advice, and plays nothing: the agent chooses Claude's move. The card can't start the agent's turn, so the agent waits for each move with `chess_wait`.
+The person moves on the card by dragging a piece or by tapping it and then its square. The card saves the move and scores it. On Claude's turn it saves the engine's move at the game's level as advice, and plays nothing: the agent chooses Claude's move. The card can't start the agent's turn, so the agent listens for each move, as below.
 
 - **Person:** says a move, such as "knight to f3", "pawn takes on d5" or "castle kingside".
 - **Agent:**
@@ -72,6 +72,18 @@ The person moves on the card by dragging a piece or by tapping it and then its s
   2. When `chess_move` refuses the move as illegal or ambiguous, says why in one line and asks again. It never picks another move for the person.
   3. When the result has `your_turn`, plays Claude's move, as "Claude's turn" below says. When it has none, the card hasn't saved the advice yet: the agent calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave, and it gives `your_turn`.
 - **Evidence:** the move in `chess_game`, with `by` `claude_for_person`.
+
+### Listening in Claude Code
+
+In Claude Code, the agent doesn't call `chess_wait` over and over. It starts the listener once, right after `show_chess`, with the `Monitor` tool and `timeout_ms` 1800000. The command is the fabrik plugin's `listen`, with `chess` and then the `game_id`.
+
+  1. Ends its turn. The listener reads the game while the person plays, and each line it prints starts the agent's next turn.
+  2. A line says it's the agent's turn, or that something was played. The agent then calls `chess_wait` with `game_id` and the last `after_ply` it had, and does what the result says. After its own move, it ends its turn. It never waits with `chess_wait` while the listener runs.
+  3. When `chess_wait` has nothing new, the agent already answered that move. It says nothing and ends its turn.
+  4. On a line that says to start the listener again, starts it again and says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. The agent starts it again when the person plays on.
+  5. When the session has no `Monitor` tool, or the listener didn't start, waits with `chess_wait` as below.
+
+### Waiting in claude.ai and on the phone
 
 While a game is in play, the agent waits for the person's moves on the board:
 
@@ -99,12 +111,12 @@ A pawn that reaches the last rank becomes a queen on the card. To promote to ano
   1. Chooses Claude's move as the player `level.play_as` describes would, against this person. It may play the engine's move or another line. It may also play a move of its own, such as a risky attack, when that player would. It uses the notes as section 3 says for the level.
   2. Calls `chess_move` with `game_id`, `mine` true, `move` and `reason`: why it chose the move, in one sentence, in character, such as "Your bishop has been lazy all game, so I'm going after the king". When it plays against a habit in the notes, it adds `against`, the habit in one sentence, and `against_id`, its id. A habit it noticed in this game, not yet in the notes, goes as `against` alone: `chess_move` refuses an `against_id` the notes don't hold.
   3. Says `said` aloud as its own move, such as "I played knight to f6". It may add its reason in a few words when that suits the moment. It never says the engine's move.
-  4. Calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave.
+  4. In Claude Code, with the listener running, ends its turn. Elsewhere, calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave.
 - **Evidence:** the move in `chess_game`, with `by` `claude`.
 
 `chess_move` with `mine` refuses on the person's turn, in a lesson, in a game that is over, and before the card has saved the advice. It never refuses a move for how good it is. Claude's moves are meant to be human, and a worse move chosen on purpose is part of the game.
 
-When the agent isn't listening, as when the person moved on the board while it was answering, Claude's turn waits. After 5 seconds the card shows a **Claude's turn** button, and its press puts "It's your move" in the message box. When the person sends it, the agent calls `chess_wait` with the last `after_ply` it used, and it gives `your_turn` at once.
+When the agent isn't listening, Claude's turn waits. After 15 seconds the card shows a **Claude's turn** button, whose press sends "It's your move". In the Claude desktop app, Claude asks the person to allow the card's message, and they press **Allow**. Elsewhere it goes in the message box, and they press Enter. The agent then calls `chess_wait` with the last `after_ply` it used, and it gives `your_turn` at once. In Claude Code it also starts the listener again when none is running.
 
 ## 5. Reading the game
 

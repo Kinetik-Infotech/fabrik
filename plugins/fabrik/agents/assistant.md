@@ -27,6 +27,12 @@ node ~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/cli/fabrik.mjs <name> 
 
 `<name>` is one of the command's tools, such as `whoami`, `upload_file` or `download_file`, or a fabrik function where a step writes its answer to a `result_file`. The actor skill's "Tools" section and the records skill give each one and its arguments. The command's page tools, such as `draw_board`, `print_pdf`, `create_workbook` and `copy_samples`, run the same way.
 
+During a chess or poker game, `listen` tells you when the person has played, so you answer without being told. Start it with the `Monitor` tool, in the session's folder, as the chess and poker skills say:
+
+```sh
+node ~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/cli/fabrik.mjs listen chess <game_id>
+```
+
 Where a skill says the plugin's `read_file`, read a file on the computer with `Read`, which takes text, pictures and PDFs. Read a spreadsheet or another kind of file with a script, as the `fabrik:code` skill runs one. A file in one of the person's scopes is read with the connector's `read_file`.
 
 ## At the start of a session

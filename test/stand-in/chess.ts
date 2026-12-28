@@ -128,6 +128,21 @@ try {
     array['activity','decision','evidence','model'], null::uuid, array['read','create','edit'], null::timestamptz, 'Chess stand-in')`;
   const patToken = await tokenOf(pat), leeToken = await tokenOf(lee);
   const call = (name: string, args: Record<string, unknown>) => tool(patToken, name, args);
+  const { listen } = await import(new URL("../../plugins/fabrik/cli/listen.mjs", import.meta.url).href);
+  const listened = (kind: string, game: string, within = 6000) => new Promise<string | null>((resolve) => {
+    let over = false;
+    const end = (line: string | null) => { over = true; resolve(line); };
+    setTimeout(() => end(null), within);
+    listen({ kind, id: game, say: end,
+      call: async (fn: string, args: Record<string, unknown>) => {
+        const res = await fetch(`http://127.0.0.1:${api.addr.port}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(args),
+          headers: { Authorization: `Bearer ${patToken}`, "Content-Profile": "fabrik", "Content-Type": "application/json" } });
+        if (!res.ok) throw new Error(await res.text());
+        return await res.json();
+      },
+      connector: async (name: string, args: Record<string, unknown>) => JSON.parse((await call(name, args)).content[0].text),
+      sleep: (ms: number) => new Promise<void>((done) => { if (!over) setTimeout(done, ms); }) });
+  });
   let pass = "";
   const card = async (name: string, args: Record<string, unknown>) => {
     const r = await call("card_call", { card: "chess", name, arguments: { ...args, pass } });
@@ -454,6 +469,7 @@ try {
   const sid = v(strayShown)?.game_id as string;
   pass = strayShown._meta?.pass ?? pass;
   await card("card_chess_save", { game_id: sid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"], ["e7e6"]) } });
+  const noAdvice = listened("chess", sid, 4000);
   const closedFrom = Date.now();
   const closedWait = v(await call("chess_wait", { game_id: sid, after_ply: 0, seconds: 2 }));
   const closedMs = Date.now() - closedFrom;
@@ -461,7 +477,11 @@ try {
     closedWait?.card_closed === true && closedWait.waited_out === true && closedWait.your_turn === undefined && closedMs >= 9000 && closedMs < 13000
       && closedWait.say === "You played pawn to e4. Open the chess board so I can move: the engine I read runs on it.", { closedWait, closedMs });
   const habit = "Grabs material without looking at the king.";
+  const beforeAdvice = await noAdvice;
   await card("card_chess_advice", { game_id: sid, ply: 2, uci: "e7e5" });
+  const onAdvice = await listened("chess", sid);
+  check("the listener says nothing until the card has saved the engine's advice, then tells Claude to call chess_wait",
+    beforeAdvice === null && /^It's your turn in the chess game\. Call chess_wait with game_id/.test(onAdvice ?? ""), { beforeAdvice, onAdvice });
   const unnoted = await call("chess_move", { game_id: sid, move: "f7f6", mine: true, reason: "A loose pawn to tempt you.", against: habit, against_id: "grabs-material" });
   check("chess_move with mine refuses an against_id that names no habit in Claude's notes, and plays nothing",
     unnoted.isError === true && /My notes hold no habit grabs-material/.test(textOf(unnoted)) && (await game(sid))?.moves?.length === 1, { unnoted: textOf(unnoted) });
