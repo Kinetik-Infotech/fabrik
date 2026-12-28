@@ -12,40 +12,47 @@
   </div>
   <div class="fk-acts" id="fk-acts">
     <button type="button" class="fk-btn main" id="sl-approve">Approve</button>
+    <button type="button" class="fk-btn" id="sl-now" hidden>Post now</button>
     <button type="button" class="fk-btn" id="sl-not-now">Not now</button>
   </div>
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </div>
 <script>
-var ARGS = null, PASS = "", WHEN = "", IDS = {};
+var ARGS = null, PASS = "", NOW = "", WHEN = "", IDS = {};
 var REPEATS = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
 function timeIn(iso, zone) {
   return new Date(iso).toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone });
 }
-function pressed(off) { $("sl-approve").disabled = off; $("sl-not-now").disabled = off; }
+function pressed(off) { $("sl-approve").disabled = off; $("sl-now").disabled = off; $("sl-not-now").disabled = off; }
 onResult(function (given, meta) {
-  ARGS = given.args; PASS = (meta && meta.pass) || "";
+  ARGS = given.args; PASS = (meta && meta.pass) || ""; NOW = (meta && meta.pass_now) || "";
+  var post = given.kind === "post", timed = !!given.run_at;
+  $("sl-approve").hidden = !timed;
+  $("sl-now").hidden = !NOW;
+  $("sl-now").classList.toggle("main", !timed);
   IDS = { subject: given.subject, run_at: given.run_at };
-  var here = Intl.DateTimeFormat().resolvedOptions().timeZone, there = timeIn(given.run_at, given.zone), own = here ? timeIn(given.run_at, here) : there;
-  WHEN = there + " (" + given.zone + ")";
-  $("sl-facts").innerHTML = [["From", given.from], ["To", given.to.join("\n")], ["Cc", given.cc.join("\n")], ["Bcc", given.bcc.join("\n")],
-    ["Subject", given.subject || "No subject"], ["Time", WHEN], ["Your time", own === there ? "" : own + " (" + here + ")"], ["Repeats", REPEATS[given.repeat]]]
+  var here = Intl.DateTimeFormat().resolvedOptions().timeZone, there = timed ? timeIn(given.run_at, given.zone) : "", own = timed && here ? timeIn(given.run_at, here) : there;
+  WHEN = timed ? there + " (" + given.zone + ")" : "";
+  var facts = post ? given.facts : [["From", given.from], ["To", given.to.join("\n")], ["Cc", given.cc.join("\n")], ["Bcc", given.bcc.join("\n")], ["Subject", given.subject || "No subject"]];
+  $("sl-facts").innerHTML = facts.concat([["Time", WHEN], ["Your time", own === there ? "" : own + " (" + here + ")"], ["Repeats", REPEATS[given.repeat]]])
     .filter(function (f) { return f[1]; })
     .map(function (f) { return "<dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("");
   $("sl-text").textContent = given.text;
+  $("sl-text").hidden = !given.text;
 });
-$("sl-approve").addEventListener("click", function () {
+function approve(own, said) {
   if (!ARGS) return;
   pressed(true);
   tell("Saving…", false, true);
   function refused(why) { pressed(false); tell(why, true); reported("send_later_save", false, why, IDS); }
-  card.call("send_later_save", Object.assign({ pass: PASS }, ARGS)).then(function (r) {
+  card.call("send_later_save", Object.assign(own, ARGS)).then(function (r) {
     if (!r || r.isError) return refused(textOf(r) || "{{product}} gave nothing back.");
-    var said = "Approved for " + WHEN;
     tell(said);
     reported("send_later_save", true, said, Object.assign({ send_id: (r.structuredContent || {}).send_id }, IDS));
   }, function (e) { refused(String(e && e.message || e)); });
-});
+}
+$("sl-approve").addEventListener("click", function () { approve({ pass: PASS }, "Approved for " + WHEN); });
+$("sl-now").addEventListener("click", function () { approve({ pass: NOW, now: true }, "Approved to post now"); });
 $("sl-not-now").addEventListener("click", function () {
   pressed(true);
   tell("Not scheduled");

@@ -3,6 +3,7 @@ import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17"
 import { Window } from "npm:happy-dom@20.0.10";
 import { type Folder, startFakeImap } from "./fake-imap.ts";
 import { startFakeSmtp } from "./fake-smtp.ts";
+import { ACCOUNT, PAGE, startFakeWindsor } from "./fake-windsor.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const CERTS = Deno.env.get("STAND_IN_CERTS")!;
@@ -22,9 +23,22 @@ const jwk = { ...(await exportJWK(publicKey)), kid: "stand-in", alg: "ES256", us
 const tokenOf = (user: string) => new SignJWT({ role: "authenticated", aal: "aal1" })
   .setProtectedHeader({ alg: "ES256", kid: "stand-in" }).setSubject(user).setIssuedAt().setExpirationTime("30m").sign(privateKey);
 
+const SERVICE = `service-${crypto.randomUUID()}`;
+const stored = new Map<string, string>(), links = new Map<string, { path: string; seconds: number }>();
 const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
   const path = new URL(req.url).pathname;
+  const signing = /^\/storage\/v1\/object\/sign\/(.+)$/.exec(path)?.[1];
+  if (signing && req.method === "GET") {
+    const link = links.get(new URL(req.url).searchParams.get("token") ?? "");
+    return link?.path === decodeURIComponent(signing) ? new Response(stored.get(link.path)) : Response.json({ message: "Invalid signature" }, { status: 400 });
+  }
+  if (signing) {
+    if (token !== SERVICE) return Response.json({ message: "Unauthorized" }, { status: 403 });
+    const made = `link.${crypto.randomUUID()}`;
+    links.set(made, { path: decodeURIComponent(signing), seconds: (await req.json()).expiresIn });
+    return Response.json({ signedURL: `/object/sign/${signing}?token=${made}` });
+  }
   let claims: { sub?: string; aal?: string };
   try { claims = (await jwtVerify(token, publicKey)).payload; }
   catch { return Response.json({ code: "PGRST301", message: "JWT could not be verified" }, { status: 401 }); }
@@ -56,6 +70,7 @@ const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
 Deno.env.set("SUPABASE_URL", `http://127.0.0.1:${api.addr.port}`);
 Deno.env.set("SUPABASE_PUBLISHABLE_KEY", "publishable-key");
 Deno.env.set("SUPABASE_ANON_KEY", "publishable-key");
+Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", SERVICE);
 Deno.env.set("SUPABASE_JWKS", JSON.stringify({ keys: [jwk] }));
 Deno.env.set("SUPABASE_FUNCTION_SLUG", "fabrik-apps");
 Deno.env.set("SUPABASE_DB_URL", DB);
@@ -69,6 +84,9 @@ await import(new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.u
 const connector = handler!;
 const sender = await import(new URL("../../setup/functions/send-later/index.ts", import.meta.url).href);
 (Deno as unknown as { serve: unknown }).serve = serve;
+const windsorModule = await import(new URL("../../setup/functions/_shared/windsor.ts", import.meta.url).href);
+const windsor = startFakeWindsor();
+windsorModule.seam.fetch = (url: string, init: RequestInit) => windsor.serves(url) ? windsor.answer(url, init) : fetch(url, init);
 
 const logged: string[] = [];
 const plainError = console.error;
@@ -129,8 +147,9 @@ async function openCard(token: string, show: string, args: Record<string, unknow
   // deno-lint-ignore no-explicit-any
   const doc = w.document as any;
   const text = () => (doc.body?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const line = () => String(doc.getElementById("fk-said")?.textContent ?? "").trim();
   const click = (selector: string) => doc.querySelector(selector).dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }) as never);
-  return { doc, result, told, called, text, click, close: () => w.happyDOM.close() };
+  return { doc, result, told, called, text, line, click, close: () => w.happyDOM.close() };
 }
 
 const SENT: Folder = { name: "Sent", specialUse: "\\Sent", uidValidity: 52, messages: [] };
@@ -191,7 +210,7 @@ try {
   check("showing the card schedules nothing, and the pass is only in what the card alone reads",
     await rows() === 0 && typeof card.result?._meta?.pass === "string" && !JSON.stringify([card.result.content, card.result.structuredContent]).includes(card.result._meta.pass), card.result);
   card.click("#sl-approve");
-  await until(() => card.text().includes("Approved for"), "Approved for", card.text);
+  await until(() => card.line().includes("Approved for"), "Approved for", card.line);
   await until(() => card.told.length > 0, "its report", card.text);
   const [tide] = await rowOf("Tide table");
   check("a press of Approve saves one waiting row for the person, and the card reports it",
@@ -378,6 +397,200 @@ try {
   const [{ hour }] = await sql`select to_char(run_at at time zone 'Europe/London', 'HH24:MI') as hour from fabrik_private.send_later where content ->> 'subject' = 'Clocks' and state = 'to_approve'`;
   check("a repeating email keeps its local time after the clocks change", hour === "09:00", hour);
 
+  await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: "authenticated", aal: "aal1" })}, true)`;
+    await tx`set local role authenticated`;
+    await tx`select fabrik.fabrik_add_scope('studio', 'Studio', 'Pictures and films for the harbour', 'Made for the posts')`;
+  });
+  const put = async (path: string, text: string) => {
+    stored.set(`studio/${path}`, text);
+    const [had] = await sql`update storage.objects set version = ${crypto.randomUUID()}, updated_at = now() where bucket_id = 'studio' and name = ${path} returning id`;
+    if (!had) await sql`insert into storage.objects(bucket_id, name, owner_id, version, metadata) values ('studio', ${path}, ${owner}, ${crypto.randomUUID()}, ${sql.json({ size: text.length, eTag: "made-up" })})`;
+  };
+  await put("reels/quay tour.mp4", "made-up film");
+  await put("reels/cover.jpg", "made-up cover");
+  await put("reels/front.jpg", "made-up front");
+  await put("reels/notes.pdf", "made-up notes");
+  const socialSetup = await openCard(ownerToken, "show_social_setup", {});
+  await until(() => socialSetup.line().includes("Not connected"), "Not connected", socialSetup.line);
+  const typeKey = (key: string) => {
+    socialSetup.doc.getElementById("so-key").value = key;
+    socialSetup.doc.getElementById("so-form").dispatchEvent(new socialSetup.doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
+  };
+  const keptKeys = async () => Number((await sql`select count(*)::int as n from vault.secrets where name = 'windsor_api_key'`)[0].n);
+  const unconnected = said(await tool(ownerToken, "social_accounts"));
+  typeKey("another-made-up-key");
+  await until(() => socialSetup.line().includes("Not kept"), "Not kept", socialSetup.line);
+  const wrongKey = { text: socialSetup.line(), kept: await keptKeys() };
+  check("a key Windsor.ai refuses is not kept, and the card says so without repeating it", wrongKey.kept === 0 && wrongKey.text.includes("Not kept: Windsor.ai refused the key. Nothing was kept.")
+    && !wrongKey.text.includes("another-made-up-key") && unconnected?.includes("not connected") === true, { wrongKey, unconnected });
+  typeKey(windsor.key);
+  await until(() => socialSetup.line().includes("Connected: 2 accounts"), "Connected", socialSetup.line);
+  check("a key Windsor.ai takes is kept in the Vault, and the card lists the accounts",
+    await keptKeys() === 1 && socialSetup.text().includes("Harbour Office Page") && socialSetup.doc.getElementById("so-key").value === "", socialSetup.text());
+  socialSetup.close();
+  const noPass = said(await press(ownerToken, "social-setup", "social_setup_save", { key: windsor.key })), notAdmin = said(await tool(readerToken, "show_social_setup"));
+  check("the key is saved only from the card, and only an administrator sees it", noPass?.includes("Only the social setup card") === true && notAdmin?.includes("Only an administrator") === true, { noPass, notAdmin });
+  const accounts = v(await tool(ownerToken, "social_accounts"));
+  check("social_accounts gives each account's network, id and name, and none fabrik does not post to",
+    accounts.accounts.length === 2 && accounts.accounts[0].network === "instagram" && accounts.accounts[0].account === ACCOUNT && accounts.accounts[1].name === "Harbour Office Page", accounts);
+
+  const REEL = "A made-up tour of the quay.";
+  const POST = (caption: string, more: Record<string, unknown> = {}, post: Record<string, unknown> = {}) => ({ zone: ZONE, at: local(Date.now() + 3 * MINUTE),
+    post: { network: "instagram", account: ACCOUNT, action: "create_video_post", caption, files: [{ scope: "studio", path: "reels/quay tour.mp4" }], ...post }, ...more });
+  const postRow = async (caption: string) => await sql`select * from fabrik_private.send_later where content ->> 'caption' = ${caption} order by approved_at nulls last`;
+  const savePost = (shown: Answer, now = false) => press(ownerToken, "send-later", "send_later_save", { ...v(shown).args, now, pass: now ? shown?._meta?.pass_now : shown?._meta?.pass });
+  const approvePost = async (args: Record<string, unknown>) => {
+    const shown = await tool(ownerToken, "show_send_later", args);
+    if (said(shown) !== null) throw new Error(`The post was not shown: ${said(shown)}`);
+    const saved = await savePost(shown);
+    if (said(saved) !== null) throw new Error(`The post was not approved: ${said(saved)}`);
+    return String(v(saved).send_id);
+  };
+  const postCard = await openCard(ownerToken, "show_send_later", POST(REEL, {}, { params: { share_to_feed: true }, cover: { scope: "Studio", path: "reels/cover.jpg" } }));
+  await until(() => postCard.text().includes(REEL), "the post", postCard.text);
+  const postText = postCard.text(), asks = windsor.changes;
+  check("a post's card shows the account, the kind, the caption, each file, the settings and the time, with Approve and Post now",
+    ["Harbour Office (Instagram)", "Reel", REEL, "studio/reels/quay tour.mp4", "studio/reels/cover.jpg", "share_to_feed: true", `(${ZONE})`].every((x) => postText.includes(x))
+      && postCard.doc.getElementById("sl-approve").hidden === false && postCard.doc.getElementById("sl-now").hidden === false && asks === 0
+      && [postCard.result?._meta?.pass, postCard.result?._meta?.pass_now].every((p) => typeof p === "string" && !JSON.stringify([postCard.result?.content, postCard.result?.structuredContent]).includes(p)), postText);
+  postCard.click("#sl-approve");
+  await until(() => postCard.line().includes("Approved for"), "Approved for", postCard.line);
+  postCard.close();
+  const [reel] = await postRow(REEL);
+  await run();
+  const beforeTime = windsor.changes;
+  await due(reel.send_id);
+  const posted = await Promise.all([run(), run()]);
+  const [reelSent] = await postRow(REEL), sentPost = windsor.posts[0];
+  console.log(`   Windsor.ai got: ${JSON.stringify({ ...sentPost, params: { ...sentPost?.params, video_url: "a link", cover_url: "a link" } })}`);
+  check("at its time, with two runs at once, Windsor.ai gets one request, whose links open the file and the cover and last an hour",
+    beforeTime === 0 && windsor.changes === 1 && posted[0].body.sent + posted[1].body.sent === 1 && sentPost.account === ACCOUNT && sentPost.action === "create_video_post" && sentPost.params.caption === REEL
+      && sentPost.params.share_to_feed === true && sentPost.opened.video_url === "made-up film" && sentPost.opened.cover_url === "made-up cover" && [...links.values()].every((l) => l.seconds === 3600)
+      && reelSent.state === "sent" && reelSent.task_id === null, { posted, sentPost, reelSent });
+
+  const swapped = await approvePost(POST("Swapped later"));
+  await put("reels/quay tour.mp4", "another film");
+  await due(swapped);
+  await run();
+  const swappedTask = await taskOf(swapped);
+  check("a file replaced after approval is not posted, and the task says so", windsor.changes === 1 && swappedTask.title === "Post not sent: Swapped later"
+    && swappedTask.description.includes("studio/reels/quay tour.mp4 was replaced after the post was approved.") && swappedTask.description.includes('The post "Swapped later" to Harbour Office was approved for'), swappedTask);
+  const shownFirst = await tool(ownerToken, "show_send_later", POST("Swapped before"));
+  await put("reels/quay tour.mp4", "a third film");
+  const swappedSave = said(await savePost(shownFirst));
+  check("a file replaced while the card is open can't be approved on it", swappedSave?.includes("on the card that shows this post and these files") === true && (await postRow("Swapped before")).length === 0, swappedSave);
+  const shut = await approvePost(POST("No longer readable"));
+  await due(shut);
+  const shutScope = (on: boolean) => sql.begin(async (tx) => {
+    await tx`select set_config('fabrik.provisioning_actor', ${actor}, true)`;
+    await tx`update fabrik.scope set enabled = ${!on} where code = 'studio'`;
+  });
+  await shutScope(true);
+  await run();
+  await shutScope(false);
+  const shutTask = await taskOf(shut);
+  check("a file the approver may no longer read is not posted", windsor.changes === 1 && shutTask?.description.includes("may no longer read it") === true, shutTask);
+
+  const nowShown = await openCard(ownerToken, "show_send_later", { ...POST("Right now"), at: undefined });
+  await until(() => nowShown.text().includes("Right now"), "the post", nowShown.text);
+  const nowOnly = nowShown.doc.getElementById("sl-approve").hidden === true, callsBefore = (await calls()).length;
+  nowShown.click("#sl-now");
+  await until(() => nowShown.line().includes("Approved to post now"), "Approved to post now", nowShown.line);
+  nowShown.close();
+  const calledAtOnce = (await calls()).length - callsBefore, pressedAgain = v(await savePost(nowShown.result, true));
+  await run();
+  const pressedAfter = v(await savePost(nowShown.result, true));
+  await run();
+  check("Post now calls the hosted function at once, and pressing it again before or after posts it once",
+    nowOnly && calledAtOnce === 1 && windsor.changes === 2 && (await postRow("Right now")).length === 1 && pressedAgain?.state === "waiting" && pressedAfter?.state === "sent",
+    { nowOnly, calledAtOnce, pressedAgain, pressedAfter, changes: windsor.changes });
+
+  const go = async (caption: string, post: Record<string, unknown> = {}) => {
+    const id = await approvePost(POST(caption, {}, post));
+    await due(id);
+    const ran = await run();
+    return { ran: ran.body, row: (await postRow(caption))[0], task: await taskOf(id) };
+  };
+  for (const [next, how] of [["down", "answers with 502"], ["moved", "answers with a redirect"], ["cut", "breaks off its answer"], ["empty", "answers with no result"]] as const) {
+    windsor.next = next;
+    const from = windsor.changes, caption = `Uncertain, ${next}`, r = await go(caption);
+    await run();
+    check(`a post Windsor.ai ${how} is uncertain, is not sent again, and its task says to check the account first`, r.ran.uncertain === 1 && windsor.changes === from + 1 && r.row.outcome === "uncertain"
+      && r.task.title === `Post may not be out: ${caption}` && r.task.description.includes("Check the account first"), r);
+  }
+  const counted = async () => Number((await sql`select count(*)::int as n from fabrik_private.social_post where network = 'instagram'`)[0].n);
+  const countedFirst = await counted();
+  for (const [next, why] of [["writes-off", "Write actions are off"], ["refused", "The film is too long"], ["long", "Windsor.ai refused the post: x"], ["wait", "rate_limit_exceeded"], ["bad-key", "Windsor.ai refused the API key"]] as const) {
+    windsor.next = next;
+    const r = await go(`Refused, ${next}`);
+    check(`a post Windsor.ai refuses (${next}) is failed with its reason, and the task says it is not out`,
+      r.ran.failed === 1 && r.row.outcome === "failed" && r.row.problem.includes(why) && r.task.description.includes("It is not out."), r);
+  }
+  check("a sent or uncertain post counts towards the day's limit, and a refused one does not", countedFirst === 6 && await counted() === 6, { countedFirst, after: await counted() });
+  await sql`insert into fabrik_private.social_post(network, account, at) select 'instagram', ${ACCOUNT}, now() - interval '1 hour' from generate_series(1, 44)`;
+  const over = await go("Fifty-first"), elsewhere = await go("On the Page", { network: "facebook_organic", account: PAGE, action: "create_reel" });
+  await sql`update fabrik_private.social_post set at = now() - interval '25 hours' where network = 'instagram'`;
+  const nextDay = await go("A day later");
+  check("a 51st post in 24 hours to one Instagram account is not sent, another account still posts, and a day later it posts again, with the old rows gone",
+    over.row.outcome === "failed" && over.row.problem.includes("the most posts") && elsewhere.row.outcome === "sent" && nextDay.row.outcome === "sent" && await counted() === 1,
+    { over: over.row, elsewhere: elsewhere.row, nextDay: nextDay.row, counted: await counted() });
+  check("a Facebook reel goes to its Page with its description", windsor.posts.find((x) => x.network === "facebook_organic")?.params.description === "On the Page", windsor.posts.map((x) => x.network));
+  const album = await go("An album", { action: "create_carousel_post", files: [{ scope: "studio", path: "reels/front.jpg", alt_text: "The front" }, { scope: "studio", path: "reels/quay tour.mp4" }] });
+  const items = windsor.posts.at(-1)!.params.items;
+  check("a carousel's files go in order, each with its own link", album.row.outcome === "sent" && items?.length === 2 && items[0].alt_text === "The front" && items[0].image_url.includes("front.jpg")
+    && items[1].video_url.includes("quay%20tour.mp4"), { album, items });
+
+  const reached = windsor.changes, no: [string, Record<string, unknown>, RegExp][] = [
+    ["an account Windsor.ai does not have", { account: "1" }, /has no Instagram account/], ["a file that is not there", { files: [{ scope: "studio", path: "none.mp4" }] }, /is not there/],
+    ["a PDF as a reel", { files: [{ scope: "studio", path: "reels/notes.pdf" }] }, /takes a video/], ["a cover that is no JPEG", { cover: { scope: "studio", path: "reels/notes.pdf" } }, /is a JPEG/],
+    ["a path that climbs out of its scope", { files: [{ scope: "studio", path: "../x.mp4" }] }, /Not a path inside a scope/], ["a link in params", { params: { video_url: "https://elsewhere.example.test/x.mp4" } }, /holds video_url/],
+    ["a link deep in params", { params: { user_tags: [{ image_url: "https://elsewhere.example.test/x.jpg" }] } }, /holds image_url/], ["a time in params", { params: { scheduled_publish_time: "2027-01-10T10:00:00Z" } }, /scheduled_publish_time/],
+    ["the caption in params", { caption: undefined, params: { caption: "Hidden" } }, /Give the post's text as caption/], ["a carousel of one", { action: "create_carousel_post" }, /2 to 10 files/],
+    ["an action of another network", { action: "create_reel" }, /the action is one of/],
+  ];
+  const wrongly: Record<string, string | null> = {};
+  for (const [what, post, why] of no) {
+    const s = said(await tool(ownerToken, "show_send_later", POST("Refused post", {}, post)));
+    if (!s || !why.test(s)) wrongly[what] = s;
+  }
+  check("a post that doesn't fit is refused before its card, and nothing reaches Windsor.ai", Object.keys(wrongly).length === 0 && windsor.changes === reached, wrongly);
+  const mixed = said(await tool(ownerToken, "show_send_later", { ...POST("Both"), subject: "x" })), endless = said(await tool(ownerToken, "show_send_later", { ...POST("Endless", { repeat: "daily" }), at: undefined }));
+  const passShown = await tool(ownerToken, "show_send_later", POST("Pass checks")), passArgs = { ...v(passShown).args, pass: passShown?._meta?.pass };
+  const savePassed = async (over: Record<string, unknown>) => said(await press(ownerToken, "send-later", "send_later_save", { ...passArgs, ...over }));
+  const badPasses = [await savePassed({ pass: undefined }), await savePassed({ now: true }), await savePassed({ post: { ...passArgs.post, caption: "Another" } }), await savePassed({ account_name: "Another" })];
+  check("an email and a post together, a repeat with no first time, and a pass for another time, caption or account name are refused",
+    mixed?.includes("not both") === true && endless?.includes("needs the time") === true && badPasses.every((x) => x?.startsWith("Only a press of Approve or Post now")) && (await postRow("Pass checks")).length === 0,
+    { mixed, endless, badPasses });
+
+  const daily = await approvePost(POST("Every day", { repeat: "daily" }));
+  await due(daily);
+  await run();
+  const [, tomorrow] = await postRow("Every day");
+  await put("reels/quay tour.mp4", "a fourth film");
+  const postHome = await openCard(ownerToken, "show_home", {});
+  await until(() => postHome.text().includes("Every day"), "Waiting to go", postHome.text);
+  postHome.click(`[data-approve="${tomorrow.send_id}"]`);
+  await until(() => !!postHome.doc.querySelector('[data-act="approve-send"]'), "the post to approve", postHome.text);
+  const postOpened = postHome.text();
+  postHome.click('[data-act="approve-send"]');
+  await until(() => postHome.text().includes("Approved: Every day"), "Approved", postHome.text);
+  postHome.close();
+  const nextPost = (await postRow("Every day")).find((r) => r.state === "waiting")!;
+  check("a repeating post's next one waits, and Approve on the home card takes the file as it is then",
+    tomorrow.state === "to_approve" && postOpened.includes("Harbour Office (Instagram)") && postOpened.includes("studio/reels/quay tour.mp4") && nextPost?.content.files[0].version !== tomorrow.content.files[0].version, { tomorrow, postOpened, next: nextPost });
+  const listedPosts = JSON.stringify(v(await tool(ownerToken, "send_later_list")));
+  check("send_later_list gives a waiting post's account and caption", ['"kind":"post"', "Every day", "Harbour Office"].every((x) => listedPosts.includes(x)), listedPosts);
+  const offPass = (await tool(ownerToken, "show_social_setup"))?._meta?.pass, removed = v(await press(ownerToken, "social-setup", "social_off", { pass: offPass }));
+  await due(nextPost.send_id);
+  await run();
+  const unkeyed = (await postRow("Every day")).find((r) => r.send_id === nextPost.send_id)!;
+  check("once the key is removed, a waiting post is not sent, and its row says Windsor.ai is not connected",
+    removed?.connected === false && await keptKeys() === 0 && unkeyed.state === "failed" && unkeyed.problem.includes("not connected"), { removed, unkeyed });
+  const everything = JSON.stringify([answers, logged, await sql`select * from fabrik_private.send_later`, await sql`select payload from fabrik.record_version`]);
+  check("the Windsor.ai key and the files' links are in no answer, log, row or task",
+    windsor.tells(JSON.stringify([windsor.key])) && !windsor.tells(everything) && links.size > 0 && ![...links.keys()].some((k) => everything.includes(k)) && !everything.includes(SERVICE), logged);
+
   await sql`alter function fabrik.fabrik_send_later_list(uuid) rename to fabrik_send_later_list_away`;
   const behind = said(await tool(ownerToken, "show_send_later", EMAIL("Too early"))), homeBehind = await press(ownerToken, "home", "home_state", {});
   await sql`alter function fabrik.fabrik_send_later_list_away(uuid) rename to fabrik_send_later_list`;
@@ -418,6 +631,8 @@ try {
     ended === 200 && newest === 200 && lateRun.heap <= 200 * 20 && lateRun.heap < lateRun.pages, { ended, newest, lateRun });
   await quiet`update fabrik_private.send_later set run_at = now() - interval '1 minute' - (50000 - substr(content ->> 'subject', 9)::int) * interval '1 millisecond' where state = 'waiting' and substr(content ->> 'subject', 9)::int > 49500`;
   await quiet`vacuum analyze fabrik_private.send_later`;
+  const postTake = await reads(() => quiet`select fabrik_private.send_later_take(1, 'post')`);
+  check("with 500 emails due and no post, one take of a post reads at most 20 table and 50 index pages", postTake.heap <= 20 && postTake.idx <= 50, postTake);
   const dueTake = await reads(() => quiet`select fabrik_private.send_later_take(20)`);
   const [{ taken }] = await quiet`select count(*)::int as taken from fabrik_private.send_later where state = 'sending'`;
   check("with 500 rows due, one take gives 20 and reads a bounded number of pages", taken === 20 && dueTake.heap <= 20 * 20, { taken, dueTake });

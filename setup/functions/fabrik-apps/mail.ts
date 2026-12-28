@@ -33,7 +33,7 @@ async function vaultRead(name: string): Promise<string> {
   return row?.decrypted_secret ?? "";
 }
 // deno-lint-ignore no-explicit-any
-async function vaultWrite(tx: any, name: string, value: string, description: string) {
+export async function vaultWrite(tx: any, name: string, value: string, description: string) {
   const [row] = await tx`select id from vault.secrets where name = ${name}`;
   if (row) await tx`select vault.update_secret(${row.id}::uuid, ${value})`;
   else await tx`select vault.create_secret(${value}, ${name}, ${description})`;
