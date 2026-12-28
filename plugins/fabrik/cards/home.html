@@ -141,13 +141,13 @@ function drawSends(s) {
 }
 function openSend(id) {
   openTask = null;
-  show('<p class="fk-sub fk-wait">Opening the email\u2026</p>');
+  show('<p class="fk-sub fk-wait">Opening\u2026</p>');
   tell("");
   card.call("send_later_open", { send_id: id }).then(function (r) {
     if (!r || r.isError) { close(); return tell(textOf(r) || "{{product}} gave nothing back.", true); }
     var m = r.structuredContent;
     sendOpen = { args: m.args, pass: (r._meta || {}).pass || "", id: id, subject: m.subject };
-    var facts = [["From", m.from], ["To", m.to.join("\n")], ["Cc", m.cc.join("\n")], ["Bcc", m.bcc.join("\n")], ["Time", sendTime(m.run_at, m.zone)], ["Repeats", REPEATS[m.repeat]], ["Text", m.text]]
+    var facts = (m.kind === "post" ? m.facts : [["From", m.from], ["To", m.to.join("\n")], ["Cc", m.cc.join("\n")], ["Bcc", m.bcc.join("\n")]]).concat([["Time", sendTime(m.run_at, m.zone)], ["Repeats", REPEATS[m.repeat]], ["Text", m.text]])
       .filter(function (f) { return f[1]; });
     show("<h3>" + esc(m.subject || "No subject") + '</h3><dl class="hc-facts">' + facts.map(function (f) { return "<dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" +
       '<div class="hc-acts"><button type="button" class="fk-btn small" data-act="approve-send">Approve</button><button type="button" class="fk-btn small" data-act="close">Not now</button></div>');

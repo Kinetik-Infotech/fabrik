@@ -1,0 +1,58 @@
+<style>
+.so-form { display: grid; gap: 10px; }
+.so-form label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.so-form input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.so-accounts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.so-accounts dt { color: var(--muted); }
+.so-accounts dd { margin: 0; overflow-wrap: anywhere; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Social media</h2></div>
+  <div class="fk-stack" id="fk-body">
+    <dl class="so-accounts" id="so-accounts"></dl>
+    <form class="so-form" id="so-form" autocomplete="off">
+      <label>Windsor.ai API key<input id="so-key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required></label>
+    </form>
+  </div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="submit" form="so-form" class="fk-btn main" id="so-save">Save</button>
+    <button type="button" class="fk-btn" id="so-edit" hidden>Change key</button>
+    <button type="button" class="fk-btn" id="so-off" hidden>Remove key</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
+<script>
+var PASS = "";
+function showState(now) {
+  var accounts = now.accounts || [];
+  $("so-form").hidden = now.connected;
+  $("so-save").hidden = now.connected;
+  $("so-edit").hidden = !now.connected;
+  $("so-off").hidden = !now.connected;
+  $("so-accounts").hidden = !accounts.length;
+  $("so-accounts").innerHTML = accounts.map(function (a) { return "<dt>" + esc(a.network_name) + "</dt><dd>" + esc(a.name) + "</dd>"; }).join("");
+}
+function stateOf(now) { return now.connected ? "Connected: " + counted((now.accounts || []).length, "account") : "Not connected"; }
+function busy(on) { $("so-save").disabled = on; $("so-off").disabled = on; $("so-edit").disabled = on; }
+function run(name, args, waiting, no) {
+  busy(true);
+  tell(waiting, false, true);
+  function refused(why) { tell(no + why, true); reported(name, false, why, {}); }
+  card.call(name, Object.assign({ pass: PASS }, args)).then(function (r) {
+    if (!r || r.isError) return refused(textOf(r) || "{{product}} gave nothing back.");
+    var now = r.structuredContent || {};
+    $("so-key").value = "";
+    showState(now);
+    tell(stateOf(now));
+    reported(name, true, stateOf(now), {});
+  }, function (e) { refused(String(e && e.message || e)); }).then(function () { busy(false); });
+}
+$("so-form").addEventListener("submit", function (e) { e.preventDefault(); run("social_setup_save", { key: $("so-key").value }, "Checking\u2026", "Not kept: "); });
+$("so-edit").addEventListener("click", function () { $("so-form").hidden = false; $("so-save").hidden = false; $("so-edit").hidden = true; $("so-key").focus(); });
+$("so-off").addEventListener("click", function () { run("social_off", {}, "Removing\u2026", "Not removed: "); });
+onResult(function (given, meta) {
+  PASS = (meta && meta.pass) || "";
+  showState(given);
+  tell(given.problem || stateOf(given), !!given.problem);
+});
+</script>
