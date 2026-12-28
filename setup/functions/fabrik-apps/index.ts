@@ -22,6 +22,7 @@ import { CALENDAR_TOOLS } from "./calendar.ts";
 import { CHESS_TOOLS } from "./chess.ts";
 import { POKER_TOOLS } from "./poker.ts";
 import { PUBLIC_AGENT_TOOLS } from "./public-agent.ts";
+import { SOCIAL_TOOLS } from "./social.ts";
 import { SLACK_TOOLS } from "./slack.ts";
 import { LOGIN_TOOLS } from "./logins.ts";
 import { HOME_TOOLS } from "./home.ts";
@@ -510,6 +511,7 @@ export const TOOLS: Tool[] = [
   ...CHESS_TOOLS,
   ...POKER_TOOLS,
   ...PUBLIC_AGENT_TOOLS,
+  ...SOCIAL_TOOLS,
   ...SLACK_TOOLS,
   ...LOGIN_TOOLS,
   ...HOME_TOOLS,
