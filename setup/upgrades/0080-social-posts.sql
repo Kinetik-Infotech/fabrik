@@ -1,5 +1,5 @@
 -- 0080-social-posts
--- base: 88992c5
+-- base: dd98bec
 -- redeploy: fabrik-apps, send-later
 
 set role fabrik_owner;
@@ -65,7 +65,7 @@ grant create on schema fabrik to fabrik_writer;
 set role fabrik_writer;
 create or replace function fabrik.fabrik_send_later(p_content jsonb, p_run_at timestamptz, p_repeat text default 'once', p_replaces uuid default null) returns jsonb
 language plpgsql security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
-declare a fabrik.actor; s fabrik_private.send_later; sha text; bad text; m text; c text; t timestamptz:=p_run_at;
+declare a fabrik.actor; s fabrik_private.send_later; sha text; bad text; m text; c text; t timestamptz:=p_run_at; d integer;
 begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  if a.actor_kind<>'human' or a.authority_class<>'administrator' then raise exception 'Only an administrator sends something later' using errcode='42501'; end if;
@@ -92,12 +92,13 @@ begin
   select * into s from fabrik_private.send_later where send_id=p_replaces and approved_by=a.actor_id for update;
   if s.send_id is null then raise exception 'You have nothing waiting to go with that id' using errcode='22023'; end if;
   if s.state in ('sending','sent') then raise exception 'It has already gone, so it is not changed' using errcode='22023'; end if;
+  if s.repeat='monthly' and p_repeat='monthly' and s.run_at=t then d:=s.month_day; end if;
   if s.state in ('to_approve','waiting') then
    update fabrik_private.send_later set state='cancelled',outcome='replaced',finished_at=clock_timestamp() where send_id=s.send_id;
   end if;
  end if;
- insert into fabrik_private.send_later(kind,approved_by,approved_at,run_at,repeat,content,content_sha256,state)
- values(p_content->>'kind',a.actor_id,clock_timestamp(),t,p_repeat,p_content,sha,'waiting')
+ insert into fabrik_private.send_later(kind,approved_by,approved_at,run_at,repeat,month_day,content,content_sha256,state)
+ values(p_content->>'kind',a.actor_id,clock_timestamp(),t,p_repeat,d,p_content,sha,'waiting')
  on conflict (approved_by,run_at,repeat,content_sha256) where state='waiting' do nothing;
  select * into strict s from fabrik_private.send_later where approved_by=a.actor_id and run_at=t and repeat=p_repeat and content_sha256=sha and state='waiting';
  return jsonb_build_object('send_id',s.send_id,'state',s.state,'run_at',s.run_at,'repeat',s.repeat);
@@ -177,7 +178,7 @@ end $$;
 
 create or replace function fabrik_private.send_later_close(p_send_id uuid, p_outcome text, p_problem text) returns boolean
 language plpgsql volatile set search_path=pg_catalog as $$
-declare s fabrik_private.send_later; every interval; n integer:=0; nxt timestamptz;
+declare s fabrik_private.send_later; every interval; n integer:=0; nxt timestamptz; own timestamp; d integer;
 begin
  update fabrik_private.send_later set state=case when p_outcome in ('sent','partly') then 'sent' else 'failed' end, outcome=p_outcome,
   problem=nullif(left(btrim(coalesce(p_problem,'')),2000),''), finished_at=clock_timestamp()
@@ -188,13 +189,17 @@ begin
  end if;
  if s.repeat<>'once' and fabrik_private.watch_administrator(s.approved_by) then
   every:=case s.repeat when 'daily' then interval '1 day' when 'weekly' then interval '7 days' else interval '1 month' end;
+  own:=s.run_at at time zone (s.content->>'zone');
+  if s.repeat='monthly' then d:=coalesce(s.month_day,extract(day from own)::integer); end if;
   loop
    n:=n+1;
-   nxt:=((s.run_at at time zone (s.content->>'zone'))+n*every) at time zone (s.content->>'zone');
+   nxt:=(case when d is null then own+n*every
+    else date_trunc('month',own)+n*every+(least(d,extract(day from date_trunc('month',own)+(n+1)*every-interval '1 day')::integer)-1)*interval '1 day'+(own-date_trunc('day',own)) end)
+    at time zone (s.content->>'zone');
    exit when nxt>clock_timestamp() or n>=1000;
   end loop;
-  insert into fabrik_private.send_later(kind,approved_by,run_at,repeat,content,content_sha256,state)
-  values(s.kind,s.approved_by,nxt,s.repeat,s.content-'card',fabrik_private.send_later_sha256(s.content-'card'),'to_approve');
+  insert into fabrik_private.send_later(kind,approved_by,run_at,repeat,month_day,content,content_sha256,state)
+  values(s.kind,s.approved_by,nxt,s.repeat,d,s.content-'card',fabrik_private.send_later_sha256(s.content-'card'),'to_approve');
  end if;
  return true;
 end $$;

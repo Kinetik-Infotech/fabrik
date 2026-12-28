@@ -506,6 +506,34 @@ try {
     nowOnly && calledAtOnce === 1 && windsor.changes === 2 && (await postRow("Right now")).length === 1 && pressedAgain?.state === "waiting" && pressedAfter?.state === "sent",
     { nowOnly, calledAtOnce, pressedAgain, pressedAfter, changes: windsor.changes });
 
+  const pressedBoth = await tool(ownerToken, "show_send_later", POST("Approve, then Post now")), keptTime = v(await savePost(pressedBoth)), nowAfter = said(await savePost(pressedBoth, true));
+  const [keptRow] = await postRow("Approve, then Post now");
+  check("Post now on a card already approved for later says so, and the post keeps its time", nowAfter?.startsWith("This card's post is approved already, for its own time.") === true
+    && keptRow.state === "waiting" && Date.parse(keptTime.run_at) === keptRow.run_at.getTime(), { nowAfter, keptRow });
+  await press(ownerToken, "home", "send_later_cancel", { send_id: keptRow.send_id });
+  const pressedNow = await tool(ownerToken, "show_send_later", POST("Post now, then Approve"));
+  await savePost(pressedNow, true);
+  const laterAfter = said(await savePost(pressedNow));
+  windsor.next = "refused";
+  await run();
+  const failedAfter = said(await savePost(pressedNow, true));
+  check("Approve on a card whose post went now says so, and a press after the post failed says it did not go out",
+    laterAfter?.startsWith("Post now was pressed for this card's post already") === true && failedAfter?.includes("did not go out as approved") === true && (await postRow("Post now, then Approve")).length === 1, { laterAfter, failedAfter });
+  const atOnce = await tool(ownerToken, "show_send_later", POST("Two presses at once"));
+  let pressedFirst = () => {};
+  const firstPressed = new Promise<void>((done) => { pressedFirst = done; });
+  const otherPress = sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: "authenticated", aal: "aal1" })}, true)`;
+    const [r] = await tx`select fabrik.fabrik_send_later(${JSON.stringify({ ...keptRow.content, card: v(atOnce).args.card, caption: "Two presses at once" })}::text::jsonb, null) as r`;
+    pressedFirst();
+    for (let i = 0; i < 500 && !(await sql`select 1 from pg_locks where not granted and locktype = 'transactionid'`).length; i++) await new Promise((done) => setTimeout(done, 10));
+    return r.r;
+  });
+  await firstPressed;
+  const [pressOne, pressTwo] = await Promise.all([otherPress, savePost(atOnce, true)]);
+  check("two presses of Post now at the same moment keep one row, and both say it is approved", said(pressTwo) === null && v(pressTwo)?.send_id === pressOne.send_id && (await postRow("Two presses at once")).length === 1, { pressOne, pressTwo });
+  await press(ownerToken, "home", "send_later_cancel", { send_id: pressOne.send_id });
+
   const go = async (caption: string, post: Record<string, unknown> = {}) => {
     const id = await approvePost(POST(caption, {}, post));
     await due(id);
@@ -519,6 +547,15 @@ try {
     check(`a post Windsor.ai ${how} is uncertain, is not sent again, and its task says to check the account first`, r.ran.uncertain === 1 && windsor.changes === from + 1 && r.row.outcome === "uncertain"
       && r.task.title === `Post may not be out: ${caption}` && r.task.description.includes("Check the account first"), r);
   }
+  const answerAs = windsor.answer;
+  windsor.answer = async (url, init) => {
+    if (init.method === "POST") await put("reels/quay tour.mp4", "a film swapped in the last second");
+    return await answerAs(url, init);
+  };
+  const lastSecond = await go("Swapped while it was posted");
+  windsor.answer = answerAs;
+  check("a file replaced while Windsor.ai takes the post is reported: the task names the file and says to check the account first", lastSecond.row.outcome === "uncertain"
+    && lastSecond.task.description.includes("studio/reels/quay tour.mp4 was replaced while Windsor.ai was taking the post") && lastSecond.task.description.includes("Check the account first"), lastSecond);
   const counted = async () => Number((await sql`select count(*)::int as n from fabrik_private.social_post where network = 'instagram'`)[0].n);
   const countedFirst = await counted();
   for (const [next, why] of [["writes-off", "Write actions are off"], ["refused", "The film is too long"], ["long", "Windsor.ai refused the post: x"], ["wait", "rate_limit_exceeded"], ["bad-key", "Windsor.ai refused the API key"]] as const) {
@@ -527,8 +564,8 @@ try {
     check(`a post Windsor.ai refuses (${next}) is failed with its reason, and the task says it is not out`,
       r.ran.failed === 1 && r.row.outcome === "failed" && r.row.problem.includes(why) && r.task.description.includes("It is not out."), r);
   }
-  check("a sent or uncertain post counts towards the day's limit, and a refused one does not", countedFirst === 6 && await counted() === 6, { countedFirst, after: await counted() });
-  await sql`insert into fabrik_private.social_post(network, account, at) select 'instagram', ${ACCOUNT}, now() - interval '1 hour' from generate_series(1, 44)`;
+  check("a sent or uncertain post counts towards the day's limit, and a refused one does not", countedFirst === 7 && await counted() === 7, { countedFirst, after: await counted() });
+  await sql`insert into fabrik_private.social_post(network, account, at) select 'instagram', ${ACCOUNT}, now() - interval '1 hour' from generate_series(1, 43)`;
   const over = await go("Fifty-first"), elsewhere = await go("On the Page", { network: "facebook_organic", account: PAGE, action: "create_reel" });
   await sql`update fabrik_private.social_post set at = now() - interval '25 hours' where network = 'instagram'`;
   const nextDay = await go("A day later");
@@ -587,9 +624,29 @@ try {
   const unkeyed = (await postRow("Every day")).find((r) => r.send_id === nextPost.send_id)!;
   check("once the key is removed, a waiting post is not sent, and its row says Windsor.ai is not connected",
     removed?.connected === false && await keptKeys() === 0 && unkeyed.state === "failed" && unkeyed.problem.includes("not connected"), { removed, unkeyed });
+  const fileLink = "https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/sign/studio/quay.mp4?token=made.up.token", encodedOnce = encodeURIComponent(fileLink), encodedTwice = encodeURIComponent(encodedOnce);
+  const cleaned = [fileLink, encodedOnce, encodedTwice, JSON.stringify({ url: fileLink }).replaceAll("/", "\\/"), `?next=${encodedOnce}&x=1`, encodeURIComponent(encodeURIComponent(windsor.key))]
+    .map((x) => windsorModule.withoutSecrets(`Could not fetch ${x} now`, windsor.key));
+  check("a file link or the key that Windsor.ai repeats inside another address is taken out too",
+    cleaned.every((x: string) => !x.includes("made.up.token") && !x.includes("windsor%") && x.startsWith("Could not fetch ") && x.endsWith(" now")), cleaned);
   const everything = JSON.stringify([answers, logged, await sql`select * from fabrik_private.send_later`, await sql`select payload from fabrik.record_version`]);
   check("the Windsor.ai key and the files' links are in no answer, log, row or task",
     windsor.tells(JSON.stringify([windsor.key])) && !windsor.tells(everything) && links.size > 0 && ![...links.keys()].some((k) => everything.includes(k)) && !everything.includes(SERVICE), logged);
+  const [january] = await sql`insert into fabrik_private.send_later(kind, approved_by, approved_at, run_at, repeat, content, content_sha256, state)
+    select 'email', ${actor}::uuid, now(), timestamptz '2027-01-31 09:00Z', 'monthly', c, fabrik_private.send_later_sha256(c), 'sending'
+    from (select content || '{"subject": "Month end"}'::jsonb as c from fabrik_private.send_later where send_id = ${weekly}::uuid) x returning send_id`;
+  const nextMonth = async (id: string) => {
+    await sql`select fabrik_private.send_later_finish(${id}::uuid, 'sent')`;
+    return (await sql`select send_id, run_at from fabrik_private.send_later where content ->> 'subject' = 'Month end' and state = 'to_approve'`)[0];
+  };
+  const february = await nextMonth(january.send_id);
+  await sql`update fabrik_private.send_later set run_at = date_trunc('minute', now()) + interval '10 minutes' where send_id = ${february.send_id}::uuid`;
+  const monthOpen = await press(ownerToken, "home", "send_later_open", { send_id: february.send_id });
+  const monthSaved = await press(ownerToken, "home", "send_later_save", { ...v(monthOpen)?.args, pass: monthOpen?._meta?.pass });
+  await sql`update fabrik_private.send_later set run_at = ${february.run_at}, state = 'sending' where send_id = ${v(monthSaved)?.send_id}::uuid`;
+  const march = await nextMonth(v(monthSaved)?.send_id);
+  check("a monthly email of the 31st goes on the last day of a shorter month, then on the 31st again",
+    february.run_at.toISOString() === "2027-02-28T09:00:00.000Z" && march?.run_at.toISOString() === "2027-03-31T08:00:00.000Z", { february: february.run_at, march: march?.run_at, monthSaved });
 
   await sql`alter function fabrik.fabrik_send_later_list(uuid) rename to fabrik_send_later_list_away`;
   const behind = said(await tool(ownerToken, "show_send_later", EMAIL("Too early"))), homeBehind = await press(ownerToken, "home", "home_state", {});
@@ -599,7 +656,11 @@ try {
   check("the mailbox's password is in no answer and no log", ![...answers, ...logged].some((t) => t.includes(PASSWORD)), logged);
 
   await sql`delete from fabrik_private.send_later`;
+  await sql.end();
   const quiet = postgres(DB, { max: 1, prepare: false, onnotice() {} });
+  const connected = async () => Number((await quiet`select count(*)::int as n from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid()`)[0].n);
+  for (let i = 0; i < 100 && await connected(); i++) await new Promise((r) => setTimeout(r, 100));
+  check("no other connection is open while the pages read are counted", await connected() === 0, await connected());
   await quiet`insert into fabrik_private.send_later(kind, approved_by, approved_at, run_at, repeat, content, content_sha256, state)
     select 'email', ${actor}::uuid, now(), now() + interval '1 day' + n * interval '1 second', 'once', c, fabrik_private.send_later_sha256(c), 'waiting'
     from (select n, jsonb_build_object('kind', 'email', 'mailbox', 'harbour', 'subject', 'Waiting ' || n, 'zone', 'Europe/London', 'text', repeat('x', 300)) as c from generate_series(1, 50000) n) x`;

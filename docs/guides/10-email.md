@@ -51,7 +51,7 @@ Before Claude sends, replies or moves a message to Trash, it shows you the From 
 
 Ask "Send this to Ann on Friday at 9". Claude shows a card with the From address, every recipient, the subject, the whole text and the time. Press **Approve**, and fabrik sends the email at that time, with your computer off. Until you press it, nothing is scheduled. Only an administrator can send later.
 
-The time is at least 2 minutes and at most 60 days ahead. An email can go once, or repeat each day, week or month. fabrik asks you to approve each repeat, on your home card. A repeat you haven't approved by its time isn't sent, and the repeats end there.
+The time is at least 2 minutes and at most 60 days ahead. An email can go once, or repeat each day, week or month. A monthly email set for the 31st goes on the last day of a shorter month. fabrik asks you to approve each repeat, on your home card. A repeat you haven't approved by its time isn't sent, and the repeats end there.
 
 An email to send later has no attachment, and isn't a reply or an invitation. Ask Claude for a draft instead.
 

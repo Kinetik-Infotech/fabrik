@@ -166,7 +166,15 @@ async function showPost(ctx: Ctx, a: ShowArgs & { post: PostArgs }): Promise<Res
   };
 }
 
-async function schedule(ctx: Ctx, p: Prepared): Promise<Result> {
+function approvedAlready(p: Prepared, saved: { state: string; run_at: string }): string | null {
+  if (p.content.kind !== "post") return null;
+  if (saved.state === "failed") return `This card's post was approved already, and it did not go out as approved. Its task on the home card says why. ${SHOW_AGAIN}`;
+  const kept = Date.parse(saved.run_at);
+  if (p.run_at === null) return kept > Date.now() + MINUTE ? "This card's post is approved already, for its own time. To post it now, cancel it on the home card, then ask for the card again." : null;
+  return kept === Date.parse(p.run_at) ? null : "Post now was pressed for this card's post already, so it is not scheduled again.";
+}
+
+async function schedule(ctx: Ctx, p: Prepared, again = false): Promise<Result> {
   try {
     const saved = await db().begin(async (tx) => {
       await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: ctx.person, role: "authenticated", aal: ctx.aal ?? "aal1" })}, true)`;
@@ -174,11 +182,14 @@ async function schedule(ctx: Ctx, p: Prepared): Promise<Result> {
       return row.r;
     });
     if (saved?.refused === true) return refused(String(saved.problem ?? "fabrik refused it."));
+    const already = approvedAlready(p, saved);
+    if (already) return refused(already);
     if (p.run_at === null) await db()`select fabrik_private.send_later_dispatch()`.catch(() => console.error("send_later_save could not start the post at once"));
     return { content: [{ type: "text", text: "Approved." }], structuredContent: saved };
   } catch (err) {
     const e = err as { code?: string; message?: string };
     if (e.code === "42883") return refused(NEEDS_UPDATE);
+    if (e.code === "23505" && !again) return await schedule(ctx, p, true);
     if (e.code === "22023" || e.code === "42501") return refused(`${String(e.message).replace(/\.?\s*$/, ".")} Nothing was scheduled.`);
     console.error("send_later_save failed:", e.code ?? "no code");
     return refused("fabrik could not save it. Nothing was scheduled. Try again.");

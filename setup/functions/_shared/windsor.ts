@@ -122,13 +122,14 @@ export function layOut(p: Post, links?: Map<PostFile, string>): Record<string, u
 }
 
 const forms = (key: string) => {
-  const all = [key, encodeURIComponent(key), new URLSearchParams({ key }).toString().slice(4)];
+  const encoded = encodeURIComponent(key), all = [key, encoded, encodeURIComponent(encoded), new URLSearchParams({ key }).toString().slice(4)];
   return [...new Set([...all, ...all.map((f) => JSON.stringify(f).slice(1, -1))])].sort((a, b) => b.length - a.length);
 };
 export function withoutSecrets(text: string, key: string): string {
   let out = text;
   for (const form of forms(key)) out = out.replaceAll(form, "[key]");
-  return out.replace(/api_key=[^&\s"']*/gi, "api_key=[key]").replace(/https?:\/\/[^\s"'<>]*\/storage\/v1\/[^\s"'<>]*/gi, "[file link]").replace(/token=[^&\s"']*/gi, "token=[token]");
+  return out.replace(/api_key(?:=|%(?:25)*3D)[^&\s"']*/gi, "api_key=[key]").replace(/https?:\/\/[^\s"'<>]*\/storage\/v1\/[^\s"'<>]*/gi, "[file link]")
+    .replace(/https?%(?:25)*3A[^\s"'<>&]*%(?:25)*2Fstorage%(?:25)*2Fv1%(?:25)*2F[^\s"'<>&]*/gi, "[file link]").replace(/token(?:=|%(?:25)*3D)[^&\s"']*/gi, "token=[token]");
 }
 
 const asked = (url: string, key: string, query: Record<string, string> = {}) => `${url}?${new URLSearchParams({ ...query, api_key: key })}`;
@@ -272,6 +273,10 @@ export async function sendPost(sql: postgres.Sql, person: string, p: Post): Prom
     if (!id) return failed(`fabrik has sent this ${networkName(p.network)} account the most posts it sends in 24 hours.`);
     counted = id;
     ending = await publish(key, p, params);
+    if (ending.outcome === "sent" && files.length) {
+      const after = await versionsOf(sql, person, files).catch(() => []), swapped = files.find((f, i) => after[i] && after[i] !== f.version);
+      if (swapped) ending = uncertain(`${nameOf(swapped)} was replaced while Windsor.ai was taking the post, so the new file may be out.`);
+    }
   } catch (error) {
     ending = failed(error instanceof PostRefusal ? error.message : "fabrik could not prepare the post.");
     if (!(error instanceof PostRefusal)) console.error("send-later could not prepare a post:", (error as { code?: string })?.code ?? "no code");
