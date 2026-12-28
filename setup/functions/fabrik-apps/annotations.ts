@@ -92,6 +92,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   card_chess_advice: { title: "Save the engine's advice on Claude's turn from the chess card", effect: "save" },
   card_chess_level: { title: "Set the chess level from the chess card", effect: "save" },
   card_chess_take_back: { title: "Take back a move from the chess card", effect: "save" },
+  card_chess_play_on: { title: "Play on in a training game from the chess card", effect: "save" },
   card_chess_hint: { title: "Keep a hint asked for on the chess card", effect: "save" },
   card_chess_new: { title: "Start a new game from the chess card", effect: "save" },
   card_chess_open: { title: "Open the game in play from the chess card", effect: "save" },
