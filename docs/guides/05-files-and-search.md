@@ -2,7 +2,7 @@
 
 # Files and search
 
-<!-- Also called: search; find a file; find a document; my documents; upload; drive; semantic search; look something up in my files; how far along is fabrik's work -->
+<!-- Also called: search; find a file; find a document; my documents; upload; drive; semantic search; look something up in my files; save a picture; save a photo; how far along is fabrik's work -->
 
 
 fabrik keeps files in each scope, and search finds them by what they say, with your records, in one question.

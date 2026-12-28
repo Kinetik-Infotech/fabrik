@@ -13,6 +13,7 @@ fabrik itself is free and open source. You pay for the services it runs on, on y
 - **Cloudflare** hosts your sign-in page on Cloudflare Pages, which has a free plan. See cloudflare.com/plans.
 - **Claude** is your Claude plan. Some connectors and features, such as Claude Code, need a paid plan. See claude.com/pricing.
 - **Anthropic**, only if you keep your business's own API key, for connections or for work on your project while you're away. Anthropic charges that key for each part of a file it reads, and for any AI in that work. See anthropic.com/pricing.
+- **Replicate**, only if you ask Claude for pictures made with AI. Replicate bills your own Replicate account for each picture. See [Pictures made with AI](31-pictures.md).
 - **Your connected systems.** Your Claude plan pays for the jobs your sessions and your nightly task run. Those include copying a connected system and working out what it holds. The copies take room in Supabase Storage, so a paid Supabase plan may be needed as they grow. If fabrik reads a system with that system's own API key, its provider may charge for the calls.
 
 ## Limits
