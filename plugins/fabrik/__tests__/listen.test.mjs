@@ -148,7 +148,7 @@ test("the skills move the listener to a new game and name each call of the wait 
   for (const kind of ["chess", "poker"]) {
     const skill = text(`setup/skills/${kind}/SKILL.md`);
     assert.match(skill, /The listener reads one game\. When the card says .* new `game_id`/);
-    assert.match(skill, new RegExp(`While the listener runs, the agent calls \`${kind}_wait\` only after a line`));
+    assert.match(skill, new RegExp(`While the listener runs, the agent never calls \`${kind}_wait\` to wait for .* It calls it after a line`));
     assert.doesNotMatch(skill, /never waits with/);
   }
   assert.doesNotMatch(text("docs/guides/27-chess.md"), /until you play/);
