@@ -1101,6 +1101,18 @@ try {
     longest.length === 250_000 && longestSaved.status === 200 && longestRead.body.text === longest
       && parking.status === 200 && parking.body.answer === "Parking: free behind the bakery." && sent.at(-1).system.at(-1).text.includes(longest),
     { longestSaved, read: longestRead.body.text?.length, parking });
+  const inChinese = "包".repeat(250_000 - LAST_LINE.length) + LAST_LINE;
+  const chineseSaved = await post({ action: "knowledge_save", agent: "chat", text: inChinese }, admin);
+  await post({ action: "settings", agent: "chat", daily_cap_tokens: 500_000 }, admin);
+  const callsAtStart = sent.length;
+  const noRoom = await ask("Where is the parking?");
+  const sentUnderStart = sent.length - callsAtStart;
+  await post({ action: "settings", agent: "chat", daily_cap_tokens: 1_000_000 }, admin);
+  const room = await ask("Where is the parking?");
+  check("a KNOWLEDGE.md of 250,000 characters in Chinese rests under the starting cap without calling Claude, and answers once the cap has room for its bytes",
+    chineseSaved.status === 200 && noRoom.body.answer === RESTING && sentUnderStart === 0 && room.body.answer === "Parking: free behind the bakery.",
+    { chineseSaved, noRoom, sentUnderStart, room });
+  await post({ action: "settings", agent: "chat", daily_cap_tokens: 500_000 }, admin);
   await post({ action: "knowledge_save", agent: "chat", text: KNOWLEDGE }, admin);
 
   res = await post({ action: "remove_key" }, admin);
