@@ -1,6 +1,6 @@
 ---
 name: poker
-description: "Use for poker: No-Limit Texas Hold'em for play chips on the poker card. Covers heads-up play against Claude at the person's level, and a table of up to six seats around one computer. Covers dealing, acting by tap or by voice, Claude choosing its own action from the engine's advice, hints, the review after a hand and after a match, Claude's notes on how each person plays, the person's poker progress and poker lessons. Covers the connector's poker tools and the poker card."
+description: "Use for poker. That is No-Limit Texas Hold'em for play chips on the poker card. Covers heads-up play against Claude at the person's level, and a table of up to six seats around one computer. Covers dealing, acting by tap or by voice, Claude choosing its own action from the engine's advice, hints, the review after a hand and after a match, Claude's notes on how each person plays, the person's poker progress and poker lessons. Covers the connector's poker tools and the poker card."
 ---
 
 # Poker

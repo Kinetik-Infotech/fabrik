@@ -50,6 +50,15 @@ const ASKED = {
   "Reduce our debtor days": "constitution-and-objectives",
   "Improve our working capital": "constitution-and-objectives",
   "How are my objectives going?": "constitution-and-objectives",
+  "Make a product photo of my serum": "pictures",
+  "Make me a picture for my website": "pictures",
+  "Generate an image for Friday's post": "pictures",
+  "Can you make pictures?": "pictures",
+  "Change the picture so the bottle is on the left": "pictures",
+  "What does a picture cost?": "pictures",
+  "How do I add Replicate?": "pictures",
+  "Show me a picture of the board": "drawing-and-printing",
+  "Save this picture of the receipt": "files-and-search",
   "What is the weather in Paris?": null,
 };
 

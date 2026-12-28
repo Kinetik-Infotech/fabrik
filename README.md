@@ -136,6 +136,7 @@ Each guide covers one thing fabrik does. In any Claude app, ask Claude how to do
 - [Adding a person](docs/guides/19-adding-a-person.md)
 - [Making Tax Digital](docs/guides/23-making-tax-digital.md)
 - [Ask in Slack](docs/guides/24-ask-in-slack.md)
+- [Pictures made with AI](docs/guides/31-pictures.md)
 
 ## Forgotten your fabrik password
 

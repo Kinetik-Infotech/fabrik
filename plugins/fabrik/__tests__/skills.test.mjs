@@ -31,6 +31,8 @@ const BUILT_IN = ["browser_batch", "computer", "find", "form_input", "get_page_t
   "tabs_close", "tabs_context", "tabs_create", "tabs_select"];
 const BROWSER = new Set([...CHROME, ...BUILT_IN]);
 const BROWSER_NAME = (word) => BROWSER.has(word) || /^(tabs|preview|browser)_|_mcp$/.test(word);
+const PICTURE_SKILLS = ["pictures"];
+const REPLICATE = new Set(["get_account", "get_models", "get_predictions", "list_predictions"]);
 const TOOL_NAME = /^(search|get|list|save|link|unlink|show|read|upload|remember|update|lookup|delete|restore|ingest)(_[a-z]+)+$/;
 
 function skillFiles(name) {
@@ -60,7 +62,8 @@ test("every connector tool a skill names is one fabrik-apps serves", () => {
     for (const file of skillFiles(name)) {
       for (const [, word] of read(file).matchAll(/`([a-z][a-z_]*)`/g)) {
         const browser = BROWSE_SKILLS.includes(name) && BROWSER.has(word);
-        if (TOOL_NAME.test(word) && !TOOLS.has(word) && !COMMAND.has(word) && !ARGUMENTS.has(word) && !CLIENT.has(word) && !browser) unknown.push(`${name}: ${word}`);
+        const replicate = PICTURE_SKILLS.includes(name) && REPLICATE.has(word);
+        if (TOOL_NAME.test(word) && !TOOLS.has(word) && !COMMAND.has(word) && !ARGUMENTS.has(word) && !CLIENT.has(word) && !browser && !replicate) unknown.push(`${name}: ${word}`);
       }
     }
   }
@@ -96,7 +99,7 @@ const FUNCTION_LIST = [...read(CONNECTOR, "functions.ts").matchAll(/^\s+(fabrik_
 const LEFT_OUT = ["fabrik_private", "fabrik_save" + "_login", "fabrik_open" + "_login", "fabrik_claim_extraction", "fabrik_record_extractions"];
 
 test("no skill is both served by the connector and kept in the plugin", () => {
-  assert.ok(SERVED_NAMES.length === 28 && PLUGIN_NAMES.length === 13, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
+  assert.ok(SERVED_NAMES.length === 29 && PLUGIN_NAMES.length === 13, `${SERVED_NAMES.length} served, ${PLUGIN_NAMES.length} in the plugin`);
   assert.deepEqual(SERVED_NAMES.filter((name) => PLUGIN_NAMES.includes(name)), []);
   for (const name of SERVED_NAMES) assert.match(read(SERVED_SKILLS, name, "SKILL.md"), new RegExp(`^---\nname: ${name}\n`), name);
 });
@@ -152,7 +155,7 @@ test("build.mjs skills refuses a skill whose frontmatter sets allowed-tools, and
     writeFileSync(join(folder, "tooled", "SKILL.md"), "allowed-tools: Bash\n\nBody.\n");
     assert.throws(() => readSkills(folder), /tooled\/SKILL\.md .* has no frontmatter/);
   } finally { rmSync(folder, { recursive: true, force: true }); }
-  assert.equal(readSkills().length, 38);
+  assert.equal(readSkills().length, 39);
 });
 
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n/);
@@ -220,7 +223,7 @@ test("skills.ts and the connector's humanizer checks are what build.mjs skills m
   assert.equal(skillsSource(), skillsSource());
   assert.equal(read(CHECKS_FILE), checksSource());
   const served = readSkills();
-  assert.equal(served.length, 38);
+  assert.equal(served.length, 39);
   assert.deepEqual(served.map((f) => f.path), [...served.map((f) => f.path)].sort());
 });
 
