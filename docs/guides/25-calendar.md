@@ -32,7 +32,7 @@ To change one time, name it, such as "Move next Monday's team call to 10:00". To
 
 ## 4. Inviting people
 
-Name the people to invite when you add the event, with their email addresses. Claude drafts the invitation as an email from your fabrik mailbox, and sends it once you approve. Each person's calendar shows the invitation with Accept and Decline. You need a fabrik mailbox that sends email, as guide 10 says.
+Name the people to invite when you add the event, with their email addresses. Claude drafts the invitation as an email from your fabrik mailbox, and sends it once you approve. Each person's calendar shows the invitation with Accept and Decline. You need a fabrik mailbox that sends email, as [Email](10-email.md) explains.
 
 When someone answers, fabrik marks them as accepted, declined or maybe. Ask Claude who is coming. When you change or cancel the event, ask Claude to send the change to the people invited.
 
