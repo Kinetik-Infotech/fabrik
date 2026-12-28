@@ -51,7 +51,7 @@ async function run(sql: postgres.Sql) {
 
 async function asApprover<T>(sql: postgres.Sql, person: string, work: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
   return await sql.begin(async (tx) => {
-    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: person, role: "authenticated", aal: "aal1" })}, true)`;
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: person, role: "authenticated", aal: "aal2" })}, true)`;
     await tx`set local role authenticated`;
     return await work(tx);
   }) as T;

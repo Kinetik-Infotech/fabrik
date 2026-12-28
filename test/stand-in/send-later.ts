@@ -218,6 +218,14 @@ try {
   await run();
   check("another run sends it no second time", smtp.sent.length === 1, smtp.sent.length);
 
+  const strict = await approve(ownerToken, EMAIL("Second factor on"));
+  await due(strict);
+  await sql`update fabrik_private.sign_in_setting set second_factor = 'administrators'`;
+  const strictRun = await run();
+  await sql`update fabrik_private.sign_in_setting set second_factor = 'off'`;
+  const [strictRow] = await rowOf("Second factor on");
+  check("an email still goes when administrators need a second factor to sign in", strictRun.body.sent === 1 && strictRow.outcome === "sent", { strictRun, strictRow });
+
   const once = await approve(ownerToken, EMAIL("Run twice"));
   await due(once);
   const both = await Promise.all([run(), run()]);
