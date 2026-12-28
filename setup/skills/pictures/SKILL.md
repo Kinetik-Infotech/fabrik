@@ -98,7 +98,7 @@ At that price a 2 megapixel picture from words alone is quoted at $0.13. Drawn f
 
 The quote is the agent's best figure, and nothing in Replicate's tools holds the account to it. So the agent keeps the total itself:
 
-1. After each run, read `metrics`. `image_output_megapixel_count` and `image_input_megapixel_count` are what Replicate counted. Work out what the run cost from them.
+1. After each run, read `metrics`. `image_output_megapixel_count` and `image_input_megapixel_count` are what Replicate counted. Work out what the run cost from them. A run may count more megapixels for a reference than its quote did. Quote each later picture drawn from that reference at the count Replicate gave.
 2. Before each run, add its quote to what the set has cost so far. When the sum passes the approved amount, stop and ask again.
 3. When the set ends, say what it cost in all.
 
@@ -185,16 +185,16 @@ Once the person has seen the set, offer to keep every picture, in the scope that
 
 The agent keeps its own copy of each picture as soon as it is made, before showing it:
 
-1. Download it into the session's folder with the `curl` command below, only from an address on `replicate.delivery`.
+1. Download it into the session's folder with the `curl` command below. Do so only when the address starts `https://` and its host is `replicate.delivery` or ends in `.replicate.delivery`. Any other address is shown to the person as a link, and never downloaded.
 2. Open the file with `Read` and look at it. Check the label's words, the hands and faces, and the product against its reference. Say what is wrong with it when showing it.
 
 That copy stays on the person's computer after Replicate deletes its own. Once the person approves the pictures to keep, upload each with the fabrik plugin's `upload_file`. `bucket` is the scope's code, `path` is `pictures/<set>/<name>.jpg`, and `file` is the file's full path.
 
 ```sh
-curl -fsSL --max-filesize 52428800 -o "<the session's folder>/<name>.jpg" "<the picture's address>"
+curl -fsSL --max-filesize 52428800 -o "<the session's folder>/<name>.jpg" '<picture address>'
 ```
 
-In PowerShell the command is `curl.exe`. For a picture made as `png`, the file's name and its `path` end in `.png`.
+The address goes in single quotes, so the shell reads none of it as a command. An address that holds a single quote is never downloaded. In PowerShell the command is `curl.exe`. For a picture made as `png`, the file's name and its `path` end in `.png`.
 
 ### Without the plugin
 

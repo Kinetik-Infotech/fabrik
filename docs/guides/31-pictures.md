@@ -35,7 +35,7 @@ Claude makes no pictures in a scheduled task, since nobody is there to approve t
 
 Claude uses the model FLUX.2 [max] unless you name another. In December 2026 a picture made from words alone cost about $0.10, in US dollars. Each picture it is drawn from, such as your product photo, adds $0.03 for each megapixel of its size. A picture drawn from two others can cost about $0.35.
 
-The card shows Claude's quote, and Claude tells you what each picture did cost once it is made. Nothing in Replicate's connector limits what your account spends, so Claude keeps the total and stops before a set would pass the amount you approved.
+The card shows Claude's quote. It is a little above those prices, since Replicate rounds each picture's size up. Claude tells you what each picture did cost once it is made. Nothing in Replicate's connector limits what your account spends, so Claude keeps the total and stops before a set would pass the amount you approved.
 
 Each model's price is on its page at replicate.com.
 
