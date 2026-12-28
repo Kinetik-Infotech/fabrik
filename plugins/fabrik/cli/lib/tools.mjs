@@ -323,6 +323,14 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     throw Object.assign(new Error(problem), { code: out.code, status: out.status });
   }
 
+  async function connector(name, args) {
+    const session = await access();
+    if (!session.ok) throw new Error(session.problem);
+    const out = await connectorTool(session.url, session.key, session.token, name, args);
+    if (!out.ok) throw new Error(out.problem);
+    return JSON.parse(out.text);
+  }
+
   async function readUpload(id) {
     try {
       const { extractWaiting } = await import(EXTRACT.href);
@@ -639,5 +647,5 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
     }
   }
 
-  return { TOOLS, callTool, uploadResumable, call, storage };
+  return { TOOLS, callTool, uploadResumable, call, connector, storage };
 }

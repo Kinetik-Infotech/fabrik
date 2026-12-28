@@ -46,20 +46,20 @@ test("on Claude's turn the card saves the engine's move at the game's rating as 
   assert.equal(card.calls.length, 0, "advice saved for this ply is not found again");
 });
 
-test("Claude's turn button shows after 5 seconds unclaimed, or 60 seconds claimed, and the card says Claude is thinking meanwhile", async () => {
+test("Claude's turn button shows after 15 seconds unclaimed, or 60 seconds claimed, and the card says Claude is thinking meanwhile", async () => {
   const card = cardParts(afterE4());
   await card.step();
   assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Claude's move."]);
-  card.clock = NOW + 4999;
+  card.clock = NOW + 14_999;
   assert.equal(card.turnWaits(), false);
-  card.clock = NOW + 5000;
+  card.clock = NOW + 15_000;
   assert.deepEqual([card.turnWaits(), card.stateLine()], [true, "Claude isn't answering. Press Claude's turn to tell Claude it's its move."]);
-  card.S.claude_turn.claimed_at = new Date(NOW + 5500).toISOString();
-  card.clock = NOW + 6000;
+  card.S.claude_turn.claimed_at = new Date(NOW + 15_500).toISOString();
+  card.clock = NOW + 16_000;
   assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Claude is thinking…"]);
-  card.clock = NOW + 65_499;
+  card.clock = NOW + 75_499;
   assert.equal(card.turnWaits(), false);
-  card.clock = NOW + 65_500;
+  card.clock = NOW + 75_500;
   assert.equal(card.turnWaits(), true);
   card.S.moves.push({ ply: 2, uci: "e7e5", san: "e5", by: "claude" });
   assert.deepEqual([card.turnWaits(), card.stateLine()], [false, "Claude played e5. Your move."], "Claude's move ends its turn");
@@ -84,7 +84,7 @@ test("the card's review gives no cost for Claude's first move as white, as chess
   assert.deepEqual(plain(card.strayed().map((x) => ({ ply: x.m.ply, drop: x.drop, punished: x.punished }))), [{ ply: 1, drop: null, punished: null }]);
 });
 
-test("the card reads a move by claude as Claude's wherever it read one by engine, and Claude's turn button puts It's your move in the message box", () => {
+test("the card reads a move by claude as Claude's wherever it read one by engine, and Claude's turn button sends It's your move", () => {
   const script = readFileSync(CHESS_HTML, "utf8").split("<script>").pop();
   assert.deepEqual([...script.matchAll(/by === "engine"|by !== "engine"/g)].length, 1, "only isClaudes reads by engine");
   assert.match(script, /\nfunction isClaudes\(m\) \{ return !!m && \(m\.by === "claude" \|\| m\.by === "engine"\); \}/);
@@ -105,7 +105,7 @@ test("the card fills one button at a time: Hint while Claude's turn is hidden, a
   const read = `var out = [], game = ${JSON.stringify(game)};
     function filled() { out.push([].filter.call(document.querySelectorAll(".fk-btn.main"), function (b) { return b.getClientRects().length > 0; }).map(function (b) { return b.textContent.trim(); })); }
     setTimeout(function () {
-      game.claude_turn = { ply: 2, ready_at: new Date(Date.now() - 4000).toISOString() };
+      game.claude_turn = { ply: 2, ready_at: new Date(Date.now() - 14000).toISOString() };
       heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: game } } });
       setTimeout(filled, 300);
       setTimeout(function () { filled(); var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p); }, 2000);

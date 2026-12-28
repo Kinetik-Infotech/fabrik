@@ -188,7 +188,7 @@ function piecesOf(colour) { return colour === "white" ? "w" : "b"; }
 function personToMove() { return S && board.turn() === piecesOf(S.person_colour); }
 function over() { return S && ["playing", "waiting"].indexOf(S.status) < 0; }
 function isClaudes(m) { return !!m && (m.by === "claude" || m.by === "engine"); }
-var TURN_UNCLAIMED_MS = 5000, TURN_CLAIMED_MS = 60000;
+var TURN_UNCLAIMED_MS = 15000, TURN_CLAIMED_MS = 60000;
 function turnNow() { var t = S && S.claude_turn; return t && t.ply === S.moves.length + 1 && !over() ? t : null; }
 function turnWaits() {
   var t = turnNow();

@@ -638,6 +638,7 @@ export function cardState(s: ChessState) {
 const cardTurn = (t: ClaudeTurn) => ({ ply: t.ply, ready_at: t.ready_at, ...(t.claimed_at ? { claimed_at: t.claimed_at } : {}) });
 
 
+const LISTENING = " In Claude Code, with the listener running, end your turn instead: it tells you when the person has played.";
 const ratingArg = z.number().int().min(LOWEST_RATING).max(HIGHEST_RATING);
 const gameIdArg = z.string().uuid();
 const SKILL = "Read the chess skill first: read_skill {\"name\": \"chess\"}. " +
@@ -732,7 +733,7 @@ const showChess = tool({
       const text = ended + (s.kind === "lesson" ? `The chess card shows the lesson on ${s.lesson?.topic}, game_id ${g.record_id}.`
         : `The chess card shows "${g.title}", game_id ${g.record_id}: the person plays ${s.person_colour} against Claude at ${levelOf(s.rating)}, rated ${s.rating}, ${s.moves.length} moves played, ${s.status === "playing" ? "in play" : s.status}.` +
           (clock ? ` The clock: ${clock.control}; ${clock.said}` : " No clock.") +
-          (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's moves on the board and your turns.` : "") + owed);
+          (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's moves on the board and your turns. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn.` : "") + owed);
       return await shown(ctx, g, text, progress);
     } catch (err) { return refused((err as Error).message); }
   },
@@ -952,8 +953,8 @@ const chessMove = tool({
         next: turn ? YOUR_TURN_NEXT
           : s.kind === "lesson" ? s.status === "waiting" ? "The card judges the answer. Read it with chess_game." : null
           : s.status !== "playing" ? `${mine ? "Say your move aloud, then say" : "Say"} say aloud. The game is over: offer to review it.`
-          : mine ? `Say your move aloud in the first person, such as "I played ${spokenMove(mine.san)}", with your reason in a few words if it suits the moment. Then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.`
-          : a.take_back ? `Say what was taken back, then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.`
+          : mine ? `Say your move aloud in the first person, such as "I played ${spokenMove(mine.san)}", with your reason in a few words if it suits the moment. Then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.${LISTENING}`
+          : a.take_back ? `Say what was taken back, then call chess_wait with game_id and after_ply ${s.moves.length}, for the person's next move.${LISTENING}`
           : `The card hasn't saved the engine's advice for your answer yet. Call chess_wait with game_id and after_ply ${s.moves.length}: it gives your_turn once the card has.` });
     } catch (err) { return refused((err as Error).message); }
   },
@@ -1020,7 +1021,7 @@ const chessPoint = tool({
 const chessWait = tool({
   name: "chess_wait",
   description: SKILL + "Wait for the person's next move in their chess game, made on the card or said, and give it in words to say aloud, with your_turn once the card " +
-    "has saved the engine's advice for your answer. The card can't start your turn, so without this a move dragged on the board goes unanswered. Call it after show_chess and after " +
+    "has saved the engine's advice for your answer. The card can't start your turn, so without this a move dragged on the board goes unanswered. In Claude Code, the listener in the chess skill's section 4 says when to call it. Elsewhere, call it after show_chess and after " +
     "each of your moves, with after_ply, the number of moves already said. It returns with your_turn once the card has saved the advice, or once the game has ended or moves were taken back, " +
     "or after 5 seconds with nothing new. On your turn with no advice after 10 seconds, it gives card_closed true: ask the person to open the board. " +
     "After 2 minutes with no move it says to stop waiting until the person speaks. When the person speaks, answer them before waiting again.",
@@ -1053,12 +1054,12 @@ const chessWait = tool({
         ...(got.card_closed && !s.claude_turn ? { card_closed: true } : {}),
         ...(kept && finished(s) ? { progress: progressView(kept.progress, 0), ...owedWords(kept.progress) } : {}),
         next: finished(s) ? "Say say aloud. The game is over, so stop calling chess_wait, and offer to review it."
-          : takenBack ? `Moves were taken back. Read the game with chess_game, then call chess_wait with after_ply ${s.moves.length}.`
+          : takenBack ? `Moves were taken back. Read the game with chess_game, then call chess_wait with after_ply ${s.moves.length}.${s.claude_turn ? "" : LISTENING}`
           : s.claude_turn ? (said.length ? "Say say aloud. " : "") + YOUR_TURN_NEXT
           : got.card_closed ? `Say say aloud. Then call chess_wait with after_ply ${s.moves.length} once the person says the board is open, or when they speak.`
-          : said.length ? `Say say aloud, then call chess_wait with after_ply ${s.moves.length}.`
+          : said.length ? `Say say aloud, then call chess_wait with after_ply ${s.moves.length}.${LISTENING}`
           : quiet_s >= QUIET_STOP_S ? `No move for 2 minutes. Stop calling chess_wait. When the person speaks, answer them, then call chess_wait with after_ply ${s.moves.length} and quiet_s 0.`
-          : `Nothing new. Call chess_wait again with after_ply ${s.moves.length} and quiet_s ${quiet_s}, unless the person has spoken: answer them first.`,
+          : `Nothing new. Call chess_wait again with after_ply ${s.moves.length} and quiet_s ${quiet_s}, unless the person has spoken: answer them first.${LISTENING}`,
       });
     } catch (err) { return refused((err as Error).message); }
   },
