@@ -9610,8 +9610,8 @@ grant execute on function fabrik.fabrik_claim_extraction(uuid,integer) to authen
 
 create or replace function fabrik.fabrik_record_extractions(p_rows jsonb) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare a fabrik.actor; b text[]; r jsonb; ch uuid; ok boolean; f jsonb; t jsonb; res jsonb; outcome text; reason text;
- dropped integer; out jsonb:='[]'::jsonb; seen uuid[]:='{}';
+declare a fabrik.actor; b text[]; held record; r jsonb; ch uuid; ok boolean; f jsonb; t jsonb; res jsonb; outcome text; reason text;
+ dropped integer; out jsonb:='[]'::jsonb; seen uuid[]:='{}'; mine uuid[];
 begin
  a:=fabrik_private.current_actor();
  if to_regprocedure('file_search.release_graph_claims(uuid,uuid[])') is null then
@@ -9625,12 +9625,24 @@ begin
   raise exception 'Each row names its part_id and holds entities and relations, an error, or release' using errcode='22023';
  end if;
  b:=fabrik_private.connection_buckets();
+ if to_regprocedure('file_search.hold_names(jsonb)') is not null then
+  mine:=array(select c.chunk_id from file_search.chunk c join storage.objects o on o.id=c.object_id
+   where c.chunk_id=any(array(select (x->>'part_id')::uuid from jsonb_array_elements(p_rows) x))
+    and c.graph_claimed_by=a.actor_id and c.graph_claimed_at>=clock_timestamp()-interval '10 minutes'
+    and not c.graph_read and o.bucket_id=any(b)
+   order by c.chunk_id for update of c);
+  select * into held from file_search.hold_names((select jsonb_agg(file_search.trim_extraction(g.v->'entities',g.v->'relations') order by y.place)
+   from (select distinct on ((x.v->>'part_id')::uuid) x.v,x.place from jsonb_array_elements(p_rows) with ordinality x(v,place)
+    where (x.v->>'part_id')::uuid=any(mine) order by (x.v->>'part_id')::uuid,x.place) y
+   cross join lateral fabrik_private.fit_glossary(y.v->'entities',coalesce(y.v->'relations','[]'::jsonb)) g(v)
+   where y.v ? 'entities' and not (y.v ? 'error' or coalesce((y.v->>'release')::boolean,false))));
+ end if;
  for r in select x from jsonb_array_elements(p_rows) x loop
   ch:=(r->>'part_id')::uuid; dropped:=0; reason:=null;
   continue when ch=any(seen);
   seen:=seen||ch;
   select true into ok from file_search.chunk c join storage.objects o on o.id=c.object_id
-  where c.chunk_id=ch and c.graph_claimed_by=a.actor_id and c.graph_claimed_at>=clock_timestamp()-interval '10 minutes'
+  where c.chunk_id=ch and (mine is null or ch=any(mine)) and c.graph_claimed_by=a.actor_id and c.graph_claimed_at>=clock_timestamp()-interval '10 minutes'
    and not c.graph_read and o.bucket_id=any(b)
   for update of c;
   if ok is null then
@@ -9663,6 +9675,9 @@ begin
    ||case when reason is not null then jsonb_build_object('reason',reason) else '{}'::jsonb end
    ||case when outcome='saved' then jsonb_build_object('entities',res->'entities','relations',res->'relations','dropped',dropped) else '{}'::jsonb end);
  end loop;
+ if to_regprocedure('file_search.hold_names(jsonb)') is not null then
+  perform file_search.delete_unsupported_of(held.entities,held.relations);
+ end if;
  return jsonb_build_object('recorded',out);
 end $$;
 revoke all on function fabrik.fabrik_record_extractions(jsonb) from public, anon;
@@ -15831,5 +15846,5 @@ revoke all on function fabrik_private.send_later_task(fabrik_private.send_later)
  fabrik_private.send_later_take(integer,text) from public, anon, authenticated, service_role;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order');
 
