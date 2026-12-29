@@ -218,6 +218,25 @@ begin
 end $t$;
 
 do $t$
+declare one uuid; got jsonb; n int;
+begin
+ perform pg_temp.clear();
+ if fabrik_private.graph_reader_on() then perform pg_temp.fail('this check needs the graph reader off', 'on'::text); end if;
+ one:=fabrik_private.enqueue_job('hosted', 'triage', 'jobs_a', '{"items":[]}');
+ perform fabrik_private.claim_hosted_job('triage');
+ perform fabrik_private.finish_hosted_job(one, '{}', 'Claude did not answer');
+ update fabrik_private.job set claimed_at=clock_timestamp()-interval '11 minutes' where job_id=one;
+ for i in 1..2 loop
+  n:=fabrik_private.jobs_dispatch();
+  if n<>0 then perform pg_temp.fail('with the graph reader off, minute '||i||' called it for a triage job it does not take', n); end if;
+ end loop;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_claim_job('session', array['triage'])$q$);
+ if got->'job'->>'job_id' is distinct from one::text or got->'job'->>'attempt' is distinct from '2' then
+  perform pg_temp.fail('a triage job that failed once, before the graph reader went off, did not move to a session', (select to_jsonb(j) from fabrik_private.job j where j.job_id=one)); end if;
+ raise notice 'ok - with the graph reader off, a triage job that failed once moves to a session, and nothing is called for it';
+end $t$;
+
+do $t$
 declare one uuid; two uuid; three uuid;
 begin
  perform pg_temp.clear();

@@ -2,6 +2,30 @@
 -- base: 616c20c
 -- redeploy: none
 
+create or replace function fabrik_private.release_items() returns integer
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare n integer; ready jsonb; s record; want text:=case when fabrik_private.graph_reader_on() then 'hosted' else 'session' end;
+begin
+ with released as (
+  update fabrik_private.new_item i set released_at=now(),
+   attachments=coalesce((select jsonb_agg(case when e ? 'path' and not exists (select 1 from file_search.file_version v
+     where v.bucket_id=c.code and v.name=e->>'path' and v.state in ('extracted','no_text','unsupported','failed'))
+    then (e-'path')||jsonb_build_object('skipped', 'reading') else e end order by x.at)
+    from jsonb_array_elements(i.attachments) with ordinality x(e, at)), '[]'::jsonb)
+  from fabrik.scope c where c.scope_id=i.scope_id and i.released_at is null and i.copied_at<now()-interval '30 minutes'
+  returning i.item_id, i.scope_id, i.history, i.triage),
+ counted as (select count(*) as n from released),
+ by_scope as (select r.scope_id, jsonb_agg(r.item_id order by r.item_id) as items from released r
+  where not r.history and r.triage is null group by r.scope_id)
+ select c.n, coalesce((select jsonb_object_agg(b.scope_id, b.items) from by_scope b), '{}'::jsonb) into n, ready from counted c;
+ for s in select key, value from jsonb_each(ready) loop
+  perform fabrik_private.queue_triage(s.key::uuid, array(select jsonb_array_elements_text(s.value)::uuid));
+ end loop;
+ update fabrik_private.job set lane=want, state='waiting' where kind='triage' and lane<>want and attempts<5
+  and (state='waiting' or (state='claimed' and not fabrik_private.job_claim_holds(claimed_at)));
+ return n;
+end $$;
+revoke all on function fabrik_private.release_items() from public, anon, authenticated;
 create or replace function fabrik_private.hosted_job_waits(p_kind text) returns boolean
 language sql volatile set search_path=pg_catalog as $$
  select exists (select 1 from fabrik_private.job w where w.lane='hosted' and w.kind=p_kind and w.state='waiting' and w.attempts<5

@@ -12110,7 +12110,8 @@ begin
  for s in select key, value from jsonb_each(ready) loop
   perform fabrik_private.queue_triage(s.key::uuid, array(select jsonb_array_elements_text(s.value)::uuid));
  end loop;
- update fabrik_private.job set lane=want where kind='triage' and state='waiting' and lane<>want;
+ update fabrik_private.job set lane=want, state='waiting' where kind='triage' and lane<>want and attempts<5
+  and (state='waiting' or (state='claimed' and not fabrik_private.job_claim_holds(claimed_at)));
  return n;
 end $$;
 revoke all on function fabrik_private.queue_triage(uuid,uuid[]), fabrik_private.note_new_items(text,text,text,jsonb,boolean,boolean),
