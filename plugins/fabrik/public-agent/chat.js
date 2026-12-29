@@ -13,6 +13,7 @@
   var turns = [];
   var conversation = null;
   var shown = [];
+  var next = null;
   var widget = null;
   var pass = null;
   var PASS = /^[0-9]{13}\.[0-9a-f]{64}$/;
@@ -23,7 +24,7 @@
     try { var v = JSON.parse(window.sessionStorage.getItem(KEY) || "null"); return v && typeof v === "object" ? v : null; } catch (e) { return null; }
   }
   function store() {
-    try { window.sessionStorage.setItem(KEY, JSON.stringify({ conversation: conversation, turns: turns, shown: shown, pass: pass })); }
+    try { window.sessionStorage.setItem(KEY, JSON.stringify({ conversation: conversation, turns: turns, shown: shown, pass: pass, next: next })); }
     catch (e) { try { window.sessionStorage.removeItem(KEY); } catch (f) { } }
   }
 
@@ -98,7 +99,7 @@
     picked = false;
     send.click();
   }
-  questions.forEach(function (text) {
+  function quickButton(text) {
     var b = document.createElement("button");
     b.type = "button"; b.textContent = text;
     b.addEventListener("click", function () {
@@ -107,8 +108,13 @@
       askPicked(40);
     });
     quick.appendChild(b);
-  });
-  function offerQuick() { quick.hidden = !questions.length || turns.length > 0 || form.hidden; }
+  }
+  function offerQuick() {
+    var offered = !turns.length ? questions : next ? [next] : [];
+    quick.textContent = "";
+    offered.forEach(quickButton);
+    quick.hidden = !offered.length || form.hidden;
+  }
   box.appendChild(list); box.appendChild(quick); box.appendChild(check); box.appendChild(form); box.appendChild(kept);
 
   var LINK = /(https?:\/\/[^\s<>"']+|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
@@ -169,6 +175,7 @@
     conversation = earlier.conversation;
     turns = earlier.turns;
     pass = typeof earlier.pass === "string" && PASS.test(earlier.pass) ? earlier.pass : null;
+    next = typeof earlier.next === "string" && earlier.next.trim() ? earlier.next : null;
     shown = earlier.shown.filter(function (m) { return m && typeof m.text === "string" && (m.kind === "q" || m.kind === "a"); }).slice(-SHOWN);
     shown.forEach(function (m) { line(m.text, m.kind, m.at); });
   } else {
@@ -297,7 +304,7 @@
     var dots = thinking();
     var history = fitting();
     var writing = null;
-    function answered(answer, kept) {
+    function answered(answer, kept, suggested) {
       dots.remove();
       if (writing) writing.remove();
       if (conversation && typeof kept === "string" && PASS.test(kept)) pass = kept;
@@ -307,6 +314,7 @@
       turns = turns.slice(-TURNS * 2);
       shown.push({ text: question, kind: "q", at: asked }, { text: answer, kind: "a", at: at });
       shown = shown.slice(-SHOWN);
+      next = typeof suggested === "string" && suggested.trim() ? suggested : null;
       store();
     }
     function problem(text) {
@@ -332,12 +340,12 @@
             }
             writing.firstChild.nodeValue += ev.text;
             writing.scrollIntoView({ block: "nearest" });
-          } else if (ev.type === "done" && typeof ev.answer === "string" && !ended) { ended = true; answered(ev.answer, ev.pass); }
+          } else if (ev.type === "done" && typeof ev.answer === "string" && !ended) { ended = true; answered(ev.answer, ev.pass, ev.next); }
           else if (ev.type === "problem" && !ended) { ended = true; problem(ev.problem); }
         }).then(function () { if (!ended) problem(); });
       }
       return res.json().catch(function () { return {}; }).then(function (body) {
-        if (res.ok && typeof body.answer === "string") return answered(body.answer, body.pass);
+        if (res.ok && typeof body.answer === "string") return answered(body.answer, body.pass, body.next);
         if (res.status === 403 && body.check) {
           dots.remove();
           mine.remove();

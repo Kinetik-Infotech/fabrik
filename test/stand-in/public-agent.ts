@@ -57,7 +57,7 @@ const anthropic = Deno.serve({ port: 0, onListen() {} }, async (req) => {
     const words = String(body.messages.at(-1).content).toLowerCase().match(/[a-z]{4,}/g) ?? [];
     const line = file.split("\n").find((l) => words.some((w) => l.toLowerCase().includes(w)));
     const text = String(body.messages.at(-1).content).includes("long answer") ? `Long answer. ${"z".repeat(817)}`
-      : line ? line.trim() : "I don't know. Please contact the owner.";
+      : line ? line.trim() + (String(body.messages.at(-1).content).includes("book tables") ? "\n\nNEXT: Which phone number do I call?" : "") : "I don't know. Please contact the owner.";
     if (String(body.messages.at(-1).content).includes("broken reply")) return answerAs(body, { id: "msg_standin", type: "message", role: "assistant",
       model: body.model, stop_reason: "end_turn", content: null, usage: { input_tokens: 400, output_tokens: 30, cache_creation_input_tokens: 0, cache_read_input_tokens: 6000 } });
     if (String(body.messages.at(-1).content).includes("cut answer")) return answerAs(body, { id: "msg_standin", type: "message", role: "assistant",
@@ -181,7 +181,7 @@ Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", SERVICE_KEY);
 let handler: ((req: Request) => Promise<Response>) | undefined;
 const serve = Deno.serve;
 (Deno as unknown as { serve: unknown }).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown() {} }; };
-const { seam, STARTING, RESTING, UNAVAILABLE, NOT_CHECKED, wholeSentences, passFor, PASS_MS, PASS_QUESTIONS } = await import(FUNCTION.href);
+const { seam, STARTING, FOLLOW_UP, split, showable, RESTING, UNAVAILABLE, NOT_CHECKED, wholeSentences, passFor, PASS_MS, PASS_QUESTIONS } = await import(FUNCTION.href);
 (Deno as unknown as { serve: unknown }).serve = serve;
 seam.client = (apiKey: string) => new Anthropic({ apiKey, baseURL: `http://127.0.0.1:${anthropic.addr.port}`, maxRetries: 0 });
 seam.siteverify = `http://127.0.0.1:${cloudflare.addr.port}/turnstile/v0/siteverify`;
@@ -320,11 +320,12 @@ try {
   res = await ask("What are your opening hours?");
   check("a question the file answers gets the file's answer", res.status === 200 && res.body.answer === "Opening hours: 8am to 4pm, Tuesday to Saturday." && res.cors === "*", res);
   const first = sent.at(-1);
-  check("the agent chat's first question saves the starting text as its INSTRUCTIONS.md, and with one agent Claude gets it, then KNOWLEDGE.md with cache_control, the default model, low effort and at most 4,000 tokens",
+  check("the agent chat's first question saves the starting text as its INSTRUCTIONS.md, and with one agent Claude gets it, then the follow-up rule and KNOWLEDGE.md with cache_control, the default model, low effort and at most 4,000 tokens",
     files.get("agents/chat/instructions.md") === STARTING && first.model === "claude-haiku-5-5" && first.max_tokens === 4000
-      && first.output_config?.effort === "low" && first.system.length === 2
+      && first.output_config?.effort === "low" && first.system.length === 3
       && first.system[0].text === STARTING && !first.system[0].cache_control
-      && first.system[1].text === `<knowledge>\n${KNOWLEDGE}\n</knowledge>` && first.system[1].cache_control?.type === "ephemeral" && !first.tools, first);
+      && first.system[1].text === FOLLOW_UP && !first.system[1].cache_control
+      && first.system[2].text === `<knowledge>\n${KNOWLEDGE}\n</knowledge>` && first.system[2].cache_control?.type === "ephemeral" && !first.tools, first);
   const history = Array.from({ length: 12 }, (_, i) => [{ role: "user", content: `Earlier question ${i}` }, { role: "assistant", content: `Earlier answer ${i}` }]).flat();
   res = await ask(`What is your home address, ${marker}?`, { history });
   const second = sent.at(-1);
@@ -458,12 +459,12 @@ try {
   const cakesSystem = sent.at(-1).system;
   const block = (text: string, cached = false) => JSON.stringify({ type: "text", text, ...(cached ? { cache_control: { type: "ephemeral" } } : {}) });
   const holds = (system: unknown[], parts: string[]) => JSON.stringify(system) === `[${parts.join(",")}]`;
-  check("each agent answers from its own files, and Claude's system prompt is its INSTRUCTIONS.md, AGENTS.md and KNOWLEDGE.md, cached together, and nothing else",
+  check("each agent answers from its own files, and Claude's system prompt is its INSTRUCTIONS.md, AGENTS.md, the follow-up rule and KNOWLEDGE.md, cached together, and nothing else",
     askedChat.body.answer === "Opening hours: 8am to 4pm, Tuesday to Saturday." && askedBookings.body.answer === "Tables: book by phone on 01234 567890."
       && askedCakes.body.answer === "Celebration cakes: order a week ahead."
-      && holds(chatSystem, [block(STARTING), block(`<agents>\n${AGENTS_MD}\n</agents>`), block(`<knowledge>\n${KNOWLEDGE}\n</knowledge>`, true)])
-      && holds(bookingsSystem, [block(BEA), block(`<agents>\n${AGENTS_MD}\n</agents>`), block(`<knowledge>\n${BOOKINGS}\n</knowledge>`, true)])
-      && holds(cakesSystem, [block(STARTING), block(`<agents>\n${AGENTS_MD}\n</agents>`), block(`<knowledge>\n${CAKES}\n</knowledge>`, true)]),
+      && holds(chatSystem, [block(STARTING), block(`<agents>\n${AGENTS_MD}\n</agents>`), block(FOLLOW_UP), block(`<knowledge>\n${KNOWLEDGE}\n</knowledge>`, true)])
+      && holds(bookingsSystem, [block(BEA), block(`<agents>\n${AGENTS_MD}\n</agents>`), block(FOLLOW_UP), block(`<knowledge>\n${BOOKINGS}\n</knowledge>`, true)])
+      && holds(cakesSystem, [block(STARTING), block(`<agents>\n${AGENTS_MD}\n</agents>`), block(FOLLOW_UP), block(`<knowledge>\n${CAKES}\n</knowledge>`, true)]),
     { askedChat, askedBookings, askedCakes, chatSystem, bookingsSystem, cakesSystem });
   const callsBefore = sent.length;
   const unknown = await ask("Hi", { agent: "nobody" });
@@ -484,9 +485,9 @@ try {
   const emptySystem = sent.at(-1).system;
   const emptyGot = await post({ action: "instructions_get", agent: "bookings" }, admin);
   const emptyCheck = (await post({ action: "check" }, admin)).body.agents;
-  check("an emptied INSTRUCTIONS.md stays empty, and Claude then gets AGENTS.md and KNOWLEDGE.md alone",
+  check("an emptied INSTRUCTIONS.md stays empty, and Claude then gets AGENTS.md, the follow-up rule and KNOWLEDGE.md alone",
     files.get("agents/bookings/instructions.md") === "" && emptyGot.body.text === ""
-      && holds(emptySystem, [block(`<agents>\n${AGENTS_MD}\n</agents>`), block(`<knowledge>\n${BOOKINGS}\n</knowledge>`, true)])
+      && holds(emptySystem, [block(`<agents>\n${AGENTS_MD}\n</agents>`), block(FOLLOW_UP), block(`<knowledge>\n${BOOKINGS}\n</knowledge>`, true)])
       && JSON.stringify(emptyCheck.map((a: any) => a.instructions)) === '["starting","empty","starting"]', { emptySystem, emptyGot, emptyCheck });
 
   await sql`update fabrik_private.public_agent set model = 'claude-locked-1' where slug = 'bookings'`;
@@ -916,8 +917,12 @@ try {
   check("the greeting is never posted: the first question goes with no history, and the conversation keeps that one exchange alone",
     chatBodies.length === 1 && chatBodies[0].history.length === 0 && greetedExchanges.length === 1 && greetedExchanges[0].question === "How do I book tables?"
       && !JSON.stringify(greetedExchanges).includes("welcome"), { chatBodies, greetedExchanges });
+  const nextButtons = [...quickBox.querySelectorAll("button")] as any[], nextShown = { hidden: quickBox.hidden, texts: nextButtons.map((b) => b.textContent) };
+  check("an answer's follow-up question shows as the one button, and is neither in the answer nor in the exchange kept",
+    nextShown.hidden === false && JSON.stringify(nextShown.texts) === '["Which phone number do I call?"]' && greetedExchanges[0].answer === "Tables: book by phone on 01234 567890."
+      && !(cdoc.querySelector("#fabrik-chat ol") as any).textContent.includes("NEXT"), { nextShown, greetedExchanges });
   check("an agent's page shows its quick questions as buttons, a press asks that question, and the buttons go",
-    quickShown.hidden === false && JSON.stringify(quickShown.texts) === JSON.stringify(["How do I book tables?", 'When are you "open"?']) && quickGone === true && quickBox.hidden === true
+    quickShown.hidden === false && JSON.stringify(quickShown.texts) === JSON.stringify(["How do I book tables?", 'When are you "open"?']) && quickGone === true
       && chatBodies[0].question === "How do I book tables?", { quickShown, quickGone, after: quickBox.hidden });
   const tabKept = Object.fromEntries(Object.keys(chat.sessionStorage).map((k) => [k, chat.sessionStorage.getItem(k)]));
   const redrawPage = new Window({ url: `${site}/bookings/`, settings: { disableJavaScriptFileLoading: true, disableJavaScriptEvaluation: true, disableCSSFileLoading: true } });
@@ -930,7 +935,13 @@ try {
   const redrawn = [...redrawPage.document.querySelectorAll("#fabrik-chat li")].map((li: any) => [li.className, textOf(li)]);
   check("a conversation the tab kept is drawn again with its greeting once, and no greeting is added over it",
     JSON.stringify(redrawn) === JSON.stringify([["a", GREETING], ["q", "How do I book tables?"], ["a", "Tables: book by phone on 01234 567890."]]), redrawn);
-  check("a conversation the tab kept shows no quick questions", (redrawPage.document.querySelector("#fabrik-chat .quick") as any).hidden === true, null);
+  const redrawnQuick = [...redrawPage.document.querySelectorAll("#fabrik-chat .quick button")].map((b: any) => b.textContent);
+  check("a conversation the tab kept shows its last follow-up question, and no quick questions", JSON.stringify(redrawnQuick) === '["Which phone number do I call?"]', redrawnQuick);
+  const parts = (text: string) => { let sent = 0, shown = ""; for (let i = 1; i <= text.length; i++) { const to = showable(text.slice(0, i)); if (to > sent) { shown += text.slice(sent, to); sent = to; } } return { shown, ...split(text) }; };
+  const noNext = parts("Yes.\n\nNext door, too.\nNEW: cakes"), oneNext = parts("Yes.\n\n**NEXT:** Do you deliver?"), notAsked = parts("Yes.\nNEXT: none"), pastLimit = parts(`Yes.\nNEXT: ${"x".repeat(120)}?`);
+  check("a NEXT line never reaches the visitor as it streams, an answer without one is whole, and a follow-up that isn't a question or is past 120 characters is dropped",
+    noNext.shown === noNext.answer && noNext.next === null && noNext.shown.endsWith("NEW: cakes") && oneNext.shown.trim() === "Yes." && oneNext.answer === "Yes." && oneNext.next === "Do you deliver?"
+      && notAsked.shown === "Yes." && notAsked.next === null && pastLimit.answer === "Yes." && pastLimit.next === null, { noNext, oneNext, notAsked, pastLimit });
   await redrawPage.happyDOM.close();
   const answered = { kept: cdoc.querySelector("#fabrik-chat p.kept")?.textContent, methods, rendered, thought, left: cdoc.querySelectorAll("#fabrik-chat li.thinking").length, answer: textOf([...cdoc.querySelectorAll("#fabrik-chat li.a")].at(-1)), time: [...cdoc.querySelectorAll("#fabrik-chat li.a time")].at(-1)?.getAttribute("datetime") ?? "", kind: [...cdoc.querySelectorAll("#fabrik-chat li.a")].at(-1)?.className, knowledge: sent.at(-1).system.at(-1).text };
   check("an agent's page says under the box that the business keeps the conversation, gets the site key with a GET, draws the Turnstile check with it, shows dots with no bubble while it waits, and a question gets that agent's answer with its time",
