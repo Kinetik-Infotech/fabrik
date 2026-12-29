@@ -28,6 +28,8 @@ An agent can also greet visitors. Its greeting is the first message of a new con
 
 Claude doesn't write the greeting each time, so it costs nothing, and it isn't sent to Claude or kept with the conversations. Claude offers one for your main agent, and for any agent visitors open first. Ask Claude to add, change or remove an agent's greeting, then to put the chat pages up again. An agent with no greeting opens with an empty chat.
 
+An agent can offer quick questions too: up to 4 buttons above the question box, such as "How do I book a table?". A visitor presses one to ask it, and the buttons go once they've asked something. Ask Claude to add, change or remove an agent's quick questions, then to put the chat pages up again.
+
 On a phone, an agent page's name has a row of its own under your logo, and its links fold behind a menu button. Its Send button shows an icon there. The chat panel on your website is as narrow as a phone, so it looks the same there.
 
 ## 2. How it speaks

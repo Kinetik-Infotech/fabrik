@@ -27,11 +27,11 @@ When the connector has no `public_agents_list` tool, Claude connected to fabrik 
 1. Call `public_agents_list`. An agent named Chat, with the slug `chat`, is the chat box the business had before there could be several. Tell the owner which agents there are.
 2. Ask what the new agent is for. Write its purpose as one sentence a visitor would understand, such as "Takes table bookings and cake orders." Every other agent reads it in AGENTS.md, so it says when to send a visitor there.
 3. Agree its name, which visitors see, and its slug, which names its page: `https://<chat page>/<slug>/`. A slug is 1 to 40 characters of a to z, 0 to 9 and hyphens. Where the business has many agents, also agree its topic, at most 80 characters, such as Masks. Offer the topics the other agents already have, from `public_agents_list`, and the topics in the glossary, so one topic keeps one name.
-4. Offer a greeting, as section 1a says, when the agent is the main agent or a page visitors open first.
+4. Offer a greeting, as section 1a says, when the agent is the main agent or a page visitors open first. Offer quick questions with it, as section 1b says.
 5. Its look is `business` unless the owner asks for another, as section 4 says.
-6. Show the slug, name, purpose, and the topic, greeting and look it has, and say what follows. Creating the agent saves only these. `public_agent_create` takes the topic as `topic`, the greeting as `greeting` and the look as `look`. Its INSTRUCTIONS.md and KNOWLEDGE.md come next, each as a Claude Doc for the owner to approve, and it answers no one until KNOWLEDGE.md is saved. Ask "Create the agent, then open its files?", not "Create the agent?". Call `public_agent_create` only once the owner approves. A purpose that runs past one sentence goes in a Claude Doc for approval, as section 9 says, and is saved with `public_agent_create` or `public_agent_change`.
+6. Show the slug, name, purpose, and the topic, greeting, quick questions and look it has, and say what follows. Creating the agent saves only these. `public_agent_create` takes the topic as `topic`, the greeting as `greeting`, the quick questions as `questions` and the look as `look`. Its INSTRUCTIONS.md and KNOWLEDGE.md come next, each as a Claude Doc for the owner to approve, and it answers no one until KNOWLEDGE.md is saved. Ask "Create the agent, then open its files?", not "Create the agent?". Call `public_agent_create` only once the owner approves. A purpose that runs past one sentence goes in a Claude Doc for approval, as section 9 says, and is saved with `public_agent_create` or `public_agent_change`.
 
-A new agent starts with fabrik's starting INSTRUCTIONS.md and no KNOWLEDGE.md, and answers no one until its KNOWLEDGE.md is saved. To change an agent's name, purpose, topic, greeting or look, use `public_agent_change`, once the owner approves the new text. An empty `topic` takes the agent out of its topic, and an empty `greeting` removes the greeting. fabrik rewrites AGENTS.md when the name or purpose changes. The chat pages show the change once `chat-page` runs again, as section 4 says.
+A new agent starts with fabrik's starting INSTRUCTIONS.md and no KNOWLEDGE.md, and answers no one until its KNOWLEDGE.md is saved. To change an agent's name, purpose, topic, greeting, quick questions or look, use `public_agent_change`, once the owner approves the new text. An empty `topic` takes the agent out of its topic, and an empty `greeting` removes the greeting. An empty `questions` list removes the quick questions. fabrik rewrites AGENTS.md when the name or purpose changes. The chat pages show the change once `chat-page` runs again, as section 4 says.
 
 ## 1a. A greeting
 
@@ -40,6 +40,12 @@ An agent may have a greeting, the first message of a new conversation. Its chat 
 Offer the owner a greeting for the main agent, and for any agent visitors open first, such as from a link on the website. Don't offer one for each agent of a long list, since a visitor reaches those from the main agent. A greeting says where the visitor is and what they can ask, in two or three short sentences, in the agent's voice from INSTRUCTIONS.md. For example: "Hello, I'm Bea, Northfield Bakery's booking assistant. Ask me about booking a table or ordering a cake."
 
 A greeting is plain text of at most 600 characters. It keeps its line breaks, and a web or email address in it becomes a link, as in an answer. Markdown shows as typed. Show the owner the text and save it with `public_agent_create` or `public_agent_change` once they approve. The page shows a new or changed greeting once `chat-page` runs again, as section 4 says.
+
+## 1b. Quick questions
+
+An agent may have up to 4 quick questions. Its chat page shows them as buttons above the question box. A press sends that question as if the visitor had typed it. The buttons go once the visitor asks anything, and come back only if that question got no answer.
+
+Offer the owner 3 or 4 for an agent visitors open first. Each is a question a visitor would ask, in their words, at most 100 characters, and its answer is in KNOWLEDGE.md. Don't list example questions in the greeting too. Show the owner the questions and save them with `public_agent_create` or `public_agent_change`, as the list `questions`, once they approve. The list replaces every question the agent had, so give the whole list. The page shows them once `chat-page` runs again, as section 4 says.
 
 ## 2. INSTRUCTIONS.md
 
@@ -103,6 +109,7 @@ Every build of the pages meets these rules, and a change to the pages keeps them
 - Each answer shows the brand's square icon beside it, in light and dark mode. With no icon, it shows the logo, and with no logo, fabrik's mark.
 - The tab's icon is the brand's icon. With no icon, it is a logo about as tall as it is wide. In place of a wider logo, it is the look's mark. The header always shows the logo.
 - An agent with a greeting opens a new conversation with it, as its first answer with the logo, without calling Claude. A conversation the tab kept shows the greeting once, where it was, and no greeting is added over it. The greeting is never sent to Claude or kept with the conversations. An agent with no greeting opens with an empty chat.
+- An agent with quick questions shows them as buttons above the question box until the visitor asks something. A press sends the question, waiting up to 10 seconds for the Turnstile check. An agent with none shows no buttons.
 
 These steps need a computer with the fabrik plugin. Without the plugin there is no step: the owner puts the pages up from a Code session on their computer.
 

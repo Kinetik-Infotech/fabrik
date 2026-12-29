@@ -132,7 +132,7 @@ const turnOff = appTool([CARD], {
 
 const agentsList = tool({
   name: "public_agents_list",
-  description: "List the public agents: each one's slug, name, purpose, topic, greeting, look, model, daily cap and today's tokens, and the chat page's address. " +
+  description: "List the public agents: each one's slug, name, purpose, topic, greeting, quick questions, look, model, daily cap and today's tokens, and the chat page's address. " +
     "Administrators only.",
   input: z.object({}),
   run: (ctx) => run(ctx, { action: "agents_list" }, { address: address() }),
@@ -146,20 +146,22 @@ const agentCreate = tool({
     "what visitors see, and purpose says what it is for, in a sentence, which every other agent reads in AGENTS.md. Its INSTRUCTIONS.md " +
     "starts as fabrik's starting rules, and it answers once its KNOWLEDGE.md is saved. topic, at most 80 characters, is the heading the " +
     "chat pages list it under, beside the other agents of the same topic. greeting, plain text of at most 600 characters, is the " +
-    "agent's first message in a new conversation, which its chat page shows at once, without calling Claude. look is how its chat " +
+    "agent's first message in a new conversation, which its chat page shows at once, without calling Claude. questions is up to 4 quick questions, " +
+    "each at most 100 characters, which the chat page shows as buttons until the visitor asks something. look is how its chat " +
     "page looks: business, the Brand record's look and the default, or fabrik or beagle, that product's own look and mark. " +
     "Administrators only.",
-  input: z.object({ agent: AGENT, name: z.string(), purpose: z.string().optional(), topic: z.string().optional(), greeting: z.string().optional(), look: LOOK.optional(), model: z.string().optional(), daily_cap_tokens: z.number().int().optional() }),
+  input: z.object({ agent: AGENT, name: z.string(), purpose: z.string().optional(), topic: z.string().optional(), greeting: z.string().optional(), questions: z.array(z.string()).optional(), look: LOOK.optional(), model: z.string().optional(), daily_cap_tokens: z.number().int().optional() }),
   run: (ctx, args) => run(ctx, { action: "agent_create", ...args }),
 });
 
 const agentChange = tool({
   name: "public_agent_change",
-  description: "Change a public agent's name, purpose, topic, greeting, look, model or daily_cap_tokens, or several. An empty topic takes it " +
-    "out of its topic, and an empty greeting removes its greeting. fabrik rewrites AGENTS.md when the name or purpose changes. Run " +
-    "fabrik chat-page again for the pages to show a new name, purpose, topic, greeting or look. look is business, the Brand record's look, or fabrik " +
+  description: "Change a public agent's name, purpose, topic, greeting, questions, look, model or daily_cap_tokens, or several. An empty topic takes it " +
+    "out of its topic, and an empty greeting removes its greeting. questions replaces all its quick questions, up to 4 of at most 100 " +
+    "characters each, and an empty list removes them. fabrik rewrites AGENTS.md when the name or purpose changes. Run " +
+    "fabrik chat-page again for the pages to show a new name, purpose, topic, greeting, questions or look. look is business, the Brand record's look, or fabrik " +
     "or beagle, that product's own. Administrators only.",
-  input: z.object({ agent: AGENT, name: z.string().optional(), purpose: z.string().optional(), topic: z.string().optional(), greeting: z.string().optional(), look: LOOK.optional(), model: z.string().optional(), daily_cap_tokens: z.number().int().optional() }),
+  input: z.object({ agent: AGENT, name: z.string().optional(), purpose: z.string().optional(), topic: z.string().optional(), greeting: z.string().optional(), questions: z.array(z.string()).optional(), look: LOOK.optional(), model: z.string().optional(), daily_cap_tokens: z.number().int().optional() }),
   run: (ctx, args) => run(ctx, { action: "agent_change", ...args }),
 });
 

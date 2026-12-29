@@ -422,6 +422,18 @@ try {
       && greetingCleared.body.greeting === "",
     { cakesGreeting: cakesGreeting.body, greetingKept: greetingKept.body, longGreeting, greetingsListed, greetingCleared: greetingCleared.body });
 
+  const quick = await post({ action: "agent_change", agent: "cakes", questions: [" Do you\n deliver? ", "What sizes are there?"] }, admin);
+  const quickKept = await post({ action: "agent_change", agent: "cakes", topic: "Celebrations" }, admin);
+  const quickBad = [];
+  for (const questions of [["a", "b", "c", "d", "e"], ["x".repeat(101)], ["Same?", "Same?"], [" "], [1], "Do you deliver?"]) quickBad.push((await post({ action: "agent_change", agent: "cakes", questions }, admin)).status);
+  const quickFull = await post({ action: "agent_change", agent: "cakes", questions: ["a", "b", "c", "d"].map((c) => c.repeat(100)) }, admin);
+  const quickCleared = await post({ action: "agent_change", agent: "cakes", questions: [], topic: "" }, admin);
+  check("an agent's quick questions are saved each on one line, kept when another field changes, refused past 4, past 100 characters, twice, empty or not a list of text, and taken away with an empty list",
+    JSON.stringify(madeCakes.body.questions) === "[]" && JSON.stringify(quick.body.questions) === '["Do you deliver?","What sizes are there?"]'
+      && JSON.stringify(quickKept.body.questions) === JSON.stringify(quick.body.questions) && quickBad.every((s) => s === 400)
+      && quickFull.body.questions?.length === 4 && JSON.stringify(quickCleared.body.questions) === "[]",
+    { quick: quick.body, quickKept: quickKept.body, quickBad, quickFull, quickCleared: quickCleared.body });
+
   const beagleLook = await post({ action: "agent_change", agent: "cakes", look: "beagle" }, admin);
   const lookKept = await post({ action: "agent_change", agent: "cakes", topic: "Celebrations" }, admin);
   const fabrikLook = await post({ action: "agent_change", agent: "cakes", look: "fabrik", topic: "" }, admin);
@@ -626,7 +638,7 @@ try {
   const domainAnswers = ["yes", "3", "1", ""], asked: string[] = [];
   const options = { ask: () => Promise.reject(new Error("This command needs an interactive terminal.")), wrangler: [node!, `${tools}/wrangler.mjs`], home, env: Deno.env.toObject(), domains };
   const GREETING = 'Hello & welcome to "Bookings".\nAsk me <anything> about tables.';
-  await action({ action: "agent_change", agent: "bookings", greeting: GREETING });
+  await action({ action: "agent_change", agent: "bookings", greeting: GREETING, questions: ["How do I book tables?", "When are you \"open\"?"] });
   const built = await chatPage({ ref: "abcdefghijklmnopqrst", url: "https://abcdefghijklmnopqrst.supabase.co", readBrand: () => Promise.resolve(brandOf(brandRecord)), readAgents, savePage },
     { ...options, say: (l: string) => said.push(l), ask: (q: string) => { asked.push(q); return Promise.resolve(domainAnswers.shift()!); } });
   const wrangled = JSON.parse(await Deno.readTextFile(`${tools}/wrangler-state.json`));
@@ -800,7 +812,7 @@ try {
     bookingsHtml.includes("--accent: light-dark(#3fa66b, #5cc78a)") && bookingsHtml.includes("--paper: light-dark(#fbfaf6, #121a15)")
       && bookingsHtml.includes("--ink: light-dark(#1d2a22, #eef2ee)") && bookingsHtml.includes('"Fraunces"') && bookingsHtml.includes(`src="${logo}"`)
       && bookingsHtml.includes("<title>Bookings | Smith Joinery</title>") && bookingsHtml.includes("<h1>Bookings</h1>")
-      && bookingsHtml.includes(`<script src="../chat.js" data-address="https://abcdefghijklmnopqrst.supabase.co/functions/v1/public-agent" data-agent="bookings" data-business="Smith Joinery" data-greeting="Hello &amp; welcome to &quot;Bookings&quot;.\nAsk me <anything> about tables." data-mark="${logo}"></script>`)
+      && bookingsHtml.includes(`<script src="../chat.js" data-address="https://abcdefghijklmnopqrst.supabase.co/functions/v1/public-agent" data-agent="bookings" data-business="Smith Joinery" data-greeting="Hello &amp; welcome to &quot;Bookings&quot;.\nAsk me <anything> about tables." data-questions="[&quot;How do I book tables?&quot;,&quot;When are you \\&quot;open\\&quot;?&quot;]" data-mark="${logo}"></script>`)
       && !bookingsHtml.includes("{{") && !bookingsHtml.includes("data-sitekey"),
     bookingsHtml.slice(0, 1500));
   const chatHtml = await Deno.readTextFile(`${built.folder}/chat/index.html`);
@@ -893,8 +905,10 @@ try {
     JSON.stringify(greeted) === JSON.stringify([["a", GREETING]]) && !methods.includes("POST"), { greeted, methods });
   while (!cdoc.querySelector('script[src*="challenges.cloudflare.com"]')) await new Promise((r) => setTimeout(r, 5));
   (chat as any).fabrikChatTurnstile();
-  (cdoc.querySelector("#fabrik-chat input") as any).value = "How do I book tables?";
-  cdoc.querySelector("#fabrik-chat form")!.dispatchEvent(new chat.Event("submit", { cancelable: true }));
+  const quickBox = cdoc.querySelector("#fabrik-chat .quick") as any, quickButtons = [...quickBox.querySelectorAll("button")] as any[];
+  const quickShown = { hidden: quickBox.hidden, texts: quickButtons.map((b) => b.textContent) };
+  quickButtons[0].click();
+  const quickGone = quickBox.hidden;
   const thinking = cdoc.querySelector("#fabrik-chat li.thinking") as any;
   const thought = Boolean(thinking) && thinking.className === "thinking";
   while (cdoc.querySelectorAll("#fabrik-chat li.a:not(.writing)").length < 2) await new Promise((r) => setTimeout(r, 5));
@@ -902,6 +916,9 @@ try {
   check("the greeting is never posted: the first question goes with no history, and the conversation keeps that one exchange alone",
     chatBodies.length === 1 && chatBodies[0].history.length === 0 && greetedExchanges.length === 1 && greetedExchanges[0].question === "How do I book tables?"
       && !JSON.stringify(greetedExchanges).includes("welcome"), { chatBodies, greetedExchanges });
+  check("an agent's page shows its quick questions as buttons, a press asks that question, and the buttons go",
+    quickShown.hidden === false && JSON.stringify(quickShown.texts) === JSON.stringify(["How do I book tables?", 'When are you "open"?']) && quickGone === true && quickBox.hidden === true
+      && chatBodies[0].question === "How do I book tables?", { quickShown, quickGone, after: quickBox.hidden });
   const tabKept = Object.fromEntries(Object.keys(chat.sessionStorage).map((k) => [k, chat.sessionStorage.getItem(k)]));
   const redrawPage = new Window({ url: `${site}/bookings/`, settings: { disableJavaScriptFileLoading: true, disableJavaScriptEvaluation: true, disableCSSFileLoading: true } });
   for (const [k, v] of Object.entries(tabKept)) redrawPage.sessionStorage.setItem(k, String(v));
@@ -913,6 +930,7 @@ try {
   const redrawn = [...redrawPage.document.querySelectorAll("#fabrik-chat li")].map((li: any) => [li.className, textOf(li)]);
   check("a conversation the tab kept is drawn again with its greeting once, and no greeting is added over it",
     JSON.stringify(redrawn) === JSON.stringify([["a", GREETING], ["q", "How do I book tables?"], ["a", "Tables: book by phone on 01234 567890."]]), redrawn);
+  check("a conversation the tab kept shows no quick questions", (redrawPage.document.querySelector("#fabrik-chat .quick") as any).hidden === true, null);
   await redrawPage.happyDOM.close();
   const answered = { kept: cdoc.querySelector("#fabrik-chat p.kept")?.textContent, methods, rendered, thought, left: cdoc.querySelectorAll("#fabrik-chat li.thinking").length, answer: textOf([...cdoc.querySelectorAll("#fabrik-chat li.a")].at(-1)), time: [...cdoc.querySelectorAll("#fabrik-chat li.a time")].at(-1)?.getAttribute("datetime") ?? "", kind: [...cdoc.querySelectorAll("#fabrik-chat li.a")].at(-1)?.className, knowledge: sent.at(-1).system.at(-1).text };
   check("an agent's page says under the box that the business keeps the conversation, gets the site key with a GET, draws the Turnstile check with it, shows dots with no bubble while it waits, and a question gets that agent's answer with its time",
