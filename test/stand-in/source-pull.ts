@@ -181,6 +181,44 @@ const [waiting] = await sql`select count(*)::int as n from file_search.file_vers
   where v.name like 'sources/notes/%' and v.state = 'waiting'`;
 check("no copy waits for the file-search worker", waiting.n === 0, waiting);
 
+const emptyName = "sources/notes/pages/2026-09-01/1.parquet";
+const [empty] = toParquet([{ id: "p-00", updated_at: "2026-09-01T09:00:00Z", title: "Older minutes", author: "Ann Lee", body: "The slipway winch needs a new cable." }],
+  "updated_at", "id", "2026-09-01");
+await store("systems", emptyName, empty.bytes);
+await sql`insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, error, chunker)
+  select o.id, o.metadata->>'eTag', o.bucket_id, o.name, 'retired', now() - interval '20 days', 'A copy of a connected system is read with query_copies', 1
+  from storage.objects o where o.bucket_id = 'systems' and o.name = ${emptyName}`;
+const purgedName = "sources/notes/pages/2026-09-02/1.parquet";
+const [purged] = toParquet([{ id: "p-01", updated_at: "2026-09-02T09:00:00Z", title: "Withdrawn", author: "Ann Lee", body: "The withdrawn tender named three bidders." }],
+  "updated_at", "id", "2026-09-02");
+await store("systems", purgedName, purged.bytes);
+await sql`insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, error)
+  select o.id, o.metadata->>'eTag', o.bucket_id, o.name, 'purged', now(), 'Its text and embeddings were deleted on request'
+  from storage.objects o where o.bucket_id = 'systems' and o.name = ${purgedName}`;
+await sql`delete from fabrik_private.job where lane = 'hosted'`;
+const indexCopies = async () => await (await pullModule.serve(new Request("http://stand-in/source-pull",
+  { method: "POST", headers: { Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ kind: "index_copy" }) }), sql)).json();
+const queueCopy = async (name: string, key: string) => await sql`select fabrik_private.enqueue_job('hosted', 'index_copy', 'systems',
+  ${sql.json({ bucket: "systems", name, source: "notes", object: "pages", history: true })}, 6, ${"index_copy:" + key})`;
+const copyJob = async (key: string) => (await sql`select state, attempts, error, result from fabrik_private.job where dedupe_key = ${"index_copy:" + key}`)[0];
+await queueCopy(emptyName, "empty");
+await queueCopy(purgedName, "purged");
+const emptied = await indexCopies();
+const winch = await search("slipway winch needs a new cable");
+check("a copy whose version was retired before its text was taken is read for search, as a new copy is",
+  hitOf(winch, "p-00")?.row?.source === "notes" && (await copyJob("empty"))?.state === "done", { emptied, job: await copyJob("empty") });
+await queueCopy(emptyName, "again");
+await indexCopies();
+const versions = await sql`select v.state, v.error, v.chunker = file_search.current_chunker() as current,
+  (select count(*)::int from file_search.chunk c where c.version_id = v.version_id) as chunks from file_search.file_version v where v.name = ${emptyName}`;
+check("that copy keeps its one version, extracted with no error, and taking it again adds nothing",
+  versions.length === 1 && versions[0].state === "extracted" && versions[0].error === null && versions[0].current === true && versions[0].chunks === 1
+    && (await copyJob("again"))?.state === "done", { versions, again: await copyJob("again") });
+const refusedCopy = await copyJob("purged");
+check("a copy whose text was deleted on request is still refused, and its job keeps the error",
+  refusedCopy?.state === "claimed" && refusedCopy.attempts === 1 && String(refusedCopy.error).includes("is gone")
+    && !hitOf(await search("withdrawn tender named three bidders"), "p-01"), refusedCopy);
+
 await sql.end();
 if (failed) { console.log(`FAIL ${failed} source-pull check(s)`); Deno.exit(1); }
 console.log("PASS: source-pull");

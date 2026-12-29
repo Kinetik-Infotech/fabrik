@@ -25,6 +25,7 @@ setup/upgrades/0079-send-later.*                    versions upgrades setup-flow
 setup/upgrades/0080-social-posts.*                  versions upgrades setup-flow fabrik-apps send-later
 setup/upgrades/0081-constitution-principles.*       versions upgrades setup-flow fabrik-apps constitution
 setup/upgrades/0083-record-names-in-order.*        versions upgrades setup-flow fabrik-apps connections-device replaced-backlog
+setup/upgrades/0084-retry-failed-hosted-jobs.*     versions upgrades setup-flow fabrik-apps jobs intake
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary
@@ -32,6 +33,7 @@ setup/file-search-upgrades/0028-drop-replaced.*     versions upgrades setup-flow
 setup/file-search-upgrades/0029-current-content-first.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
 setup/file-search-upgrades/0030-restore-during-a-read.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
 setup/file-search-upgrades/0031-save-names-in-order.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
+setup/file-search-upgrades/0032-take-emptied-copies.* versions upgrades setup-flow fabrik-apps intake sources
 setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches
 test/stand-in/upgrades.sh                           upgrades
 test/stand-in/upgrade-base.sh                       upgrades

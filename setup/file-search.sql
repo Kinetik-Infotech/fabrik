@@ -2135,17 +2135,23 @@ begin
  if obj is null then raise exception 'No file "%" in the bucket %', p_name, p_bucket using errcode='22023'; end if;
  select * into v from file_search.file_version f where f.object_id=obj and f.content_tag=tag for update;
  if v.version_id is not null then
-  if v.state='purged' or not exists (select 1 from file_search.chunk c where c.version_id=v.version_id) then
+  if v.state='purged' then
    raise exception 'This copy''s text was recorded before and is gone: store the copy again' using errcode='55000'; end if;
-  if v.state<>'extracted' then
-   update file_search.file_version set state='extracted', error=null, finished_at=clock_timestamp() where version_id=v.version_id;
-   perform file_search.settle_rows(p_bucket, obj);
+  if exists (select 1 from file_search.chunk c where c.version_id=v.version_id) then
+   if v.state<>'extracted' then
+    update file_search.file_version set state='extracted', error=null, finished_at=clock_timestamp() where version_id=v.version_id;
+    perform file_search.settle_rows(p_bucket, obj);
+   end if;
+   return jsonb_build_object('version_id', v.version_id, 'chunks', (select count(*) from file_search.chunk c where c.version_id=v.version_id),
+    'reused', 0, 'taken_before', true);
   end if;
-  return jsonb_build_object('version_id', v.version_id, 'chunks', (select count(*) from file_search.chunk c where c.version_id=v.version_id),
-   'reused', 0, 'taken_before', true);
+  delete from file_search.section where version_id=v.version_id;
+  update file_search.file_version set state='extracted', error=null, finished_at=clock_timestamp(), chunker=file_search.current_chunker()
+  where version_id=v.version_id returning * into v;
+ else
+  insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, chunker)
+  values (obj, tag, p_bucket, p_name, 'extracted', clock_timestamp(), file_search.current_chunker()) returning * into v;
  end if;
- insert into file_search.file_version(object_id, content_tag, bucket_id, name, state, finished_at, chunker)
- values (obj, tag, p_bucket, p_name, 'extracted', clock_timestamp(), file_search.current_chunker()) returning * into v;
  insert into file_search.section(version_id, object_id, ordinal, place, body)
  select v.version_id, obj, (x->>'ordinal')::integer, x->>'place', x->>'body' from jsonb_array_elements(p_sections) x;
  insert into file_search.chunk(version_id, object_id, ordinal, place, body, section_ordinal, row_source, row_object, row_key, body_hash)
@@ -3322,4 +3328,4 @@ begin
 end $$;
 revoke all on function file_search.drop_replaced(uuid), file_search.drop_replaced_backlog(integer) from public, anon, authenticated;
 
-insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced'), ('0029-current-content-first'), ('0030-restore-during-a-read'), ('0031-save-names-in-order') on conflict (id) do nothing;
+insert into file_search.schema_upgrade(id) values ('0001-baseline'), ('0002-sentence-claim'), ('0003-graph-reader'), ('0004-claim-once'), ('0005-worker-budget'), ('0006-claim-source'), ('0007-any-word'), ('0008-retired-chunks'), ('0009-add-extraction'), ('0010-add-keeps-saves'), ('0011-embed-on-the-device'), ('0012-records-wait-for-no-one'), ('0013-chunks-by-structure'), ('0014-chat-days'), ('0015-chunks-follow-worker'), ('0016-skip-copies'), ('0017-intake'), ('0018-text-on-the-device'), ('0019-sweep-indexes'), ('0020-work-tally'), ('0021-claims-by-index'), ('0022-search-by-index'), ('0023-search-as-owner'), ('0024-waiting-entities-by-entity'), ('0025-writes-in-batches'), ('0026-connections-on-the-device'), ('0027-graph-tally'), ('0028-drop-replaced'), ('0029-current-content-first'), ('0030-restore-during-a-read'), ('0031-save-names-in-order'), ('0032-take-emptied-copies') on conflict (id) do nothing;

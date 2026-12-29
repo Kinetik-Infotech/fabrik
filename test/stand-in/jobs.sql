@@ -193,7 +193,47 @@ begin
  if (select hosted_on from fabrik_private.job_settings where kind='embed') or (select hosted_on from fabrik_private.job_settings where kind='connections') then
   perform pg_temp.fail('a kind of hosted job is on by default', 'embed or connections'::text); end if;
  raise notice 'ok - once tidy is switched on, the schedule calls tidy-worker once; embed and connections stay off';
+ perform fabrik_private.data_mapper();
+ delete from fabrik_private.job;
+ old:=fabrik_private.enqueue_job('hosted', 'tidy', 'jobs_a', '{}');
+ for i in 1..5 loop
+  delete from net.calls;
+  n:=fabrik_private.jobs_dispatch();
+  if n<>1 then perform pg_temp.fail('the schedule did not call the function for a job with '||i-1||' failed tries and no other job waiting', n); end if;
+  if (fabrik_private.claim_hosted_job('tidy')->'job'->>'job_id')::uuid is distinct from old then perform pg_temp.fail('the call found no job to take', i); end if;
+  perform fabrik_private.finish_hosted_job(old, '{}', 'The tidy failed');
+  if fabrik_private.jobs_dispatch()<>0 then perform pg_temp.fail('the schedule called the function inside the ten minutes after a failure', i); end if;
+  update fabrik_private.job set claimed_at=clock_timestamp()-interval '11 minutes' where job_id=old;
+ end loop;
+ if (select state||' '||attempts||' '||error from fabrik_private.job where job_id=old)<>'failed 5 The tidy failed' then
+  perform pg_temp.fail('five failures did not end the job', (select to_jsonb(j) from fabrik_private.job j where j.job_id=old)); end if;
+ raise notice 'ok - a hosted job that fails is called for again ten minutes later, with no other job of its kind waiting, and its fifth failure ends it';
+ update fabrik_private.job_settings set hosted_on=true, hosted_function='source-pull' where kind='pull';
+ old:=fabrik_private.enqueue_job('hosted', 'pull', 'jobs_a', '{"source":"switched_off","object":"pages"}');
+ update fabrik_private.job set state='claimed', attempts=1, claimed_at=clock_timestamp()-interval '11 minutes' where job_id=old;
+ if fabrik_private.jobs_dispatch()<>0 then perform pg_temp.fail('the schedule called source-pull for a pull that no call takes', old); end if;
+ raise notice 'ok - nothing is called for a pull of a source that is no longer switched on';
+ update fabrik_private.job_settings set hosted_on=false where kind='pull';
  update fabrik_private.job_settings set hosted_on=false where kind='tidy';
+end $t$;
+
+do $t$
+declare one uuid; got jsonb; n int;
+begin
+ perform pg_temp.clear();
+ if fabrik_private.graph_reader_on() then perform pg_temp.fail('this check needs the graph reader off', 'on'::text); end if;
+ one:=fabrik_private.enqueue_job('hosted', 'triage', 'jobs_a', '{"items":[]}');
+ perform fabrik_private.claim_hosted_job('triage');
+ perform fabrik_private.finish_hosted_job(one, '{}', 'Claude did not answer');
+ update fabrik_private.job set claimed_at=clock_timestamp()-interval '11 minutes' where job_id=one;
+ for i in 1..2 loop
+  n:=fabrik_private.jobs_dispatch();
+  if n<>0 then perform pg_temp.fail('with the graph reader off, minute '||i||' called it for a triage job it does not take', n); end if;
+ end loop;
+ got:=pg_temp.as_person('pat', $q$select fabrik.fabrik_claim_job('session', array['triage'])$q$);
+ if got->'job'->>'job_id' is distinct from one::text or got->'job'->>'attempt' is distinct from '2' then
+  perform pg_temp.fail('a triage job that failed once, before the graph reader went off, did not move to a session', (select to_jsonb(j) from fabrik_private.job j where j.job_id=one)); end if;
+ raise notice 'ok - with the graph reader off, a triage job that failed once moves to a session, and nothing is called for it';
 end $t$;
 
 do $t$
