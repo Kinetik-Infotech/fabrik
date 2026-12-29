@@ -45,11 +45,13 @@ A greeting is plain text of at most 600 characters. It keeps its line breaks, an
 
 An agent may have up to 4 quick questions. Its chat page shows them as buttons above the question box. A press sends that question as if the visitor had typed it. The buttons go once the visitor asks anything, and come back only if that question got no answer.
 
+After each answer, the page shows one follow-up question as a button in the same place. The agent chooses it from the question, its answer and KNOWLEDGE.md, so there is nothing to set or approve. It suggests none when it declines, or when nothing in KNOWLEDGE.md fits. When the owner wants no follow-up questions, add "Suggest no next question." to INSTRUCTIONS.md, as section 2 says.
+
 Offer the owner 3 or 4 for an agent visitors open first. Each is a question a visitor would ask, in their words, at most 100 characters, and its answer is in KNOWLEDGE.md. Don't list example questions in the greeting too. Show the owner the questions and save them with `public_agent_create` or `public_agent_change`, as the list `questions`, once they approve. The list replaces every question the agent had, so give the whole list. The page shows them once `chat-page` runs again, as section 4 says.
 
 ## 2. INSTRUCTIONS.md
 
-fabrik adds no rules of its own, so the owner decides everything in INSTRUCTIONS.md, its rules included. The starting text has five rules:
+fabrik adds one rule of its own, which asks the agent for the follow-up question in section 1b. The owner decides everything else in INSTRUCTIONS.md, its rules included. The starting text has five rules:
 
 - The agent answers visitors' questions on the owner's website.
 - It answers only from KNOWLEDGE.md, and otherwise says it doesn't know and suggests contacting the owner.
@@ -110,6 +112,7 @@ Every build of the pages meets these rules, and a change to the pages keeps them
 - The tab's icon is the brand's icon. With no icon, it is a logo about as tall as it is wide. In place of a wider logo, it is the look's mark. The header always shows the logo.
 - An agent with a greeting opens a new conversation with it, as its first answer with the logo, without calling Claude. A conversation the tab kept shows the greeting once, where it was, and no greeting is added over it. The greeting is never sent to Claude or kept with the conversations. An agent with no greeting opens with an empty chat.
 - An agent with quick questions shows them as buttons above the question box until the visitor asks something. A press sends the question, waiting up to 10 seconds for the Turnstile check. An agent with none shows no buttons.
+- After an answer, the follow-up question the agent suggests shows as a button in the same place. The next question replaces it, and a conversation the tab kept shows it again. The visitor never sees it in the answer, and it isn't kept with the conversations.
 
 These steps need a computer with the fabrik plugin. Without the plugin there is no step: the owner puts the pages up from a Code session on their computer.
 

@@ -201,7 +201,7 @@ const instructionsGet = tool({
 const instructionsSave = tool({
   name: "public_instructions_save",
   description: "Replace a public agent's INSTRUCTIONS.md with the Markdown given, at most 20,000 characters. It may be empty, and " +
-    "then the agent has no instructions. The file before it is not kept. fabrik adds no rules of its own. Administrators only.",
+    "then the agent has no instructions. The file before it is not kept. fabrik adds one rule of its own, for the follow-up question the page shows after an answer. Administrators only.",
   input: z.object({ agent: AGENT, text: z.string() }),
   run: (ctx, { agent, text }) => run(ctx, { action: "instructions_save", agent, text }),
 });

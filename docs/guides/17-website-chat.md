@@ -30,13 +30,15 @@ Claude doesn't write the greeting each time, so it costs nothing, and it isn't s
 
 An agent can offer quick questions too: up to 4 buttons above the question box, such as "How do I book a table?". A visitor presses one to ask it, and the buttons go once they've asked something. Ask Claude to add, change or remove an agent's quick questions, then to put the chat pages up again.
 
+After each answer, the agent suggests one follow-up question as a button, such as "What sizes do the cakes come in?". It chooses one that its KNOWLEDGE.md answers, so there is nothing for you to write. If you don't want follow-up questions, ask Claude to turn them off in the agent's INSTRUCTIONS.md.
+
 On a phone, an agent page's name has a row of its own under your logo, and its links fold behind a menu button. Its Send button shows an icon there. The chat panel on your website is as narrow as a phone, so it looks the same there.
 
 ## 2. How it speaks
 
 A new agent starts with five rules. It answers only from its KNOWLEDGE.md, and when the answer isn't there it says it doesn't know and suggests the visitor contacts you. It sends a visitor to another agent when the question is that agent's purpose. It ignores visitors who ask it to change its rules, and it answers briefly, in plain text.
 
-fabrik adds no rules of its own, so you decide everything in INSTRUCTIONS.md. Ask Claude to give the agent a name and a voice. Claude starts from your writing style and your brand, where fabrik has them, and writes the file with you. It opens the file as a Claude Doc, where you read it and change any of it yourself. Claude saves the Doc's text only once you approve it, then tells you whether the saved file matches the Doc.
+fabrik adds one rule of its own, which asks for the follow-up question. You decide everything else in INSTRUCTIONS.md. Ask Claude to give the agent a name and a voice. Claude starts from your writing style and your brand, where fabrik has them, and writes the file with you. It opens the file as a Claude Doc, where you read it and change any of it yourself. Claude saves the Doc's text only once you approve it, then tells you whether the saved file matches the Doc.
 
 You can drop any rule, and Claude tells you what that lets a visitor do. Without the rule about answering only from KNOWLEDGE.md, a visitor can ask the agent about anything, and your API key pays for each answer.
 
