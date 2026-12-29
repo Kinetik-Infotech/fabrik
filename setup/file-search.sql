@@ -618,6 +618,8 @@ create or replace function file_search.purge_record(p_record_id uuid) returns in
 language plpgsql volatile set search_path=pg_catalog as $$
 declare n integer;
 begin
+ perform 1 from file_search.file_version v where v.record_id=p_record_id
+ order by v.queued_at<(select max(n.queued_at) from file_search.file_version n where n.record_id=p_record_id), v.version_id for update;
  perform 1 from file_search.chunk c where c.record_id=p_record_id order by c.chunk_id for update;
  delete from file_search.chunk where record_id=p_record_id;
  get diagnostics n=row_count;
@@ -1716,6 +1718,11 @@ begin
  select coalesce(jsonb_object_agg(x.k, x.entity_id), '{}'::jsonb) into keys from (
   select distinct on (file_search.graph_key(s.name)) file_search.graph_key(s.name) as k, s.entity_id
   from file_search.entity_source s where s.chunk_id=p_chunk order by file_search.graph_key(s.name), s.saved_at, s.entity_id) x;
+ perform file_search.hold_names(jsonb_build_array(jsonb_build_object('relations', rels, 'entities', ents||(
+  select coalesce(jsonb_agg(jsonb_build_object('name', n.name, 'type', n.entity_type)), '[]'::jsonb)
+  from jsonb_each_text(keys) h join file_search.entity n on n.entity_id=h.value::uuid
+  where h.key in (select file_search.graph_key(x->>w) from jsonb_array_elements(rels) x, unnest(array['source','target']) w)
+   and h.key not in (select file_search.graph_key(x->>'name') from jsonb_array_elements(ents) x)))));
  for e in select jsonb_build_object('name', min(x->>'name'), 'type', min(x->>'type'),
    'description', string_agg(btrim(x->>'description'), ' ' order by o))
   from jsonb_array_elements(ents) with ordinality t(x, o)
@@ -1727,12 +1734,14 @@ begin
    raise exception 'Each entity has a description of 1 to 2,000 characters: %', e->>'name' using errcode='22023'; end if;
   k:=file_search.graph_key(e->>'name');
   if given ? k then raise exception 'Two entities in this chunk share the name "%": give each a different name', e->>'name' using errcode='22023'; end if;
-  insert into file_search.entity(name, name_key, entity_type, type_key)
-  values (btrim(e->>'name'), k, btrim(e->>'type'), file_search.graph_key(e->>'type'))
-  on conflict (name_key, type_key) do nothing returning entity_id into eid;
-  if eid is null then
-   select entity_id into eid from file_search.entity where name_key=k and type_key=file_search.graph_key(e->>'type');
-  end if;
+  loop
+   insert into file_search.entity(name, name_key, entity_type, type_key)
+   values (btrim(e->>'name'), k, btrim(e->>'type'), file_search.graph_key(e->>'type'))
+   on conflict (name_key, type_key) do nothing returning entity_id into eid;
+   exit when eid is not null;
+   select entity_id into eid from file_search.entity where name_key=k and type_key=file_search.graph_key(e->>'type') for key share;
+   exit when eid is not null;
+  end loop;
   insert into file_search.entity_source(entity_id, chunk_id, object_id, name, entity_type, description, saved_by, saved_by_name)
   values (eid, p_chunk, c.object_id, btrim(e->>'name'), btrim(e->>'type'), btrim(e->>'description'), p_saved_by, p_saved_by_name)
   on conflict (entity_id, chunk_id) do nothing;
@@ -1752,16 +1761,14 @@ begin
   select coalesce(array_agg(distinct lower(btrim(w))) filter (where btrim(w)<>''), '{}') into kw
   from jsonb_array_elements_text(case jsonb_typeof(r->'keywords') when 'array' then r->'keywords'
    when 'string' then to_jsonb(string_to_array(r->>'keywords', ',')) else '[]'::jsonb end) w;
-  select relation_id into rid from file_search.relation
-  where least(source_id, target_id)=least(a, b) and greatest(source_id, target_id)=greatest(a, b);
-  if rid is null then
+  loop
+   select relation_id into rid from file_search.relation
+   where least(source_id, target_id)=least(a, b) and greatest(source_id, target_id)=greatest(a, b) for key share;
+   exit when rid is not null;
    insert into file_search.relation(source_id, target_id) values (a, b)
    on conflict (least(source_id, target_id), greatest(source_id, target_id)) do nothing returning relation_id into rid;
-   if rid is null then
-    select relation_id into rid from file_search.relation
-    where least(source_id, target_id)=least(a, b) and greatest(source_id, target_id)=greatest(a, b);
-   end if;
-  end if;
+   exit when rid is not null;
+  end loop;
   insert into file_search.relation_source(relation_id, chunk_id, object_id, keywords, description, saved_by, saved_by_name)
   values (rid, p_chunk, c.object_id, kw, btrim(r->>'description'), p_saved_by, p_saved_by_name)
   on conflict (relation_id, chunk_id) do nothing;

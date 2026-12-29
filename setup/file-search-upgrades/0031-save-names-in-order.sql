@@ -147,6 +147,90 @@ begin
   'replaced', coalesce(p_replace, false));
 end $$;
 
+create or replace function file_search.add_extraction(p_chunk uuid, p_entities jsonb, p_relations jsonb,
+ p_saved_by uuid, p_saved_by_name text) returns jsonb
+language plpgsql volatile set search_path=pg_catalog as $$
+declare c record; e jsonb; r jsonb; ents jsonb:=coalesce(p_entities, '[]'::jsonb); rels jsonb:=coalesce(p_relations, '[]'::jsonb);
+ eid uuid; rid uuid; a uuid; b uuid; kw text[]; n_e integer:=0; n_r integer:=0; k text; keys jsonb:='{}'::jsonb; given jsonb:='{}'::jsonb;
+ n integer; held_e integer; held_r integer;
+begin
+ if p_saved_by is null then raise exception 'Name who saved the extraction' using errcode='22023'; end if;
+ if jsonb_typeof(ents)<>'array' or jsonb_typeof(rels)<>'array' then raise exception 'Entities and relations are each a list' using errcode='22023'; end if;
+ if jsonb_array_length(ents)>100 or jsonb_array_length(rels)>200 then
+  raise exception 'A chunk takes at most 100 entities and 200 relations' using errcode='22023'; end if;
+ select k.chunk_id, k.object_id, k.withheld, v.state as version_state into c from file_search.chunk k join file_search.file_version v on v.version_id=k.version_id
+  where k.chunk_id=p_chunk for update of k;
+ if c.chunk_id is null or c.object_id is null or c.version_state in ('retired','purged') then raise exception 'No such chunk' using errcode='22023'; end if;
+ if c.withheld then return jsonb_build_object('chunk_id', p_chunk, 'saved', false, 'reason', 'This chunk is withheld from the graph'); end if;
+ if not exists (select 1 from file_search.chunk_extraction where chunk_id=p_chunk) then
+  raise exception 'This chunk is not read yet: save its extraction first' using errcode='22023'; end if;
+ select coalesce(jsonb_object_agg(x.k, x.entity_id), '{}'::jsonb) into keys from (
+  select distinct on (file_search.graph_key(s.name)) file_search.graph_key(s.name) as k, s.entity_id
+  from file_search.entity_source s where s.chunk_id=p_chunk order by file_search.graph_key(s.name), s.saved_at, s.entity_id) x;
+ perform file_search.hold_names(jsonb_build_array(jsonb_build_object('relations', rels, 'entities', ents||(
+  select coalesce(jsonb_agg(jsonb_build_object('name', n.name, 'type', n.entity_type)), '[]'::jsonb)
+  from jsonb_each_text(keys) h join file_search.entity n on n.entity_id=h.value::uuid
+  where h.key in (select file_search.graph_key(x->>w) from jsonb_array_elements(rels) x, unnest(array['source','target']) w)
+   and h.key not in (select file_search.graph_key(x->>'name') from jsonb_array_elements(ents) x)))));
+ for e in select jsonb_build_object('name', min(x->>'name'), 'type', min(x->>'type'),
+   'description', string_agg(btrim(x->>'description'), ' ' order by o))
+  from jsonb_array_elements(ents) with ordinality t(x, o)
+  group by file_search.graph_key(x->>'name'), file_search.graph_key(x->>'type') loop
+  if length(btrim(coalesce(e->>'name', ''))) not between 1 and 200 or length(btrim(coalesce(e->>'type', ''))) not between 1 and 100
+   or file_search.graph_key(e->>'name')='' or file_search.graph_key(e->>'type')='' then
+   raise exception 'Each entity has a name of 1 to 200 characters and a type of 1 to 100' using errcode='22023'; end if;
+  if length(btrim(coalesce(e->>'description', ''))) not between 1 and 2000 then
+   raise exception 'Each entity has a description of 1 to 2,000 characters: %', e->>'name' using errcode='22023'; end if;
+  k:=file_search.graph_key(e->>'name');
+  if given ? k then raise exception 'Two entities in this chunk share the name "%": give each a different name', e->>'name' using errcode='22023'; end if;
+  loop
+   insert into file_search.entity(name, name_key, entity_type, type_key)
+   values (btrim(e->>'name'), k, btrim(e->>'type'), file_search.graph_key(e->>'type'))
+   on conflict (name_key, type_key) do nothing returning entity_id into eid;
+   exit when eid is not null;
+   select entity_id into eid from file_search.entity where name_key=k and type_key=file_search.graph_key(e->>'type') for key share;
+   exit when eid is not null;
+  end loop;
+  insert into file_search.entity_source(entity_id, chunk_id, object_id, name, entity_type, description, saved_by, saved_by_name)
+  values (eid, p_chunk, c.object_id, btrim(e->>'name'), btrim(e->>'type'), btrim(e->>'description'), p_saved_by, p_saved_by_name)
+  on conflict (entity_id, chunk_id) do nothing;
+  get diagnostics n=row_count;
+  n_e:=n_e+n;
+  given:=given||jsonb_build_object(k, eid);
+ end loop;
+ keys:=keys||given;
+ for r in select x from jsonb_array_elements(rels) x loop
+  a:=(keys->>file_search.graph_key(r->>'source'))::uuid;
+  b:=(keys->>file_search.graph_key(r->>'target'))::uuid;
+  if a is null or b is null then
+   raise exception 'A relation names an entity this chunk does not: % to %', r->>'source', r->>'target' using errcode='22023'; end if;
+  if a=b then raise exception 'A relation joins two different entities: %', r->>'source' using errcode='22023'; end if;
+  if length(btrim(coalesce(r->>'description', ''))) not between 1 and 2000 then
+   raise exception 'Each relation has a description of 1 to 2,000 characters: % to %', r->>'source', r->>'target' using errcode='22023'; end if;
+  select coalesce(array_agg(distinct lower(btrim(w))) filter (where btrim(w)<>''), '{}') into kw
+  from jsonb_array_elements_text(case jsonb_typeof(r->'keywords') when 'array' then r->'keywords'
+   when 'string' then to_jsonb(string_to_array(r->>'keywords', ',')) else '[]'::jsonb end) w;
+  loop
+   select relation_id into rid from file_search.relation
+   where least(source_id, target_id)=least(a, b) and greatest(source_id, target_id)=greatest(a, b) for key share;
+   exit when rid is not null;
+   insert into file_search.relation(source_id, target_id) values (a, b)
+   on conflict (least(source_id, target_id), greatest(source_id, target_id)) do nothing returning relation_id into rid;
+   exit when rid is not null;
+  end loop;
+  insert into file_search.relation_source(relation_id, chunk_id, object_id, keywords, description, saved_by, saved_by_name)
+  values (rid, p_chunk, c.object_id, kw, btrim(r->>'description'), p_saved_by, p_saved_by_name)
+  on conflict (relation_id, chunk_id) do nothing;
+  get diagnostics n=row_count;
+  n_r:=n_r+n;
+ end loop;
+ select count(*) into held_e from file_search.entity_source where chunk_id=p_chunk;
+ select count(*) into held_r from file_search.relation_source where chunk_id=p_chunk;
+ update file_search.chunk_extraction set entities=held_e, relations=held_r where chunk_id=p_chunk;
+ return jsonb_build_object('chunk_id', p_chunk, 'saved', true, 'added_entities', n_e, 'added_relations', n_r,
+  'entities', held_e, 'relations', held_r);
+end $$;
+
 create or replace function file_search.delete_unsupported_of(p_entities uuid[], p_relations uuid[]) returns integer
 language plpgsql volatile set search_path=pg_catalog as $$
 declare n integer; m integer; ents uuid[]; rels uuid[];
@@ -196,6 +280,8 @@ create or replace function file_search.purge_record(p_record_id uuid) returns in
 language plpgsql volatile set search_path=pg_catalog as $$
 declare n integer;
 begin
+ perform 1 from file_search.file_version v where v.record_id=p_record_id
+ order by v.queued_at<(select max(n.queued_at) from file_search.file_version n where n.record_id=p_record_id), v.version_id for update;
  perform 1 from file_search.chunk c where c.record_id=p_record_id order by c.chunk_id for update;
  delete from file_search.chunk where record_id=p_record_id;
  get diagnostics n=row_count;
@@ -360,6 +446,7 @@ begin
 end $$;
 
 revoke all on function file_search.hold_names(jsonb), file_search.save_extraction(uuid,jsonb,jsonb,uuid,text,boolean),
+ file_search.add_extraction(uuid,jsonb,jsonb,uuid,text),
  file_search.delete_unsupported_of(uuid[],uuid[]), file_search.delete_unsupported(), file_search.purge(uuid), file_search.purge_record(uuid),
  file_search.requeue_stale(smallint), file_search.retire_chunks(uuid), file_search.chunks_follow_content(uuid,text),
  file_search.drop_replaced(uuid), file_search.close_graph_batch(uuid,jsonb,jsonb,uuid,text) from public, anon, authenticated;

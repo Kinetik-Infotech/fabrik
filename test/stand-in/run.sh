@@ -643,6 +643,46 @@ d1 extracted 1, d2 retired 0" ] || { echo "FAIL a first content back before the 
   rq -c "select links.make('entities');" -c "select links.purge();" -c "select links.claim('near', 'far');" -c "select links.record(links.read_of('near', 'Alder Kiln'),
    links.read_of('far', 'Beech Glaze', 'Cedar Tools')#-'{entities,0,description}');" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
   refused "$what"
+
+  note_deleted() {
+    rq -c "begin;" -c "select 1 from file_search.file_version where record_id=(select record_id from links.note) and state='waiting' for update;" -c "$(hold blocked)" \
+      -c "select links.read_note();" -c "commit;" >"$WORK/first" 2>&1 & first=$!
+    held
+    rq -c "set statement_timeout='30s';" -c "select links.delete_note();" >"$WORK/second" 2>&1
+    ended_well "$1: the deletion ended in an error" $? "$WORK/second"
+    wait "$first"; ended_well "$1: the read ended in an error" $? "$WORK/first"
+    got=$(rq -c "select links.note_left();" 2>&1)
+    if [ "$got" = "purged, 0 parts, 0 sections" ]; then echo "ok - $1 leaves none of its text: $got"; else echo "FAIL $1 leaves none of its text: $got"; lost=yes; fi
+  }
+  rq -c "select links.save_note('First text');" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+  note_deleted "a record deleted while its first text is read"
+  rq -c "select links.save_note('First text');" -c "select links.read_note();" -c "select links.change_note('Second text');" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+  note_deleted "a record deleted while its newer text is read"
+
+  what="a name a person adds to a part while a deletion takes it"
+  rq -c "select links.make('entities');" -c "select links.purge();" -c "select links.close_batch(links.read_of('kept', 'Alder Kiln'));" \
+    -c "insert into file_search.entity(name, name_key, entity_type, type_key) values ('Beech Glaze', 'beech glaze', 'company', 'company');" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+  rq -c "begin;" -c "select 1 from file_search.entity where name='Beech Glaze' for update;" -c "$(hold blocked)" -c "select file_search.delete_unsupported();" -c "commit;" >"$WORK/first" 2>&1 & first=$!
+  held
+  rq -c "set statement_timeout='30s';" -c "select links.add_to('kept', links.read_of('kept', 'Beech Glaze')->'entities', '[]');" >"$WORK/second" 2>&1
+  ended_well "$what: the addition ended in an error" $? "$WORK/second"
+  wait "$first"; ended_well "$what: the deletion ended in an error" $? "$WORK/first"
+  left "$what" "kept 2 entities 0 relations, graph 2 entities 0 relations"
+
+  what="the same relations a person and a graph reader's batch add in a different order"
+  rq -c "select links.make('entities');" -c "select links.purge();" \
+    -c "select links.close_batch(links.read_of('kept', 'Alder Kiln', 'Beech Glaze', 'Cedar Tools', 'Walnut Glaze')||'{\"relations\": []}');" >"$WORK/out" 2>&1 || { cat "$WORK/out"; exit 1; }
+  rq -c "begin;" -c "select links.join_pair(links.pair(2));" -c "$(hold)" -c "rollback;" >"$WORK/pause" 2>&1 & pause=$!
+  held
+  rq -c "set statement_timeout='30s';" -c "select links.add_to('kept', '[]', links.joined(links.pair(3), links.pair(2), links.pair(1)));" >"$WORK/first" 2>&1 & first=$!
+  locked 1
+  rq -c "set statement_timeout='30s';" -c "select links.close_batch(links.read_of('near', 'Alder Kiln', 'Beech Glaze', 'Cedar Tools', 'Walnut Glaze')||jsonb_build_object('relations', links.joined(links.pair(1), links.pair(3))));" >"$WORK/second" 2>&1 & second=$!
+  locked 2
+  release
+  wait "$pause"
+  wait "$first"; ended_well "$what: the addition ended in an error" $? "$WORK/first"
+  wait "$second"; ended_well "$what: the batch ended in an error" $? "$WORK/second"
+  left "$what" "kept 4 entities 3 relations, graph 4 entities 3 relations"
   [ -z "$lost" ] || exit 1
 }
 

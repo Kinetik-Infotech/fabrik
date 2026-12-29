@@ -220,3 +220,80 @@ begin
  delete from storage.objects where id=o;
  perform file_search.purge(o);
 end $$;
+
+create table links.administrator(auth uuid, actor uuid);
+create table links.note(record_id uuid);
+do $f$
+declare a uuid;
+begin
+ select actor_id into a from fabrik.actor where display_name='Links check administrator';
+ perform fabrik_private.provision_grant(a, gen_random_uuid(), a, (select scope_id from fabrik.scope where code='links'), array['evidence'], null::uuid,
+  array['read','delete'], null::timestamptz, 'Links check', false);
+ insert into links.administrator select auth_user_id, a from fabrik.actor where actor_id=a;
+end $f$;
+
+create function links.as_person(p_auth uuid, p_sql text) returns jsonb language plpgsql volatile as $$
+declare got jsonb;
+begin
+ perform set_config('request.jwt.claims', jsonb_build_object('sub', p_auth, 'role', 'authenticated')::text, true);
+ set local role authenticated;
+ execute p_sql into got;
+ set local role postgres;
+ return got;
+end $$;
+
+create function links.save_note(p_text text) returns void language plpgsql volatile as $$
+declare got jsonb;
+begin
+ got:=links.as_person((select auth from links.person), format('select fabrik.fabrik_add_record(''Links'', ''evidence'', ''Kiln note'', ''Links check'', %L)',
+  jsonb_build_object('summary', p_text, 'source_reference', 'Links check', 'source_date', '2026-01-05', 'standing', 'stated', 'limitations', 'Made up')));
+ delete from links.note;
+ insert into links.note values ((got->>'record_id')::uuid);
+end $$;
+
+create function links.change_note(p_text text) returns void language plpgsql volatile as $$
+begin
+ perform links.as_person((select auth from links.person), format('select fabrik.fabrik_change_record(%L, ''Links check'', %L)',
+  (select record_id from links.note), jsonb_build_object('summary', p_text)));
+end $$;
+
+create function links.read_note() returns void language plpgsql volatile as $$
+begin
+ perform file_search.record_file_text(v.version_id, 'extracted', '[{"ordinal":0,"body":"The note","section":0}]', null, '[{"ordinal":0,"body":"The note"}]')
+ from file_search.file_version v where v.record_id=(select record_id from links.note) and v.state='waiting';
+end $$;
+
+create function links.delete_note() returns void language plpgsql volatile as $$
+declare h uuid; a uuid; req jsonb; appr jsonb;
+begin
+ select auth, actor into h, a from links.administrator;
+ req:=jsonb_set(links.as_person(h, format('select fabrik.fabrik_preview_deletion(%L::uuid)', (select record_id from links.note)))->'request', '{reason}', '"Links check"');
+ appr:=links.as_person(h, format('select fabrik.fabrik_approve_change(gen_random_uuid(), %L::uuid, %L::jsonb, clock_timestamp()+interval ''1 hour'', ''Links check'')', a, req));
+ perform links.as_person(h, format('select fabrik.fabrik_delete_record(%L::jsonb, %L::uuid)', req, appr->>'authorisation_id'));
+end $$;
+
+create function links.note_left() returns text language sql volatile as $$
+ select format('%s, %s parts, %s sections', (select string_agg(distinct v.state, ', ') from file_search.file_version v where v.record_id=n.record_id),
+  (select count(*) from file_search.chunk c join file_search.file_version v on v.version_id=c.version_id where v.record_id=n.record_id),
+  (select count(*) from file_search.section s join file_search.file_version v on v.version_id=s.version_id where v.record_id=n.record_id)) from links.note n
+$$;
+
+create function links.joined(variadic p_pairs text[]) returns jsonb language sql immutable as $$
+ select jsonb_agg(jsonb_build_object('source', split_part(n, ' to ', 1), 'target', split_part(n, ' to ', 2), 'relationship', 'supplies', 'keywords', '["supplies"]'::jsonb,
+  'description', 'Supplies it.') order by o) from unnest(p_pairs) with ordinality u(n, o)
+$$;
+
+create function links.add_to(p_name text, p_entities jsonb, p_relations jsonb) returns jsonb language sql volatile as $$
+ select links.as_person((select auth from links.person), format('select fabrik.fabrik_add_extraction(%L, %L, %L)', links.chunk_of(p_name), p_entities, p_relations))
+$$;
+
+create function links.pair(p_place integer) returns text language sql volatile as $$
+ select a.name||' to '||b.name from file_search.entity a, file_search.entity b
+ where (a.name, b.name) in (('Alder Kiln', 'Beech Glaze'), ('Cedar Tools', 'Walnut Glaze'), ('Alder Kiln', 'Cedar Tools'))
+ order by least(a.entity_id, b.entity_id), greatest(a.entity_id, b.entity_id) offset p_place-1 limit 1
+$$;
+
+create function links.join_pair(p_pair text) returns void language sql volatile as $$
+ insert into file_search.relation(source_id, target_id) select a.entity_id, b.entity_id from file_search.entity a, file_search.entity b
+ where a.name=split_part(p_pair, ' to ', 1) and b.name=split_part(p_pair, ' to ', 2)
+$$;
