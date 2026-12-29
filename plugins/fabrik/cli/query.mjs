@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { readCopies } from "./lib/copy-types.mjs";
 import { ident, literal, literals, openDatabase, ROW_GROUP_SIZE } from "./lib/duckdb.mjs";
 
 export const QUERY_USAGE = `Usage: node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
@@ -51,9 +52,8 @@ export async function openCopies(db, storage, scope, object, view = "src", { key
   const paths = listed.map(f => f.path);
   if (!paths.length) return { files: 0, paths };
   const readable = await db.readable(storage, scope.bucket, paths);
-  const all = `read_parquet(${literals(readable)}, union_by_name = true, filename = 'fabrik_file')`;
-  const fields = key ? (await db.all(`SELECT column_name FROM (DESCRIBE SELECT * FROM ${all})`)).map(f => f.column_name) : [];
-  if (!key || !fields.includes(key)) {
+  const { from: all, names } = await readCopies(db, readable);
+  if (!key || !names.includes(key)) {
     await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file) FROM ${all}`);
     return { files: paths.length, paths };
   }
