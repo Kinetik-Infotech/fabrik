@@ -25,3 +25,10 @@ test("an agent with no greeting, or only spaces, has no data-greeting, as before
   const tags = scriptTags([{ slug: "a", name: "A" }, { slug: "b", name: "B", greeting: "" }, { slug: "c", name: "C", greeting: "  \n " }]);
   for (const slug of ["a", "b", "c"]) assert.equal(tags[slug], `<script src="../chat.js" data-address="${ADDRESS}" data-agent="${slug}">`);
 });
+
+test("an agent's quick questions are written into its page as data-questions, a JSON list, escaped, each on one line", () => {
+  const tags = scriptTags([{ slug: "main", name: "Ask us", questions: ["  What's \"new\" & <hot>?\n", "How do I\n book?", " "] }, { slug: "b", name: "B", questions: [] }]);
+  assert.equal(tags.main, `<script src="../chat.js" data-address="${ADDRESS}" data-agent="main" ` +
+    `data-questions="[&quot;What's \\&quot;new\\&quot; &amp; <hot>?&quot;,&quot;How do I book?&quot;]">`);
+  assert.equal(tags.b, `<script src="../chat.js" data-address="${ADDRESS}" data-agent="b">`);
+});

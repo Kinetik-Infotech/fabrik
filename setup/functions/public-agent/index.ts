@@ -23,6 +23,7 @@ const MAX_KNOWLEDGE = 250_000;
 const MAX_INSTRUCTIONS = 20_000;
 const LOOKS = ["business", "fabrik", "beagle"];
 const MAX_GREETING = 600;
+const MAX_QUESTIONS = 4, MAX_QUICK = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_LIST = 500;
 const LIST = 50;
@@ -90,17 +91,18 @@ async function settings(): Promise<{ turnstile_sitekey: string | null; page: str
   const [s] = await sql`select turnstile_sitekey, page_address from fabrik_private.public_agent_setting where id`;
   return { turnstile_sitekey: s?.turnstile_sitekey ?? null, page: s?.page_address ?? null };
 }
-type Agent = { slug: string; name: string; purpose: string; topic: string; greeting: string; look: string; model: string; daily_cap_tokens: number };
+type Agent = { slug: string; name: string; purpose: string; topic: string; greeting: string; questions: string[]; look: string; model: string; daily_cap_tokens: number };
+const questionsOf = (kept: unknown) => String(kept ?? "").split("\n").filter(Boolean);
 async function agents(): Promise<(Agent & { today_tokens: number })[]> {
-  return (await sql`select a.slug, a.name, a.purpose, a.topic, a.greeting, a.look, a.model, a.daily_cap_tokens, coalesce(u.tokens, 0)::bigint as today_tokens
+  return (await sql`select a.slug, a.name, a.purpose, a.topic, a.greeting, a.questions, a.look, a.model, a.daily_cap_tokens, coalesce(u.tokens, 0)::bigint as today_tokens
     from fabrik_private.public_agent a left join fabrik_private.public_agent_usage u on u.slug = a.slug and u.day = (now() at time zone 'utc')::date
-    order by a.created_at, a.slug`).map((a) => ({ ...a, today_tokens: Number(a.today_tokens) })) as (Agent & { today_tokens: number })[];
+    order by a.created_at, a.slug`).map((a) => ({ ...a, questions: questionsOf(a.questions), today_tokens: Number(a.today_tokens) })) as (Agent & { today_tokens: number })[];
 }
 async function agentOf(given: unknown): Promise<Agent> {
   const slug = typeof given === "string" ? given : "";
-  const [a] = SLUG.test(slug) ? await sql`select slug, name, purpose, topic, greeting, look, model, daily_cap_tokens from fabrik_private.public_agent where slug = ${slug}` : [];
+  const [a] = SLUG.test(slug) ? await sql`select slug, name, purpose, topic, greeting, questions, look, model, daily_cap_tokens from fabrik_private.public_agent where slug = ${slug}` : [];
   if (!a) throw refuse(404, `fabrik has no public agent ${JSON.stringify(slug)}.`);
-  return a as Agent;
+  return { ...a, questions: questionsOf(a.questions) } as Agent;
 }
 
 async function read(file: string): Promise<string | null> {
@@ -441,6 +443,10 @@ async function agentFields(args: Record<string, unknown>) {
     throw refuse(400, "topic is the topic the chat pages list the agent under, at most 80 characters, or empty for none.");
   if (greeting !== undefined && (typeof greeting !== "string" || greeting.length > MAX_GREETING))
     throw refuse(400, `greeting is the agent's first message in a new conversation, plain text of at most ${MAX_GREETING} characters, or empty for none.`);
+  const questions = Array.isArray(args.questions) ? args.questions.map(line) : args.questions;
+  if (questions !== undefined && (!Array.isArray(questions) || questions.length > MAX_QUESTIONS || new Set(questions).size !== questions.length
+    || questions.some((q) => typeof q !== "string" || q.length < 1 || q.length > MAX_QUICK)))
+    throw refuse(400, `questions is a list of up to ${MAX_QUESTIONS} different questions, each 1 to ${MAX_QUICK} characters, or an empty list for none.`);
   const look = args.look;
   if (look !== undefined && (typeof look !== "string" || !LOOKS.includes(look)))
     throw refuse(400, `look is how the agent's chat page looks: ${LOOKS.join(", ")}. business takes the Brand record's look, and fabrik and beagle take their own.`);
@@ -456,7 +462,7 @@ async function agentFields(args: Record<string, unknown>) {
     });
   }
   return { name: typeof name === "string" ? name : null, purpose: typeof purpose === "string" ? purpose : null, topic: typeof topic === "string" ? topic : null,
-    greeting: typeof greeting === "string" ? greeting : null, look: typeof look === "string" ? look : null,
+    greeting: typeof greeting === "string" ? greeting : null, questions: Array.isArray(questions) ? questions.join("\n") : null, look: typeof look === "string" ? look : null,
     model: typeof model === "string" ? model : null, cap: typeof cap === "number" ? cap : null };
 }
 
@@ -469,8 +475,8 @@ async function createAgent(args: Record<string, unknown>) {
   if (!SLUG.test(slug)) throw refuse(400, "agent is the new agent's slug: 1 to 40 characters of a to z, 0 to 9 and hyphens.");
   if (typeof args.name !== "string") throw refuse(400, "Give the new agent's name as name.");
   const f = await agentFields(args);
-  const [made] = await sql`insert into fabrik_private.public_agent(slug, name, purpose, topic, greeting, look, model, daily_cap_tokens)
-    values (${slug}, ${f.name}, ${f.purpose ?? ""}, ${f.topic ?? ""}, ${f.greeting ?? ""}, ${f.look ?? "business"}, coalesce(${f.model}::text, ${DEFAULT_MODEL}), coalesce(${f.cap}::integer, ${DEFAULT_CAP}))
+  const [made] = await sql`insert into fabrik_private.public_agent(slug, name, purpose, topic, greeting, questions, look, model, daily_cap_tokens)
+    values (${slug}, ${f.name}, ${f.purpose ?? ""}, ${f.topic ?? ""}, ${f.greeting ?? ""}, ${f.questions ?? ""}, ${f.look ?? "business"}, coalesce(${f.model}::text, ${DEFAULT_MODEL}), coalesce(${f.cap}::integer, ${DEFAULT_CAP}))
     on conflict (slug) do nothing returning slug`;
   if (!made) throw refuse(409, `fabrik already has a public agent ${slug}. Nothing was changed.`);
   if ((await read(instructionsFile(slug))) === null) await write(instructionsFile(slug), STARTING);
@@ -482,7 +488,7 @@ async function changeAgent(args: Record<string, unknown>) {
   const agent = await agentOf(args.agent);
   const f = await agentFields(args);
   await sql`update fabrik_private.public_agent set name = coalesce(${f.name}::text, name), purpose = coalesce(${f.purpose}::text, purpose),
-    topic = coalesce(${f.topic}::text, topic), greeting = coalesce(${f.greeting}::text, greeting), look = coalesce(${f.look}::text, look),
+    topic = coalesce(${f.topic}::text, topic), greeting = coalesce(${f.greeting}::text, greeting), questions = coalesce(${f.questions}::text, questions), look = coalesce(${f.look}::text, look),
     model = coalesce(${f.model}::text, model), daily_cap_tokens = coalesce(${f.cap}::integer, daily_cap_tokens), updated_at = now()
     where slug = ${agent.slug}`;
   if (f.name !== null || f.purpose !== null) await writeAgents();

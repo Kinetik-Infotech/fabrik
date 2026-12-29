@@ -112,6 +112,7 @@ export const MOST_LINKED = 12;
 const byText = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true }) || (a < b ? -1 : a > b ? 1 : 0);
 const topicOf = a => String(a?.topic ?? "").replace(/\s+/g, " ").trim();
 const greetingOf = a => String(a?.greeting ?? "").replace(/\r\n?/g, "\n").trim();
+const questionsOf = a => (Array.isArray(a?.questions) ? a.questions : []).map(q => String(q ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
 const escAttribute = v => String(v ?? "").replace(/[&"]/g, c => (c === "&" ? "&amp;" : "&quot;"));
 
 export function topicGroups(agents) {
@@ -193,7 +194,8 @@ export function buildChatPage({ brand, address, folder, agents, project = "fabri
     writeFileSync(join(folder, a.slug, "index.html"), fill(template, {
       TITLE: esc(business ? `${a.name} | ${business}` : a.name), HEADING: d.heading(a.name), STYLE: d.style, LOGO: logoTo(d, main && main.slug !== a.slug && `../${main.slug}/`), ICON: d.icon, NAV: nav(a.slug),
       MAIN: '<div id="fabrik-chat"></div>', SCRIPT: `<script src="../chat.js" data-address="${esc(address)}" data-agent="${a.slug}"${business ? ` data-business="${esc(business)}"` : ""}` +
-        `${greetingOf(a) ? ` data-greeting="${escAttribute(greetingOf(a))}"` : ""}${d.marks}></script>`,
+        `${greetingOf(a) ? ` data-greeting="${escAttribute(greetingOf(a))}"` : ""}` +
+        `${questionsOf(a).length ? ` data-questions="${escAttribute(JSON.stringify(questionsOf(a)))}"` : ""}${d.marks}></script>`,
     }));
   }
   writeFileSync(join(folder, "chat.js"), readFileSync(join(SOURCE, "chat.js")));

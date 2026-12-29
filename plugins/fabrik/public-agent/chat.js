@@ -6,6 +6,9 @@
   var agent = script && script.getAttribute("data-agent");
   var business = script && (script.getAttribute("data-business") || "").trim();
   var greeting = script && (script.getAttribute("data-greeting") || "").trim();
+  var questions = [];
+  try { questions = JSON.parse(script.getAttribute("data-questions") || "[]"); } catch (e) { }
+  questions = Array.isArray(questions) ? questions.filter(function (q) { return typeof q === "string" && q.trim(); }) : [];
   var TURNS = 10, MAX_HISTORY = 8000, MAX_QUESTION = 2000, MAX_ANSWER = 4000;
   var turns = [];
   var conversation = null;
@@ -65,6 +68,9 @@
     ".fabrik-chat input[type=text] { flex: 1 1 12em; min-width: 0; padding: 6px 8px; font: inherit; }" +
     ".fabrik-chat button { padding: 6px 12px; font: inherit; }" +
     ".fabrik-chat button svg { display: none; }" +
+    ".fabrik-chat .quick { display: flex; flex-wrap: wrap; gap: 6px; }" +
+    ".fabrik-chat .quick[hidden] { display: none; }" +
+    ".fabrik-chat .quick button { text-align: left; }" +
     ".fabrik-chat p.kept { margin: 0; font-size: 0.85em; opacity: 0.75; }";
   document.head.appendChild(style);
 
@@ -84,7 +90,26 @@
   kept.className = "kept";
   kept.textContent = business ? business + " keeps this conversation to improve its answers." : "This conversation is kept to improve its answers.";
   form.appendChild(input); form.appendChild(send);
-  box.appendChild(list); box.appendChild(check); box.appendChild(form); box.appendChild(kept);
+  var quick = document.createElement("div"), picked = false;
+  quick.className = "quick"; quick.setAttribute("role", "group"); quick.setAttribute("aria-label", "Suggested questions");
+  function askPicked(tries) {
+    var checked = pass || (widget !== null && window.turnstile && window.turnstile.getResponse(widget));
+    if (!checked && !waiting && failures < FAILURES && tries > 0) { setTimeout(function () { askPicked(tries - 1); }, 250); return; }
+    picked = false;
+    send.click();
+  }
+  questions.forEach(function (text) {
+    var b = document.createElement("button");
+    b.type = "button"; b.textContent = text;
+    b.addEventListener("click", function () {
+      if (picked || send.disabled) return;
+      picked = true; input.value = text;
+      askPicked(40);
+    });
+    quick.appendChild(b);
+  });
+  function offerQuick() { quick.hidden = !questions.length || turns.length > 0 || form.hidden; }
+  box.appendChild(list); box.appendChild(quick); box.appendChild(check); box.appendChild(form); box.appendChild(kept);
 
   var LINK = /(https?:\/\/[^\s<>"']+|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
   function linked(li, text) {
@@ -128,7 +153,7 @@
     return li;
   }
 
-  if (!address) { line("This chat box needs data-address on its script tag.", "problem"); form.hidden = true; return; }
+  if (!address) { line("This chat box needs data-address on its script tag.", "problem"); form.hidden = true; quick.hidden = true; return; }
 
   function pairs(list) {
     if (!Array.isArray(list) || list.length % 2) return false;
@@ -156,6 +181,7 @@
   }
 
   var waiting = false, failures = 0, FAILURES = 3;
+  offerQuick();
   function again(delay) {
     setTimeout(function () { if (widget !== null && window.turnstile) window.turnstile.reset(widget); }, delay);
   }
@@ -189,6 +215,7 @@
     if (body.setup === "sitekey") {
       line("This chat isn't set up yet: fabrik has no Turnstile site key. Save it on the public agent card.", "a problem");
       form.hidden = true;
+      offerQuick();
       return;
     }
     if (typeof body.sitekey !== "string" || !body.sitekey) throw new Error("no site key");
@@ -197,6 +224,7 @@
   }).catch(function () {
     line("The assistant can't answer right now. Try again later.", "a problem");
     form.hidden = true;
+    offerQuick();
   });
 
   function fitting() {
@@ -264,6 +292,7 @@
     line(question, "q", asked);
     var mine = list.lastChild;
     input.value = "";
+    quick.hidden = true;
     send.disabled = true;
     var dots = thinking();
     var history = fitting();
@@ -323,6 +352,7 @@
       problem("The assistant can't be reached. Check your connection and try again.");
     }).then(function () {
       send.disabled = false;
+      offerQuick();
       if (!pass) again(0);
     });
   });
