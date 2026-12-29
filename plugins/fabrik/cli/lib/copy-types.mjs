@@ -1,0 +1,92 @@
+import { ident, literals } from "./duckdb.mjs";
+
+const NESTED = /[[(]|JSON/;
+const HOLDERS = ["struct", "list", "map"];
+const TIME_PARTS = ["dateTime", "date", "timeZone"];
+
+function leafKind({ type, converted_type: converted, logical_type: logical }) {
+  const is = (old, now) => (converted ?? "").startsWith(old) || (logical ?? "").startsWith(now);
+  if (is("JSON", "JsonType")) return "json";
+  if (is("UTF8", "StringType")) return "text";
+  if (is("TIMESTAMP", "TimestampType")) return "time";
+  if (is("DATE", "DateType")) return "date";
+  if (is("NULL", "NullType")) return "empty";
+  return type === "BOOLEAN" ? "boolean" : "number";
+}
+
+function shapeOf(node) {
+  if (node.converted_type === "LIST") return { kind: "list", of: shapeOf(node.children[0]?.children[0] ?? node.children[0]) };
+  if (node.converted_type === "MAP") return { kind: "map", of: shapeOf(node.children[0].children[1]) };
+  if (node.children.length) return { kind: "struct", fields: Object.fromEntries(node.children.map(c => [c.name, shapeOf(c)])) };
+  return { kind: leafKind(node) };
+}
+
+function columnShapes(rows) {
+  let at = 0;
+  const take = () => {
+    const row = rows[at++];
+    return { ...row, children: Array.from({ length: Number(row.num_children ?? 0) }, take) };
+  };
+  return shapeOf(take()).fields ?? {};
+}
+
+const held = shapes => shapes.filter(s => s && s.kind !== "empty");
+const kindsOf = shapes => new Set(held(shapes).map(s => s.kind));
+
+function clash(all) {
+  const shapes = held(all), kinds = kindsOf(shapes);
+  if (kinds.has("json")) return kinds.has("text");
+  if (!HOLDERS.some(kind => kinds.has(kind))) return false;
+  if (kinds.has("map") && [...kinds].every(kind => kind === "map" || kind === "struct")) {
+    const values = shapes.flatMap(s => s.kind === "map" ? [s.of] : Object.values(s.fields));
+    return clash(values) || (kinds.size > 1 && kindsOf(values).size > 1 && !kindsOf(values).has("json"));
+  }
+  if (kinds.size > 1) return true;
+  if (kinds.has("list")) return clash(shapes.map(s => s.of));
+  return [...new Set(shapes.flatMap(s => Object.keys(s.fields)))].some(name => clash(shapes.map(s => s.fields[name])));
+}
+
+const apart = shapes => clash(shapes) || kindsOf(shapes).size > 1;
+
+const isTime = shape => Object.entries(shape.fields).every(([name, part]) => TIME_PARTS.includes(name) && part.kind !== "json" && !HOLDERS.includes(part.kind));
+const timeText = value => `regexp_replace(regexp_replace(${value}::VARCHAR, '^(\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}:\\d{2}.*)$', '\\1T\\2'), '^(\\d{4}-\\d{2}-\\d{2}T.*)\\+00$', '\\1Z')`;
+
+function asText(column, shapes) {
+  const c = ident(column);
+  const [kind] = kindsOf(shapes);
+  if (kind === "json") return `${c}->>'$'`;
+  if (kind === "time") return timeText(c);
+  if (!HOLDERS.includes(kind)) return `${c}::VARCHAR`;
+  const structs = shapes.filter(s => s.kind === "struct");
+  const times = ["dateTime", "date"].filter(name => structs.some(s => name in s.fields));
+  if (kind === "struct" && times.length && structs.every(isTime)) return `coalesce(${times.map(name => timeText(`${c}.${ident(name)}`)).join(", ")})`;
+  return `to_json(${c})::VARCHAR`;
+}
+
+export async function readCopies(db, files) {
+  const read = list => `read_parquet(${literals(list)}, union_by_name = true, filename = 'fabrik_file')`;
+  const fields = await db.all(`SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM ${read(files)})`);
+  const names = fields.map(f => f.column_name);
+  const nested = fields.filter(f => NESTED.test(f.column_type)).map(f => f.column_name);
+  if (files.length < 2 || !nested.length) return { from: read(files), names };
+
+  const rows = Map.groupBy(await db.all(`SELECT file_name, name, type, num_children, converted_type, logical_type FROM parquet_schema(${literals(files)})`), r => r.file_name);
+  const kinds = [...Map.groupBy(files, file => {
+    const shapes = columnShapes(rows.get(file));
+    return JSON.stringify(nested.map(name => shapes[name] ?? null));
+  })].map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [nested[i], shape])) }));
+  const mixed = nested.filter(name => clash(kinds.map(kind => kind.shapes[name])));
+  if (!mixed.length) return { from: read(files), names };
+
+  const groups = [];
+  for (const kind of kinds) {
+    const group = groups.find(g => !mixed.some(name => apart([...g, kind].map(k => k.shapes[name]))));
+    if (group) group.push(kind); else groups.push([kind]);
+  }
+  const parts = groups.map(group => {
+    const texts = mixed.map(name => [name, group.map(kind => kind.shapes[name]).filter(Boolean)]).filter(([, shapes]) => shapes.length)
+      .map(([name, shapes]) => `${asText(name, shapes)} AS ${ident(name)}`);
+    return `SELECT * ${texts.length ? `REPLACE (${texts.join(", ")}) ` : ""}FROM ${read(group.flatMap(kind => kind.files))}`;
+  });
+  return { from: `(${parts.join(" UNION ALL BY NAME ")})`, names };
+}

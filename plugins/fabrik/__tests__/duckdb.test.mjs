@@ -50,6 +50,8 @@ const SCOPES = {
     objects: [{ name: "customers", key: "id", date: "created", last_copy: "2026-03-06T02:00:00Z" }] },
   accounts: { source: "accounts", system: "Made-up Accounts", scope: "systems", bucket: "systems", folder: "sources/accounts/", last_copy: "2026-03-04",
     objects: [{ name: "companies", key: "ref", date: "updated", last_copy: "2026-03-04" }] },
+  diary: { source: "diary", system: "Made-up Diary", scope: "systems", bucket: "systems", folder: "sources/diary/", last_copy: "2026-05-02",
+    objects: [{ name: "events", key: "id", date: "updated", last_copy: "2026-05-02" }] },
 };
 
 function fabrik({ jobs = [], banned = [], profile = null } = {}) {
@@ -302,6 +304,125 @@ test("fabrik query gives a key's row copied last, though its date moved it to an
     assert.equal(latest.ok, true, latest.problem);
     assert.deepEqual(latest.rows, [{ id: "c-2", name: "Teodor Moved" }]);
   } finally { rmSync(storage.root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
+});
+
+async function diaryCopies(batches) {
+  const storage = folderStorage();
+  const { call } = fabrik();
+  const folder = mkdtempSync(join(tmpdir(), "fabrik-diary-"));
+  try {
+    for (const [i, rows] of batches.entries()) {
+      const file = join(folder, `${i}.jsonl`);
+      writeFileSync(file, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+      const taken = await toParquet({ source: "diary", object: "events", files: [file] }, { call, storage });
+      assert.equal(taken.ok, true, taken.problem);
+    }
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+  return { storage, call };
+}
+
+const WRITTEN = [
+  { id: "e-1", updated: "2026-04-01T09:00:00Z", summary: "Harbour walk", start: "2026-05-09T18:30:00+01:00", organizer: "ann@quay.example", attendees: "ann@quay.example, bo@quay.example", rank: "first" },
+  { id: "e-2", updated: "2026-04-01T09:05:00Z", summary: "Tide day", start: "2026-05-10", organizer: "ann@quay.example", attendees: "ann@quay.example", rank: "second" },
+];
+const NESTED = [
+  { id: "e-3", updated: "2026-04-02T09:00:00Z", summary: "Crane check", start: { dateTime: "2026-06-03T14:00:00Z", timeZone: "Europe/London" }, organizer: { email: "bo@quay.example", self: true }, attendees: [{ email: "cy@quay.example", self: false }], rank: 3 },
+  { id: "e-4", updated: "2026-04-02T09:05:00Z", summary: "Regatta", start: { date: "2026-07-04" }, organizer: { email: "ann@quay.example", self: false }, attendees: [], rank: 4 },
+];
+
+for (const [order, batches] of [["text first", [WRITTEN, NESTED]], ["nested first", [NESTED, WRITTEN]]])
+  test(`fabrik query answers from copies whose files hold a field as text in one and nested in another, ${order}`, async () => {
+    const { storage, call } = await diaryCopies(batches);
+    try {
+      const ask = q => runQuery({ source: "diary", object: "events", ...q }, { call, storage });
+      const all = await ask({ columns: ["id", "start"], order: [{ column: "start" }] });
+      assert.equal(all.ok, true, all.problem);
+      assert.deepEqual(all.rows, [{ id: "e-1", start: "2026-05-09T18:30:00+01:00" }, { id: "e-2", start: "2026-05-10" },
+        { id: "e-3", start: "2026-06-03T14:00:00Z" }, { id: "e-4", start: "2026-07-04" }]);
+      const june = await ask({ columns: ["id"], filters: [{ column: "start", op: "between", value: ["2026-06-01", "2026-06-30"] }] });
+      assert.deepEqual(june.rows, [{ id: "e-3" }]);
+      const people = await ask({ columns: ["id", "organizer", "attendees", "rank"], filters: [{ column: "organizer", op: "contains", value: "bo@quay" }] });
+      assert.deepEqual(people.rows, [{ id: "e-3", organizer: '{"email":"bo@quay.example","self":true}', attendees: '[{"email":"cy@quay.example","self":false}]', rank: "3" }]);
+      const whole = await ask({ versions: "all" });
+      assert.equal(whole.ok, true, whole.problem);
+      assert.equal(whole.row_count, 4);
+    } finally { rmSync(storage.root, { recursive: true, force: true }); }
+  });
+
+test("a field nested in every file that holds a value stays nested, though another file holds it empty or not at all", async () => {
+  const bare = [{ id: "e-5", updated: "2026-04-03T09:00:00Z", summary: "Net mending", start: null }];
+  const { storage, call } = await diaryCopies([NESTED, bare]);
+  try {
+    const out = await runQuery({ source: "diary", object: "events", columns: ["id", "start", "organizer"], order: [{ column: "id" }] }, { call, storage });
+    assert.equal(out.ok, true, out.problem);
+    assert.equal(out.rows[0].start.timeZone, "Europe/London");
+    assert.equal(out.rows[0].organizer.email, "bo@quay.example");
+    assert.deepEqual([out.rows[2].start, out.rows[2].organizer], [null, null]);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); }
+});
+
+test("a nested field with more than a time in it keeps every part when it is read as text", async () => {
+  const priced = [{ id: "e-6", updated: "2026-04-02T10:00:00Z", start: { date: "2026-08-01", fee: 12 } }];
+  const { storage, call } = await diaryCopies([WRITTEN, priced]);
+  try {
+    const out = await runQuery({ source: "diary", object: "events", columns: ["start"], filters: [{ column: "id", op: "=", value: "e-6" }] }, { call, storage });
+    assert.equal(out.ok, true, out.problem);
+    assert.deepEqual(out.rows, [{ start: '{"date":"2026-08-01","fee":12}' }]);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); }
+});
+
+test("fabrik query answers from copies where a list is empty in one file, holds text in another and is one word in a third", async () => {
+  const event = (id, tags) => [{ id, updated: `2026-04-0${id.slice(-1)}T09:00:00Z`, tags }];
+  const { storage, call } = await diaryCopies([event("e-1", []), event("e-2", ["tide", "quay"]), event("e-3", "tide"), event("e-4", [{ name: "tide" }])]);
+  try {
+    const out = await runQuery({ source: "diary", object: "events", columns: ["id", "tags"], filters: [{ column: "tags", op: "contains", value: "tide" }], order: [{ column: "id" }] }, { call, storage });
+    assert.equal(out.ok, true, out.problem);
+    assert.deepEqual(out.rows, [{ id: "e-2", tags: '["tide","quay"]' }, { id: "e-3", tags: "tide" }, { id: "e-4", tags: '[{"name":"tide"}]' }]);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); }
+});
+
+const JOINED = {
+  "a list of numbers and an empty list": [[1, 2], []],
+  "a nested value and an empty one": [{ a: 1 }, {}],
+  "numbers, and a field of mixed values": [3, [1, "x"], { a: 1 }, true],
+};
+for (const [what, values] of Object.entries(JOINED))
+  test(`a field whose files' types join is read as DuckDB joins them: ${what}`, async () => {
+    const mixed = what.endsWith("mixed values");
+    const { storage, call } = await diaryCopies(values.map((v, i) => mixed && Array.isArray(v)
+      ? v.map((one, n) => ({ id: `e-${i}${n}`, updated: `2026-04-0${i + 1}`, held: one }))
+      : [{ id: `e-${i}`, updated: `2026-04-0${i + 1}`, held: v }]));
+    const db = await openDatabase();
+    try {
+      const files = (await storage.list("systems", "sources/diary/events/")).map(p => literal(storage.local("systems", p)));
+      const joined = `(SELECT * FROM read_parquet([${files.join(", ")}], union_by_name = true))`;
+      const out = await runQuery({ source: "diary", object: "events", columns: ["id", "held"], order: [{ column: "id" }] }, { call, storage, db });
+      assert.equal(out.ok, true, out.problem);
+      assert.deepEqual(out.rows, await db.all(`SELECT id, held FROM ${joined} ORDER BY id`));
+      const type = from => db.all(`SELECT column_type FROM (DESCRIBE SELECT held FROM ${from})`);
+      assert.deepEqual(await type("src"), await type(joined));
+    } finally { db.close(); rmSync(storage.root, { recursive: true, force: true }); }
+  });
+
+test("a mixed field's times read alike from a file of times, a file of text and a nested file, and its other text keeps its spaces", async () => {
+  const { storage, call } = await diaryCopies([WRITTEN, [{ id: "e-7", updated: "2026-04-03T09:00:00Z", start: "2026-05-09T19:00:00Z" }], NESTED,
+    [{ id: "e-8", updated: "2026-04-04T09:00:00Z", start: { date: "after the tide" } }], [{ id: "e-9", updated: "2026-04-05T09:00:00Z", start: true }]]);
+  try {
+    const out = await runQuery({ source: "diary", object: "events", columns: ["id", "start"], order: [{ column: "id" }] }, { call, storage });
+    assert.equal(out.ok, true, out.problem);
+    assert.deepEqual(out.rows.map(r => r.start), ["2026-05-09T18:30:00+01:00", "2026-05-10", "2026-06-03T14:00:00Z", "2026-07-04", "2026-05-09T19:00:00Z", "after the tide", "true"]);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); }
+});
+
+test("the drift job profiles copies whose files hold a field as text in one and nested in another", async () => {
+  const { storage } = await diaryCopies([WRITTEN, NESTED]);
+  try {
+    const f = fabrik({ jobs: [{ job_id: "d4", kind: "drift", payload: { source: "diary", object: "events" } }], profile: { fields: [] } });
+    const run = await work({ call: f.call, handlers: { drift: driftHandler({ storage }) }, battery: () => false });
+    assert.deepEqual(run.problems, []);
+    assert.equal(f.finished[0].p_result.rows, 4);
+    assert.equal(f.finished[0].p_result.changes.find(c => c.field === "start").type_now, "VARCHAR");
+  } finally { rmSync(storage.root, { recursive: true, force: true }); }
 });
 
 test("fabrik query refuses a source whose scope the person may not read, and opens no file", async () => {
