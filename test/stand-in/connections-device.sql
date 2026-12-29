@@ -118,6 +118,52 @@ begin
   perform pg_temp.fail('Quinn should claim the part Pat handed back and the part whose read failed', back); end if;
  raise notice 'ok - Quinn then claims the part Pat handed back and the one whose read failed, which went back at once';
 end $t$;
+begin;
+create function pg_temp.added() returns bigint language sql volatile as $$
+ select pg_stat_get_xact_tuples_inserted('file_search.entity'::regclass)+pg_stat_get_xact_tuples_inserted('file_search.relation'::regclass)
+$$;
+create function pg_temp.names(p_prefix text, p_type text, p_count integer) returns jsonb language sql as $$
+ select jsonb_agg(jsonb_build_object('name', p_prefix||' '||i, 'type', p_type, 'description', 'Made up for the check.')) from generate_series(1, p_count) i
+$$;
+create function pg_temp.adds_nothing(p_what text, p_part uuid, p_outcome text, p_rows jsonb) returns void language plpgsql as $$
+declare n bigint:=pg_temp.added(); got jsonb;
+begin
+ got:=pg_temp.as_person('pat', format('select fabrik.fabrik_record_extractions(%L::jsonb)', p_rows));
+ if jsonb_array_length(got->'recorded')<>1 or got->'recorded'->0->>'part_id'<>p_part::text or got->'recorded'->0->>'outcome'<>p_outcome then
+  perform pg_temp.fail(p_what||' should be '||p_outcome, got); end if;
+ if pg_temp.added()<>n then perform pg_temp.fail(p_what||' added names to the graph', pg_temp.added()-n); end if;
+ raise notice 'ok - % is % and adds no name to the graph', p_what, p_outcome;
+end $$;
+do $t$
+declare part jsonb:=(select jsonb_object_agg(k, v) from conn_check.f); b uuid; n bigint; got jsonb; many jsonb;
+begin
+ perform pg_temp.adds_nothing('a read of a part someone else holds', (part->>'quinn1')::uuid, 'passed over', jsonb_build_array(
+  jsonb_build_object('part_id', part->'quinn1', 'entities', pg_temp.names('Unheld', 'supplier', 3), 'relations', '[]'::jsonb)));
+ perform pg_temp.adds_nothing('a read of a part in a scope the person cannot open', (part->>'b')::uuid, 'passed over', jsonb_build_array(
+  jsonb_build_object('part_id', part->'b', 'entities', pg_temp.names('Hidden', 'supplier', 3), 'relations', '[]'::jsonb)));
+ perform pg_temp.adds_nothing('a read of 101 entities', (part->>'pat5')::uuid, 'failed', jsonb_build_array(
+  jsonb_build_object('part_id', part->'pat5', 'entities', pg_temp.names('Crowded', 'supplier', 101), 'relations', '[]'::jsonb)));
+ select jsonb_agg(jsonb_build_object('source', 'Maker '||s, 'target', 'Shop '||t, 'relationship', 'supplies', 'description', 'Made up for the check.'))
+ into many from generate_series(1, 3) s, generate_series(1, 67) t;
+ perform pg_temp.adds_nothing('a read of 201 relations', (part->>'pat6')::uuid, 'failed', jsonb_build_array(
+  jsonb_build_object('part_id', part->'pat6', 'entities', pg_temp.names('Maker', 'supplier', 3)||pg_temp.names('Shop', 'retailer', 67), 'relations', many)));
+ perform pg_temp.adds_nothing('a part''s second read in one call', (part->>'pat7')::uuid, 'saved', jsonb_build_array(
+  jsonb_build_object('part_id', part->'pat7', 'entities', '[{"name":"Ashby Print","type":"supplier","description":"Prints the labels."}]'::jsonb, 'relations', '[]'::jsonb),
+  jsonb_build_object('part_id', part->'pat7', 'entities', pg_temp.names('Second', 'supplier', 3), 'relations', '[]'::jsonb),
+  jsonb_build_object('part_id', regexp_replace(replace(part->>'pat7', '-', ''), '^(.{4})(.{4})(.{4})(.{4})', '\1-\2-\3-\4-'),
+   'entities', pg_temp.names('Respelt', 'supplier', 3), 'relations', '[]'::jsonb)));
+ insert into file_search.graph_batch(chunks, sent_at) values (array[(part->>'pat8')::uuid, (part->>'pat9')::uuid], clock_timestamp()) returning batch_id into b;
+ n:=pg_temp.added();
+ got:=file_search.close_graph_batch(b, jsonb_build_array(
+  jsonb_build_object('chunk_id', part->'quinn1', 'entities', pg_temp.names('Unsent', 'supplier', 3), 'relations', '[]'::jsonb),
+  jsonb_build_object('chunk_id', part->'pat8', 'entities', pg_temp.names('Crowded', 'supplier', 101), 'relations', '[]'::jsonb),
+  jsonb_build_object('chunk_id', part->'pat9', 'entities', '[]'::jsonb, 'relations', '[]'::jsonb),
+  jsonb_build_object('chunk_id', part->'pat9', 'entities', pg_temp.names('Second', 'supplier', 3), 'relations', '[]'::jsonb)), '{}', gen_random_uuid(), 'Made-up reader');
+ if (got->>'saved')::int<>1 or (got->>'failed')::int<>1 then perform pg_temp.fail('the graph reader''s batch should save one part and fail one', got); end if;
+ if pg_temp.added()<>n then perform pg_temp.fail('a graph reader''s batch added names no part of it may save', pg_temp.added()-n); end if;
+ raise notice 'ok - a graph reader''s batch adds no name of a part it did not send, a part over the limits or a part''s second read: %', got;
+end $t$;
+rollback;
 
 do $t$
 declare fa uuid:=(select v from conn_check.f where k='a'); waiting uuid[]; held uuid[]; free_parts uuid[];
