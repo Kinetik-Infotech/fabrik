@@ -264,6 +264,15 @@ try {
   const inOneBlock = await askBlock(Deno.readFileSync(onePage), { columns: ["note"], limit: 1 });
   check("a block in one page too large to unpack in the function's memory is too large", inOneBlock instanceof TooLarge && /MB at once/.test(inOneBlock.message), String(inOneBlock));
 
+  const named = Deno.readFileSync(onePage), madeBy = new TextEncoder().encode("DuckDB version"), at = named.findLastIndex((_, i) => madeBy.every((b, n) => named[i + n] === b));
+  named.set(new TextEncoder().encode("hyparquet     "), at);
+  const saidPaged = await askBlock(named, { columns: ["note"], limit: 1 });
+  check("a file is held to what its pages unpack to, whatever wrote it", at > 0 && saidPaged instanceof TooLarge && /MB at once/.test(saidPaged.message), String(saidPaged));
+  const uneven = Array.from({ length: 10000 }, (_, i) => ({ id: `u-${i}`, v: i, note: i < 9000 ? "" : `${i} “${"pallet ".repeat(10000)}`, more: i < 9000 ? "" : `${i} “${"carton ".repeat(8000)}`, d: "2026-05-01" }));
+  const [lopsided] = hostedParquet(uneven, "d", "id", TODAY), lopsidedBytes = new Uint8Array(lopsided.bytes);
+  const endHeavy = await askBlock(lopsidedBytes, { columns: ["id", "more"], filters: [{ column: "note", op: "contains", value: "9500 “pallet" }] });
+  check("a block whose long rows are together is read in smaller steps there", endHeavy.rows?.length === 1 && endHeavy.rows[0].id === "u-9500" && endHeavy.rows[0].more.length === 56006, endHeavy.rows?.map((r: Row) => r.id) ?? String(endHeavy));
+
   const [wideTaken] = await answers({ writes: [["computer", [heavy]]], date: "d", key: "id" }, "wide", [{ columns: ["id"], filters: [{ column: "note", op: "contains", value: "4999 “pallet" }] }]);
   check("wide rows written on the computer are in blocks small enough for the hosted query", same(wideTaken.hosted, [{ id: "h-4999" }]) && same(wideTaken.computer, wideTaken.hosted), wideTaken);
 

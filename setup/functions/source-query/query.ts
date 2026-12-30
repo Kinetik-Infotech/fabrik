@@ -1,4 +1,4 @@
-import { cachedAsyncBuffer, parquetMetadataAsync, parquetReadObjects } from "npm:hyparquet@1.33.2";
+import { cachedAsyncBuffer, parquetMetadataAsync, parquetReadObjects, snappyUncompress } from "npm:hyparquet@1.33.2";
 
 export const MOST_ROWS = 1000;
 const OPS = ["=", "!=", "<", "<=", ">", ">=", "in", "contains", "between"];
@@ -351,6 +351,32 @@ function respell(metadata: any, spelled: Map<string, string>): void {
   for (const { meta_data: m } of metadata.row_groups.flatMap((rg: any) => rg.columns)) if (m) m.path_in_schema = [own.get(m.path_in_schema[0]) ?? m.path_in_schema[0], ...m.path_in_schema.slice(1)];
 }
 
+class StepTooLarge extends Error {}
+async function readStep(from: { file: any; metadata: any; columns: string[] | undefined }, rowStart: number, rowEnd: number): Promise<Row[]> {
+  let unpacked = 0;
+  const SNAPPY = (packed: Uint8Array, length: number): Uint8Array => {
+    unpacked += length;
+    if (unpacked > LIMITS.block) throw new StepTooLarge();
+    const page = new Uint8Array(length);
+    snappyUncompress(packed, page);
+    return page;
+  };
+  return await parquetReadObjects({ ...reader, ...from, compressors: { SNAPPY }, rowStart, rowEnd }) as Row[];
+}
+async function* readSteps(from: { file: any; metadata: any; columns: string[] | undefined }, rowStart: number, rowEnd: number): AsyncGenerator<{ rows: Row[]; from: number }> {
+  let rows: Row[];
+  try { rows = await readStep(from, rowStart, rowEnd); }
+  catch (err) {
+    if (!(err instanceof StepTooLarge)) throw err;
+    if (rowEnd - rowStart < 2) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
+    const middle = Math.floor((rowStart + rowEnd) / 2);
+    yield* readSteps(from, middle, rowEnd);
+    yield* readSteps(from, rowStart, middle);
+    return;
+  }
+  yield { rows, from: rowStart };
+}
+
 const isInPages = (metadata: any): boolean => String(metadata.created_by).startsWith("hyparquet");
 
 export async function answerQuery(q: Query, copies: Copy[], date: string | null, key: string | null = null) {
@@ -371,7 +397,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   };
   async function* rowsOf(file: any, metadata: any, columns: string[] | undefined, rowStart: number, rows: number, step: number): AsyncGenerator<Row[]> {
     for (let end = rows; end > 0; end -= step) {
-      yield await parquetReadObjects({ ...reader, file, metadata, columns, rowStart: rowStart + Math.max(0, end - step), rowEnd: rowStart + end }) as Row[];
+      for await (const { rows: held } of readSteps({ file, metadata, columns }, rowStart + Math.max(0, end - step), rowStart + end)) yield held;
     }
   }
   const counter = (c: Copy): Copy => ({ ...c, slice: async (s: number, e?: number) => {
