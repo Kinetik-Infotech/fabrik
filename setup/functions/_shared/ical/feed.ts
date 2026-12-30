@@ -1,6 +1,6 @@
 import { normaliseInstant, validateTimezone } from "./instant.ts";
 import { type IcalAttendee, type IcalDateTime, type IcalEvent, parseIcal } from "./parse.ts";
-import { expandSeries } from "./recurrence.ts";
+import { civilOfDate, expandSeries } from "./recurrence.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -76,7 +76,9 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
   const from = window.from.toISOString(), to = window.to.toISOString();
   const parsed = parseIcal(body);
   const problems = [...parsed.problems];
-  const changed = new Set(parsed.events.filter((e) => e.recurrenceId).map((e) => `${e.uid}|${e.recurrenceId!.value.replace(/Z$/, "")}`));
+  const series = new Map(parsed.events.filter((e) => !e.recurrenceId).map((e) => [e.uid, e]));
+  const changedDate = (e: IcalEvent) => civilOfDate(e.recurrenceId!, series.get(e.uid) ?? e, zone);
+  const changed = new Set(parsed.events.filter((e) => e.recurrenceId).map((e) => `${e.uid}|${changedDate(e)}`));
   const rows: EventRow[] = [];
   for (const event of parsed.events) {
     const tz = zoneOf(event.start, zone);

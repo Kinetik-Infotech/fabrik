@@ -95,6 +95,15 @@ try {
   check("an event repeated by a list of dates gives each date its own recurrence_id, and a changed date replaces its own alone",
     same(rows.map((r) => r.start), ["2026-05-02T09:00:00.000Z", "2026-05-09T14:00:00.000Z", "2026-05-20T09:00:00.000Z"])
       && new Set(rows.map((r) => r.recurrence_id)).size === 3 && rows.every((r) => r.recurrence_id), rows);
+
+  const london = "TZID=Europe/London", vevent = (...lines: string[]) => ["BEGIN:VEVENT", "UID:ferry@example.test", "DTSTAMP:20260501T000000Z", "SUMMARY:Ferry", ...lines, "END:VEVENT"];
+  const starts = (...events: string[][]) => eventRows(["BEGIN:VCALENDAR", "VERSION:2.0", ...events.flat(), "END:VCALENDAR", ""].join("\r\n"), { from: new Date("2026-04-01"), to: new Date("2026-07-01") }).rows.map((r) => r.start);
+  const inUtc = starts(vevent(`DTSTART;${london}:20260502T090000`, "RDATE:20260509T080000Z"));
+  check("an extra date given in UTC keeps its moment on an event in another zone", same(inUtc, ["2026-05-02T08:00:00.000Z", "2026-05-09T08:00:00.000Z"]), inUtc);
+  const movedInUtc = starts(vevent(`DTSTART;${london}:20260502T090000`, `RDATE;${london}:20260509T090000`), vevent("RECURRENCE-ID:20260509T080000Z", `DTSTART;${london}:20260509T140000`));
+  check("a changed date named in UTC replaces its own", same(movedInUtc, ["2026-05-02T08:00:00.000Z", "2026-05-09T13:00:00.000Z"]), movedInUtc);
+  const removed = [starts(vevent("DTSTART:20260502T090000Z", "RRULE:FREQ=WEEKLY;COUNT=3", "EXDATE:20260509T090000Z")), starts(vevent("DTSTART:20260502T090000Z", "RDATE:20260509T090000Z,20260516T090000Z", "EXDATE:20260509T090000Z"))];
+  check("a removed date given in UTC is left out, by rule or by list of dates", removed.every((got) => same(got, ["2026-05-02T09:00:00.000Z", "2026-05-16T09:00:00.000Z"])), removed);
 } finally { Deno.removeSync(work, { recursive: true }); }
 
 if (failed) { console.log(`FAIL ${failed} checks of the copies' queries`); Deno.exit(1); }

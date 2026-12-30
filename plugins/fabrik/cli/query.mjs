@@ -51,16 +51,23 @@ const UUID = "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$";
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isTimeText = value => typeof value === "string" && new RegExp(TIME).test(value);
 const isUuidText = value => typeof value === "string" && new RegExp(UUID).test(value);
+const NUMBER = "^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*$";
+const LONGEST_BIGINT = 18;
+const numberOf = text => `CASE WHEN regexp_matches(${text}, '${NUMBER}') THEN TRY_CAST(trim(${text}) AS DOUBLE) END`;
+const isTimed = type => /^(DATE|TIMESTAMP)/.test(type);
+const isNumeric = type => /^(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|U?INTEGER|FLOAT|DOUBLE|DECIMAL.*)$/.test(type);
+const numbersIn = (c, type) => isNumeric(type) ? c : type === "BOOLEAN" ? `${c}::INTEGER` : type === "VARCHAR" ? numberOf(c) : "NULL::DOUBLE";
+const textIn = (c, type) => isTimed(type) ? `strftime(${c}::TIMESTAMPTZ, '%Y-%m-%dT%H:%M:%S.%gZ')` : isNumeric(type) ? `regexp_replace(${c}::VARCHAR, '\\.0$', '')` : `${c}::VARCHAR`;
 const instantOf = text => `CASE WHEN regexp_matches(${text}, '${TIME}') THEN TRY_CAST(${text} AS TIMESTAMPTZ) END`;
 const sameKey = c => `CASE WHEN regexp_matches(${c}, '${UUID}') THEN lower(${c}) ELSE coalesce((${instantOf(c)})::VARCHAR, ${c}) END`;
 
-export async function openCopies(db, storage, scope, object, view = "src", { key = null } = {}) {
+export async function openCopies(db, storage, scope, object, view = "src", { key = null, jsonAsText = false } = {}) {
   const listed = (storage.listed ? await storage.listed(scope.bucket, objectFolder(scope, object))
     : (await storage.list(scope.bucket, objectFolder(scope, object))).map(path => ({ path, taken: null }))).filter(f => f.path.endsWith(".parquet"));
   const paths = listed.map(f => f.path);
   if (!paths.length) return { files: 0, paths };
   const readable = await db.readable(storage, scope.bucket, paths);
-  const { from: all, names } = await readCopies(db, readable);
+  const { from: all, names } = await readCopies(db, readable, { jsonAsText });
   if (!key || !names.includes(key)) {
     await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, file_row_number) FROM ${all}`);
     return { files: paths.length, paths };
@@ -123,13 +130,15 @@ export function querySql(q, fields) {
       const next = `${at} + INTERVAL 1 DAY`;
       return { "=": `(${held} >= ${at} AND ${held} < ${next})`, "<": `${held} < ${at}`, "<=": `${held} < ${next}`, ">": `${held} >= ${next}`, ">=": `${held} >= ${at}` }[op];
     };
-    if (/^(DATE|TIMESTAMP)/.test(type)) return isTimeText(value) ? instants(`${c}::TIMESTAMPTZ`) : "false";
+    if (isTimed(type)) return isTimeText(value) ? instants(`${c}::TIMESTAMPTZ`) : "false";
     if (type === "VARCHAR") {
-      if (typeof value === "number") return `TRY_CAST(${c} AS DOUBLE) ${op} ${param(value)}::DOUBLE`;
+      if (typeof value === "number") return `${numberOf(c)} ${op} ${param(value)}::DOUBLE`;
       if (isUuidText(value)) return `lower(${c}) ${op} ${param(value.toLowerCase())}`;
       const texts = `${c} ${op} ${param(String(value))}`;
       return isTimeText(value) ? `coalesce(${instants(`(${instantOf(c)})`)}, ${texts})` : texts;
     }
+    if (type === "BOOLEAN") return `${c}::VARCHAR ${op} ${param(String(value))}`;
+    if (/INT/.test(type) && String(value).length > LONGEST_BIGINT && /^-?\d+$/.test(String(value))) return `${c}::HUGEINT ${op} TRY_CAST(${param(String(value))} AS HUGEINT)`;
     if (/INT/.test(type) && !/^-?\d+$/.test(String(value))) return `${c}::DOUBLE ${op} TRY_CAST(${param(value)} AS DOUBLE)`;
     if (scalar(type)) return `${c} ${op} TRY_CAST(${param(value)} AS ${type})`;
     return `${c}::VARCHAR ${op} ${param(String(value))}`;
@@ -140,12 +149,17 @@ export function querySql(q, fields) {
     switch (f.op) {
       case "in": return `(${f.value.map(value => is("=", value)).join(" OR ")})`;
       case "between": return `(${is(">=", f.value[0])} AND ${is("<=", f.value[1])})`;
-      case "contains": return `contains(lower(${c}::VARCHAR), lower(${param(String(f.value))}))`;
+      case "contains": return `contains(lower(${textIn(c, type)}), lower(${param(String(f.value))}))`;
       case "!=": return `(${c} IS NOT NULL AND NOT coalesce(${is("=", f.value)}, false))`;
       default: return is(f.op, f.value);
     }
   });
-  const totals = q.totals.map(t => `${t.fn}(${t.column ? known(t.column) : "*"}) AS ${ident(totalName(t))}`);
+  const total = t => {
+    if (!t.column) return "count(*)";
+    const c = known(t.column), numbers = numbersIn(c, types.get(t.column));
+    return t.fn === "sum" ? `coalesce(sum(${numbers}), 0)` : t.fn === "avg" ? `avg(${numbers})` : `${t.fn}(${c})`;
+  };
+  const totals = q.totals.map(t => `${total(t)} AS ${ident(totalName(t))}`);
   const grouped = q.group.length > 0 || totals.length > 0;
   const shown = grouped ? [...q.group.map(known), ...totals] : (q.columns.length ? q.columns.map(known) : ["*"]);
   if (grouped && q.columns.some(c => !q.group.includes(c))) throw new Error("With group or totals, the answer's columns are the group's fields and the totals.");
@@ -170,7 +184,7 @@ export async function runQuery(query, { call, storage, db: given, open = openDat
   const db = given ?? await open();
   try {
     const own = (scope.objects ?? []).find(o => o?.name === q.object) ?? {};
-    const copies = await openCopies(db, storage, scope, q.object, "src", { key: q.versions === "all" ? null : scope.via === "feed" ? "key" : own.key ?? null });
+    const copies = await openCopies(db, storage, scope, q.object, "src", { jsonAsText: true, key: q.versions === "all" ? null : scope.via === "feed" ? "key" : own.key ?? null });
     const said = { system: scope.system ?? q.source, source: q.source, object: q.object, last_copy: lastCopy(scope, q.object) };
     if (!copies.files) return { ok: true, ...said, rows: [], row_count: 0, note: `${said.system} has no copy of ${q.object} yet.` };
     const fields = await db.all("SELECT column_name, column_type FROM (DESCRIBE src)");

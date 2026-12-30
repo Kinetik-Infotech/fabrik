@@ -14,11 +14,15 @@ function leafKind({ type, converted_type: converted, logical_type: logical }) {
   return type === "BOOLEAN" ? "boolean" : "number";
 }
 
+const LARGEST_DOUBLE_WHOLE = "9007199254740991";
+const isWhole = node => /^INT/.test(node.type ?? "") && !/^DECIMAL/.test(node.converted_type ?? "");
+
 function shapeOf(node) {
   if (node.converted_type === "LIST") return { kind: "list", of: shapeOf(node.children[0]?.children[0] ?? node.children[0]) };
   if (node.converted_type === "MAP") return { kind: "map", of: shapeOf(node.children[0].children[1]) };
   if (node.children.length) return { kind: "struct", fields: Object.fromEntries(node.children.map(c => [c.name, shapeOf(c)])) };
-  return { kind: leafKind(node) };
+  const kind = leafKind(node);
+  return kind === "number" && isWhole(node) ? { kind, whole: true } : { kind };
 }
 
 function columnShapes(rows) {
@@ -46,11 +50,27 @@ function clash(all) {
   return [...new Set(shapes.flatMap(s => Object.keys(s.fields)))].some(name => clash(shapes.map(s => s.fields[name])));
 }
 
-const SCALARS = ["text", "number", "boolean", "uuid", "time", "date"];
+const SCALARS = ["text", "number", "whole", "boolean", "uuid", "time", "date", "json"];
 const scalarClash = kinds => kinds.size > 1 && [...kinds].every(kind => SCALARS.includes(kind)) && ![...kinds].every(kind => kind === "time" || kind === "date");
 const differs = shapes => clash(shapes) || scalarClash(kindsOf(shapes));
+const onlyJson = shapes => { const kinds = kindsOf(shapes); return kinds.size === 1 && kinds.has("json"); };
+const wholeBesideDecimal = shapes => { const numbers = shapes.filter(s => s?.kind === "number"); return numbers.some(s => s.whole) && numbers.some(s => !s.whole); };
 
-const apart = shapes => clash(shapes) || kindsOf(shapes).size > 1;
+const isEmpty = shape => shape.kind === "empty";
+const apart = shapes => clash(shapes) || kindsOf(shapes).size > 1 || new Set(shapes.filter(Boolean).map(isEmpty)).size > 1;
+
+async function settleKinds(db, files, shapes, columns) {
+  const unsure = columns.filter(name => { const all = files.map(f => shapes.get(f)[name]); return scalarClash(kindsOf(all)) || wholeBesideDecimal(all); });
+  if (!unsure.length) return;
+  const seen = await db.all(`SELECT file_name, path_in_schema AS name, coalesce(count(stats_null_count) = count(*) AND sum(stats_null_count) = sum(num_values), false) AS empty,
+    coalesce(bool_or(type = 'INT64' AND greatest(abs(TRY_CAST(stats_max AS HUGEINT)), abs(TRY_CAST(stats_min AS HUGEINT))) > ${LARGEST_DOUBLE_WHOLE}), false) AS large
+    FROM parquet_metadata(${literals(files)}) WHERE list_contains(${literals(unsure)}, path_in_schema) GROUP BY ALL`);
+  for (const { file_name: file, name, empty } of seen) if (empty) shapes.get(file)[name] = { kind: "empty" };
+  for (const name of new Set(seen.filter(s => s.large).map(s => s.name))) {
+    const held = files.map(f => shapes.get(f)[name]);
+    if (wholeBesideDecimal(held)) for (const shape of held) if (shape?.whole) shape.kind = "whole";
+  }
+}
 
 const isTime = shape => Object.entries(shape.fields).every(([name, part]) => TIME_PARTS.includes(name) && part.kind !== "json" && !HOLDERS.includes(part.kind));
 const timeText = value => `regexp_replace(regexp_replace(${value}::VARCHAR, '^(\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}:\\d{2}.*)$', '\\1T\\2'), '^(\\d{4}-\\d{2}-\\d{2}T.*)\\+00$', '\\1Z')`;
@@ -58,8 +78,9 @@ const timeText = value => `regexp_replace(regexp_replace(${value}::VARCHAR, '^(\
 function asText(column, shapes) {
   const c = ident(column);
   const [kind] = kindsOf(shapes);
+  if (!kind) return "NULL";
   if (kind === "json") return `${c}->>'$'`;
-  if (kind === "time") return timeText(c);
+  if (kind === "time") return timeText(`${c}::TIMESTAMPTZ`);
   if (kind === "number") return `regexp_replace(${c}::VARCHAR, '\\.0$', '')`;
   if (!HOLDERS.includes(kind)) return `${c}::VARCHAR`;
   const structs = shapes.filter(s => s.kind === "struct");
@@ -68,27 +89,32 @@ function asText(column, shapes) {
   return `to_json(${c})::VARCHAR`;
 }
 
-export async function readCopies(db, files) {
+export async function readCopies(db, files, { jsonAsText = false } = {}) {
   const read = list => `read_parquet(${literals(list)}, union_by_name = true, filename = 'fabrik_file', file_row_number = true)`;
   const names = (await db.all(`SELECT column_name FROM (DESCRIBE SELECT * FROM ${read(files)})`)).map(f => f.column_name);
   const columns = names.filter(name => !["fabrik_file", "file_row_number"].includes(name));
-  if (files.length < 2) return { from: read(files), names };
+  if (files.length < 2 && !jsonAsText) return { from: read(files), names };
 
   const rows = Map.groupBy(await db.all(`SELECT file_name, name, type, num_children, converted_type, logical_type FROM parquet_schema(${literals(files)})`), r => r.file_name);
-  const kinds = [...Map.groupBy(files, file => {
-    const shapes = columnShapes(rows.get(file));
-    return JSON.stringify(columns.map(name => shapes[name] ?? null));
-  })].map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [columns[i], shape])) }));
-  const mixed = columns.filter(name => differs(kinds.map(kind => kind.shapes[name])));
+  const shapes = new Map(files.map(file => [file, columnShapes(rows.get(file))]));
+  await settleKinds(db, files, shapes, columns);
+  const kinds = [...Map.groupBy(files, file => JSON.stringify(columns.map(name => shapes.get(file)[name] ?? null)))]
+    .map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [columns[i], shape])) }));
+  const mixed = columns.filter(name => {
+    const all = kinds.map(kind => kind.shapes[name]).filter(Boolean);
+    return differs(all) || (jsonAsText && onlyJson(all)) || (all.some(isEmpty) && !all.every(isEmpty));
+  });
   if (!mixed.length) return { from: read(files), names };
 
+  const settled = new Set(mixed.filter(name => { const all = kinds.map(kind => kind.shapes[name]); return differs(all) || onlyJson(all); }));
   const groups = [];
   for (const kind of kinds) {
     const group = groups.find(g => !mixed.some(name => apart([...g, kind].map(k => k.shapes[name]))));
     if (group) group.push(kind); else groups.push([kind]);
   }
   const parts = groups.map(group => {
-    const texts = mixed.map(name => [name, group.map(kind => kind.shapes[name]).filter(Boolean)]).filter(([, shapes]) => shapes.length)
+    const texts = mixed.map(name => [name, group.map(kind => kind.shapes[name]).filter(Boolean)])
+      .filter(([name, shapes]) => shapes.length && (settled.has(name) || shapes.every(isEmpty)))
       .map(([name, shapes]) => `${asText(name, shapes)} AS ${ident(name)}`);
     return `SELECT * ${texts.length ? `REPLACE (${texts.join(", ")}) ` : ""}FROM ${read(group.flatMap(kind => kind.files))}`;
   });
