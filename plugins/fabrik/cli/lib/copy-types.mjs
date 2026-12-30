@@ -1,6 +1,5 @@
 import { ident, literals } from "./duckdb.mjs";
 
-const NESTED = /[[(]|JSON/;
 const HOLDERS = ["struct", "list", "map"];
 const TIME_PARTS = ["dateTime", "date", "timeZone"];
 
@@ -11,6 +10,7 @@ function leafKind({ type, converted_type: converted, logical_type: logical }) {
   if (is("TIMESTAMP", "TimestampType")) return "time";
   if (is("DATE", "DateType")) return "date";
   if (is("NULL", "NullType")) return "empty";
+  if (is("UUID", "UUIDType")) return "uuid";
   return type === "BOOLEAN" ? "boolean" : "number";
 }
 
@@ -46,6 +46,10 @@ function clash(all) {
   return [...new Set(shapes.flatMap(s => Object.keys(s.fields)))].some(name => clash(shapes.map(s => s.fields[name])));
 }
 
+const SCALARS = ["text", "number", "boolean", "uuid", "time", "date"];
+const scalarClash = kinds => kinds.size > 1 && [...kinds].every(kind => SCALARS.includes(kind)) && ![...kinds].every(kind => kind === "time" || kind === "date");
+const differs = shapes => clash(shapes) || scalarClash(kindsOf(shapes));
+
 const apart = shapes => clash(shapes) || kindsOf(shapes).size > 1;
 
 const isTime = shape => Object.entries(shape.fields).every(([name, part]) => TIME_PARTS.includes(name) && part.kind !== "json" && !HOLDERS.includes(part.kind));
@@ -56,6 +60,7 @@ function asText(column, shapes) {
   const [kind] = kindsOf(shapes);
   if (kind === "json") return `${c}->>'$'`;
   if (kind === "time") return timeText(c);
+  if (kind === "number") return `regexp_replace(${c}::VARCHAR, '\\.0$', '')`;
   if (!HOLDERS.includes(kind)) return `${c}::VARCHAR`;
   const structs = shapes.filter(s => s.kind === "struct");
   const times = ["dateTime", "date"].filter(name => structs.some(s => name in s.fields));
@@ -64,18 +69,17 @@ function asText(column, shapes) {
 }
 
 export async function readCopies(db, files) {
-  const read = list => `read_parquet(${literals(list)}, union_by_name = true, filename = 'fabrik_file')`;
-  const fields = await db.all(`SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM ${read(files)})`);
-  const names = fields.map(f => f.column_name);
-  const nested = fields.filter(f => NESTED.test(f.column_type)).map(f => f.column_name);
-  if (files.length < 2 || !nested.length) return { from: read(files), names };
+  const read = list => `read_parquet(${literals(list)}, union_by_name = true, filename = 'fabrik_file', file_row_number = true)`;
+  const names = (await db.all(`SELECT column_name FROM (DESCRIBE SELECT * FROM ${read(files)})`)).map(f => f.column_name);
+  const columns = names.filter(name => !["fabrik_file", "file_row_number"].includes(name));
+  if (files.length < 2) return { from: read(files), names };
 
   const rows = Map.groupBy(await db.all(`SELECT file_name, name, type, num_children, converted_type, logical_type FROM parquet_schema(${literals(files)})`), r => r.file_name);
   const kinds = [...Map.groupBy(files, file => {
     const shapes = columnShapes(rows.get(file));
-    return JSON.stringify(nested.map(name => shapes[name] ?? null));
-  })].map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [nested[i], shape])) }));
-  const mixed = nested.filter(name => clash(kinds.map(kind => kind.shapes[name])));
+    return JSON.stringify(columns.map(name => shapes[name] ?? null));
+  })].map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [columns[i], shape])) }));
+  const mixed = columns.filter(name => differs(kinds.map(kind => kind.shapes[name])));
   if (!mixed.length) return { from: read(files), names };
 
   const groups = [];

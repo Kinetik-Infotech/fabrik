@@ -93,11 +93,12 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
       problems.push(`"${event.summary || event.uid}": ${got.problem}`);
       continue;
     }
+    const repeats = !event.recurrenceId && (Boolean(event.rrule) || event.rdates.length > 0);
     if (got.capped) problems.push(`"${event.summary || event.uid}" repeats more often than is copied; the first ${got.occurrences.length} are`);
     for (const o of got.occurrences) {
-      if (!event.recurrenceId && event.rrule && changed.has(`${event.uid}|${o.civil}`)) continue;
+      if (repeats && changed.has(`${event.uid}|${o.civil}`)) continue;
       rows.push({
-        uid: event.uid, recurrence_id: event.recurrenceId?.value ?? (event.rrule ? o.civil : null),
+        uid: event.uid, recurrence_id: event.recurrenceId?.value ?? (repeats ? o.civil : null),
         start: o.start, end: new Date(Date.parse(o.start) + span).toISOString(), all_day: event.allDay,
         summary: event.summary, description: event.description === null ? null : event.description.slice(0, DESCRIPTION_CHARS),
         location: event.location, status: event.status, transparent: event.transparent, rrule: event.rrule, sequence: event.sequence,

@@ -46,28 +46,81 @@ export function checkQuery(q: any): Query {
   return { source: q.source, object: q.object, columns, filters, group, totals, order, limit, versions };
 }
 
+type Time = Date & { micros?: number };
+const PARSERS = {
+  timestampFromMicroseconds(value: bigint): Date {
+    const time: Time = new Date(Number(value / 1000n)), micros = Number(value % 1000n);
+    if (micros) time.micros = micros;
+    return time;
+  },
+};
+const reader = { parsers: PARSERS } as Record<string, unknown>;
+
 function plain(v: unknown): unknown {
-  if (typeof v === "bigint") return Number(v);
+  if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
   if (v instanceof Date) return v.toISOString();
   return v;
 }
 function text(v: unknown): string {
   const p = plain(v);
   if (p === null || typeof p !== "object") return String(p);
-  return JSON.stringify(p, (_k, x) => typeof x === "bigint" ? Number(x) : x);
+  return JSON.stringify(p, (_k, x) => plain(x));
 }
+
+const DAY_MICROS = 86_400_000_000;
+const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:[Zz]|([+-])(\d{2}):?(\d{2})?)?)?$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const NUMBER = /^\s*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?\s*$/i;
+const WHOLE = /^-?\d+$/;
+
+export function microsOf(v: unknown): number | null {
+  if (v instanceof Date) return v.getTime() * 1000 + ((v as Time).micros ?? 0);
+  if (typeof v !== "string" || v.length < 10 || v[4] !== "-") return null;
+  const m = TIME.exec(v);
+  if (!m) return null;
+  const at = Date.parse(`${m[1]}T${m[2] ?? "00:00"}:${m[3] ?? "00"}Z`);
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== m[1]) return null;
+  const offset = m[5] ? (Number(m[6]) * 60 + Number(m[7] ?? 0)) * (m[5] === "-" ? -1 : 1) : 0;
+  return (at - offset * 60_000) * 1000 + Number((m[4] ?? "").slice(0, 6).padEnd(6, "0"));
+}
+
+export function keyText(v: unknown): string {
+  if (typeof v === "string" && v.length === 36 && UUID.test(v)) return v.toLowerCase();
+  const micros = microsOf(v);
+  if (micros === null) return typeof v === "bigint" ? v.toString() : text(v);
+  const part = ((micros % 1000) + 1000) % 1000;
+  const iso = new Date((micros - part) / 1000).toISOString();
+  return part ? `${iso.slice(0, -1)}${String(part).padStart(3, "0")}Z` : iso;
+}
+
+const isNumber = (v: unknown) => typeof v === "number" || typeof v === "bigint";
+const isWhole = (v: unknown) => typeof v === "bigint" || (typeof v === "number" && Number.isSafeInteger(v)) || (typeof v === "string" && WHOLE.test(v));
+const order = (a: number | bigint | string, b: number | bigint | string) => a < b ? -1 : a > b ? 1 : 0;
+
 function compare(a: unknown, b: unknown): number {
   const x = plain(a), y = plain(b);
-  const nx = typeof x === "number" ? x : typeof x === "string" && x.trim() !== "" ? Number(x) : NaN;
-  const ny = typeof y === "number" ? y : typeof y === "string" && y.trim() !== "" ? Number(y) : NaN;
-  if (!Number.isNaN(nx) && !Number.isNaN(ny) && (typeof x === "number" || typeof y === "number")) return nx - ny;
-  const sx = String(x), sy = String(y);
-  return sx < sy ? -1 : sx > sy ? 1 : 0;
+  const nx = typeof x === "number" ? x : typeof x === "string" && NUMBER.test(x) ? Number(x) : NaN;
+  const ny = typeof y === "number" ? y : typeof y === "string" && NUMBER.test(y) ? Number(y) : NaN;
+  if (!Number.isNaN(nx) && !Number.isNaN(ny) && (isNumber(a) || isNumber(b))) return isWhole(a) && isWhole(b) ? order(BigInt(a as string), BigInt(b as string)) : nx - ny;
+  return order(String(x), String(y));
+}
+
+function against(value: unknown, asked: unknown): number {
+  const at = microsOf(asked);
+  if (at !== null) {
+    const held = microsOf(value);
+    if (held !== null) return PLAIN_DAY.test(asked as string) ? (held < at ? -1 : held >= at + DAY_MICROS ? 1 : 0) : order(held, at);
+  }
+  if (value instanceof Date) return NaN;
+  if (isNumber(value) !== isNumber(asked) && [value, asked].some((v) => typeof v === "string" && !NUMBER.test(v))) return NaN;
+  if (typeof value === "string" && typeof asked === "string" && UUID.test(asked)) return order(value.toLowerCase(), asked.toLowerCase());
+  return compare(value, asked);
 }
 
 export function passes(value: unknown, f: Filter): boolean {
   if (value === null || value === undefined) return false;
-  const c = (w: unknown) => compare(value, w);
+  const c = (w: unknown) => against(value, w);
   switch (f.op) {
     case "=": return c(f.value) === 0;
     case "!=": return c(f.value) !== 0;
@@ -82,32 +135,47 @@ export function passes(value: unknown, f: Filter): boolean {
   return false;
 }
 
+function boundsFor(min: unknown, max: unknown, asked: unknown): [unknown, unknown] | null {
+  const timed = microsOf(asked) !== null;
+  if (min instanceof Date && max instanceof Date) return timed ? [min, max] : null;
+  if (isNumber(min) && isNumber(max)) return isNumber(asked) || (typeof asked === "string" && NUMBER.test(asked)) ? [min, max] : null;
+  if (typeof min !== "string" || typeof max !== "string" || typeof asked !== "string" || UUID.test(asked)) return null;
+  if (!timed) return [min, max];
+  const first = microsOf(min.slice(0, 10)), last = microsOf(max.slice(0, 10));
+  return first === null || last === null ? null : [new Date((first - DAY_MICROS) / 1000), new Date((last + 2 * DAY_MICROS) / 1000)];
+}
+
 export function couldPass(min: unknown, max: unknown, f: Filter): boolean {
   if (min === undefined || min === null || max === undefined || max === null) return true;
-  const lo = (w: unknown) => compare(max, w) >= 0, hi = (w: unknown) => compare(min, w) <= 0;
+  const within = (w: unknown, test: (low: number, high: number) => boolean) => {
+    const bounds = boundsFor(min, max, w);
+    return !bounds || test(against(bounds[0], w), against(bounds[1], w));
+  };
+  const couldEqual = (w: unknown) => typeof w === "string" && UUID.test(w) && typeof min === "string" && typeof max === "string"
+    ? min <= w.toLowerCase() && max >= w.toUpperCase() : within(w, (low, high) => low <= 0 && high >= 0);
   switch (f.op) {
-    case "=": return lo(f.value) && hi(f.value);
-    case "<": return compare(min, f.value) < 0;
-    case "<=": return hi(f.value);
-    case ">": return compare(max, f.value) > 0;
-    case ">=": return lo(f.value);
-    case "in": return (f.value as unknown[]).some((w) => lo(w) && hi(w));
-    case "between": return lo((f.value as unknown[])[0]) && hi((f.value as unknown[])[1]);
+    case "=": return couldEqual(f.value);
+    case "<": return within(f.value, (low) => low < 0);
+    case "<=": return within(f.value, (low) => low <= 0);
+    case ">": return within(f.value, (_low, high) => high > 0);
+    case ">=": return within(f.value, (_low, high) => high >= 0);
+    case "in": return (f.value as unknown[]).some(couldEqual);
+    case "between": return within((f.value as unknown[])[0], (_low, high) => high >= 0) && within((f.value as unknown[])[1], (low) => low <= 0);
   }
   return true;
 }
 
 function dayCouldPass(day: string | null, date: string | null, filters: Filter[]): boolean {
   if (!day || !date) return true;
-  const dated = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
-  return filters.filter((f) => f.column === date && f.op !== "contains" && f.op !== "!=" && (Array.isArray(f.value) ? f.value.every(dated) : dated(f.value)))
-    .every((f) => couldPass(day, `${day}T23:59:59.999Z~`, f));
+  return filters.filter((f) => f.column === date && (Array.isArray(f.value) ? f.value : [f.value]).every((v) => typeof v === "string" && microsOf(v) !== null))
+    .every((f) => couldPass(day, day, f));
 }
 
 const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
 
-export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, rows: 500_000 };
+export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000 };
 export class TooLarge extends Error {}
+const LEAST_ROWS_HELD = 1000;
 
 const fileNo = (path: string) => Number(/\/(\d+)\.parquet$/.exec(path)?.[1] ?? 0);
 export const newestFirst = (a: Copy, b: Copy) => (b.day ?? "").localeCompare(a.day ?? "") || fileNo(b.path) - fileNo(a.path) || b.path.localeCompare(a.path);
@@ -118,13 +186,18 @@ export const takenFirst = (a: Copy, b: Copy) => {
 };
 
 export async function answerQuery(q: Query, copies: Copy[], date: string | null, key: string | null = null) {
-  const read = { files: 0, files_skipped: 0, blocks: 0, blocks_skipped: 0, bytes: 0, rows_scanned: 0 };
+  const read = { files: 0, files_skipped: 0, blocks: 0, blocks_skipped: 0, bytes: 0, unpacked: 0, rows_scanned: 0, keys_checked: 0 };
   const grouped = q.group.length > 0 || q.totals.length > 0;
   const wanted = new Set<string>([...q.columns, ...q.group, ...q.filters.map((f) => f.column), ...q.totals.flatMap((t) => t.column ? [t.column] : [])]);
   const out: Row[] = [];
   const groups = new Map<string, { keys: Row; acc: { n: number; sum: number; min: unknown; max: unknown; count: number }[] }>();
   const latest = q.versions !== "all" && Boolean(key);
   const seen = new Set<string>();
+  const mayRead = (rows: number, columns: any[]) => {
+    read.unpacked += columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
+    if (read.unpacked > LIMITS.unpacked) throw new TooLarge(`The query would unpack more than ${LIMITS.unpacked / 1024 / 1024} MB; source-query unpacks at most that.`);
+    if (read.rows_scanned + read.keys_checked + rows > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
+  };
   const counter = (c: Copy): Copy => ({ ...c, slice: async (s: number, e?: number) => {
     const buf = await c.slice(s, e);
     read.bytes += buf.byteLength;
@@ -139,7 +212,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const opened = [];
   for (const v of visit) {
     const file = cachedAsyncBuffer(counter(v.copy));
-    opened.push({ ...v, file, metadata: await parquetMetadataAsync(file) });
+    opened.push({ ...v, file, metadata: await parquetMetadataAsync(file, reader) });
   }
   const namesOf = (m: any) => m.schema.slice(1).map((s: any) => s.name as string) as string[];
   const fields = [...new Set(opened.flatMap((o) => namesOf(o.metadata)))];
@@ -154,15 +227,35 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     }
     if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${fields.join(", ")}.`);
   }
-  const keyOf = (row: Row) => { const k = row[key!]; return k === null || k === undefined ? null : String(plain(k)); };
+  const answered = grouped ? [...q.group, ...q.totals.map(totalName)] : q.columns.length ? q.columns : fields;
+  for (const o of q.order) if (!answered.includes(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
+  const inOrder = (rows: Row[]) => rows.sort((a, b) => {
+    for (const o of q.order) { const c = compare(a[o.column] ?? "", b[o.column] ?? ""); if (c) return o.desc ? -c : c; }
+    return 0;
+  });
+  const mostHeld = Math.max(LEAST_ROWS_HELD, 2 * (q.limit + 1));
+  const isNewest = (row: Row): boolean => {
+    const v = row[key!];
+    if (v === null || v === undefined) return true;
+    const k = keyText(v);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  };
   files: for (const o of opened) {
     const { file, metadata } = o;
     const names = namesOf(metadata);
     const keyHere = latest && names.includes(key!);
     read.files++;
-    let rowStart = 0;
-    for (const rg of metadata.row_groups) {
-      const rows = Number(rg.num_rows);
+    let start = 0;
+    const blocks = metadata.row_groups.map((rg: any) => {
+      const rows = Number(rg.num_rows), rowStart = start;
+      start += rows;
+      return { rg, rows, rowStart };
+    });
+    if (keyHere) blocks.reverse();
+    for (const { rg, rows, rowStart } of blocks) {
+      const columnsNamed = (wants: (name: string) => boolean) => rg.columns.filter((c: any) => wants(c.meta_data?.path_in_schema?.[0]));
       const skip = !o.wanted || q.filters.some((f) => {
         const col = rg.columns.find((c: any) => c.meta_data?.path_in_schema?.join(".") === f.column);
         const st = col?.meta_data?.statistics;
@@ -171,37 +264,34 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       });
       if (skip) {
         read.blocks_skipped++;
-        if (keyHere) for (const r of await parquetReadObjects({ file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[]) {
-          const k = keyOf(r);
-          if (k !== null) seen.add(k);
-        }
-        rowStart += rows;
+        if (!keyHere) continue;
+        mayRead(rows, columnsNamed((n) => n === key));
+        read.keys_checked += rows;
+        const held = await parquetReadObjects({ ...reader, file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[];
+        for (const row of held) isNewest(row);
         continue;
       }
+      const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
+      mayRead(rows, columnsNamed((n) => !reading || reading.includes(n)));
       read.blocks++;
       read.rows_scanned += rows;
-      if (read.rows_scanned > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
-      const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
-      const block = await parquetReadObjects({ file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
-      rowStart += rows;
-      for (const row of block) {
-        if (keyHere) {
-          const k = keyOf(row);
-          if (k !== null) {
-            if (seen.has(k)) continue;
-            seen.add(k);
-          }
-        }
+      const block = await parquetReadObjects({ ...reader, file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
+      const replaced = new Uint8Array(keyHere ? block.length : 0);
+      for (let i = replaced.length - 1; i >= 0; i--) if (!isNewest(block[i])) replaced[i] = 1;
+      for (const [i, row] of block.entries()) {
+        if (replaced[i]) continue;
         if (!q.filters.every((f) => passes(row[f.column], f))) continue;
         if (!grouped) {
           out.push(q.columns.length ? Object.fromEntries(q.columns.map((c) => [c, plain(row[c] ?? null)])) : Object.fromEntries(Object.entries(row).map(([k, v]) => [k, plain(v)])));
           if (!q.order.length && out.length > q.limit) break files;
+          if (out.length >= mostHeld) inOrder(out).length = q.limit + 1;
           continue;
         }
-        const keys = Object.fromEntries(q.group.map((g) => [g, plain(row[g] ?? null)]));
-        const id = JSON.stringify(keys);
+        const values = q.group.map((g) => plain(row[g] ?? null));
+        const id = JSON.stringify(values);
         let g = groups.get(id);
-        if (!g) groups.set(id, g = { keys, acc: q.totals.map(() => ({ n: 0, sum: 0, min: undefined, max: undefined, count: 0 })) });
+        if (!g && groups.size >= LIMITS.groups) throw new TooLarge(`The query would give more than ${LIMITS.groups} groups; source-query keeps at most that.`);
+        if (!g) groups.set(id, g = { keys: Object.fromEntries(q.group.map((name, i) => [name, values[i]])), acc: q.totals.map(() => ({ n: 0, sum: 0, min: undefined, max: undefined, count: 0 })) });
         q.totals.forEach((t, i) => {
           const a = g!.acc[i];
           a.n++;
@@ -226,14 +316,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     })) }));
     if (!rows.length && !q.group.length) rows = [Object.fromEntries(q.totals.map((t) => [totalName(t), t.fn === "count" ? 0 : t.fn === "sum" ? 0 : null]))];
   }
-  if (q.order.length) {
-    const shown = new Set(rows.length ? Object.keys(rows[0]) : [...q.group, ...q.columns, ...q.totals.map(totalName)]);
-    for (const o of q.order) if (!shown.has(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
-    rows.sort((a, b) => {
-      for (const o of q.order) { const c = compare(a[o.column] ?? "", b[o.column] ?? ""); if (c) return o.desc ? -c : c; }
-      return 0;
-    });
-  }
+  if (q.order.length) inOrder(rows);
   const cut = rows.length > q.limit;
   return { rows: rows.slice(0, q.limit), row_count: Math.min(rows.length, q.limit), ...(cut ? { truncated: `first ${q.limit} rows` } : {}), read };
 }
