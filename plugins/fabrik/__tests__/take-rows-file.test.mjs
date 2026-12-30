@@ -111,12 +111,41 @@ test("changed_since sends only the rows changed after the cursor, whatever their
     const args = { source: "calendar_work", object: "events", rows_file: file, changed_field: "updated" };
     const out = await call({ ...args, changed_since: "2026-12-20T10:06:49Z" });
     assert.equal(out.ok, true, out.problem);
-    assert.deepEqual([out.result.rows, out.result.unchanged], [3, 3]);
+    assert.deepEqual([out.result.rows, out.result.unchanged, out.result.latest], [3, 3, updated[4]]);
     assert.deepEqual(stand.calls.flatMap((c) => c.rows), [given[2], given[4], given[5]]);
     writeFileSync(file, JSON.stringify({ events: given.slice(0, 5) }));
     const none = await call({ ...args, changed_since: "2026-12-30T00:00:00Z" });
-    assert.deepEqual([none.ok, none.result.rows, none.result.unchanged], [true, 0, 5]);
+    assert.deepEqual([none.ok, none.result.rows, none.result.unchanged, none.result.latest], [true, 0, 5, null]);
     assert.equal(stand.calls.length, 1, "nothing is sent when no row changed");
+  } finally { stand.close(); }
+});
+
+test("a row whose time has no zone, or is no time, is sent on a computer in any zone, and never sets latest", async () => {
+  const { stand, agent, call } = await setUp();
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Tokyo";
+    const updated = ["2026-12-20T09:00:00Z", "2026-12-20T11:00:00", "12", null, "2026-12-20T12:00:00+01:00", "2026-12-20T10:30:00Z"];
+    const given = page(updated.length).events.map((event, i) => ({ ...event, updated: updated[i] }));
+    const file = join(agent, "window.json");
+    writeFileSync(file, JSON.stringify({ events: given }));
+    const out = await call({ source: "calendar_work", object: "events", rows_file: file, changed_field: "updated", changed_since: "2026-12-20T10:06:49Z" });
+    assert.deepEqual([out.ok, out.result.rows, out.result.unchanged, out.result.latest], [true, 5, 1, updated[4]]);
+    assert.deepEqual(stand.calls.flatMap((c) => c.rows), given.slice(1));
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    stand.close();
+  }
+});
+
+test("changed_field alone sends every row and gives the latest time, for an object with no cursor yet", async () => {
+  const { stand, agent, call } = await setUp();
+  try {
+    const updated = ["2026-12-29T20:50:52Z", "2026-12-20T10:06:48Z"];
+    const file = join(agent, "window.json");
+    writeFileSync(file, JSON.stringify({ events: page(2).events.map((event, i) => ({ ...event, updated: updated[i] })) }));
+    const out = await call({ source: "calendar_work", object: "events", rows_file: file, changed_field: "updated" });
+    assert.deepEqual([out.ok, out.result.rows, out.result.unchanged, out.result.latest], [true, 2, 0, updated[0]]);
   } finally { stand.close(); }
 });
 
@@ -126,8 +155,7 @@ test("a changed_since without its field, or that is no zoned time, is refused be
     const file = join(agent, "window.json");
     writeFileSync(file, JSON.stringify(page(2)));
     const args = { source: "calendar_work", object: "events", rows_file: file };
-    assert.match((await call({ ...args, changed_since: "2026-12-20T10:06:49Z" })).problem, /together, or neither/);
-    assert.match((await call({ ...args, changed_field: "updated" })).problem, /together, or neither/);
+    assert.match((await call({ ...args, changed_since: "2026-12-20T10:06:49Z" })).problem, /Give changed_field with changed_since/);
     assert.match((await call({ ...args, changed_field: "updated", changed_since: "last week" })).problem, /ISO time with its zone/);
     assert.equal(stand.calls.length, 0);
   } finally { stand.close(); }

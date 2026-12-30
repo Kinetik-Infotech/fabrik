@@ -73,19 +73,23 @@ A connector can be called only by Claude, so a connector's pulls run in the pers
 
 A pull starts with the newest records and works back through the whole history. Once the history is in, `history_done` is true, and each pull fetches only what is new or changed since the cursor. A pull that stops part way calls `fabrik_release_job` with `p_job` and its cursor as `p_progress`, so the next one carries on.
 
+A pull no tool in the session can run, such as one for a system with no connector here, calls `fabrik_finish_job` with `p_job` and `p_error` naming why. That uses one of the job's five tries. The job stays claimed until its 10-minute claim ends, and then another session may claim it. After the fifth try the job fails, and no pull for that object is queued again for 15 minutes. Releasing it instead would give the try back and put it first in the queue at once.
+
+The plugin's `to-parquet` command writes Parquet for analysis on the computer alone. A copy goes to fabrik through `take_rows`.
+
 ### A connector with no changed-since filter
 
 Some connectors list rows by their own dates alone. Google Calendar's event list is one: its start and end times are when an event takes place, never when it was edited. A pull through such a connector still runs, once `history_done` is true:
 
 1. The agent lists every row dated from 30 days ago to a year ahead, in the largest pages the tool gives, such as 250 events. Keeping the copy current needs these dates, so the agent gives them to the tool even though the person named no time.
 2. It takes only the rows changed after the object's `cursor`, by the object's `date` field, such as `updated`. In Claude Code, the fabrik plugin's `take_rows_file` does this for a saved page, with `changed_field` set to that field and `changed_since` to the cursor. For a page given in the chat, the agent passes only those rows to `take_rows`.
-3. The new cursor is the latest `date` value among the rows taken. When no row changed, the pull still ends with `fabrik_finish_job`, with `rows` 0 and the same cursor, and the date of the last copy is saved.
+3. When the object has no `cursor` yet, or its `cursor` isn't a time with its zone, it takes every row in those dates. It gives `take_rows_file` `changed_field` alone.
+4. The new cursor is the latest `date` value among the rows taken from every page. `take_rows_file` gives each page's as `latest`. When that value is later than the time the agent asked for the first page, the cursor is that time instead. The next pull then fetches an edit made while this one was reading.
+5. When no row changed, the pull still ends with `fabrik_finish_job`, with `rows` 0 and the same cursor, and the date of the last copy is saved.
+
+The pages aren't in the order the rows changed. A pull that stops before the last page is taken calls `fabrik_release_job` with the cursor it started from, never a later one. The next pull then reads the dates again from the first page.
 
 A change to a row outside those dates isn't copied. The missing filter is never a reason to end the pull with `p_error`.
-
-A pull no tool in the session can run, such as one for a system with no connector here, calls `fabrik_finish_job` with `p_job` and `p_error` naming why. That uses one of the job's five tries. The job stays claimed until its 10-minute claim ends, and then another session may claim it. After the fifth try the job fails, and no pull for that object is queued again for 15 minutes. Releasing it instead would give the try back and put it first in the queue at once.
-
-The plugin's `to-parquet` command writes Parquet for analysis on the computer alone. A copy goes to fabrik through `take_rows`.
 
 ### Browser and export pulls
 
