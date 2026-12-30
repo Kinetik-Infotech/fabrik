@@ -34,10 +34,11 @@ fabrik sends the same alert to the same place once an hour, and 30 alerts at mos
 - **The run stopped to ask you.** Open the task's last session. Choose to always allow the alert, then press Run now.
 - **The app isn't in the channel.** Type `/invite` and the app's name in the channel.
 - **You disconnected Slack.** Say "Connect my Slack" in Claude.
+- **Slack didn't confirm it.** The alert may or may not have arrived. Look in Slack.
 - **There was nothing to send.** The task's prompt says when it sends nothing.
 
 The last message of the task's session says why an alert wasn't sent.
 
 ## Stopping alerts
 
-Say "Where do my alerts go?" and press Remove beside a place. Nothing more is sent there. The scheduled task still runs, so ask Claude to change it or turn it off.
+Say "Where do my alerts go?" and press Remove beside a place. Nothing more is sent there, and fabrik deletes the times it kept for that place. The scheduled task still runs, so ask Claude to change it or turn it off.

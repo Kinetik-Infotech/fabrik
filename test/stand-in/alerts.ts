@@ -257,8 +257,22 @@ try {
   const unsure = await send(annToken, "me", "Lost answer");
   instead = null;
   const afterUnsure = await send(annToken, "me", "Lost answer");
-  check("an alert Slack never answered for is said to be uncertain, and isn't sent again within the hour",
-    said(unsure)?.includes("may or may not have arrived") === true && afterUnsure?.structuredContent?.outcome === "already sent" && posts.length === 1, { unsure, afterUnsure });
+  const uncertain = (r: Answer) => said(r)?.includes("may or may not have arrived") === true;
+  check("an alert Slack never answered for is said to be uncertain each time, and isn't sent again within the hour",
+    uncertain(unsure) && uncertain(afterUnsure) && posts.length === 1, { unsure, afterUnsure });
+  const slackErrors: Answer[] = [];
+  for (const error of ["internal_error", "fatal_error"]) {
+    instead = (method) => method === "chat.postMessage" ? Response.json({ ok: false, error }) : null;
+    slackErrors.push(await send(annToken, "me", `Slack ${error}`));
+    instead = null;
+    slackErrors.push(await send(annToken, "me", `Slack ${error}`));
+  }
+  check("an alert Slack answered with its own error is said to be uncertain, and isn't sent again within the hour",
+    slackErrors.every(uncertain) && posts.length === 1, slackErrors);
+  await send(annToken, "me", "Cut short");
+  await sql`update fabrik_private.alert_sent set state = 'sending', at = now() - interval '2 minutes' where alert_id = (select alert_id from fabrik_private.alert_sent order by at desc limit 1)`;
+  const cutShort = await send(annToken, "me", "Cut short");
+  check("an alert whose run ended before Slack's answer was kept is said to be uncertain", uncertain(cutShort) && posts.length === 2, { cutShort, posts });
 
   posts.length = 0;
   const team = await approve(annToken, { ...NEWS, channel: "C0TEAM", name: "Team" });
@@ -284,13 +298,26 @@ try {
   const list = await openCard(annToken, {});
   await until(() => list.doc.querySelectorAll("[data-remove]").length === 3, "three places", list.text);
   const names = [...list.doc.querySelectorAll("#al-list b")].map((b: { textContent: string }) => b.textContent);
+  const rowsOfNews = async () => Number((await sql`select count(*)::int as n from fabrik_private.alert_sent where destination_id = ${news}::uuid`)[0].n);
+  const rowsBefore = await rowsOfNews();
   list.click(`[data-remove="${names.indexOf("News")}"]`);
   await until(() => list.told.length > 0, "its report", list.text);
   const removed = await send(annToken, "News", "After removal");
   check("Remove on the card takes the place off the list, and an alert there is refused",
     list.line() === "Removed News" && (await places(annToken)).map((p) => p.name).join() === "me,Team"
       && said(removed)?.startsWith("You have approved no destination") === true && posts.length === 1, { line: list.line(), removed });
+  check("Remove deletes what fabrik kept of the alerts to that place", rowsBefore > 0 && await rowsOfNews() === 0, rowsBefore);
   list.close();
+
+  posts.length = 0;
+  await approve(cyToken, { ...NEWS, name: "Cy news" });
+  await sql.begin(async (tx) => {
+    await tx`select set_config('fabrik.provisioning_actor', ${actor}, true)`;
+    await tx`update fabrik.actor set authority_class = 'restricted' where auth_user_id = ${cy}::uuid`;
+  });
+  const demoted = await send(cyToken, "Cy news", "No longer an administrator");
+  check("a person who is no longer an administrator sends nothing to a channel they approved",
+    said(demoted) === "Only an administrator sends alerts to a channel." && posts.length === 1, { demoted, posts });
 
   await sql`delete from fabrik_private.slack_person where actor_id = ${reader}::uuid`;
   const disconnected = await send(beaToken, "me", "Disconnected");

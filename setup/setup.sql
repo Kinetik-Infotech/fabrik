@@ -15931,12 +15931,13 @@ begin
  update fabrik_private.alert_destination set removed_at=clock_timestamp()
   where destination_id=p_destination_id and actor_id=a.actor_id and removed_at is null returning * into d;
  if d.destination_id is null then raise exception 'You have no destination with that id' using errcode='22023'; end if;
+ delete from fabrik_private.alert_sent where destination_id=d.destination_id;
  return jsonb_build_object('destination_id',d.destination_id,'name',d.name,'removed',true);
 end $$;
 
 create or replace function fabrik_private.alert_claim(p_name text, p_sha256 text) returns jsonb
 language plpgsql security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
-declare a fabrik.actor; d fabrik_private.alert_destination; id uuid;
+declare a fabrik.actor; d fabrik_private.alert_destination; e fabrik_private.alert_sent; id uuid;
 begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  select * into d from fabrik_private.alert_destination where actor_id=a.actor_id and lower(name)=lower(btrim(p_name)) and removed_at is null for update;
@@ -15944,9 +15945,10 @@ begin
  if d.kind<>'slack_me' and a.authority_class<>'administrator' then raise exception 'Only an administrator sends alerts to a channel' using errcode='22023'; end if;
  delete from fabrik_private.alert_sent where alert_id in (select s.alert_id from fabrik_private.alert_sent s
   where s.destination_id=d.destination_id and s.at<clock_timestamp()-interval '30 days' order by s.at limit 100);
- if exists(select 1 from fabrik_private.alert_sent s where s.destination_id=d.destination_id and s.at>clock_timestamp()-interval '1 hour'
-   and s.sha256=p_sha256 and s.state<>'failed') then
-  return jsonb_build_object('claimed',false,'name',d.name);
+ select * into e from fabrik_private.alert_sent s where s.destination_id=d.destination_id and s.at>clock_timestamp()-interval '1 hour'
+   and s.sha256=p_sha256 and s.state<>'failed' order by s.at desc limit 1;
+ if e.alert_id is not null then
+  return jsonb_build_object('claimed',false,'name',d.name,'unsure',e.state='unsure' or (e.state='sending' and e.at<clock_timestamp()-interval '1 minute'));
  end if;
  if (select count(*) from fabrik_private.alert_sent s where s.destination_id=d.destination_id and s.at>clock_timestamp()-interval '24 hours' and s.state<>'failed')>=30 then
   raise exception '30 alerts went to "%" in the last 24 hours, which is the limit',d.name using errcode='22023'; end if;

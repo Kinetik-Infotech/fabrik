@@ -8,7 +8,8 @@ export type Outcome = { state: "sent" } | { state: "failed" | "unsure"; problem:
 export const MAX_ALERT = 3000;
 export const NOT_SET_UP = "Slack isn't set up for fabrik yet. An administrator sets it up on the Slack setup card.";
 export const NOT_CONNECTED = "Your Slack account isn't connected to fabrik. Connect it on the Slack card first.";
-const UNSURE = "Slack didn't answer, so the message may or may not have arrived. Look in Slack before sending it again.";
+export const UNSURE = "Slack didn't confirm it, so the message may or may not have arrived. Look in Slack before sending it again.";
+const MAY_HAVE_POSTED = new Set(["internal_error", "fatal_error"]);
 const REASONS: Record<string, string> = {
   not_in_channel: "Add the app to the channel first: in that channel in Slack, type /invite and the app's name.",
   channel_not_found: "The app can't see that channel. Check the channel, then type /invite and the app's name there.",
@@ -91,6 +92,7 @@ export async function sendSlack(sql: postgres.Sql, person: string, place: Place,
   }
   try {
     const posted = await seam.slack("chat.postMessage", { channel, text, unfurl_links: false, unfurl_media: false }, token);
-    return posted.ok ? { state: "sent" } : failed(posted.error);
+    if (posted.ok) return { state: "sent" };
+    return MAY_HAVE_POSTED.has(posted.error ?? "") ? { state: "unsure", problem: UNSURE } : failed(posted.error);
   } catch { return { state: "unsure", problem: UNSURE }; }
 }
