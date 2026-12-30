@@ -134,7 +134,7 @@ export const TOOLS = [
   },
   {
     name: "take_rows_file",
-    description: "Take a page of a source's rows into fabrik from a file, as the signed-in person, through the fabrik-apps connector's take_rows, so no row is retyped. The file is JSON: a page a connector gave, such as Google Calendar's list_events answer, that Claude Code saved as a tool result for this session, or a file directly inside the agent folder. list names the rows' list inside it, such as events; the file itself, or its events, rows or items, when left out. Sends the rows in calls of at most 500, every field as the file holds it, and stops at the first refusal. Returns the rows taken, the paths, indexed, noted and history, summed over the calls.",
+    description: "Take a page of a source's rows into fabrik from a file, as the signed-in person, through the fabrik-apps connector's take_rows, so no row is retyped. The file is JSON: a page a connector gave, such as Google Calendar's list_events answer, that Claude Code saved as a tool result for this session, or a file directly inside the agent folder. list names the rows' list inside it, such as events; the file itself, or its events, rows or items, when left out. Sends the rows in calls of at most 500, every field as the file holds it, and stops at the first refusal. With changed_field and changed_since, sends only the rows changed after that time, and every row whose field holds no time with its zone. With changed_field alone, or a changed_since later than now, sends every row. With dated_field and dated_from too, also sends every row dated from then on, whenever it changed. Returns the rows taken, unchanged, the rows left out, latest, the paths, indexed, noted and history, summed over the calls. latest is the latest time in changed_field among the rows sent, never earlier than changed_since, and null when there is neither.",
     inputSchema: {
       type: "object",
       properties: {
@@ -143,6 +143,10 @@ export const TOOLS = [
         rows_file: { type: "string", description: "The file's full path." },
         list: { type: "string", description: "The rows' list in the file, as dotted names, such as events or data.items." },
         history: { type: "boolean", description: "true while the object's history_done is false. false when left out." },
+        changed_field: { type: "string", description: "The field that holds when a row last changed, such as updated. The answer's latest is read from it." },
+        changed_since: { type: "string", description: "The object's cursor, an ISO time with its zone, such as 2026-12-20T10:06:49Z. Only rows changed after it are sent. Give changed_field with it." },
+        dated_field: { type: "string", description: "The field that holds the row's own date, such as start. A date inside it, as Google Calendar gives, is read from its dateTime or date. Give it with dated_from." },
+        dated_from: { type: "string", description: "A date, such as 2027-12-19, or an ISO time with its zone. Rows dated from then on are sent even when they haven't changed." },
       },
       required: ["source", "object", "rows_file"],
       additionalProperties: false,
@@ -162,6 +166,41 @@ export const TOOLS = [
     },
   },
 ];
+
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+const zonedTime = (value) => typeof value === "string" && ZONED_TIME.test(value) ? Date.parse(value) : NaN;
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+const FURTHEST_BEHIND_UTC = 12 * 3600_000;
+
+function latestPossible(value) {
+  const given = value && typeof value === "object" ? value.dateTime ?? value.date : value;
+  if (typeof given !== "string") return NaN;
+  if (DAY.test(given)) return Date.parse(given) + FURTHEST_BEHIND_UTC;
+  return LOCAL_TIME.test(given) ? Date.parse(`${given}Z`) + FURTHEST_BEHIND_UTC : zonedTime(given);
+}
+
+function changedRows(rows, args) {
+  const given = (value) => value !== undefined && value !== null;
+  const { changed_field: field, changed_since: since, dated_field: datedField, dated_from: datedFrom } = args;
+  if (!field && given(since)) return { ok: false, problem: "Give changed_field with changed_since." };
+  if (given(datedField) !== given(datedFrom)) return { ok: false, problem: "Give dated_field and dated_from together, or neither." };
+  const cursor = given(since) ? zonedTime(since) : -Infinity;
+  if (Number.isNaN(cursor)) return { ok: false, problem: "changed_since must be an ISO time with its zone, such as 2026-12-20T10:06:49Z." };
+  const from = !given(datedFrom) ? Infinity : DAY.test(datedFrom) ? Date.parse(datedFrom) : zonedTime(datedFrom);
+  if (Number.isNaN(from)) return { ok: false, problem: "dated_from must be a date, such as 2027-12-19, or an ISO time with its zone." };
+  if (!field) return { ok: true, rows };
+  const usable = cursor <= Date.now();
+  const after = usable ? cursor : -Infinity;
+  const unchanged = (r) => zonedTime(r[field]) <= after;
+  const datedBefore = (r) => !given(datedFrom) || latestPossible(r[datedField]) < from;
+  const taken = rows.filter((r) => !(unchanged(r) && datedBefore(r)));
+  let latest = usable && given(since) ? since : null;
+  for (const r of taken) if (zonedTime(r[field]) > (latest === null ? -Infinity : zonedTime(latest))) latest = r[field];
+  return { ok: true, rows: taken, latest };
+}
 
 async function connectorTool(url, key, accessToken, name, args) {
   let res;
@@ -588,12 +627,16 @@ export function createTools({ ref, email, agentFolder = null, defaultSchema = nu
   async function takeRowsFile(args) {
     const got = rowsFileRows(args.rows_file, args.list);
     if (!got.ok) return got;
-    if (!got.rows.length) return { ok: true, result: { rows: 0, calls: 0, paths: [] } };
+    const changed = changedRows(got.rows, args);
+    if (!changed.ok) return changed;
+    const rows = changed.rows, unchanged = got.rows.length - rows.length;
+    const latest = changed.latest === undefined ? {} : { latest: changed.latest };
+    if (!rows.length) return { ok: true, result: { rows: 0, unchanged, ...latest, calls: 0, paths: [] } };
     const session = await access();
     if (!session.ok) return session;
-    const sum = { rows: 0, calls: 0, paths: [], indexed: 0, noted: 0, history: 0 };
-    for (let at = 0; at < got.rows.length; at += TAKE_ROWS) {
-      const page = got.rows.slice(at, at + TAKE_ROWS);
+    const sum = { rows: 0, unchanged, ...latest, calls: 0, paths: [], indexed: 0, noted: 0, history: 0 };
+    for (let at = 0; at < rows.length; at += TAKE_ROWS) {
+      const page = rows.slice(at, at + TAKE_ROWS);
       const out = await connectorTool(session.url, session.key, session.token, "take_rows",
         { source: String(args.source ?? ""), object: String(args.object ?? ""), rows: page, ...(args.history === undefined ? {} : { history: args.history === true || args.history === "true" }) });
       if (!out.ok) return { ok: false, problem: `Rows ${at + 1} to ${at + page.length} were refused: ${out.problem}`, taken: sum };
