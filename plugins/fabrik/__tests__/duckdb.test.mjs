@@ -397,12 +397,12 @@ test("fabrik query answers from copies where a list is empty in one file, holds 
 });
 
 const JOINED = {
-  "a list of numbers and an empty list": [[1, 2], []],
-  "a nested value and an empty one": [{ a: 1 }, {}],
-  "numbers, and a field of mixed values": [3, [1, "x"], { a: 1 }, true],
+  "a list of numbers and an empty list": { values: [[1, 2], []], shown: [[1, 2], []] },
+  "a nested value and an empty one": { values: [{ a: 1 }, {}], shown: [{ a: 1 }, {}] },
+  "numbers, and a field of mixed values": { values: [3, [1, "x"], { a: 1 }, true], shown: ["3", "1", "x", '{"a":1}', "true"] },
 };
-for (const [what, values] of Object.entries(JOINED))
-  test(`a field whose files' types join is read as DuckDB joins them: ${what}`, async () => {
+for (const [what, { values, shown }] of Object.entries(JOINED))
+  test(`a field whose files' types join is shown as its rows gave it: ${what}`, async () => {
     const mixed = what.endsWith("mixed values");
     const { storage, call } = await diaryCopies(values.map((v, i) => mixed && Array.isArray(v)
       ? v.map((one, n) => ({ id: `e-${i}${n}`, updated: `2026-04-0${i + 1}`, held: one }))
@@ -411,11 +411,12 @@ for (const [what, values] of Object.entries(JOINED))
     try {
       const files = (await storage.list("systems", "sources/diary/events/")).map(p => literal(storage.local("systems", p)));
       const joined = `(SELECT * FROM read_parquet([${files.join(", ")}], union_by_name = true))`;
-      const out = await runQuery({ source: "diary", object: "events", columns: ["id", "held"], order: [{ column: "id" }] }, { call, storage, db });
+      const out = await runQuery({ source: "diary", object: "events", columns: ["held"] }, { call, storage, db });
       assert.equal(out.ok, true, out.problem);
-      assert.deepEqual(out.rows, await db.all(`SELECT id, held FROM ${joined} ORDER BY id`));
-      const type = from => db.all(`SELECT column_type FROM (DESCRIBE SELECT held FROM ${from})`);
-      assert.deepEqual(await type("src"), await type(joined));
+      const sorted = list => list.map(v => JSON.stringify(v)).sort();
+      assert.deepEqual(sorted(out.rows.map(r => r.held)), sorted(shown));
+      const type = async from => (await db.all(`SELECT column_type FROM (DESCRIBE SELECT held FROM ${from})`))[0].column_type;
+      assert.equal(await type("src"), mixed ? "VARCHAR" : await type(joined));
     } finally { db.close(); rmSync(storage.root, { recursive: true, force: true }); }
   });
 

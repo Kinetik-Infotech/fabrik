@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { readCopies } from "./lib/copy-types.mjs";
+import { numberText, readCopies } from "./lib/copy-types.mjs";
 import { ident, literal, literals, openDatabase, ROW_GROUP_SIZE } from "./lib/duckdb.mjs";
 
 export const QUERY_USAGE = `Usage: node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
@@ -11,7 +11,7 @@ query answers a question from one object of a source's copies, with DuckDB on th
 "order"?: [{ "column", "desc"? }], "limit"?, "versions"? }.
 
 versions is latest, each key's newest row, when left out, or all, every row a copy took. op is one of = != < <= > >= in contains between; in takes a list and
-between a list of two. fn is one of count sum min max avg. limit is at most 1000, and 1000 when left out.`;
+between a list of two; contains on a list or an object searches its JSON. A plain date, such as 2026-05-03, is that whole day in UTC, and a month, such as 2026-05, that whole month. fn is one of count sum min max avg. limit is at most 1000, and 1000 when left out.`;
 
 export const TO_PARQUET_USAGE = `Usage: node fabrik.mjs to-parquet --source <source> --object <object> <file.jsonl> ... [--date <field>] [--key <field>] [--project <ref> --email <email>]
 
@@ -49,17 +49,34 @@ export function takenFirst(a, b) {
 const TIME = "^\\d{4}-\\d{2}-\\d{2}([Tt ]\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?([Zz]|[+-]\\d{2}(:?\\d{2})?)?)?$";
 const UUID = "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$";
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const isTimeText = value => typeof value === "string" && new RegExp(TIME).test(value);
 const isUuidText = value => typeof value === "string" && new RegExp(UUID).test(value);
 const NUMBER = "^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*$";
 const LONGEST_BIGINT = 18;
 const numberOf = text => `CASE WHEN regexp_matches(${text}, '${NUMBER}') THEN TRY_CAST(trim(${text}) AS DOUBLE) END`;
-const isTimed = type => /^(DATE|TIMESTAMP)/.test(type);
+const isTimed = type => /^(DATE|TIMESTAMP[A-Z_ ]*)$/.test(type);
 const isNumeric = type => /^(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|U?INTEGER|FLOAT|DOUBLE|DECIMAL.*)$/.test(type);
 const numbersIn = (c, type) => isNumeric(type) ? c : type === "BOOLEAN" ? `${c}::INTEGER` : type === "VARCHAR" ? numberOf(c) : "NULL::DOUBLE";
-const textIn = (c, type) => isTimed(type) ? `strftime(${c}::TIMESTAMPTZ, '%Y-%m-%dT%H:%M:%S.%gZ')` : isNumeric(type) ? `regexp_replace(${c}::VARCHAR, '\\.0$', '')` : `${c}::VARCHAR`;
-const instantOf = text => `CASE WHEN regexp_matches(${text}, '${TIME}') THEN TRY_CAST(${text} AS TIMESTAMPTZ) END`;
+const textIn = (c, type) => isTimed(type) ? `strftime(${c}::TIMESTAMPTZ, '%Y-%m-%dT%H:%M:%S.%gZ')` : isNumeric(type) ? numberText(c) : `${c}::VARCHAR`;
+const NESTED_AS_HOSTED = [
+  ['([:\\[,]-?\\d+)\\.0([,}\\]])', '\\1\\2'],
+  ['"(\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}:\\d{2})\\.?(\\d*)\\+00"', '"\\1T\\2.\\3000Z"'],
+  ['("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\d*Z"', '\\1Z"'],
+];
+const nestedText = c => NESTED_AS_HOSTED.reduce((text, [from, to]) => `regexp_replace(${text}, '${from}', '${to}', 'g')`, `to_json(${c})::VARCHAR`);
+const instantOf = text => `CASE WHEN regexp_matches(${text}, '${TIME}') THEN TRY_CAST(upper(${text}) AS TIMESTAMPTZ) END`;
 const sameKey = c => `CASE WHEN regexp_matches(${c}, '${UUID}') THEN lower(${c}) ELSE coalesce((${instantOf(c)})::VARCHAR, ${c}) END`;
+
+const MONTH = "^\\d{4}-(0[1-9]|1[0-2])$";
+const STARTS_AS_DATE = "^\\d{4}-(0[1-9]|1[0-2])-\\d{2}";
+const momentIn = text => `CASE WHEN regexp_matches(${text}, '${MONTH}') THEN TRY_CAST(${text} || '-01' AS TIMESTAMPTZ) ELSE ${instantOf(text)} END`;
+const isMonth = value => typeof value === "string" && new RegExp(MONTH).test(value);
+function isMoment(value) {
+  if (isMonth(value)) return true;
+  if (typeof value !== "string" || !new RegExp(TIME).test(value)) return false;
+  const day = value.slice(0, 10), midnight = new Date(`${day}T00:00:00Z`);
+  const time = value.length === 10 ? "00:00" : value.slice(11, 16), seconds = value[16] === ":" ? value.slice(17, 19) : "00";
+  return !Number.isNaN(midnight.getTime()) && midnight.toISOString().slice(0, 10) === day && !Number.isNaN(Date.parse(`${day}T${time}:${seconds}Z`));
+}
 
 export async function openCopies(db, storage, scope, object, view = "src", { key = null, jsonAsText = false } = {}) {
   const listed = (storage.listed ? await storage.listed(scope.bucket, objectFolder(scope, object))
@@ -75,7 +92,7 @@ export async function openCopies(db, storage, scope, object, view = "src", { key
   const local = new Map(paths.map((p, i) => [p, readable[i]]));
   const ranks = [...listed].sort(takenFirst).map((f, i) => `(${literal(local.get(f.path))}, ${i})`).join(", ");
   const [{ column_type: keyType }] = await db.all(`SELECT column_type FROM (DESCRIBE SELECT ${ident(key)} FROM ${all})`);
-  const k = keyType === "VARCHAR" ? sameKey(ident(key)) : ident(key);
+  const k = keyType === "VARCHAR" ? sameKey(`nullif(${ident(key)}, '')`) : ident(key);
   await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, file_row_number, fabrik_rank) FROM (
     SELECT r.*, k.fabrik_rank FROM ${all} r JOIN (VALUES ${ranks}) k(fabrik_path, fabrik_rank) ON r.fabrik_file = k.fabrik_path)
     QUALIFY ${k} IS NULL OR row_number() OVER (PARTITION BY ${k} ORDER BY fabrik_rank, file_row_number DESC) = 1`);
@@ -122,26 +139,32 @@ export function querySql(q, fields) {
   const known = name => { if (!types.has(name)) throw new Error(`${name} is not a field of ${q.object}. Its fields: ${[...types.keys()].join(", ")}.`); return ident(name); };
   const params = [];
   const param = value => { params.push(value); return `$${params.length}`; };
+  const nested = name => !scalar(types.get(name));
   const scalar = type => /^[A-Z][A-Z0-9_ ]*(\(\d+(, ?\d+)?\))?$/.test(type);
+  const inTime = (held, op, value) => {
+    const at = `TRY_CAST(${param(isMonth(value) ? `${value}-01` : value.toUpperCase())}::VARCHAR AS TIMESTAMPTZ)`;
+    if (!PLAIN_DAY.test(value) && !isMonth(value)) return `${held} ${op} ${at}`;
+    const next = `${at} + INTERVAL 1 ${isMonth(value) ? "MONTH" : "DAY"}`;
+    return { "=": `(${held} >= ${at} AND ${held} < ${next})`, "<": `${held} < ${at}`, "<=": `${held} < ${next}`, ">": `${held} >= ${next}`, ">=": `${held} >= ${at}` }[op];
+  };
   const compared = (c, type, op, value) => {
-    const instants = held => {
-      const at = `TRY_CAST(${param(value)}::VARCHAR AS TIMESTAMPTZ)`;
-      if (!PLAIN_DAY.test(value)) return `${held} ${op} ${at}`;
-      const next = `${at} + INTERVAL 1 DAY`;
-      return { "=": `(${held} >= ${at} AND ${held} < ${next})`, "<": `${held} < ${at}`, "<=": `${held} < ${next}`, ">": `${held} >= ${next}`, ">=": `${held} >= ${at}` }[op];
-    };
-    if (isTimed(type)) return isTimeText(value) ? instants(`${c}::TIMESTAMPTZ`) : "false";
+    if (isMoment(value)) {
+      if (isTimed(type)) return inTime(`${c}::TIMESTAMPTZ`, op, value);
+      if (type !== "VARCHAR") return "false";
+      const held = `(${momentIn(c)})`;
+      return `CASE WHEN ${held} IS NULL THEN regexp_matches(${c}, '${STARTS_AS_DATE}') AND ${c} ${op} ${param(value)} ELSE ${inTime(held, op, value)} END`;
+    }
+    if (isTimed(type) || (typeof value === "boolean" && isNumeric(type))) return "false";
+    if (!scalar(type)) return typeof value === "number" ? "false" : `${nestedText(c)} ${op} ${param(String(value))}`;
     if (type === "VARCHAR") {
       if (typeof value === "number") return `${numberOf(c)} ${op} ${param(value)}::DOUBLE`;
       if (isUuidText(value)) return `lower(${c}) ${op} ${param(value.toLowerCase())}`;
-      const texts = `${c} ${op} ${param(String(value))}`;
-      return isTimeText(value) ? `coalesce(${instants(`(${instantOf(c)})`)}, ${texts})` : texts;
+      return `${c} ${op} ${param(String(value))}`;
     }
     if (type === "BOOLEAN") return `${c}::VARCHAR ${op} ${param(String(value))}`;
     if (/INT/.test(type) && String(value).length > LONGEST_BIGINT && /^-?\d+$/.test(String(value))) return `${c}::HUGEINT ${op} TRY_CAST(${param(String(value))} AS HUGEINT)`;
     if (/INT/.test(type) && !/^-?\d+$/.test(String(value))) return `${c}::DOUBLE ${op} TRY_CAST(${param(value)} AS DOUBLE)`;
-    if (scalar(type)) return `${c} ${op} TRY_CAST(${param(value)} AS ${type})`;
-    return `${c}::VARCHAR ${op} ${param(String(value))}`;
+    return `${c} ${op} TRY_CAST(${param(value)} AS ${type})`;
   };
   const where = q.filters.map(f => {
     const c = known(f.column), type = types.get(f.column);
@@ -149,31 +172,38 @@ export function querySql(q, fields) {
     switch (f.op) {
       case "in": return `(${f.value.map(value => is("=", value)).join(" OR ")})`;
       case "between": return `(${is(">=", f.value[0])} AND ${is("<=", f.value[1])})`;
-      case "contains": return `contains(lower(${textIn(c, type)}), lower(${param(String(f.value))}))`;
+      case "contains": return `contains(lower(${scalar(type) ? textIn(c, type) : nestedText(c)}), lower(${param(String(f.value))}))`;
       case "!=": return `(${c} IS NOT NULL AND NOT coalesce(${is("=", f.value)}, false))`;
       default: return is(f.op, f.value);
     }
   });
+  const parsed = new Set();
+  const inJson = (name, as = name) => {
+    if (!nested(name) || !/\b(JSON|MAP)\b/.test(types.get(name))) return ident(name);
+    parsed.add(as);
+    return nestedText(ident(name));
+  };
+  const shownAs = name => { const c = known(name), json = inJson(name); return json === c ? c : `${json} AS ${c}`; };
   const total = t => {
     if (!t.column) return "count(*)";
     const c = known(t.column), numbers = numbersIn(c, types.get(t.column));
-    return t.fn === "sum" ? `coalesce(sum(${numbers}), 0)` : t.fn === "avg" ? `avg(${numbers})` : `${t.fn}(${c})`;
+    return t.fn === "sum" ? `coalesce(sum(${numbers}), 0)` : t.fn === "avg" ? `avg(${numbers})` : nested(t.column) && t.fn !== "count" ? `arg_${t.fn}(${inJson(t.column, totalName(t))}, ${nestedText(c)})` : `${t.fn}(${c})`;
   };
   const totals = q.totals.map(t => `${total(t)} AS ${ident(totalName(t))}`);
   const grouped = q.group.length > 0 || totals.length > 0;
-  const shown = grouped ? [...q.group.map(known), ...totals] : (q.columns.length ? q.columns.map(known) : ["*"]);
+  const shown = grouped ? [...q.group.map(shownAs), ...totals] : (q.columns.length ? q.columns : [...types.keys()]).map(shownAs);
   if (grouped && q.columns.some(c => !q.group.includes(c))) throw new Error("With group or totals, the answer's columns are the group's fields and the totals.");
   const names = new Set([...(grouped ? q.group : q.columns.length ? q.columns : types.keys()), ...q.totals.map(totalName)]);
   const order = q.order.map(o => {
     if (!names.has(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
-    return `${ident(o.column)}${o.desc ? " DESC" : ""}`;
+    return `${types.has(o.column) && nested(o.column) ? nestedText(`src.${ident(o.column)}`) : ident(o.column)}${o.desc ? " DESC" : ""}`;
   });
   const sql = [`SELECT ${shown.join(", ")} FROM src`,
     where.length ? `WHERE ${where.join(" AND ")}` : "",
-    q.group.length ? `GROUP BY ${q.group.map(ident).join(", ")}` : "",
+    q.group.length ? `GROUP BY ${q.group.map(name => `src.${ident(name)}`).join(", ")}` : "",
     order.length ? `ORDER BY ${order.join(", ")}` : "",
     `LIMIT ${q.limit + 1}`].filter(Boolean).join(" ");
-  return { sql, params };
+  return { sql, params, parsed };
 }
 
 export async function runQuery(query, { call, storage, db: given, open = openDatabase } = {}) {
@@ -191,6 +221,7 @@ export async function runQuery(query, { call, storage, db: given, open = openDat
     let built;
     try { built = querySql(q, fields); } catch (err) { return { ok: false, problem: err.message }; }
     const rows = await db.all(built.sql, built.params);
+    for (const row of rows) for (const name of built.parsed) if (row[name] !== null) row[name] = JSON.parse(row[name]);
     const cut = rows.length > q.limit;
     return { ok: true, ...said, files: copies.files, row_count: Math.min(rows.length, q.limit), rows: rows.slice(0, q.limit),
       ...(cut ? { truncated: `first ${q.limit} rows` } : {}),
@@ -215,14 +246,16 @@ export async function toParquet({ source, object, files, date, key }, { call, st
     const columns = (await db.all("SELECT column_name FROM (DESCRIBE incoming)")).map(c => c.column_name).filter(name => name !== "fabrik_page");
     if (date && !columns.includes(date)) return { ok: false, problem: `The rows have no field ${date}, the object's date. Name it with --date.` };
     if (key && !columns.includes(key)) return { ok: false, problem: `The rows have no field ${key}, the object's key. Name it with --key.` };
-    const d = date ? ident(date) : null;
-    const day = d ? `coalesce(strftime(coalesce(TRY_CAST(trim(${d}::VARCHAR, '"') AS TIMESTAMP),
+    const d = date ? ident(date) : null, said = d && `trim(${d}::VARCHAR, '"')`;
+    const day = d ? `coalesce(strftime(coalesce(TRY_CAST(${said} AS TIMESTAMP),
       CASE WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 1e11 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE) / 1000)::TIMESTAMP
-           WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 0 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE))::TIMESTAMP END), '%Y-%m-%d'), $1)` : "$1";
+           WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 0 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE))::TIMESTAMP END), '%Y-%m-%d'),
+      CASE WHEN regexp_matches(${said}, '${STARTS_AS_DATE}') THEN left(${said}, 10) WHEN regexp_matches(${said}, '${MONTH}') THEN ${said} || '-01' END, $1)` : "$1";
     await db.run(`CREATE OR REPLACE TEMP TABLE numbered AS SELECT * EXCLUDE (fabrik_page), ${day} AS fabrik_day,
       list_position(${literals(files)}, fabrik_page) AS fabrik_page_no, row_number() OVER () AS fabrik_row FROM incoming`, [today]);
     const newestLast = ["fabrik_page_no", d, "fabrik_row"].filter(Boolean);
-    const replaced = key ? `${ident(key)} IS NOT NULL AND row_number() OVER (PARTITION BY ${sameKey(`${ident(key)}::VARCHAR`)} ORDER BY ${newestLast.map(c => `${c} DESC NULLS LAST`).join(", ")}) > 1` : "false";
+    const keyed = key && `nullif(${ident(key)}::VARCHAR, '')`;
+    const replaced = key ? `${keyed} IS NOT NULL AND row_number() OVER (PARTITION BY ${sameKey(keyed)} ORDER BY ${newestLast.map(c => `${c} DESC NULLS LAST`).join(", ")}) > 1` : "false";
     await db.run(`CREATE OR REPLACE TEMP TABLE dated AS SELECT *, ${replaced} AS fabrik_replaced FROM numbered`);
     const parts = (await db.all("SELECT fabrik_day AS day, fabrik_replaced AS replaced, count(*) AS rows FROM dated GROUP BY 1, 2 ORDER BY 2 DESC, 1")).filter(r => DAY.test(r.day));
     const order = [d, key ? ident(key) : null, "fabrik_row"].filter(Boolean);

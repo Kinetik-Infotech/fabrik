@@ -40,7 +40,7 @@ const queryCopies = tool({
     source: z.string().min(1).describe("The source, as fabrik_list_sources gives it, such as shop."),
     object: z.string().min(1).describe("The source's object, such as orders or messages."),
     columns: z.array(z.string().min(1)).max(50).optional().describe("The fields to give. All when left out. With group or totals, only the group's fields."),
-    filters: z.array(FILTER).max(20).optional().describe("Each a field, an op and a value: in takes a list, between a list of two, contains words."),
+    filters: z.array(FILTER).max(20).optional().describe("Each a field, an op and a value: in takes a list, between a list of two, contains words. A plain date, such as 2026-05-03, is that whole day in UTC, and a month, such as 2026-05, that whole month."),
     group: z.array(z.string().min(1)).max(10).optional().describe("Fields to group by."),
     totals: z.array(z.object({ fn: z.enum(["count", "sum", "min", "max", "avg"]), column: z.string().min(1).optional() })).max(10).optional()
       .describe("Totals, each named fn or fn_column in the answer. count may leave out its column."),

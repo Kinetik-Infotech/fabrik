@@ -1,5 +1,11 @@
 import { ident, literals } from "./duckdb.mjs";
 
+export const numberText = value => `list_transform([regexp_replace(${value}::VARCHAR, '\\.0$', '')], lambda s: CASE WHEN NOT contains(s, 'e') THEN s ELSE list_transform([{
+  sign: CASE WHEN starts_with(s, '-') THEN '-' ELSE '' END, digits: regexp_extract(s, '^-?([0-9.]+)e', 1), power: regexp_extract(s, 'e[+]?(.*)$', 1)::INTEGER }],
+  lambda n: n.sign || CASE WHEN n.power BETWEEN 0 AND 20 THEN rpad(replace(n.digits, '.', ''), n.power + 1, '0')
+    WHEN n.power BETWEEN -6 AND -1 THEN '0.' || repeat('0', -n.power - 1) || replace(n.digits, '.', '')
+    ELSE n.digits || CASE WHEN n.power < 0 THEN 'e-' ELSE 'e+' END || abs(n.power) END)[1] END)[1]`;
+
 const HOLDERS = ["struct", "list", "map"];
 const TIME_PARTS = ["dateTime", "date", "timeZone"];
 
@@ -60,7 +66,7 @@ const isEmpty = shape => shape.kind === "empty";
 const apart = shapes => clash(shapes) || kindsOf(shapes).size > 1 || new Set(shapes.filter(Boolean).map(isEmpty)).size > 1;
 
 async function settleKinds(db, files, shapes, columns) {
-  const unsure = columns.filter(name => { const all = files.map(f => shapes.get(f)[name]); return scalarClash(kindsOf(all)) || wholeBesideDecimal(all); });
+  const unsure = columns.filter(name => { const all = files.map(f => shapes.get(f)[name]); return differs(all) || wholeBesideDecimal(all); });
   if (!unsure.length) return;
   const seen = await db.all(`SELECT file_name, path_in_schema AS name, coalesce(count(stats_null_count) = count(*) AND sum(stats_null_count) = sum(num_values), false) AS empty,
     coalesce(bool_or(type = 'INT64' AND greatest(abs(TRY_CAST(stats_max AS HUGEINT)), abs(TRY_CAST(stats_min AS HUGEINT))) > ${LARGEST_DOUBLE_WHOLE}), false) AS large
@@ -79,9 +85,9 @@ function asText(column, shapes) {
   const c = ident(column);
   const [kind] = kindsOf(shapes);
   if (!kind) return "NULL";
-  if (kind === "json") return `${c}->>'$'`;
+  if (kind === "json") return `CASE WHEN json_type(${c}) = 'DOUBLE' THEN ${numberText(`(${c}->>'$')::DOUBLE`)} ELSE ${c}->>'$' END`;
   if (kind === "time") return timeText(`${c}::TIMESTAMPTZ`);
-  if (kind === "number") return `regexp_replace(${c}::VARCHAR, '\\.0$', '')`;
+  if (kind === "number") return numberText(c);
   if (!HOLDERS.includes(kind)) return `${c}::VARCHAR`;
   const structs = shapes.filter(s => s.kind === "struct");
   const times = ["dateTime", "date"].filter(name => structs.some(s => name in s.fields));
@@ -100,13 +106,14 @@ export async function readCopies(db, files, { jsonAsText = false } = {}) {
   await settleKinds(db, files, shapes, columns);
   const kinds = [...Map.groupBy(files, file => JSON.stringify(columns.map(name => shapes.get(file)[name] ?? null)))]
     .map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [columns[i], shape])) }));
+  const jsonToText = shapes => jsonAsText && kindsOf(shapes).has("json");
   const mixed = columns.filter(name => {
     const all = kinds.map(kind => kind.shapes[name]).filter(Boolean);
-    return differs(all) || (jsonAsText && onlyJson(all)) || (all.some(isEmpty) && !all.every(isEmpty));
+    return differs(all) || jsonToText(all) || (all.some(isEmpty) && !all.every(isEmpty));
   });
   if (!mixed.length) return { from: read(files), names };
 
-  const settled = new Set(mixed.filter(name => { const all = kinds.map(kind => kind.shapes[name]); return differs(all) || onlyJson(all); }));
+  const settled = new Set(mixed.filter(name => { const all = kinds.map(kind => kind.shapes[name]); return differs(all) || onlyJson(all) || jsonToText(all); }));
   const groups = [];
   for (const kind of kinds) {
     const group = groups.find(g => !mixed.some(name => apart([...g, kind].map(k => k.shapes[name]))));
