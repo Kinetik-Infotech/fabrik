@@ -18,7 +18,7 @@ Do these steps in order. Ask one question at a time.
 1. Find the scheduled task. In the desktop app, call `list_scheduled_tasks` and read the task's prompt. In claude.ai, or for a task in the cloud, ask the person to open the task and paste its prompt.
 2. Ask where the alert goes, when they haven't said: to them alone, or to a channel. For a channel, find its id with Slack's own connector. Without that connector, ask for the channel's link. The id is its last part, and starts C or G.
 3. For a channel, tell the person to open it in Slack and type `/invite` and the app's name. The app can't post in a channel it isn't in.
-4. Call `show_alerts` with the kind and a short name, and the channel's id and name for a channel. The person presses Approve, and a test message arrives. When the card says Slack isn't set up or connected, follow the `slack` skill first.
+4. Call `show_alerts` with the kind and a short name, and the channel's id and name for a channel. For a channel, ask them to press Open in Slack and check it first, since the card can't confirm the channel's name. They press Approve, and a test message arrives. When the card says Slack isn't set up or connected, follow the `slack` skill first.
 5. Ask when to send, if the task doesn't make it clear. Offer "Only when there's something new".
 6. Show the person the task's new prompt, as section 2 says. Change the task only once they approve, with `update_scheduled_task` in the desktop app. In claude.ai, give them the prompt to paste.
 7. Ask the person to press Run now on the task once. When Claude asks about `send_alert`, they choose to always allow it. Without that, a later run can stop and wait for an answer.

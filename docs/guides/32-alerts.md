@@ -16,7 +16,7 @@ Your business needs its own Slack app in fabrik, which an administrator sets up 
 
 1. In Claude, say "Send my changelog check to me in Slack", or "Send it to our news channel". Name your own task and channel.
 2. For a channel, open it in Slack and type `/invite` and the app's name. The app can't post in a channel until you add it.
-3. Claude shows the alerts card, with the place the alerts will go. Press Approve. A test message arrives in Slack.
+3. Claude shows the alerts card, with the place the alerts will go. For a channel, press Open in Slack to check it's the right one. Press Approve. A test message arrives in Slack.
 4. Claude shows the new prompt for your scheduled task. It says what to send, and when to send nothing. Approve it.
 5. Press Run now on the task once. When Claude asks about sending an alert, choose to always allow it. Otherwise a later run can stop and wait for you.
 

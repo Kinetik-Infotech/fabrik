@@ -185,6 +185,12 @@ try {
   const away = await approve(annToken, { ...NEWS, channel: "C0AWAY", name: "Away" });
   check("a channel the app isn't in is refused, with how to add the app, and isn't kept",
     said(away)?.startsWith("Add the app to the channel first") === true && (await places(annToken)).length === 1 && posts.length === 1, away);
+  const asking = await openCard(annToken, { ...NEWS, channel_name: "general" });
+  await until(() => asking.text().includes("C0NEWS"), "the channel", asking.text);
+  const [placeSaid, givenSaid, opens] = [asking.doc.getElementById("al-place").textContent, asking.doc.getElementById("al-given").textContent, asking.doc.getElementById("al-open").href];
+  check("the card names a channel by its id with a link that opens it, and gives the name only as what Claude says",
+    placeSaid === "Slack channel C0NEWS" && givenSaid === "Claude says this is #general. Open it to check." && opens === "https://slack.com/app_redirect?channel=C0NEWS", { placeSaid, givenSaid, opens });
+  asking.close();
   const calls = slackCalls.length;
   const shown = await tool(annToken, "show_alerts", NEWS), pass = shown?._meta?.pass;
   const passFor = JSON.parse(atob(String(pass).split(".")[0].replaceAll("-", "+").replaceAll("_", "/"))).c;

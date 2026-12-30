@@ -6,7 +6,7 @@ a.fk-btn { text-decoration: none; }
   <div class="fk-stack" id="fk-body">
     <div id="al-asked" hidden>
       <h3 class="fk-h">Send alerts to</h3>
-      <div class="fk-row"><span><b id="al-place"></b><small id="al-name"></small></span>
+      <div class="fk-row"><span><b id="al-place"></b><small id="al-name"></small><small id="al-given" hidden></small></span>
         <a class="fk-btn small" id="al-open" target="_blank" rel="noopener noreferrer" hidden>Open in Slack</a></div>
     </div>
     <div id="al-have">
@@ -40,8 +40,10 @@ onResult(function (given, meta) {
   asks(!!ASKED);
   $("al-have").hidden = !!ASKED && !ITEMS.length;
   if (!ASKED) return;
-  $("al-place").textContent = ASKED.kind === "slack_me" ? placeOf("slack_me") : (ASKED.channel_name ? "#" + ASKED.channel_name.replace(/^#/, "") : placeOf(ASKED.kind, ASKED.channel));
-  $("al-name").textContent = "Named " + ASKED.name + (ASKED.channel ? ", channel " + ASKED.channel : "");
+  $("al-place").textContent = placeOf(ASKED.kind, ASKED.channel);
+  $("al-name").textContent = "Named " + ASKED.name;
+  $("al-given").hidden = !ASKED.channel;
+  $("al-given").textContent = ASKED.channel_name ? "Claude says this is #" + ASKED.channel_name.replace(/^#/, "") + ". Open it to check." : "Open it to check.";
   $("al-open").hidden = !ASKED.channel;
   if (ASKED.channel) $("al-open").href = openLink(ASKED.channel);
 });

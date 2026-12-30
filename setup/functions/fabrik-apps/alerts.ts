@@ -20,7 +20,7 @@ const placeFields = {
   kind: z.enum(["slack_me", "slack_channel"]).describe("slack_me for the person's own direct message from the Slack app, slack_channel for a channel."),
   channel: z.string().regex(/^[CG][A-Z0-9]{2,30}$/, "A Slack channel id, such as C0123456789").optional()
     .describe("The channel's Slack id, such as C0123456789, for slack_channel. Slack's own connector finds it, or the end of the channel's link gives it."),
-  channel_name: z.string().trim().min(1).max(80).optional().describe("The channel's name in Slack, for the card to show."),
+  channel_name: z.string().trim().min(1).max(80).optional().describe("The channel's name in Slack. The card shows it as the name Claude gave, beside the id, since fabrik can't look it up."),
   name: z.string().trim().min(1).max(60).describe("A short name for the destination, which a scheduled task's prompt uses, such as claude-news or me."),
 };
 const place = z.object(placeFields);
