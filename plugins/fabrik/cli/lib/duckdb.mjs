@@ -78,19 +78,25 @@ export async function npmPackages(folder, packages, { fetcher = fetch, say = () 
   return folder;
 }
 
+function packageIn(folder, name) {
+  const load = createRequire(join(folder, "index.js")), decoding = join(dirname(load.resolve(name)), "vectors", "dataAccessors.js");
+  if (existsSync(decoding)) load(decoding).textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  return load(name);
+}
+
 let loaded = null;
 export function loadDuckDB({ env = process.env, fetcher = fetch, say = () => {}, platform = duckdbPlatform() } = {}) {
   loaded ??= (async () => {
     if (env.FABRIK_DUCKDB) {
       const given = resolve(env.FABRIK_DUCKDB);
       const own = existsSync(join(given, "package.json")) && JSON.parse(readFileSync(join(given, "package.json"), "utf8")).name === "@duckdb/node-api";
-      return createRequire(join(given, "index.js"))(own ? given : "@duckdb/node-api");
+      return packageIn(given, own ? given : "@duckdb/node-api");
     }
     const native = DUCKDB_NATIVE[platform];
     if (!native) throw new Error(`DuckDB ${DUCKDB_VERSION} has no native build for ${platform}.`);
     const folder = await npmPackages(join(cacheRoot(env), "duckdb", `node-api-${DUCKDB_VERSION}-${platform}`), [...DUCKDB_PACKAGES, native],
       { fetcher, say, what: "DuckDB, which reads the copies of your systems" });
-    return createRequire(join(folder, "index.js"))("@duckdb/node-api");
+    return packageIn(folder, "@duckdb/node-api");
   })().catch(err => { loaded = null; throw err; });
   return loaded;
 }

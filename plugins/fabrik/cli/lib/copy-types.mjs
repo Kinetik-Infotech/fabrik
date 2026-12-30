@@ -6,6 +6,36 @@ export const numberText = value => `list_transform([regexp_replace(regexp_replac
     WHEN n.power BETWEEN -6 AND -1 THEN '0.' || repeat('0', -n.power - 1) || replace(n.digits, '.', '')
     ELSE n.digits || CASE WHEN n.power < 0 THEN 'e-' ELSE 'e+' END || abs(n.power) END)[1] END)[1]`;
 
+function innerTypes(text) {
+  const parts = [];
+  let depth = 0, quoted = false, from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') quoted = !quoted;
+    else if (quoted) continue;
+    else if ("([".includes(c)) depth++;
+    else if (")]".includes(c)) depth--;
+    else if (c === "," && !depth) { parts.push(text.slice(from, i).trim()); from = i + 1; }
+  }
+  return [...parts, text.slice(from).trim()];
+}
+const memberOf = part => {
+  const [, quoted, plain, type] = /^(?:"((?:[^"]|"")*)"|(\S+)) ([^]*)$/.exec(part);
+  return { name: quoted === undefined ? plain : quoted.replaceAll('""', '"'), type };
+};
+
+export const CLOCKS = /^TIME$/, DATES = /^(DATE|TIMESTAMP.*)$/;
+export function asWritten(type, kept) {
+  if (/\[\d*\]$/.test(type)) { const list = /\[\d*\]$/.exec(type)[0]; return asWritten(type.slice(0, -list.length), kept) + list; }
+  if (type.startsWith("STRUCT(")) return `STRUCT(${innerTypes(type.slice(7, -1)).map(memberOf).map(m => `${ident(m.name)} ${asWritten(m.type, kept)}`).join(", ")})`;
+  if (type.startsWith("MAP(")) return `MAP(${innerTypes(type.slice(4, -1)).map(of => asWritten(of, kept)).join(", ")})`;
+  return kept.test(type) ? "VARCHAR" : type;
+}
+
+const small = name => name.replace(/[A-Z]/g, c => c.toLowerCase());
+export const inAnyCase = (names, name) => names.includes(name) ? name : names.find(held => small(held) === small(name));
+const byName = entries => Object.assign(Object.create(null), Object.fromEntries(entries));
+
 const HOLDERS = ["struct", "list", "map"];
 const TIME_PARTS = ["dateTime", "date", "timeZone"];
 
@@ -27,7 +57,7 @@ const isWhole = node => /^INT/.test(node.type ?? "") && !/^DECIMAL/.test(node.co
 function shapeOf(node) {
   if (node.converted_type === "LIST") return { kind: "list", of: shapeOf(node.children[0]?.children[0] ?? node.children[0]) };
   if (node.converted_type === "MAP") return { kind: "map", of: shapeOf(node.children[0].children[1]) };
-  if (node.children.length) return { kind: "struct", fields: Object.fromEntries(node.children.map(c => [c.name, shapeOf(c)])) };
+  if (node.children.length) return { kind: "struct", fields: byName(node.children.map(c => [c.name, shapeOf(c)])) };
   const kind = leafKind(node);
   return kind === "number" && isWhole(node) ? { kind, whole: true } : { kind };
 }
@@ -68,11 +98,12 @@ const apart = shapes => clash(shapes) || kindsOf(shapes).size > 1 || new Set(sha
 
 const unsureIn = (files, shapes, columns) => columns.filter(name => { const all = files.map(f => shapes.get(f)[name]); return scalarClash(kindsOf(all)) || wholeBesideDecimal(all); });
 
-async function settleKinds(db, files, shapes, unsure) {
+async function settleKinds(db, files, { shapes, spelled }, unsure) {
   if (!unsure.length) return;
   const seen = await db.all(`SELECT file_name, path_in_schema AS name, coalesce(count(stats_null_count) = count(*) AND sum(stats_null_count) = sum(num_values), false) AS empty,
     coalesce(bool_or(type = 'INT64' AND greatest(abs(TRY_CAST(stats_max AS HUGEINT)), abs(TRY_CAST(stats_min AS HUGEINT))) > ${LARGEST_DOUBLE_WHOLE}), false) AS large
-    FROM parquet_metadata(${literals(files)}) WHERE list_contains(${literals(unsure)}, path_in_schema) GROUP BY ALL`);
+    FROM parquet_metadata(${literals(files)}) WHERE list_contains(${literals([...new Set([...spelled.values()].flatMap(names => [...names].filter(([, as]) => unsure.includes(as)).map(([name]) => name)))])}, path_in_schema) GROUP BY ALL`);
+  for (const s of seen) s.name = spelled.get(s.file_name).get(s.name);
   for (const { file_name: file, name, empty } of seen) if (empty) shapes.get(file)[name] = { kind: "empty" };
   for (const name of new Set(seen.filter(s => s.large).map(s => s.name))) {
     const held = files.map(f => shapes.get(f)[name]);
@@ -99,7 +130,21 @@ function asText(column, shapes) {
 
 async function shapesOf(db, files) {
   const rows = Map.groupBy(await db.all(`SELECT file_name, name, type, num_children, converted_type, logical_type FROM parquet_schema(${literals(files)})`), r => r.file_name);
-  return new Map(files.map(file => [file, columnShapes(rows.get(file))]));
+  const shapes = new Map(), spelled = new Map(), known = new Map();
+  for (const file of files) {
+    const used = new Set(), names = new Map(), own = [];
+    for (const [name, shape] of Object.entries(columnShapes(rows.get(file)))) {
+      let one = name;
+      for (let i = 1; used.has(small(one)); i++) one = `${name}_${i}`;
+      used.add(small(one));
+      if (!known.has(small(one))) known.set(small(one), one);
+      names.set(name, known.get(small(one)));
+      own.push([known.get(small(one)), shape]);
+    }
+    spelled.set(file, names);
+    shapes.set(file, byName(own));
+  }
+  return { shapes, spelled, names: [...known.values()] };
 }
 
 export async function readCopies(db, files) {
@@ -108,10 +153,10 @@ export async function readCopies(db, files) {
   const columns = names.filter(name => !["fabrik_file", "file_row_number"].includes(name));
   if (files.length < 2) return { from: read(files), names };
 
-  const shapes = await shapesOf(db, files);
-  await settleKinds(db, files, shapes, unsureIn(files, shapes, columns));
+  const held = await shapesOf(db, files), { shapes } = held;
+  await settleKinds(db, files, held, unsureIn(files, shapes, columns));
   const kinds = [...Map.groupBy(files, file => JSON.stringify(columns.map(name => shapes.get(file)[name] ?? null)))]
-    .map(([key, list]) => ({ files: list, shapes: Object.fromEntries(JSON.parse(key).map((shape, i) => [columns[i], shape])) }));
+    .map(([key, list]) => ({ files: list, shapes: byName(JSON.parse(key).map((shape, i) => [columns[i], shape])) }));
   const mixed = columns.filter(name => {
     const all = kinds.map(kind => kind.shapes[name]).filter(Boolean);
     return differs(all) || (all.some(isEmpty) && !all.every(isEmpty));
@@ -185,10 +230,9 @@ function shownAs(shapes) {
 }
 
 export async function readForQuery(db, files) {
-  const shapes = await shapesOf(db, files);
-  const names = [...new Set(files.flatMap(file => Object.keys(shapes.get(file))))];
+  const held = await shapesOf(db, files), { shapes, names } = held;
   const inFiles = name => files.map(file => shapes.get(file)[name]).filter(Boolean);
-  await settleKinds(db, files, shapes, names.filter(name => kindsOf(inFiles(name)).size > 1 || wholeBesideDecimal(inFiles(name))));
+  await settleKinds(db, files, held, names.filter(name => kindsOf(inFiles(name)).size > 1 || wholeBesideDecimal(inFiles(name))));
   const shown = new Map(names.map(name => [name, shownAs(inFiles(name))]));
   const alike = file => JSON.stringify(names.map(name => {
     const shape = shapes.get(file)[name];
@@ -199,5 +243,6 @@ export async function readForQuery(db, files) {
       .map(([name, shape]) => `${isEmpty(shape) ? "NULL" : shown.get(name) === "json" ? `(${jsonOf(ident(name), shape)})::JSON` : textOf(ident(name), shape)} AS ${ident(name)}`);
     return `SELECT * ${changed.length ? `REPLACE (${changed.join(", ")}) ` : ""}FROM read_parquet(${literals(list)}, union_by_name = true, filename = 'fabrik_file', file_row_number = true)`;
   });
-  return { from: `(${parts.join(" UNION ALL BY NAME ")})`, names };
+  const named = [...names, "fabrik_file", "file_row_number"].map(name => `${ident(name)} AS ${ident(name)}`).join(", ");
+  return { from: `(SELECT ${named} FROM (${parts.join(" UNION ALL BY NAME ")}))`, names };
 }

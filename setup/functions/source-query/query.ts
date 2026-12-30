@@ -55,7 +55,8 @@ const PARSERS = {
     return day;
   },
   timestampFromMicroseconds(value: bigint): Date {
-    const time: Time = new Date(Number(value / 1000n)), micros = Number(value % 1000n);
+    const part = (value % 1000n + 1000n) % 1000n, micros = Number(part);
+    const time: Time = new Date(Number((value - part) / 1000n));
     if (micros) time.micros = micros;
     return time;
   },
@@ -311,8 +312,9 @@ function asText(v: unknown, field: Field): unknown {
 
 const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
 
-export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000, block: 32 * 1024 * 1024 };
+export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000, block: 32 * 1024 * 1024, step: 4 * 1024 * 1024 };
 export class TooLarge extends Error {}
+const TRIMMED_OVER = 4_000_000;
 const MOST_ORDERED_ROWS_HELD = 5_000;
 const lengthOf = (v: unknown): number => typeof v === "string" ? v.length : v !== null && typeof v === "object" && !(v instanceof Date) ? text(v).length : 0;
 type Tally = { n: number; whole: bigint; sum: number; lost: number; numbers: number; min: unknown; max: unknown; count: number };
@@ -334,6 +336,23 @@ export const takenFirst = (a: Copy, b: Copy) => {
   return newestFirst(a, b);
 };
 
+const small = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+function respell(metadata: any, spelled: Map<string, string>): void {
+  const { schema } = metadata, own = new Map<string, string>(), used = new Set<string>();
+  for (let at = 1, left = schema[0].num_children ?? 0; left; left--) {
+    const name = schema[at].name;
+    let one = name;
+    for (let i = 1; used.has(small(one)); i++) one = `${name}_${i}`;
+    used.add(small(one));
+    if (!spelled.has(small(one))) spelled.set(small(one), one);
+    own.set(name, schema[at].name = spelled.get(small(one))!);
+    for (let inside = 1; inside; inside--) inside += schema[at++].num_children ?? 0;
+  }
+  for (const { meta_data: m } of metadata.row_groups.flatMap((rg: any) => rg.columns)) if (m) m.path_in_schema = [own.get(m.path_in_schema[0]) ?? m.path_in_schema[0], ...m.path_in_schema.slice(1)];
+}
+
+const isInPages = (metadata: any): boolean => String(metadata.created_by).startsWith("hyparquet");
+
 export async function answerQuery(q: Query, copies: Copy[], date: string | null, key: string | null = null) {
   const read = { files: 0, files_skipped: 0, blocks: 0, blocks_skipped: 0, bytes: 0, unpacked: 0, rows_scanned: 0, keys_checked: 0 };
   const grouped = q.group.length > 0 || q.totals.length > 0;
@@ -342,13 +361,19 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const groups = new Map<string, { keys: Row; acc: Tally[] }>();
   const latest = q.versions !== "all" && Boolean(key);
   const seen = new Set<string>();
-  const mayRead = (rows: number, columns: any[]) => {
+  const mayRead = (rows: number, columns: any[], inPages: boolean): number => {
     const block = columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
-    if (block > LIMITS.block) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
+    if (!inPages && block > LIMITS.block) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
     read.unpacked += block;
     if (read.unpacked > LIMITS.unpacked) throw new TooLarge(`The query would unpack more than ${LIMITS.unpacked / 1024 / 1024} MB; source-query unpacks at most that.`);
     if (read.rows_scanned + read.keys_checked + rows > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
+    return inPages ? Math.ceil(rows / Math.max(1, Math.ceil(block / LIMITS.step))) : rows;
   };
+  async function* rowsOf(file: any, metadata: any, columns: string[] | undefined, rowStart: number, rows: number, step: number): AsyncGenerator<Row[]> {
+    for (let end = rows; end > 0; end -= step) {
+      yield await parquetReadObjects({ ...reader, file, metadata, columns, rowStart: rowStart + Math.max(0, end - step), rowEnd: rowStart + end }) as Row[];
+    }
+  }
   const counter = (c: Copy): Copy => ({ ...c, slice: async (s: number, e?: number) => {
     const buf = await c.slice(s, e);
     read.bytes += buf.byteLength;
@@ -360,10 +385,16 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const visit = sorted.filter((s, i) => s.wanted || (latest && i < lastWanted));
   read.files_skipped = copies.length - visit.length;
   if (visit.length > LIMITS.files) throw new TooLarge(`The query would read ${visit.length} files; source-query reads at most ${LIMITS.files}.`);
-  const opened = [];
+  const opened: { copy: Copy; wanted: boolean; file: any; metadata: any }[] = [], spelled = new Map<string, string>();
   for (const v of visit) {
     const file = cachedAsyncBuffer(counter(v.copy));
-    opened.push({ ...v, file, metadata: await parquetMetadataAsync(file, reader) });
+    const metadata = await parquetMetadataAsync(file, reader);
+    respell(metadata, spelled);
+    opened.push({ ...v, file, metadata });
+  }
+  if (key) {
+    if (!spelled.has(small(key))) spelled.set(small(key), key);
+    key = spelled.get(small(key))!;
   }
   const namesOf = (m: any) => fieldsOf(m).map((f) => f.name);
   const held = opened.map((o) => fieldsOf(o.metadata));
@@ -376,7 +407,9 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     for (const [looked, o] of others.entries()) {
       if (!unknown.length) break;
       if (visit.length + looked >= LIMITS.files) throw new TooLarge(`The query would read more than ${LIMITS.files} files to find its fields; source-query reads at most that.`);
-      const names = namesOf(await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy)), reader));
+      const metadata = await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy)), reader);
+      respell(metadata, spelled);
+      const names = namesOf(metadata);
       for (const n of names) if (!known.includes(n)) known.push(n);
       unknown.splice(0, unknown.length, ...unknown.filter((f) => !names.includes(f)));
     }
@@ -409,10 +442,12 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     return true;
   };
   files: for (const [at, o] of opened.entries()) {
-    const { file, metadata } = o;
+    const { file, metadata } = o, inPages = isInPages(metadata);
+    o.file = null;
     const names = held[at].map((f) => f.name);
     const turned = held[at].filter((f) => texts.has(f.name) && f.kind !== "text");
     const unbounded = new Set(turned.filter((f) => !BOUNDED.includes(f.kind)).map((f) => f.name));
+    const inherited = fields.filter((name) => name in Object.prototype && !names.includes(name));
     const keyHere = latest && names.includes(key!);
     read.files++;
     let start = 0;
@@ -433,25 +468,24 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       if (skip) {
         read.blocks_skipped++;
         if (!keyHere) continue;
-        mayRead(rows, columnsNamed((n) => n === key));
+        const step = mayRead(rows, columnsNamed((n) => n === key), inPages);
         read.keys_checked += rows;
-        const held = await parquetReadObjects({ ...reader, file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[];
-        for (const row of held.reverse()) isNewest(row);
+        for await (const held of rowsOf(file, metadata, [key!], rowStart, rows, step)) for (const row of held.reverse()) isNewest(row);
         continue;
       }
-      const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
-      mayRead(rows, columnsNamed((n) => !reading || reading.includes(n)));
+      const reading = grouped || q.columns.length ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
+      const step = mayRead(rows, columnsNamed((n) => !reading || reading.includes(n)), inPages);
       read.blocks++;
       read.rows_scanned += rows;
-      const block = await parquetReadObjects({ ...reader, file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
-      for (let row = block.pop(); row; row = block.pop()) {
+      for await (const block of rowsOf(file, metadata, reading, rowStart, rows, step)) for (let row = block.pop(); row; row = block.pop()) {
         if (keyHere && !isNewest(row)) continue;
+        for (const name of inherited) row[name] = null;
         for (const f of turned) if (f.name in row) row[f.name] = asText(row[f.name], f);
         if (!q.filters.every((f) => passes(row[f.column], f))) continue;
         if (!grouped) {
           const kept = Object.fromEntries(answered.map((c) => [c, row[c] ?? null])), length = lengthOfRow(kept);
           out.push(kept);
-          if (q.order.length && out.length > q.limit + 1 && (out.length >= MOST_ORDERED_ROWS_HELD || holding + length > LIMITS.held)) {
+          if (q.order.length && out.length > q.limit + 1 && (out.length >= MOST_ORDERED_ROWS_HELD || holding + length > (out.length > 2 * q.limit + 2 ? TRIMMED_OVER : LIMITS.held))) {
             inOrder(out).length = q.limit + 1;
             holding = 0;
             hold(out.reduce((sum, r) => sum + lengthOfRow(r), 0));

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { numberText, readCopies, readForQuery } from "./lib/copy-types.mjs";
+import { asWritten, CLOCKS, DATES, inAnyCase, numberText, readCopies, readForQuery } from "./lib/copy-types.mjs";
 import { ident, literal, literals, openDatabase, ROW_GROUP_SIZE } from "./lib/duckdb.mjs";
 
 export const QUERY_USAGE = `Usage: node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
@@ -121,13 +121,13 @@ async function openForQuery(db, storage, scope, q, { key, date, asked }) {
   let elsewhere = [];
   if (others.length && asked.some(name => !names.includes(name)))
     elsewhere = (await db.all(`SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet(${literals(await db.readable(storage, scope.bucket, others.map(f => f.path)))}, union_by_name = true))`)).map(f => f.column_name);
-  const empty = [...new Set(asked)].filter(name => !names.includes(name) && elsewhere.includes(name));
+  const empty = [...new Set(asked)].filter(name => !inAnyCase(names, name) && elsewhere.includes(name));
   const ranks = readable.map((path, i) => `(${literal(path)}, ${i})`).join(", ");
   await db.run(`CREATE OR REPLACE TEMP VIEW placed AS SELECT r.* EXCLUDE (fabrik_file, file_row_number)${empty.map(name => `, NULL::VARCHAR AS ${ident(name)}`).join("")},
     k.fabrik_rank * ${ROWS_A_FILE} - r.file_row_number AS ${PLACE} FROM ${from} r JOIN (VALUES ${ranks}) k(fabrik_path, fabrik_rank) ON r.fabrik_file = k.fabrik_path`);
-  const k = key && names.includes(key) && await keyIn(db, "placed", key);
+  const named = key && inAnyCase(names, key), k = named && await keyIn(db, "placed", named);
   await db.run(`CREATE OR REPLACE TEMP VIEW src AS SELECT * FROM placed${k ? ` QUALIFY ${k} IS NULL OR row_number() OVER (PARTITION BY ${k} ORDER BY ${PLACE}) = 1` : ""}`);
-  return { files: read.length, others: elsewhere.filter(name => !names.includes(name) && !empty.includes(name)) };
+  return { files: read.length, others: elsewhere.filter(name => !inAnyCase(names, name) && !empty.includes(name)) };
 }
 
 async function keyIn(db, from, key) {
@@ -249,6 +249,7 @@ export function querySql(q, fields, others = []) {
   if (grouped && q.columns.some(c => !q.group.includes(c))) throw new Error("With group or totals, the answer's columns are the group's fields and the totals.");
   const names = new Set([...(grouped ? q.group : q.columns.length ? q.columns : types.keys()), ...q.totals.map(totalName)]);
   const order = q.order.map(o => {
+    if (!grouped && !q.columns.length) known(o.column);
     if (!names.has(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
     return `${ident(o.column)}${o.desc ? " DESC" : ""}`;
   });
@@ -287,13 +288,25 @@ export async function runQuery(query, { call, storage, db: given, open = openDat
   }
 }
 
-const CLOCK = /(?<!")(?<!WITH )\bTIME\b(?!")/g;
-async function keepClocksAsWritten(db, files, fields) {
-  const clocks = fields.filter(f => f.column_type.search(CLOCK) >= 0 && !/\b(DATE|TIMESTAMP)\b/.test(f.column_type));
-  if (!clocks.length) return;
-  const types = clocks.map(f => `${literal(f.column_name)}: ${literal(f.column_type.replace(CLOCK, "VARCHAR"))}`).join(", ");
-  await db.run(`CREATE OR REPLACE TEMP TABLE incoming AS SELECT i.* REPLACE (${clocks.map(f => `w.${ident(f.column_name)} AS ${ident(f.column_name)}`).join(", ")}) FROM incoming i
-    POSITIONAL JOIN (SELECT * FROM read_json(${literals(files)}, format = 'newline_delimited', columns = {${types}})) w`);
+const BLOCK_BYTES = 8 * 1024 * 1024;
+const FEWEST_IN_BLOCK = 2048;
+async function rowsInBlock(db) {
+  const [{ width }] = await db.all("SELECT avg(strlen(to_json(i)::VARCHAR)) AS width FROM incoming i");
+  return Math.max(FEWEST_IN_BLOCK, Math.min(ROW_GROUP_SIZE, Math.floor(BLOCK_BYTES / Math.max(1, width ?? 1))));
+}
+
+async function keepAsWritten(db, files, fields) {
+  const written = list => `incoming i POSITIONAL JOIN (SELECT * FROM read_json(${literals(files)}, format = 'newline_delimited', columns = {${list.map(f => `${literal(f.column_name)}: ${literal(f.as)}`).join(", ")}})) w`;
+  const kept = [];
+  for (const { column_name, column_type } of fields) {
+    const c = ident(column_name), dated = asWritten(column_type, DATES) !== column_type;
+    const endless = dated && (await db.all(`SELECT coalesce(bool_or(regexp_matches(${c}::VARCHAR, '\\binfinity\\b')), false) AS endless FROM incoming`))[0].endless;
+    const f = { column_name, as: asWritten(endless ? asWritten(column_type, DATES) : column_type, CLOCKS) };
+    if (f.as === column_type) continue;
+    const [{ same }] = await db.all(`SELECT coalesce(bool_and(w.${c}::${column_type} IS NOT DISTINCT FROM i.${c}), true) AS same FROM ${written([f])}`).catch(() => [{ same: false }]);
+    if (same) kept.push(f);
+  }
+  if (kept.length) await db.run(`CREATE OR REPLACE TEMP TABLE incoming AS SELECT i.* REPLACE (${kept.map(f => `w.${ident(f.column_name)} AS ${ident(f.column_name)}`).join(", ")}) FROM ${written(kept)}`);
 }
 
 export async function toParquet({ source, object, files, date, key }, { call, storage, db: given, open = openDatabase, today = new Date().toISOString().slice(0, 10) } = {}) {
@@ -309,13 +322,13 @@ export async function toParquet({ source, object, files, date, key }, { call, st
   try {
     await db.run(`CREATE OR REPLACE TEMP TABLE incoming AS SELECT * FROM read_json(${literals(files)}, format = 'newline_delimited', union_by_name = true, filename = 'fabrik_page')`);
     const incoming = (await db.all("SELECT column_name, column_type FROM (DESCRIBE incoming)")).filter(c => c.column_name !== "fabrik_page"), columns = incoming.map(c => c.column_name);
-    await keepClocksAsWritten(db, files, incoming);
+    await keepAsWritten(db, files, incoming);
     if (date && !columns.includes(date)) return { ok: false, problem: `The rows have no field ${date}, the object's date. Name it with --date.` };
     if (key && !columns.includes(key)) return { ok: false, problem: `The rows have no field ${key}, the object's key. Name it with --key.` };
     const d = date ? ident(date) : null, said = d && `trim(${d}::VARCHAR, '"')`;
-    const day = d ? `coalesce(strftime(coalesce(TRY_CAST(${said} AS TIMESTAMP),
-      CASE WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 1e11 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE) / 1000)::TIMESTAMP
-           WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 0 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE))::TIMESTAMP END), '%Y-%m-%d'),
+    const day = d ? `coalesce(strftime(coalesce(CASE WHEN isfinite(TRY_CAST(${said} AS TIMESTAMP)) THEN TRY_CAST(${said} AS TIMESTAMP) END,
+      CASE WHEN isfinite(TRY_CAST(${d}::VARCHAR AS DOUBLE)) AND TRY_CAST(${d}::VARCHAR AS DOUBLE) > 1e11 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE) / 1000)::TIMESTAMP
+           WHEN isfinite(TRY_CAST(${d}::VARCHAR AS DOUBLE)) AND TRY_CAST(${d}::VARCHAR AS DOUBLE) > 0 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE))::TIMESTAMP END), '%Y-%m-%d'),
       CASE WHEN regexp_matches(${said}, '${STARTS_AS_DATE}') THEN left(${said}, 10) WHEN regexp_matches(${said}, '${MONTH}') THEN ${said} || '-01' END, $1)` : "$1";
     await db.run(`CREATE OR REPLACE TEMP TABLE numbered AS SELECT * EXCLUDE (fabrik_page), ${day} AS fabrik_day,
       list_position(${literals(files)}, fabrik_page) AS fabrik_page_no, row_number() OVER () AS fabrik_row FROM incoming`, [today]);
@@ -325,14 +338,14 @@ export async function toParquet({ source, object, files, date, key }, { call, st
     await db.run(`CREATE OR REPLACE TEMP TABLE dated AS SELECT *, ${replaced} AS fabrik_replaced FROM numbered`);
     const parts = (await db.all("SELECT fabrik_day AS day, fabrik_replaced AS replaced, count(*) AS rows FROM dated GROUP BY 1, 2 ORDER BY 2 DESC, 1")).filter(r => DAY.test(r.day));
     const order = [d, key ? ident(key) : null, "fabrik_row"].filter(Boolean);
-    const paths = [];
+    const paths = [], blockRows = await rowsInBlock(db);
     let rows = 0;
     for (const { day, replaced, rows: n } of parts) {
       const taken = (await storage.list(scope.bucket, `${folder}${day}/`)).map(p => Number(/\/(\d+)\.parquet$/.exec(p)?.[1] ?? 0));
       const path = `${folder}${day}/${Math.max(0, ...taken) + 1}.parquet`;
       const out = join(work, `${day}.parquet`);
       await db.run(`COPY (SELECT * EXCLUDE (fabrik_day, fabrik_page_no, fabrik_row, fabrik_replaced) FROM dated WHERE fabrik_day = ${literal(day)} AND fabrik_replaced = ${replaced}
-        ORDER BY ${order.join(", ")}) TO ${literal(out)} (FORMAT parquet, ROW_GROUP_SIZE ${ROW_GROUP_SIZE})`);
+        ORDER BY ${order.join(", ")}) TO ${literal(out)} (FORMAT parquet, ROW_GROUP_SIZE ${blockRows})`);
       paths.unshift(await storage.upload(scope.bucket, path, readFileSync(out), "application/vnd.apache.parquet"));
       rows += n;
     }

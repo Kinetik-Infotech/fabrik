@@ -97,6 +97,20 @@ cases.push(
   one("a list cut short gives the newest file's last rows", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { columns: ["id"], limit: 3 }, [{ id: "b11" }, { id: "b10" }, { id: "b09" }]),
   one("rows that tie are cut the same way", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { columns: ["id", "v"], order: [{ column: "v" }], limit: 5 }, ["b09", "b06", "b03", "b00", "a09"].map((id) => ({ id, v: 0 }))),
   one("groups that tie are cut the same way", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { group: ["id"], totals: [{ fn: "count" }], order: [{ column: "count", desc: true }], limit: 2 }, [{ id: "b11", count: 1 }, { id: "b10", count: 1 }]),
+  one("a date with no end beside dates is kept as it was given", [taken({ id: "a", v: "2026-05-01", d: D }, { id: "b", v: "Infinity", d: D }, { id: "c", v: null, d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: "2026-05-01" }, { id: "b", v: "Infinity" }, { id: "c", v: null }]),
+  one("a row whose own date has no end is kept", [taken({ id: "a", d: D }, { id: "b", d: "infinity" })], { columns: ["id", "d"], order: byId }, [{ id: "a", d: D }, { id: "b", d: "infinity" }]),
+  one("a time with no end inside an object is kept as it was given", [taken({ id: "a", v: { until: "-infinity" }, d: D }, { id: "b", v: { until: "2026-05-01T10:00:00Z" }, d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: { until: "-infinity" } }, { id: "b", v: { until: "2026-05-01T10:00:00Z" } }]),
+  one("text that starts with a byte-order mark keeps it", [taken({ id: "a", v: "\uFEFFx", w: { s: "\uFEFFy" }, d: D })], { columns: ["v", "w"], filters: [{ column: "v", op: "=", value: "\uFEFFx" }] }, [{ v: "\uFEFFx", w: { s: "\uFEFFy" } }]),
+  one("an object under a field spelled with a capital in one file is one field", [taken({ id: "a", V: { n: 1 }, d: D }), taken({ id: "b", V: "x", d: D }), pulled({ id: "c", v: 2, d: LATER })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: '{"n":1}' }, { id: "b", v: "x" }, { id: "c", v: "2" }]),
+  one("a time of day beside a date in one object is kept as it was given", [taken({ id: "a", v: { on: "2026-05-02", at: "10:00" }, d: D })], { columns: ["v"] }, [{ v: { on: "2026-05-02", at: "10:00" } }]),
+  one("a field whose name holds the word TIME keeps its name and value", [taken({ id: "a", v: { "OPEN TIME FROM": "x", at: "10:00" }, d: D })], { columns: ["v"] }, [{ v: { "OPEN TIME FROM": "x", at: "10:00" } }]),
+  one("a time of day is not lost beside a field that differs by a capital", [taken({ id: "a", at: "10:00", At: "11:00", d: D })], {}, [{ id: "a", at: "10:00", At_1: "11:00:00", d: "2026-05-01T00:00:00.000Z" }]),
+  one("a field named constructor is empty where a file does not hold it", [pulled({ id: "a", d: D }), taken({ id: "b", constructor: false, d: D })], { columns: ["id", "constructor"], order: byId }, [{ id: "a", constructor: null }, { id: "b", constructor: false }] as unknown as Row[]),
+  one("a fraction of a second before 1970 is on its own day", [taken({ id: "a", v: "1969-12-31T23:59:59.999999Z", d: D }), pulled({ id: "b", v: "soon", d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: "1969-12-31T23:59:59.999999Z" }, { id: "b", v: "soon" }]),
+  one("a field spelled with a capital in an older file is one field, named as the newest file has it", [pulled({ id: "a", Email: "x", d: D }), pulled({ id: "b", email: 5, d: LATER })], { columns: ["id", "email"], order: byId }, [{ id: "a", email: "x" }, { id: "b", email: "5" }]),
+  one("so is the key, and an older row is still replaced", [pulled({ ID: "a", v: 1, d: D }, { ID: "b", v: 2, d: D }), pulled({ id: "a", v: 3, d: LATER })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: 3 }, { id: "b", v: 2 }]),
+  one("a field asked for in other capitals on a day no file holds is refused in the same words", [pulled({ id: "a", v: 1, d: D })], { totals: [{ fn: "sum", column: "V" }], filters: [{ column: "d", op: "=", value: "2027-01-01" }] }, "V is not a field of orders. Its fields: id, v, d." as unknown as Row[]),
+  one("an order by a field no file holds is refused in the same words", [pulled({ id: "a", d: D })], { order: [{ column: "later" }] }, "later is not a field of orders. Its fields: id, d." as unknown as Row[]),
 );
 
 const TODAY = "2026-05-09";
@@ -240,8 +254,26 @@ try {
 
   const heavy = Array.from({ length: 5000 }, (_, i) => ({ id: `h-${i}`, v: i, note: `${i} “${"pallet ".repeat(1500)}`, d: "2026-05-01" }));
   const [block] = hostedParquet(heavy, "d", "id", TODAY), blockBytes = new Uint8Array(block.bytes);
-  const inOneBlock = await answerQuery(checkQuery({ source: "shop", object: "orders", columns: ["note"], limit: 1 }), [{ ...copy, byteLength: blockBytes.length, slice: async (s, e) => blockBytes.slice(s, e).buffer }], "d", "id").then(() => null, (err) => err);
-  check("a block too large to unpack in the function's memory is too large", inOneBlock instanceof TooLarge && /MB at once/.test(inOneBlock.message), String(inOneBlock));
+  const askBlock = (bytes: Uint8Array, q: Row) => answerQuery(checkQuery({ source: "shop", object: "orders", ...q }), [{ ...copy, byteLength: bytes.length, slice: async (s, e) => bytes.slice(s, e).buffer }], "d", "id").catch((err) => err);
+  const paged = await askBlock(blockBytes, { columns: ["id"], filters: [{ column: "note", op: "contains", value: " “pallet" }], limit: 3 });
+  check("a block of many pages is read a few pages at a time, however large it is", same(paged.rows, [{ id: "h-999" }, { id: "h-998" }, { id: "h-997" }]), paged.rows ?? String(paged));
+  const counts = await Promise.all([{}, { versions: "all" }].map((q) => askBlock(blockBytes, { totals: [{ fn: "count" }], ...q })));
+  check("a count of rows unpacks no field but the key", counts.every((r) => same(r.rows, [{ count: 5000 }]) && r.read.unpacked < 1024 * 1024), counts.map((r) => r.read ?? String(r)));
+  const onePage = join(work, "one-page.parquet"), duck = await openDatabase();
+  try { await duck.run(`COPY (SELECT 'h-' || i AS id, i || ' “' || repeat('pallet ', 1500) AS note, '2026-05-01' AS d FROM range(5000) r(i)) TO '${onePage}' (FORMAT parquet, ROW_GROUP_SIZE 10240)`); } finally { duck.close(); }
+  const inOneBlock = await askBlock(Deno.readFileSync(onePage), { columns: ["note"], limit: 1 });
+  check("a block in one page too large to unpack in the function's memory is too large", inOneBlock instanceof TooLarge && /MB at once/.test(inOneBlock.message), String(inOneBlock));
+
+  const [wideTaken] = await answers({ writes: [["computer", [heavy]]], date: "d", key: "id" }, "wide", [{ columns: ["id"], filters: [{ column: "note", op: "contains", value: "4999 “pallet" }] }]);
+  check("wide rows written on the computer are in blocks small enough for the hosted query", same(wideTaken.hosted, [{ id: "h-4999" }]) && same(wideTaken.computer, wideTaken.hosted), wideTaken);
+
+  const again = Array.from({ length: 900 }, (_, i) => ({ id: `s-${i % 400}`, v: i, w: i % 5, d: "2026-05-01" })), stepped = new Uint8Array(hostedParquet(again, "d", null, TODAY)[0].bytes);
+  const asks: Row[] = [{ limit: 7 }, { columns: ["id", "v", "w"], order: [{ column: "w" }], limit: 9 }, { group: ["w"], totals: [{ fn: "count" }, { fn: "sum", column: "v" }] }, { columns: ["v"], versions: "all", limit: 4 }];
+  const whole = await Promise.all(asks.map((q) => askBlock(stepped, q))), usualStep = LIMITS.step;
+  LIMITS.step = 700;
+  const inSteps = await Promise.all(asks.map((q) => askBlock(stepped, q)));
+  LIMITS.step = usualStep;
+  check("a block read a few rows at a time gives the rows and reads the bytes it gives whole", inSteps.every((r, i) => same(r.rows, whole[i].rows) && r.read?.bytes === whole[i].read?.bytes) && same(whole[0].rows[0].v, 899), inSteps.map((r) => r.rows ?? String(r)));
 
   let looked = 0;
   const [other] = hostedParquet([{ id: "x", d: "2026-05-01" }], "d", "id", TODAY), page = new Uint8Array(other.bytes);
