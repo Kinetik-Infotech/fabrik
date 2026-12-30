@@ -58,6 +58,7 @@ const isTimed = type => /^(DATE|TIMESTAMP[A-Z_ ]*)$/.test(type);
 const isNumeric = type => /^(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|U?INTEGER|FLOAT|DOUBLE|DECIMAL.*)$/.test(type);
 const numbersIn = (c, type) => isNumeric(type) ? c : type === "BOOLEAN" ? `${c}::INTEGER` : type === "VARCHAR" ? numberOf(c) : "NULL::DOUBLE";
 const textIn = (c, type) => isTimed(type) ? `strftime(${c}::TIMESTAMPTZ, '%Y-%m-%dT%H:%M:%S.%gZ')` : isNumeric(type) ? numberText(c) : `${c}::VARCHAR`;
+const inSmall = text => `replace(lower(${text}), 'ς', 'σ')`;
 const instantOf = text => `CASE WHEN regexp_matches(${text}, '${TIME}') THEN TRY_CAST(upper(${text}) AS TIMESTAMPTZ) END`;
 const sameKey = c => `CASE WHEN regexp_matches(${c}, '${UUID}') THEN lower(${c}) ELSE coalesce((${instantOf(c)})::VARCHAR, ${c}) END`;
 
@@ -156,7 +157,7 @@ export function checkQuery(q) {
   const names = (list, what) => {
     if (list === undefined) return [];
     if (!Array.isArray(list) || list.some(c => typeof c !== "string" || !c)) fail(`${what} is a list of field names.`);
-    return list;
+    return [...new Set(list)];
   };
   const columns = names(q.columns, "columns"), group = names(q.group, "group");
   const filters = q.filters ?? [];
@@ -176,10 +177,19 @@ export function checkQuery(q) {
   if (!Number.isInteger(limit) || limit < 1 || limit > MOST_ROWS) fail(`limit is a whole number from 1 to ${MOST_ROWS}.`);
   const versions = q.versions ?? "latest";
   if (versions !== "latest" && versions !== "all") fail("versions is latest or all.");
-  return { source: q.source, object: q.object, columns, filters, group, totals, order, limit, versions };
+  return { source: q.source, object: q.object, columns, filters, group, totals: [...new Map(totals.map(t => [totalName(t), t])).values()], order, limit, versions };
 }
 
 const totalName = t => t.column ? `${t.fn}_${t.column}` : t.fn;
+function totalNames(q) {
+  const used = new Set(q.group);
+  return q.totals.map(t => {
+    let name = totalName(t);
+    for (let i = 1; used.has(name); i++) name = `${totalName(t)}_${i}`;
+    used.add(name);
+    return name;
+  });
+}
 
 const fifteenDigits = n => `CASE WHEN ${n} = trunc(${n}) THEN ${n} ELSE format('{:.15g}', ${n})::DOUBLE END`;
 
@@ -223,7 +233,7 @@ export function querySql(q, fields, others = []) {
     switch (f.op) {
       case "in": return `(${f.value.map(value => is("=", value)).join(" OR ")})`;
       case "between": return `(${is(">=", f.value[0])} AND ${is("<=", f.value[1])})`;
-      case "contains": return `contains(lower(${textIn(c, type)}), lower(${param(String(f.value))}))`;
+      case "contains": return `contains(${inSmall(textIn(c, type))}, ${inSmall(param(String(f.value)))})`;
       case "!=": return `(${c} IS NOT NULL AND NOT coalesce(${is("=", f.value)}, false))`;
       default: return is(f.op, f.value);
     }
@@ -235,19 +245,19 @@ export function querySql(q, fields, others = []) {
     parsed.push(name);
     return `src.${c}::VARCHAR AS ${c}`;
   };
-  const total = t => {
+  const total = (t, as) => {
     if (!t.column) return "count(*)";
     const c = known(t.column), type = types.get(t.column), numbers = numbersIn(c, type), whole = /INT/.test(type) || type === "BOOLEAN";
     if (t.fn === "sum") return whole ? `coalesce(sum(${numbers}), 0)` : `coalesce(${fifteenDigits(`fsum(${numbers})`)}, 0)`;
     if (t.fn === "avg") return fifteenDigits(whole ? `avg(${numbers})` : `(fsum(${numbers}) / count(${numbers}))`);
-    if (t.fn !== "count" && isJson(t.column)) parsed.push(totalName(t));
+    if (t.fn !== "count" && isJson(t.column)) parsed.push(as);
     return `${t.fn}(${inText(c, type)})`;
   };
-  const totals = q.totals.map(t => `${total(t)} AS ${ident(totalName(t))}`);
+  const named = totalNames(q), totals = q.totals.map((t, i) => `${total(t, named[i])} AS ${ident(named[i])}`);
   const grouped = q.group.length > 0 || totals.length > 0;
   const shown = grouped ? [...q.group.map(shownAs), ...totals] : (q.columns.length ? q.columns : [...types.keys()]).map(shownAs);
   if (grouped && q.columns.some(c => !q.group.includes(c))) throw new Error("With group or totals, the answer's columns are the group's fields and the totals.");
-  const names = new Set([...(grouped ? q.group : q.columns.length ? q.columns : types.keys()), ...q.totals.map(totalName)]);
+  const names = new Set([...(grouped ? q.group : q.columns.length ? q.columns : types.keys()), ...named]);
   const order = q.order.map(o => {
     if (!grouped && !q.columns.length) known(o.column);
     if (!names.has(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
@@ -289,10 +299,13 @@ export async function runQuery(query, { call, storage, db: given, open = openDat
 }
 
 const BLOCK_BYTES = 8 * 1024 * 1024;
+const BLOCK_VALUES = 400_000;
 const FEWEST_IN_BLOCK = 2048;
-async function rowsInBlock(db) {
-  const [{ width }] = await db.all("SELECT avg(strlen(to_json(i)::VARCHAR)) AS width FROM incoming i");
-  return Math.max(FEWEST_IN_BLOCK, Math.min(ROW_GROUP_SIZE, Math.floor(BLOCK_BYTES / Math.max(1, width ?? 1))));
+async function rowsInBlock(db, rows, order) {
+  const [{ bytes, values }] = await db.all(`SELECT max(bytes) AS bytes, max(inside) AS values FROM (SELECT sum(strlen(row)) AS bytes, sum(strlen(row) - strlen(replace(row, ',', ''))) AS inside
+    FROM (SELECT to_json(fabrik_held)::VARCHAR AS row, (row_number() OVER (ORDER BY ${order}) - 1) // ${FEWEST_IN_BLOCK} AS block FROM (${rows}) fabrik_held) GROUP BY block)`);
+  const blocks = Math.min(Math.floor(BLOCK_BYTES / Math.max(1, bytes ?? 1)), Math.floor(BLOCK_VALUES / Math.max(1, values ?? 1)));
+  return Math.min(ROW_GROUP_SIZE, FEWEST_IN_BLOCK * Math.max(1, blocks));
 }
 
 async function keepAsWritten(db, files, fields) {
@@ -338,14 +351,15 @@ export async function toParquet({ source, object, files, date, key }, { call, st
     await db.run(`CREATE OR REPLACE TEMP TABLE dated AS SELECT *, ${replaced} AS fabrik_replaced FROM numbered`);
     const parts = (await db.all("SELECT fabrik_day AS day, fabrik_replaced AS replaced, count(*) AS rows FROM dated GROUP BY 1, 2 ORDER BY 2 DESC, 1")).filter(r => DAY.test(r.day));
     const order = [d, key ? ident(key) : null, "fabrik_row"].filter(Boolean);
-    const paths = [], blockRows = await rowsInBlock(db);
+    const paths = [];
     let rows = 0;
     for (const { day, replaced, rows: n } of parts) {
       const taken = (await storage.list(scope.bucket, `${folder}${day}/`)).map(p => Number(/\/(\d+)\.parquet$/.exec(p)?.[1] ?? 0));
       const path = `${folder}${day}/${Math.max(0, ...taken) + 1}.parquet`;
       const out = join(work, `${day}.parquet`);
-      await db.run(`COPY (SELECT * EXCLUDE (fabrik_day, fabrik_page_no, fabrik_row, fabrik_replaced) FROM dated WHERE fabrik_day = ${literal(day)} AND fabrik_replaced = ${replaced}
-        ORDER BY ${order.join(", ")}) TO ${literal(out)} (FORMAT parquet, ROW_GROUP_SIZE ${blockRows})`);
+      const inPart = `FROM dated WHERE fabrik_day = ${literal(day)} AND fabrik_replaced = ${replaced}`;
+      await db.run(`COPY (SELECT * EXCLUDE (fabrik_day, fabrik_page_no, fabrik_row, fabrik_replaced) ${inPart}
+        ORDER BY ${order.join(", ")}) TO ${literal(out)} (FORMAT parquet, ROW_GROUP_SIZE ${await rowsInBlock(db, `SELECT * ${inPart}`, order.join(", "))})`);
       paths.unshift(await storage.upload(scope.bucket, path, readFileSync(out), "application/vnd.apache.parquet"));
       rows += n;
     }
