@@ -1,0 +1,84 @@
+<style>
+a.fk-btn { text-decoration: none; }
+</style>
+<div class="fk">
+  <div class="fk-head"><h2>Alerts</h2></div>
+  <div class="fk-stack" id="fk-body">
+    <div id="al-asked" hidden>
+      <h3 class="fk-h">Send alerts to</h3>
+      <div class="fk-row"><span><b id="al-place"></b><small id="al-name"></small><small id="al-given" hidden></small></span>
+        <a class="fk-btn small" id="al-open" target="_blank" rel="noopener noreferrer" hidden>Open in Slack</a></div>
+    </div>
+    <div id="al-have">
+      <h3 class="fk-h">Your alerts go to</h3>
+      <div class="fk-list" id="al-list"></div>
+    </div>
+  </div>
+  <div class="fk-acts" id="fk-acts">
+    <button type="button" class="fk-btn main" id="al-approve" hidden>Approve</button>
+    <button type="button" class="fk-btn" id="al-not-now" hidden>Not now</button>
+  </div>
+  <p class="fk-said" id="fk-said" aria-live="polite"></p>
+</div>
+<script>
+var ASKED = null, PASS = "", ITEMS = [];
+function openLink(id) { return "https://slack.com/app_redirect?channel=" + encodeURIComponent(id); }
+function placeOf(kind, channel) { return kind === "slack_me" ? "Your direct message in Slack" : "Slack channel " + channel; }
+function list(items) {
+  ITEMS = items || [];
+  $("al-list").innerHTML = ITEMS.map(function (d, i) {
+    return '<div class="fk-row"><span><b>' + esc(d.name) + "</b><small>" + esc(placeOf(d.kind, d.channel)) + '</small></span><div class="fk-row-acts">' +
+      (d.channel ? '<a class="fk-btn small" target="_blank" rel="noopener noreferrer" href="' + esc(openLink(d.channel)) + '">Open in Slack</a>' : "") +
+      '<button type="button" class="fk-btn small" data-remove="' + i + '">Remove</button></div></div>';
+  }).join("") || '<p class="fk-empty">Nowhere yet</p>';
+}
+function asks(on) { $("al-asked").hidden = !on; $("al-approve").hidden = !on; $("al-not-now").hidden = !on; }
+function pressed(off) { $("al-approve").disabled = off; $("al-not-now").disabled = off; }
+onResult(function (given, meta) {
+  ASKED = given.asked || null; PASS = (meta && meta.pass) || "";
+  list(given.items);
+  asks(!!ASKED);
+  $("al-have").hidden = !!ASKED && !ITEMS.length;
+  if (!ASKED) return;
+  $("al-place").textContent = placeOf(ASKED.kind, ASKED.channel);
+  $("al-name").textContent = "Named " + ASKED.name;
+  $("al-given").hidden = !ASKED.channel;
+  $("al-given").textContent = ASKED.channel_name ? "Claude says this is #" + ASKED.channel_name.replace(/^#/, "") + ". Open it to check." : "Open it to check.";
+  $("al-open").hidden = !ASKED.channel;
+  if (ASKED.channel) $("al-open").href = openLink(ASKED.channel);
+});
+$("al-approve").addEventListener("click", function () {
+  if (!ASKED) return;
+  var ids = { name: ASKED.name };
+  pressed(true);
+  tell("Sending a test message…", false, true);
+  function refused(why) { pressed(false); tell(why, true); reported("alert_destination_save", false, why, ids); }
+  card.call("alert_destination_save", Object.assign({ pass: PASS }, ASKED)).then(function (r) {
+    if (!r || r.isError) return refused(textOf(r) || "{{product}} gave nothing back.");
+    var said = "Approved. A test message is in Slack.";
+    list(r.structuredContent.items);
+    asks(false); $("al-have").hidden = false;
+    tell(said);
+    reported("alert_destination_save", true, said, ids);
+  }, function (e) { refused(String(e && e.message || e)); });
+});
+$("al-not-now").addEventListener("click", function () {
+  pressed(true);
+  tell("Not approved");
+  reported("alert_destination_save", false, "The person pressed Not now. No place was kept.", { name: ASKED && ASKED.name });
+});
+$("al-list").addEventListener("click", function (e) {
+  var button = e.target.closest("[data-remove]");
+  if (!button) return;
+  var d = ITEMS[Number(button.getAttribute("data-remove"))], ids = { name: d.name };
+  button.disabled = true;
+  function refused(why) { button.disabled = false; tell(why, true); reported("alert_destination_remove", false, why, ids); }
+  card.call("alert_destination_remove", { destination_id: d.destination_id }).then(function (r) {
+    if (!r || r.isError) return refused(textOf(r) || "{{product}} gave nothing back.");
+    var said = "Removed " + d.name;
+    list(r.structuredContent.items);
+    tell(said);
+    reported("alert_destination_remove", true, said, ids);
+  }, function (err) { refused(String(err && err.message || err)); });
+});
+</script>

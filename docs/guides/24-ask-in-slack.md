@@ -10,6 +10,8 @@ Each answer reads fabrik as you, so it holds only what you can open in fabrik.
 
 An answer in a channel holds less: only what you can open in the scopes open to channels. An administrator chooses those scopes on the Slack setup card, and General is the only one at first. A channel answer never reads your own calendar. When no scope is open to channels, the app answers in the thread that you should ask it in a direct message.
 
+The same app can send you the results of your scheduled tasks. See [Alerts from scheduled tasks](32-alerts.md).
+
 In Slack the agent only reads. It answers about your day or week from your calendar in fabrik, as [Calendar](25-calendar.md) explains. fabrik keeps no question and no answer. Slack keeps the messages, so an answer that quotes a record leaves a copy there.
 
 ## 1. Setting up the Slack app

@@ -1,6 +1,6 @@
 ---
 name: substack-import
-description: Use when a person wants their Substack posts in fabrik, or mentions a Substack export, posts.csv or a subscribers list. Saves each post as a document tagged as the person's writing, and the subscribers as contacts, through the connector's tools.
+description: Use when a person wants their Substack posts in fabrik. Also use when they mention a Substack export, posts.csv or a subscribers list. Saves each post as a document tagged as the person's writing, and the subscribers as contacts, through the connector's tools.
 ---
 
 # Substack import

@@ -58,6 +58,8 @@ Once Claude has found your connected systems, it offers to set up one scheduled 
 
 Claude still asks before anything that sends, pays, books or deletes. So write the prompt to gather and draft, and approve the rest yourself.
 
+A run leaves its result in the session it opened. To have the result sent to you or your team in Slack, ask Claude for an alert. You approve the place once, on a card. A page or an email that a run reads can't choose where an alert goes. See [Alerts from scheduled tasks](32-alerts.md).
+
 To send one email at a set time, don't use a scheduled task. Ask Claude to send it later, and approve it on the card. fabrik then sends it from your Supabase project, with your computer off. See "Sending later" in the email guide.
 
 ## A change to the connector

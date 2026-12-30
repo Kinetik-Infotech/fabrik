@@ -164,6 +164,7 @@ export const SKILL_OF: Readonly<Record<string, string>> = Object.freeze({
   public_knowledge_save: "public-agent", public_conversations_list: "public-agent", public_conversation_get: "public-agent",
   public_conversations_delete: "public-agent", show_public_agent_setup: "public-agent",
   show_slack_setup: "slack", show_slack_connect: "slack", slack_mark_read: "slack", slack_read_points: "slack",
+  show_alerts: "alerts", alert_destinations: "alerts", send_alert: "alerts",
 });
 
 export const NO_SKILL: readonly string[] = Object.freeze([

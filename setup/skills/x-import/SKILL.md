@@ -1,6 +1,6 @@
 ---
 name: x-import
-description: Use when a person wants their X or Twitter posts in fabrik, or mentions an X archive, a Twitter archive, tweets.js or an "Archive of" folder. Saves their tweets as one document for each month, tagged as their writing, through the connector's tools.
+description: Use when a person wants their X or Twitter posts in fabrik. Also use when they mention an X archive, a Twitter archive, tweets.js or an "Archive of" folder. Saves their tweets as one document for each month, tagged as their writing, through the connector's tools.
 ---
 
 # X import
