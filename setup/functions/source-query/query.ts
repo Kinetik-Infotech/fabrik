@@ -47,8 +47,13 @@ export function checkQuery(q: any): Query {
 }
 
 const LONG_WHOLE = /^\s*-?\d{16,19}\s*$/;
-type Time = Date & { micros?: number };
+type Time = Date & { micros?: number; isDay?: boolean };
 const PARSERS = {
+  dateFromDays(value: number): Date {
+    const day: Time = new Date(value * 86_400_000);
+    day.isDay = true;
+    return day;
+  },
   timestampFromMicroseconds(value: bigint): Date {
     const time: Time = new Date(Number(value / 1000n)), micros = Number(value % 1000n);
     if (micros) time.micros = micros;
@@ -62,11 +67,13 @@ const PARSERS = {
 };
 const reader = { parsers: PARSERS } as Record<string, unknown>;
 
+const inside = (v: unknown): unknown => v instanceof Date && (v as Time).isDay ? v.toISOString().slice(0, 10) : plain(v);
+const plainRow = (row: Row): Row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, plain(v)]));
 function plain(v: unknown): unknown {
   if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
   if (v instanceof Date) return v.toISOString();
-  if (Array.isArray(v)) return v.map(plain);
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
+  if (Array.isArray(v)) return v.map(inside);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, inside(x)]));
   return v;
 }
 function text(v: unknown): string {
@@ -136,7 +143,17 @@ export function keyText(v: unknown): string {
 
 const isNumber = (v: unknown) => typeof v === "number" || typeof v === "bigint";
 const isWhole = (v: unknown) => typeof v === "bigint" || (typeof v === "number" && Number.isSafeInteger(v)) || (typeof v === "string" && WHOLE.test(v));
-const order = (a: number | bigint | string, b: number | bigint | string) => a < b ? -1 : a > b ? 1 : 0;
+const pastSurrogates = (unit: number) => unit >= 0xe000 ? unit - 0x800 : unit >= 0xd800 ? unit + 0x2000 : unit;
+function order(a: number | bigint | string, b: number | bigint | string): number {
+  if (typeof a !== "string" || typeof b !== "string") return a < b ? -1 : a > b ? 1 : 0;
+  if (a === b) return 0;
+  const shorter = Math.min(a.length, b.length);
+  for (let i = 0; i < shorter; i++) {
+    const x = a.charCodeAt(i), y = b.charCodeAt(i);
+    if (x !== y) return pastSurrogates(x) - pastSurrogates(y);
+  }
+  return a.length - b.length;
+}
 
 const shownAs = (v: unknown) => v !== null && typeof v === "object" && !(v instanceof Date) ? text(v) : plain(v);
 function compare(a: unknown, b: unknown): number {
@@ -234,8 +251,8 @@ function dayCouldPass(day: string | null, date: string | null, filters: Filter[]
   return filters.filter((f) => f.column === date && spansOf(f).every(Boolean)).every((f) => couldPass(day, day, f));
 }
 
-type Kind = "text" | "number" | "boolean" | "uuid" | "time" | "date" | "json" | "nested" | "list" | "empty";
-type Field = { name: string; kind: Kind };
+type Kind = "text" | "number" | "boolean" | "uuid" | "time" | "date" | "clock" | "json" | "nested" | "list" | "empty";
+type Field = { name: string; kind: Kind; whole: boolean; large: boolean };
 const TIMED: Kind[] = ["time", "date"];
 const BOUNDED: Kind[] = ["text", "uuid", ...TIMED];
 
@@ -252,9 +269,11 @@ function fieldsOf(metadata: any): Field[] {
     const stats = metadata.row_groups.map((rg: any) => rg.columns.find((c: any) => c.meta_data?.path_in_schema?.join(".") === name)?.meta_data);
     const kind: Kind = num_children ? (is("LIST", "LIST") ? "list" : "nested")
       : stats.every((m: any) => m?.statistics?.null_count !== undefined && Number(m.statistics.null_count) === Number(m.num_values)) ? "empty"
-      : is("JSON", "JSON") ? "json" : is("UTF8", "STRING") ? "text" : is("TIMESTAMP", "TIMESTAMP") ? "time" : is("DATE", "DATE") ? "date"
+      : is("JSON", "JSON") ? "json" : is("UTF8", "STRING") ? "text" : is("TIMESTAMP", "TIMESTAMP") ? "time" : is("DATE", "DATE") ? "date" : is("TIME_M", "TIME") ? "clock"
       : logical?.type === "UUID" ? "uuid" : type === "BOOLEAN" ? "boolean" : "number";
-    out.push({ name, kind });
+    const whole = kind === "number" && String(type).startsWith("INT") && !is("DECIMAL", "DECIMAL");
+    const far = (v: unknown) => typeof v === "bigint" && !Number.isSafeInteger(Number(v));
+    out.push({ name, kind, whole, large: whole && stats.some((m: any) => far(m?.statistics?.min_value ?? m?.statistics?.min) || far(m?.statistics?.max_value ?? m?.statistics?.max)) });
   }
   return out;
 }
@@ -262,14 +281,24 @@ function fieldsOf(metadata: any): Field[] {
 function heldAsText(files: Field[][]): Set<string> {
   const kinds = new Map<string, Set<Kind>>();
   for (const f of files.flat()) if (f.kind !== "empty") kinds.set(f.name, (kinds.get(f.name) ?? new Set()).add(f.kind));
-  return new Set([...kinds].filter(([, k]) => (k.has("json") || (k.size > 1 && ![...k].every((x) => TIMED.includes(x))))).map(([name]) => name));
+  const numbers = (name: string) => files.flat().filter((f) => f.name === name && f.kind === "number");
+  const mixesLarge = (name: string) => numbers(name).some((f) => f.large) && numbers(name).some((f) => !f.whole);
+  return new Set([...kinds].filter(([name, k]) => (k.has("json") || k.has("clock") || mixesLarge(name) || (k.size > 1 && ![...k].every((x) => TIMED.includes(x))))).map(([name]) => name));
+}
+
+function clockText(micros: number): string {
+  const part = (micros % 1_000_000).toString().padStart(6, "0").replace(/0+$/, "");
+  const two = (unit: number) => String(Math.floor(micros / 1_000_000 / unit) % 60).padStart(2, "0");
+  return `${String(Math.floor(micros / 3_600_000_000)).padStart(2, "0")}:${two(60)}:${two(1)}${part ? `.${part}` : ""}`;
 }
 
 const TIME_PARTS = ["dateTime", "date", "timeZone"];
 function asText(v: unknown, field: Field): unknown {
   if (v === null || v === undefined) return v;
+  if (field.kind === "clock") return clockText(Number(v));
   if (typeof v === "object" && !(v instanceof Date)) {
-    if (field.kind !== "nested" || Array.isArray(v) || !Object.keys(v).every((part) => TIME_PARTS.includes(part))) return text(v);
+    const parts = Object.keys(v);
+    if (field.kind !== "nested" || Array.isArray(v) || !parts.length || !parts.every((part) => TIME_PARTS.includes(part))) return text(v);
     const { dateTime, date } = v as Row;
     return asText(dateTime ?? date ?? null, { ...field, kind: dateTime ? "time" : "date" });
   }
@@ -282,10 +311,19 @@ function asText(v: unknown, field: Field): unknown {
 
 const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
 
-export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000 };
+export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000, block: 32 * 1024 * 1024 };
 export class TooLarge extends Error {}
 const MOST_ORDERED_ROWS_HELD = 5_000;
 const lengthOf = (v: unknown): number => typeof v === "string" ? v.length : v !== null && typeof v === "object" && !(v instanceof Date) ? text(v).length : 0;
+type Tally = { n: number; whole: bigint; sum: number; lost: number; numbers: number; min: unknown; max: unknown; count: number };
+function add(a: Tally, v: unknown): void {
+  a.numbers++;
+  if (typeof v === "bigint") { a.whole += v; return; }
+  const more = Number(v), sum = a.sum + more;
+  a.lost += Math.abs(a.sum) >= Math.abs(more) ? (a.sum - sum) + more : (more - sum) + a.sum;
+  a.sum = sum;
+}
+const fifteenDigits = (n: number) => Number.isInteger(n) ? n : Number(n.toPrecision(15));
 const lengthOfRow = (row: Row) => Object.values(row).reduce((sum: number, v) => sum + lengthOf(v), 0);
 
 const fileNo = (path: string) => Number(/\/(\d+)\.parquet$/.exec(path)?.[1] ?? 0);
@@ -301,11 +339,13 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const grouped = q.group.length > 0 || q.totals.length > 0;
   const wanted = new Set<string>([...q.columns, ...q.group, ...q.filters.map((f) => f.column), ...q.totals.flatMap((t) => t.column ? [t.column] : [])]);
   const out: Row[] = [];
-  const groups = new Map<string, { keys: Row; acc: { n: number; sum: number; numbers: number; min: unknown; max: unknown; count: number }[] }>();
+  const groups = new Map<string, { keys: Row; acc: Tally[] }>();
   const latest = q.versions !== "all" && Boolean(key);
   const seen = new Set<string>();
   const mayRead = (rows: number, columns: any[]) => {
-    read.unpacked += columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
+    const block = columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
+    if (block > LIMITS.block) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
+    read.unpacked += block;
     if (read.unpacked > LIMITS.unpacked) throw new TooLarge(`The query would unpack more than ${LIMITS.unpacked / 1024 / 1024} MB; source-query unpacks at most that.`);
     if (read.rows_scanned + read.keys_checked + rows > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
   };
@@ -329,17 +369,19 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const held = opened.map((o) => fieldsOf(o.metadata));
   const texts = heldAsText(held);
   const fields = [...new Set(held.flatMap((list) => list.map((f) => f.name)))];
-  const unknown = [...wanted].filter((f) => !fields.includes(f));
+  const known = [...fields], missing = [...new Set([...wanted, ...(grouped || q.columns.length ? [] : q.order.map((o) => o.column))])].filter((f) => !fields.includes(f));
+  const unknown = [...missing];
   if (unknown.length) {
     const others = sorted.filter((s) => !visit.includes(s));
     for (const [looked, o] of others.entries()) {
       if (!unknown.length) break;
       if (visit.length + looked >= LIMITS.files) throw new TooLarge(`The query would read more than ${LIMITS.files} files to find its fields; source-query reads at most that.`);
       const names = namesOf(await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy)), reader));
-      for (const n of names) if (!fields.includes(n)) fields.push(n);
+      for (const n of names) if (!known.includes(n)) known.push(n);
       unknown.splice(0, unknown.length, ...unknown.filter((f) => !names.includes(f)));
     }
-    if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${fields.join(", ")}.`);
+    if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${known.join(", ")}.`);
+    fields.push(...missing);
   }
   const answered = grouped ? [...q.group, ...q.totals.map(totalName)] : q.columns.length ? q.columns : fields;
   for (const o of q.order) if (!answered.includes(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
@@ -379,7 +421,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       start += rows;
       return { rg, rows, rowStart };
     });
-    if (keyHere) blocks.reverse();
+    blocks.reverse();
     for (const { rg, rows, rowStart } of blocks) {
       const columnsNamed = (wants: (name: string) => boolean) => rg.columns.filter((c: any) => wants(c.meta_data?.path_in_schema?.[0]));
       const skip = !o.wanted || q.filters.some((f) => {
@@ -394,7 +436,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
         mayRead(rows, columnsNamed((n) => n === key));
         read.keys_checked += rows;
         const held = await parquetReadObjects({ ...reader, file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[];
-        for (const row of held) isNewest(row);
+        for (const row of held.reverse()) isNewest(row);
         continue;
       }
       const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
@@ -402,10 +444,8 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       read.blocks++;
       read.rows_scanned += rows;
       const block = await parquetReadObjects({ ...reader, file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
-      const replaced = new Uint8Array(keyHere ? block.length : 0);
-      for (let i = replaced.length - 1; i >= 0; i--) if (!isNewest(block[i])) replaced[i] = 1;
-      for (const [i, row] of block.entries()) {
-        if (replaced[i]) continue;
+      for (let row = block.pop(); row; row = block.pop()) {
+        if (keyHere && !isNewest(row)) continue;
         for (const f of turned) if (f.name in row) row[f.name] = asText(row[f.name], f);
         if (!q.filters.every((f) => passes(row[f.column], f))) continue;
         if (!grouped) {
@@ -424,7 +464,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
         let g = groups.get(id);
         if (!g && groups.size >= LIMITS.groups) throw new TooLarge(`The query would give more than ${LIMITS.groups} groups; source-query keeps at most that.`);
         if (!g) hold(id.length * 2);
-        if (!g) groups.set(id, g = { keys: Object.fromEntries(q.group.map((name, i) => [name, values[i]])), acc: q.totals.map(() => ({ n: 0, sum: 0, numbers: 0, min: undefined, max: undefined, count: 0 })) });
+        if (!g) groups.set(id, g = { keys: Object.fromEntries(q.group.map((name, i) => [name, values[i]])), acc: q.totals.map(() => ({ n: 0, whole: 0n, sum: 0, lost: 0, numbers: 0, min: undefined, max: undefined, count: 0 })) });
         q.totals.forEach((t, i) => {
           const a = g!.acc[i];
           a.n++;
@@ -432,7 +472,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
           const v = row[t.column];
           if (v === null || v === undefined) return;
           a.count++;
-          if (isNumber(v) || typeof v === "boolean" || (typeof v === "string" && NUMBER.test(v))) { a.sum += Number(v); a.numbers++; }
+          if (isNumber(v) || typeof v === "boolean" || (typeof v === "string" && NUMBER.test(v))) add(a, v);
           if (t.fn === "min" && (a.min === undefined || compare(v, a.min) < 0)) { hold(lengthOf(v) - lengthOf(a.min)); a.min = v; }
           if (t.fn === "max" && (a.max === undefined || compare(v, a.max) > 0)) { hold(lengthOf(v) - lengthOf(a.max)); a.max = v; }
         });
@@ -441,14 +481,16 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   }
   let rows: Row[] = out;
   if (grouped) {
+    const allWhole = (name: string) => held.every((list) => list.every((f) => f.name !== name || f.kind === "empty" || f.whole)) && !texts.has(name);
     rows = [...groups.values()].map((g) => ({ ...g.keys, ...Object.fromEntries(q.totals.map((t, i) => {
       const a = g.acc[i];
-      const v = t.fn === "count" ? (t.column ? a.count : a.n) : t.fn === "sum" ? a.sum : t.fn === "avg" ? (a.numbers ? a.sum / a.numbers : null) : t.fn === "min" ? a.min ?? null : a.max ?? null;
+      const sum = a.sum + a.lost + Number(a.whole);
+      const v = t.fn === "count" ? (t.column ? a.count : a.n) : t.fn === "sum" ? (allWhole(t.column!) && Number.isInteger(a.sum) ? a.whole + BigInt(a.sum) : fifteenDigits(sum)) : t.fn === "avg" ? (a.numbers ? fifteenDigits(sum / a.numbers) : null) : t.fn === "min" ? a.min ?? null : a.max ?? null;
       return [totalName(t), v];
     })) }));
     if (!rows.length && !q.group.length) rows = [Object.fromEntries(q.totals.map((t) => [totalName(t), t.fn === "count" ? 0 : t.fn === "sum" ? 0 : null]))];
   }
   if (q.order.length) inOrder(rows);
   const cut = rows.length > q.limit;
-  return { rows: rows.slice(0, q.limit).map((row) => plain(row) as Row), row_count: Math.min(rows.length, q.limit), ...(cut ? { truncated: `first ${q.limit} rows` } : {}), read };
+  return { rows: rows.slice(0, q.limit).map(plainRow), row_count: Math.min(rows.length, q.limit), ...(cut ? { truncated: `first ${q.limit} rows` } : {}), read };
 }

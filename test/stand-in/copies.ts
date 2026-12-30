@@ -67,6 +67,38 @@ const cases: Case[] = [
   }),
 ];
 
+const D = "2026-05-01", LATER = "2026-05-20", byId = [{ column: "id" }];
+const one = (name: string, writes: Case["writes"], query: Row, want: Row[]): Case => ({ name, date: "d", key: "id", writes, query, want });
+const taken = (...rows: Row[]) => ["computer", [rows]] as Case["writes"][number];
+const pulled = (...rows: Row[]) => ["hosted", rows] as Case["writes"][number];
+const tied = (prefix: string, d: string) => Array.from({ length: 12 }, (_, i) => ({ id: `${prefix}${String(i).padStart(2, "0")}`, v: i % 3, d }));
+cases.push(
+  one("a list of decimals is asked for as it is shown", [taken({ id: "a", v: [1.5, 2, 3, 4], d: D })], { columns: ["id"], filters: [{ column: "v", op: "=", value: "[1.5,2,3,4]" }] }, [{ id: "a" }]),
+  one("words inside a list keep a .0", [taken({ id: "a", v: ["ratio:1.0,ok", 1], d: D })], { columns: ["v"], filters: [{ column: "v", op: "contains", value: "1.0,ok" }] }, [{ v: ["ratio:1.0,ok", 1] }]),
+  one("a date inside an object is asked for as it is shown", [taken({ id: "a", v: { on: "2026-05-02" }, d: D })], { columns: ["v"], filters: [{ column: "v", op: "=", value: '{"on":"2026-05-02"}' }] }, [{ v: { on: "2026-05-02" } }]),
+  one("an object read as text writes its numbers and times as the objects do", [taken({ id: "a", v: { n: 1.5, at: "2026-05-01T10:00:00Z" }, d: D }, { id: "b", v: { n: 2, at: null }, d: D }), taken({ id: "c", v: 7, d: D })],
+    { columns: ["id", "v"], order: byId }, [{ id: "a", v: '{"n":1.5,"at":"2026-05-01T10:00:00.000Z"}' }, { id: "b", v: '{"n":2,"at":null}' }, { id: "c", v: "7" }]),
+  one("objects with other fields in each file keep their own", [taken({ id: "a", v: { n: 1 }, d: D }), taken({ id: "b", v: { m: "x" }, d: D }), taken({ id: "c", v: { n: "q" }, d: D })],
+    { columns: ["id", "v"], order: byId }, [{ id: "a", v: { n: 1 } }, { id: "b", v: { m: "x" } }, { id: "c", v: { n: "q" } }]),
+  one("an empty object beside text is {}", [taken({ id: "a", v: {}, d: D }), pulled({ id: "b", v: "x", d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: "{}" }, { id: "b", v: "x" }]),
+  ...(["10:00", "11:30"] as const).map((value, i) => one(`a time of day is kept as it was given, ${value}`, [taken({ id: "a", v: "10:00", w: { at: "09:15" }, d: D }, { id: "b", v: "11:30", w: { at: "09:45" }, d: D })],
+    { columns: ["id", "v", "w"], filters: [{ column: "v", op: "=", value }] }, [i ? { id: "b", v: "11:30", w: { at: "09:45" } } : { id: "a", v: "10:00", w: { at: "09:15" } }])),
+  one("a UUID compares with other text", [taken({ id: "a", v: "3f2504e0-4f89-41d3-9a0c-0305e82c3301", d: D })], { columns: ["id"], filters: [{ column: "v", op: ">", value: "1" }, { column: "v", op: "<", value: "x" }] }, [{ id: "a" }]),
+  ...["Infinity", "NaN", "soon"].map((value) => one(`a number is in no range of the word ${value}`, [taken({ id: "a", v: 1.5, d: D })], { columns: ["id"], filters: [{ column: "v", op: "<=", value }] }, [])),
+  one("a number past every whole number is asked for", [taken({ id: "a", v: 1e21, d: D }, { id: "b", v: 5, d: D })], { columns: ["id"], filters: [{ column: "v", op: ">=", value: 1e21 }] }, [{ id: "a" }]),
+  one("text is ordered by its characters, pictures last", [pulled({ id: "a", v: "🍎", d: D }, { id: "b", v: "ﬁle", d: D }, { id: "c", v: "z", d: D })], { columns: ["v"], order: [{ column: "v" }] }, [{ v: "z" }, { v: "ﬁle" }, { v: "🍎" }]),
+  one("text beside pictures is found", [pulled({ id: "a", v: "🍎", d: D }, { id: "b", v: "ﬁle", d: D })], { columns: ["id"], filters: [{ column: "v", op: "=", value: "ﬁle" }] }, [{ id: "b" }]),
+  one("sums of decimals are the sum as written", [pulled({ id: "a", v: "12.50", w: 0.1, d: D }, { id: "b", v: "9.99", w: 0.2, d: D }, { id: "c", v: "100.00", w: 0.3, d: D })],
+    { totals: [{ fn: "sum", column: "v" }, { fn: "avg", column: "v" }, { fn: "sum", column: "w" }] }, [{ sum_v: 122.49, avg_v: 40.83, sum_w: 0.6 }]),
+  one("sums of large whole numbers are exact", [["computer", ['{"id":"a","v":9007199254740993,"d":"2026-05-01"}\n{"id":"b","v":5,"d":"2026-05-01"}\n']]], { totals: [{ fn: "sum", column: "v" }] }, [{ sum_v: "9007199254740998" }]),
+  one("a day's rows are typed by the files the question reads", [pulled({ id: "b", v: "x", w: 1, d: D }), pulled({ id: "a", v: 5, d: LATER })], { filters: [{ column: "d", op: "=", value: LATER }] }, [{ id: "a", v: 5, d: LATER }]),
+  one("a field only an older file holds is empty on a later day", [pulled({ id: "b", w: 1, d: D }), pulled({ id: "a", d: LATER })], { columns: ["id", "w"], filters: [{ column: "d", op: "=", value: LATER }] }, [{ id: "a", w: null }]),
+  one("a day no file holds can still be ordered", [pulled({ id: "a", d: D })], { filters: [{ column: "d", op: "=", value: "2027-01-01" }], order: byId }, []),
+  one("a list cut short gives the newest file's last rows", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { columns: ["id"], limit: 3 }, [{ id: "b11" }, { id: "b10" }, { id: "b09" }]),
+  one("rows that tie are cut the same way", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { columns: ["id", "v"], order: [{ column: "v" }], limit: 5 }, ["b09", "b06", "b03", "b00", "a09"].map((id) => ({ id, v: 0 }))),
+  one("groups that tie are cut the same way", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { group: ["id"], totals: [{ fn: "count" }], order: [{ column: "count", desc: true }], limit: 2 }, [{ id: "b11", count: 1 }, { id: "b10", count: 1 }]),
+);
+
 const TODAY = "2026-05-09";
 const work = Deno.makeTempDirSync({ prefix: "copies-" });
 
@@ -197,14 +229,19 @@ try {
   const last = await ask({ columns: ["v"], order: [{ column: "v", desc: true }], limit: 3 });
   check("an ordered list with a limit gives the first of every row read, not of the rows held", same(last.rows, [0, 1, 2].map((n) => ({ v: LIMITS.groups - n }))) && last.truncated === "first 3 rows", last);
 
-  const long = Array.from({ length: 6000 }, (_, i) => ({ id: `l-${i}`, v: i, note: `${i} ${"pallet ".repeat(1000)}`, d: "2026-05-01" }));
+  const long = Array.from({ length: 12_000 }, (_, i) => ({ id: `l-${i}`, v: i, note: `${i} ${"pallet ".repeat(400)}`, d: "2026-05-01" }));
   const [wide] = hostedParquet(long, "d", "id", TODAY), wideBytes = new Uint8Array(wide.bytes);
   const wideCopy: Copy = { ...copy, byteLength: wideBytes.length, slice: async (s, e) => wideBytes.slice(s, e).buffer };
   const askWide = (q: Row) => answerQuery(checkQuery({ source: "shop", object: "orders", ...q }), [wideCopy], "d", "id").then((r) => r.rows.length, (err) => err);
   const longGroups = await askWide({ group: ["note"], totals: [{ fn: "count" }] }), longMost = await askWide({ group: ["id"], totals: [{ fn: "max", column: "note" }] });
-  check("groups of long text are too large before they fill the function's memory", longGroups instanceof TooLarge && longMost instanceof TooLarge, [String(longGroups), String(longMost)]);
+  check("groups of long text are too large before they fill the function's memory", [longGroups, longMost].every((err) => err instanceof TooLarge && /characters at once/.test(err.message)), [String(longGroups), String(longMost)]);
   const longList = await askWide({ columns: ["note", "v"], order: [{ column: "v" }], limit: 100 });
   check("an ordered list of long rows holds only what its limit needs", longList === 100, String(longList));
+
+  const heavy = Array.from({ length: 5000 }, (_, i) => ({ id: `h-${i}`, v: i, note: `${i} “${"pallet ".repeat(1500)}`, d: "2026-05-01" }));
+  const [block] = hostedParquet(heavy, "d", "id", TODAY), blockBytes = new Uint8Array(block.bytes);
+  const inOneBlock = await answerQuery(checkQuery({ source: "shop", object: "orders", columns: ["note"], limit: 1 }), [{ ...copy, byteLength: blockBytes.length, slice: async (s, e) => blockBytes.slice(s, e).buffer }], "d", "id").then(() => null, (err) => err);
+  check("a block too large to unpack in the function's memory is too large", inOneBlock instanceof TooLarge && /MB at once/.test(inOneBlock.message), String(inOneBlock));
 
   let looked = 0;
   const [other] = hostedParquet([{ id: "x", d: "2026-05-01" }], "d", "id", TODAY), page = new Uint8Array(other.bytes);
