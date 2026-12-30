@@ -199,7 +199,7 @@ A ringfenced system's term or field is approved as a new version of its own reco
 
 A row taken again with the same key replaces the one before: `query_copies` gives each key's newest row. `versions` `all` gives every row a copy took, for a question about what changed.
 
-A plain date in a filter, such as `2026-11-30`, covers that whole day in UTC, on a field of dates or of times. For one moment, give the time as well.
+A plain date in a filter, such as `2026-11-30`, covers that whole day in UTC, on a field of dates or of times. A year and month alone, such as `2026-11`, cover that whole month. For one moment, give the time as well.
 
 ### Calendar questions
 

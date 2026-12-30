@@ -46,21 +46,34 @@ export function checkQuery(q: any): Query {
   return { source: q.source, object: q.object, columns, filters, group, totals, order, limit, versions };
 }
 
-type Time = Date & { micros?: number };
+const LONG_WHOLE = /^\s*-?\d{16,19}\s*$/;
+type Time = Date & { micros?: number; isDay?: boolean };
 const PARSERS = {
+  dateFromDays(value: number): Date {
+    const day: Time = new Date(value * 86_400_000);
+    day.isDay = true;
+    return day;
+  },
   timestampFromMicroseconds(value: bigint): Date {
     const time: Time = new Date(Number(value / 1000n)), micros = Number(value % 1000n);
     if (micros) time.micros = micros;
     return time;
   },
+  jsonFromBytes(bytes: Uint8Array | undefined): unknown {
+    if (!bytes) return bytes;
+    const json = new TextDecoder().decode(bytes);
+    return LONG_WHOLE.test(json) ? BigInt(json.trim()) : JSON.parse(json);
+  },
 };
 const reader = { parsers: PARSERS } as Record<string, unknown>;
 
+const inside = (v: unknown): unknown => v instanceof Date && (v as Time).isDay ? v.toISOString().slice(0, 10) : plain(v);
+const plainRow = (row: Row): Row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, plain(v)]));
 function plain(v: unknown): unknown {
   if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
   if (v instanceof Date) return v.toISOString();
-  if (Array.isArray(v)) return v.map(plain);
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
+  if (Array.isArray(v)) return v.map(inside);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, inside(x)]));
   return v;
 }
 function text(v: unknown): string {
@@ -71,20 +84,52 @@ function text(v: unknown): string {
 
 const DAY_MICROS = 86_400_000_000;
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const TIME = /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:[Zz]|([+-])(\d{2}):?(\d{2})?)?)?$/;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NUMBER = /^\s*[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?\s*$/i;
 const WHOLE = /^-?\d+$/;
 
+const DASH = 45, COLON = 58, DOT = 46, PLUS = 43, SPACE = 32, T = 84, Z = 90, LOWER = 32;
+function digits(v: string, at: number, many: number): number {
+  let n = 0;
+  for (let i = at; i < at + many; i++) {
+    const d = v.charCodeAt(i) - 48;
+    if (!(d >= 0 && d <= 9)) return NaN;
+    n = n * 10 + d;
+  }
+  return n;
+}
+const daysIn = (year: number, month: number) => month === 2 ? (year % 4 === 0 && year % 100 !== 0 || year % 400 === 0 ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
+const midnightOf = (v: string, year: number, month: number, day: number) => year < 100 ? Date.parse(`${v.slice(0, 10)}T00:00:00Z`) : Date.UTC(year, month - 1, day);
+
 export function microsOf(v: unknown): number | null {
   if (v instanceof Date) return v.getTime() * 1000 + ((v as Time).micros ?? 0);
-  if (typeof v !== "string" || v.length < 10 || v[4] !== "-") return null;
-  const m = TIME.exec(v);
-  if (!m) return null;
-  const day = Date.parse(`${m[1]}T00:00:00Z`), at = Date.parse(`${m[1]}T${m[2] ?? "00:00"}:${m[3] ?? "00"}Z`);
-  if (Number.isNaN(at) || new Date(day).toISOString().slice(0, 10) !== m[1]) return null;
-  const offset = m[5] ? (Number(m[6]) * 60 + Number(m[7] ?? 0)) * (m[5] === "-" ? -1 : 1) : 0;
-  return (at - offset * 60_000) * 1000 + Number((m[4] ?? "").slice(0, 6).padEnd(6, "0"));
+  if (typeof v !== "string" || v.length < 10 || v.charCodeAt(4) !== DASH || v.charCodeAt(7) !== DASH) return null;
+  const year = digits(v, 0, 4), month = digits(v, 5, 2), day = digits(v, 8, 2);
+  if (!(year >= 0 && month >= 1 && month <= 12 && day >= 1 && day <= daysIn(year, month))) return null;
+  const midnight = midnightOf(v, year, month, day);
+  if (v.length === 10) return midnight * 1000;
+  const between = v.charCodeAt(10), hour = digits(v, 11, 2), minute = digits(v, 14, 2);
+  if ((between | LOWER) !== (T | LOWER) && between !== SPACE || v.charCodeAt(13) !== COLON || !(hour <= 24 && minute <= 59)) return null;
+  let at = 16, second = 0, micros = 0;
+  if (v.charCodeAt(at) === COLON) {
+    second = digits(v, 17, 2);
+    if (!(second <= 59)) return null;
+    if (v.charCodeAt(at = 19) === DOT) {
+      const start = ++at;
+      while (digits(v, at, 1) >= 0) at++;
+      if (at === start || at - start > 9) return null;
+      micros = Number(v.slice(start, Math.min(at, start + 6)).padEnd(6, "0"));
+    }
+  }
+  if (hour === 24 && (minute || second || micros)) return null;
+  let offset = 0;
+  if (at < v.length && !((v.charCodeAt(at) | LOWER) === (Z | LOWER) && at + 1 === v.length)) {
+    const sign = v.charCodeAt(at) === DASH ? -1 : v.charCodeAt(at) === PLUS ? 1 : 0, rest = v.charCodeAt(at + 3) === COLON ? at + 4 : at + 3;
+    const minutes = v.length === at + 3 ? 0 : v.length === rest + 2 ? digits(v, rest, 2) : NaN;
+    offset = sign * (digits(v, at + 1, 2) * 60 + minutes);
+    if (!sign || Number.isNaN(offset)) return null;
+  }
+  return (midnight + ((hour * 60 + minute - offset) * 60 + second) * 1000) * 1000 + micros;
 }
 
 export function keyText(v: unknown): string {
@@ -98,84 +143,116 @@ export function keyText(v: unknown): string {
 
 const isNumber = (v: unknown) => typeof v === "number" || typeof v === "bigint";
 const isWhole = (v: unknown) => typeof v === "bigint" || (typeof v === "number" && Number.isSafeInteger(v)) || (typeof v === "string" && WHOLE.test(v));
-const order = (a: number | bigint | string, b: number | bigint | string) => a < b ? -1 : a > b ? 1 : 0;
+const pastSurrogates = (unit: number) => unit >= 0xe000 ? unit - 0x800 : unit >= 0xd800 ? unit + 0x2000 : unit;
+function order(a: number | bigint | string, b: number | bigint | string): number {
+  if (typeof a !== "string" || typeof b !== "string") return a < b ? -1 : a > b ? 1 : 0;
+  if (a === b) return 0;
+  const shorter = Math.min(a.length, b.length);
+  for (let i = 0; i < shorter; i++) {
+    const x = a.charCodeAt(i), y = b.charCodeAt(i);
+    if (x !== y) return pastSurrogates(x) - pastSurrogates(y);
+  }
+  return a.length - b.length;
+}
 
+const shownAs = (v: unknown) => v !== null && typeof v === "object" && !(v instanceof Date) ? text(v) : plain(v);
 function compare(a: unknown, b: unknown): number {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "string" && typeof b === "string") return order(a, b);
   if (a instanceof Date && b instanceof Date) return order(microsOf(a)!, microsOf(b)!);
-  const x = plain(a), y = plain(b);
+  const x = shownAs(a), y = shownAs(b);
   const nx = typeof x === "number" ? x : typeof x === "string" && NUMBER.test(x) ? Number(x) : NaN;
   const ny = typeof y === "number" ? y : typeof y === "string" && NUMBER.test(y) ? Number(y) : NaN;
   if (!Number.isNaN(nx) && !Number.isNaN(ny) && (isNumber(a) || isNumber(b))) return isWhole(a) && isWhole(b) ? order(BigInt(a as string), BigInt(b as string)) : nx - ny;
   return order(String(x), String(y));
 }
 
-function against(value: unknown, asked: unknown): number {
-  const at = microsOf(asked);
-  if (at !== null) {
-    const held = microsOf(value);
-    if (held !== null) return PLAIN_DAY.test(asked as string) ? (held < at ? -1 : held >= at + DAY_MICROS ? 1 : 0) : order(held, at);
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const STARTS_AS_DATE = /^\d{4}-(0[1-9]|1[0-2])-\d{2}/;
+const momentOf = (v: unknown): number | null => microsOf(typeof v === "string" && v.length === 7 && MONTH.test(v) ? `${v}-01` : v);
+type Span = { from: number; to: number };
+function spanOf(asked: unknown): Span | null {
+  const from = momentOf(asked);
+  if (from === null) return null;
+  if (PLAIN_DAY.test(asked as string)) return { from, to: from + DAY_MICROS - 1 };
+  if (!MONTH.test(asked as string)) return { from, to: from };
+  const first = new Date(from / 1000);
+  return { from, to: first.setUTCMonth(first.getUTCMonth() + 1) * 1000 - 1 };
+}
+const spans = new WeakMap<Filter, (Span | null)[]>();
+const valuesOf = (f: Filter): unknown[] => Array.isArray(f.value) ? f.value : [f.value];
+function spansOf(f: Filter): (Span | null)[] {
+  let known = spans.get(f);
+  if (!known) spans.set(f, known = valuesOf(f).map(spanOf));
+  return known;
+}
+
+function against(value: unknown, asked: unknown, span: Span | null): number {
+  if (span) {
+    const held = momentOf(value);
+    if (held !== null) return held < span.from ? -1 : held > span.to ? 1 : 0;
+    return typeof value === "string" && STARTS_AS_DATE.test(value) ? order(value, asked as string) : NaN;
   }
-  if (value instanceof Date) return NaN;
+  if (value instanceof Date || (typeof asked === "boolean" && isNumber(value))) return NaN;
+  if (value !== null && typeof value === "object") return isNumber(asked) ? NaN : order(text(value), String(asked));
   if (isNumber(value) !== isNumber(asked) && [value, asked].some((v) => typeof v === "string" && !NUMBER.test(v))) return NaN;
   if (typeof value === "string" && typeof asked === "string" && UUID.test(asked)) return order(value.toLowerCase(), asked.toLowerCase());
   return compare(value, asked);
 }
-
 export function passes(value: unknown, f: Filter): boolean {
   if (value === null || value === undefined) return false;
-  const c = (w: unknown) => against(value, w);
+  if (f.op === "contains") return text(value).toLowerCase().includes(String(f.value).toLowerCase());
+  const asked = valuesOf(f), days = spansOf(f), at = (i: number) => against(value, asked[i], days[i]);
   switch (f.op) {
-    case "=": return c(f.value) === 0;
-    case "!=": return c(f.value) !== 0;
-    case "<": return c(f.value) < 0;
-    case "<=": return c(f.value) <= 0;
-    case ">": return c(f.value) > 0;
-    case ">=": return c(f.value) >= 0;
-    case "in": return (f.value as unknown[]).some((w) => c(w) === 0);
-    case "between": return c((f.value as unknown[])[0]) >= 0 && c((f.value as unknown[])[1]) <= 0;
-    case "contains": return text(value).toLowerCase().includes(String(f.value).toLowerCase());
+    case "=": return at(0) === 0;
+    case "!=": return at(0) !== 0;
+    case "<": return at(0) < 0;
+    case "<=": return at(0) <= 0;
+    case ">": return at(0) > 0;
+    case ">=": return at(0) >= 0;
+    case "in": return asked.some((_w, i) => at(i) === 0);
+    case "between": return at(0) >= 0 && at(1) <= 0;
   }
   return false;
 }
 
-function boundsFor(min: unknown, max: unknown, asked: unknown): [unknown, unknown] | null {
-  const timed = microsOf(asked) !== null;
-  if (min instanceof Date && max instanceof Date) return timed ? [min, max] : null;
-  if (isNumber(min) && isNumber(max)) return isNumber(asked) || (typeof asked === "string" && NUMBER.test(asked)) ? [min, max] : null;
-  if (typeof min !== "string" || typeof max !== "string" || typeof asked !== "string" || UUID.test(asked)) return null;
-  if (!timed) return [min, max];
-  const first = microsOf(min.slice(0, 10)), last = microsOf(max.slice(0, 10));
-  return first === null || last === null ? null : [new Date((first - DAY_MICROS) / 1000), new Date((last + 2 * DAY_MICROS) / 1000)];
+type Reach = { low: number; high: number };
+function reachesOf(min: unknown, max: unknown, asked: unknown, span: Span | null): Reach[] | null {
+  const between = (a: unknown, b: unknown): Reach => ({ low: against(a, asked, span), high: against(b, asked, span) });
+  if (min instanceof Date && max instanceof Date) return span ? [between(min, max)] : null;
+  if (isNumber(min) && isNumber(max)) return isNumber(asked) || (typeof asked === "string" && NUMBER.test(asked)) ? [between(min, max)] : null;
+  if (typeof min !== "string" || typeof max !== "string" || typeof asked !== "string") return null;
+  if (UUID.test(asked)) return [{ low: order(min, asked.toLowerCase()), high: order(max, asked.toUpperCase()) }];
+  const words = { low: order(min, asked), high: order(max, asked) };
+  if (!span) return [words];
+  const first = momentOf(min.slice(0, 10)), last = momentOf(max.slice(0, 10));
+  return first === null || last === null ? null : [words, between(new Date((first - DAY_MICROS) / 1000), new Date((last + 2 * DAY_MICROS) / 1000 - 1))];
 }
-
 export function couldPass(min: unknown, max: unknown, f: Filter): boolean {
   if (min === undefined || min === null || max === undefined || max === null) return true;
-  const within = (w: unknown, test: (low: number, high: number) => boolean) => {
-    const bounds = boundsFor(min, max, w);
-    return !bounds || test(against(bounds[0], w), against(bounds[1], w));
-  };
-  const couldEqual = (w: unknown) => typeof w === "string" && UUID.test(w) && typeof min === "string" && typeof max === "string"
-    ? min <= w.toLowerCase() && max >= w.toUpperCase() : within(w, (low, high) => low <= 0 && high >= 0);
+  const asked = valuesOf(f), days = spansOf(f);
+  const reaches = (i: number, test: (r: Reach) => boolean) => reachesOf(min, max, asked[i], days[i])?.some(test) ?? true;
+  const ordered = (i: number, test: (r: Reach) => boolean) => typeof asked[i] === "string" && UUID.test(asked[i] as string) || reaches(i, test);
+  const equal = (r: Reach) => r.low <= 0 && r.high >= 0;
   switch (f.op) {
-    case "=": return couldEqual(f.value);
-    case "<": return within(f.value, (low) => low < 0);
-    case "<=": return within(f.value, (low) => low <= 0);
-    case ">": return within(f.value, (_low, high) => high > 0);
-    case ">=": return within(f.value, (_low, high) => high >= 0);
-    case "in": return (f.value as unknown[]).some(couldEqual);
-    case "between": return within((f.value as unknown[])[0], (_low, high) => high >= 0) && within((f.value as unknown[])[1], (low) => low <= 0);
+    case "=": return reaches(0, equal);
+    case "<": return ordered(0, (r) => r.low < 0);
+    case "<=": return ordered(0, (r) => r.low <= 0);
+    case ">": return ordered(0, (r) => r.high > 0);
+    case ">=": return ordered(0, (r) => r.high >= 0);
+    case "in": return asked.some((_w, i) => reaches(i, equal));
+    case "between": return ordered(0, (r) => r.high >= 0) && ordered(1, (r) => r.low <= 0);
   }
   return true;
 }
 
 function dayCouldPass(day: string | null, date: string | null, filters: Filter[]): boolean {
   if (!day || !date) return true;
-  return filters.filter((f) => f.column === date && (Array.isArray(f.value) ? f.value : [f.value]).every((v) => typeof v === "string" && microsOf(v) !== null))
-    .every((f) => couldPass(day, day, f));
+  return filters.filter((f) => f.column === date && spansOf(f).every(Boolean)).every((f) => couldPass(day, day, f));
 }
 
-type Kind = "text" | "number" | "boolean" | "uuid" | "time" | "date" | "json" | "nested" | "empty";
-type Field = { name: string; kind: Kind };
+type Kind = "text" | "number" | "boolean" | "uuid" | "time" | "date" | "clock" | "json" | "nested" | "list" | "empty";
+type Field = { name: string; kind: Kind; whole: boolean; large: boolean };
 const TIMED: Kind[] = ["time", "date"];
 const BOUNDED: Kind[] = ["text", "uuid", ...TIMED];
 
@@ -190,11 +267,13 @@ function fieldsOf(metadata: any): Field[] {
     const { name, type, num_children, converted_type: converted, logical_type: logical } = schema[at];
     const is = (old: string, now: string) => String(converted ?? "").startsWith(old) || logical?.type === now;
     const stats = metadata.row_groups.map((rg: any) => rg.columns.find((c: any) => c.meta_data?.path_in_schema?.join(".") === name)?.meta_data);
-    const kind: Kind = num_children ? "nested"
+    const kind: Kind = num_children ? (is("LIST", "LIST") ? "list" : "nested")
       : stats.every((m: any) => m?.statistics?.null_count !== undefined && Number(m.statistics.null_count) === Number(m.num_values)) ? "empty"
-      : is("JSON", "JSON") ? "json" : is("UTF8", "STRING") ? "text" : is("TIMESTAMP", "TIMESTAMP") ? "time" : is("DATE", "DATE") ? "date"
+      : is("JSON", "JSON") ? "json" : is("UTF8", "STRING") ? "text" : is("TIMESTAMP", "TIMESTAMP") ? "time" : is("DATE", "DATE") ? "date" : is("TIME_M", "TIME") ? "clock"
       : logical?.type === "UUID" ? "uuid" : type === "BOOLEAN" ? "boolean" : "number";
-    out.push({ name, kind });
+    const whole = kind === "number" && String(type).startsWith("INT") && !is("DECIMAL", "DECIMAL");
+    const far = (v: unknown) => typeof v === "bigint" && !Number.isSafeInteger(Number(v));
+    out.push({ name, kind, whole, large: whole && stats.some((m: any) => far(m?.statistics?.min_value ?? m?.statistics?.min) || far(m?.statistics?.max_value ?? m?.statistics?.max)) });
   }
   return out;
 }
@@ -202,11 +281,27 @@ function fieldsOf(metadata: any): Field[] {
 function heldAsText(files: Field[][]): Set<string> {
   const kinds = new Map<string, Set<Kind>>();
   for (const f of files.flat()) if (f.kind !== "empty") kinds.set(f.name, (kinds.get(f.name) ?? new Set()).add(f.kind));
-  return new Set([...kinds].filter(([, k]) => !k.has("nested") && (k.has("json") || (k.size > 1 && ![...k].every((x) => TIMED.includes(x))))).map(([name]) => name));
+  const numbers = (name: string) => files.flat().filter((f) => f.name === name && f.kind === "number");
+  const mixesLarge = (name: string) => numbers(name).some((f) => f.large) && numbers(name).some((f) => !f.whole);
+  return new Set([...kinds].filter(([name, k]) => (k.has("json") || k.has("clock") || mixesLarge(name) || (k.size > 1 && ![...k].every((x) => TIMED.includes(x))))).map(([name]) => name));
 }
 
+function clockText(micros: number): string {
+  const part = (micros % 1_000_000).toString().padStart(6, "0").replace(/0+$/, "");
+  const two = (unit: number) => String(Math.floor(micros / 1_000_000 / unit) % 60).padStart(2, "0");
+  return `${String(Math.floor(micros / 3_600_000_000)).padStart(2, "0")}:${two(60)}:${two(1)}${part ? `.${part}` : ""}`;
+}
+
+const TIME_PARTS = ["dateTime", "date", "timeZone"];
 function asText(v: unknown, field: Field): unknown {
-  if (v === null || v === undefined || (typeof v === "object" && !(v instanceof Date))) return v;
+  if (v === null || v === undefined) return v;
+  if (field.kind === "clock") return clockText(Number(v));
+  if (typeof v === "object" && !(v instanceof Date)) {
+    const parts = Object.keys(v);
+    if (field.kind !== "nested" || Array.isArray(v) || !parts.length || !parts.every((part) => TIME_PARTS.includes(part))) return text(v);
+    const { dateTime, date } = v as Row;
+    return asText(dateTime ?? date ?? null, { ...field, kind: dateTime ? "time" : "date" });
+  }
   if (!(v instanceof Date)) return String(v);
   const iso = v.toISOString();
   if (field.kind === "date") return iso.slice(0, 10);
@@ -216,9 +311,20 @@ function asText(v: unknown, field: Field): unknown {
 
 const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
 
-export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000 };
+export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000, block: 32 * 1024 * 1024 };
 export class TooLarge extends Error {}
-const LEAST_ROWS_HELD = 1000;
+const MOST_ORDERED_ROWS_HELD = 5_000;
+const lengthOf = (v: unknown): number => typeof v === "string" ? v.length : v !== null && typeof v === "object" && !(v instanceof Date) ? text(v).length : 0;
+type Tally = { n: number; whole: bigint; sum: number; lost: number; numbers: number; min: unknown; max: unknown; count: number };
+function add(a: Tally, v: unknown): void {
+  a.numbers++;
+  if (typeof v === "bigint") { a.whole += v; return; }
+  const more = Number(v), sum = a.sum + more;
+  a.lost += Math.abs(a.sum) >= Math.abs(more) ? (a.sum - sum) + more : (more - sum) + a.sum;
+  a.sum = sum;
+}
+const fifteenDigits = (n: number) => Number.isInteger(n) ? n : Number(n.toPrecision(15));
+const lengthOfRow = (row: Row) => Object.values(row).reduce((sum: number, v) => sum + lengthOf(v), 0);
 
 const fileNo = (path: string) => Number(/\/(\d+)\.parquet$/.exec(path)?.[1] ?? 0);
 export const newestFirst = (a: Copy, b: Copy) => (b.day ?? "").localeCompare(a.day ?? "") || fileNo(b.path) - fileNo(a.path) || b.path.localeCompare(a.path);
@@ -233,11 +339,13 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const grouped = q.group.length > 0 || q.totals.length > 0;
   const wanted = new Set<string>([...q.columns, ...q.group, ...q.filters.map((f) => f.column), ...q.totals.flatMap((t) => t.column ? [t.column] : [])]);
   const out: Row[] = [];
-  const groups = new Map<string, { keys: Row; acc: { n: number; sum: number; numbers: number; min: unknown; max: unknown; count: number }[] }>();
+  const groups = new Map<string, { keys: Row; acc: Tally[] }>();
   const latest = q.versions !== "all" && Boolean(key);
   const seen = new Set<string>();
   const mayRead = (rows: number, columns: any[]) => {
-    read.unpacked += columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
+    const block = columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
+    if (block > LIMITS.block) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
+    read.unpacked += block;
     if (read.unpacked > LIMITS.unpacked) throw new TooLarge(`The query would unpack more than ${LIMITS.unpacked / 1024 / 1024} MB; source-query unpacks at most that.`);
     if (read.rows_scanned + read.keys_checked + rows > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
   };
@@ -261,16 +369,19 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const held = opened.map((o) => fieldsOf(o.metadata));
   const texts = heldAsText(held);
   const fields = [...new Set(held.flatMap((list) => list.map((f) => f.name)))];
-  const unknown = [...wanted].filter((f) => !fields.includes(f));
+  const known = [...fields], missing = [...new Set([...wanted, ...(grouped || q.columns.length ? [] : q.order.map((o) => o.column))])].filter((f) => !fields.includes(f));
+  const unknown = [...missing];
   if (unknown.length) {
     const others = sorted.filter((s) => !visit.includes(s));
-    for (const o of others) {
+    for (const [looked, o] of others.entries()) {
       if (!unknown.length) break;
-      const names = namesOf(await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy))));
-      for (const n of names) if (!fields.includes(n)) fields.push(n);
+      if (visit.length + looked >= LIMITS.files) throw new TooLarge(`The query would read more than ${LIMITS.files} files to find its fields; source-query reads at most that.`);
+      const names = namesOf(await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy)), reader));
+      for (const n of names) if (!known.includes(n)) known.push(n);
       unknown.splice(0, unknown.length, ...unknown.filter((f) => !names.includes(f)));
     }
-    if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${fields.join(", ")}.`);
+    if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${known.join(", ")}.`);
+    fields.push(...missing);
   }
   const answered = grouped ? [...q.group, ...q.totals.map(totalName)] : q.columns.length ? q.columns : fields;
   for (const o of q.order) if (!answered.includes(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
@@ -284,10 +395,14 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     }
     return 0;
   });
-  const mostHeld = Math.max(LEAST_ROWS_HELD, 2 * (q.limit + 1));
+  let holding = 0;
+  const hold = (length: number) => {
+    holding += length;
+    if (holding > LIMITS.held) throw new TooLarge(`The query would hold more than ${LIMITS.held / 1_000_000} million characters at once; source-query holds at most that.`);
+  };
   const isNewest = (row: Row): boolean => {
     const v = row[key!];
-    if (v === null || v === undefined) return true;
+    if (v === null || v === undefined || v === "") return true;
     const k = keyText(v);
     if (seen.has(k)) return false;
     seen.add(k);
@@ -306,7 +421,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       start += rows;
       return { rg, rows, rowStart };
     });
-    if (keyHere) blocks.reverse();
+    blocks.reverse();
     for (const { rg, rows, rowStart } of blocks) {
       const columnsNamed = (wants: (name: string) => boolean) => rg.columns.filter((c: any) => wants(c.meta_data?.path_in_schema?.[0]));
       const skip = !o.wanted || q.filters.some((f) => {
@@ -321,7 +436,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
         mayRead(rows, columnsNamed((n) => n === key));
         read.keys_checked += rows;
         const held = await parquetReadObjects({ ...reader, file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[];
-        for (const row of held) isNewest(row);
+        for (const row of held.reverse()) isNewest(row);
         continue;
       }
       const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
@@ -329,23 +444,27 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       read.blocks++;
       read.rows_scanned += rows;
       const block = await parquetReadObjects({ ...reader, file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
-      const replaced = new Uint8Array(keyHere ? block.length : 0);
-      for (let i = replaced.length - 1; i >= 0; i--) if (!isNewest(block[i])) replaced[i] = 1;
-      for (const [i, row] of block.entries()) {
-        if (replaced[i]) continue;
+      for (let row = block.pop(); row; row = block.pop()) {
+        if (keyHere && !isNewest(row)) continue;
         for (const f of turned) if (f.name in row) row[f.name] = asText(row[f.name], f);
         if (!q.filters.every((f) => passes(row[f.column], f))) continue;
         if (!grouped) {
-          out.push(Object.fromEntries(answered.map((c) => [c, row[c] ?? null])));
+          const kept = Object.fromEntries(answered.map((c) => [c, row[c] ?? null])), length = lengthOfRow(kept);
+          out.push(kept);
+          if (q.order.length && out.length > q.limit + 1 && (out.length >= MOST_ORDERED_ROWS_HELD || holding + length > LIMITS.held)) {
+            inOrder(out).length = q.limit + 1;
+            holding = 0;
+            hold(out.reduce((sum, r) => sum + lengthOfRow(r), 0));
+          } else hold(length);
           if (!q.order.length && out.length > q.limit) break files;
-          if (out.length >= mostHeld) inOrder(out).length = q.limit + 1;
           continue;
         }
         const values = q.group.map((g) => row[g] ?? null);
         const id = JSON.stringify(values.map((v) => v instanceof Date ? microsOf(v) : plain(v)));
         let g = groups.get(id);
         if (!g && groups.size >= LIMITS.groups) throw new TooLarge(`The query would give more than ${LIMITS.groups} groups; source-query keeps at most that.`);
-        if (!g) groups.set(id, g = { keys: Object.fromEntries(q.group.map((name, i) => [name, values[i]])), acc: q.totals.map(() => ({ n: 0, sum: 0, numbers: 0, min: undefined, max: undefined, count: 0 })) });
+        if (!g) hold(id.length * 2);
+        if (!g) groups.set(id, g = { keys: Object.fromEntries(q.group.map((name, i) => [name, values[i]])), acc: q.totals.map(() => ({ n: 0, whole: 0n, sum: 0, lost: 0, numbers: 0, min: undefined, max: undefined, count: 0 })) });
         q.totals.forEach((t, i) => {
           const a = g!.acc[i];
           a.n++;
@@ -353,23 +472,25 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
           const v = row[t.column];
           if (v === null || v === undefined) return;
           a.count++;
-          if (isNumber(v) || typeof v === "boolean" || (typeof v === "string" && NUMBER.test(v))) { a.sum += Number(v); a.numbers++; }
-          if (a.min === undefined || compare(v, a.min) < 0) a.min = v;
-          if (a.max === undefined || compare(v, a.max) > 0) a.max = v;
+          if (isNumber(v) || typeof v === "boolean" || (typeof v === "string" && NUMBER.test(v))) add(a, v);
+          if (t.fn === "min" && (a.min === undefined || compare(v, a.min) < 0)) { hold(lengthOf(v) - lengthOf(a.min)); a.min = v; }
+          if (t.fn === "max" && (a.max === undefined || compare(v, a.max) > 0)) { hold(lengthOf(v) - lengthOf(a.max)); a.max = v; }
         });
       }
     }
   }
   let rows: Row[] = out;
   if (grouped) {
+    const allWhole = (name: string) => held.every((list) => list.every((f) => f.name !== name || f.kind === "empty" || f.whole)) && !texts.has(name);
     rows = [...groups.values()].map((g) => ({ ...g.keys, ...Object.fromEntries(q.totals.map((t, i) => {
       const a = g.acc[i];
-      const v = t.fn === "count" ? (t.column ? a.count : a.n) : t.fn === "sum" ? a.sum : t.fn === "avg" ? (a.numbers ? a.sum / a.numbers : null) : t.fn === "min" ? a.min ?? null : a.max ?? null;
+      const sum = a.sum + a.lost + Number(a.whole);
+      const v = t.fn === "count" ? (t.column ? a.count : a.n) : t.fn === "sum" ? (allWhole(t.column!) && Number.isInteger(a.sum) ? a.whole + BigInt(a.sum) : fifteenDigits(sum)) : t.fn === "avg" ? (a.numbers ? fifteenDigits(sum / a.numbers) : null) : t.fn === "min" ? a.min ?? null : a.max ?? null;
       return [totalName(t), v];
     })) }));
     if (!rows.length && !q.group.length) rows = [Object.fromEntries(q.totals.map((t) => [totalName(t), t.fn === "count" ? 0 : t.fn === "sum" ? 0 : null]))];
   }
   if (q.order.length) inOrder(rows);
   const cut = rows.length > q.limit;
-  return { rows: rows.slice(0, q.limit).map((row) => plain(row) as Row), row_count: Math.min(rows.length, q.limit), ...(cut ? { truncated: `first ${q.limit} rows` } : {}), read };
+  return { rows: rows.slice(0, q.limit).map(plainRow), row_count: Math.min(rows.length, q.limit), ...(cut ? { truncated: `first ${q.limit} rows` } : {}), read };
 }
