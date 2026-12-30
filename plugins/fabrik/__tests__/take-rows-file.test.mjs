@@ -100,3 +100,35 @@ test("a file outside the agent folder and the session's tool results is refused 
     assert.equal(stand.calls.length, 0);
   } finally { stand.close(); }
 });
+
+test("changed_since sends only the rows changed after the cursor, whatever their zone, and any row with no time", async () => {
+  const { stand, agent, call } = await setUp();
+  try {
+    const updated = ["2026-12-20T10:06:48Z", "2026-12-20T10:06:49Z", "2026-12-20T10:06:49.001Z", "2026-12-20T10:30:00+01:00", "2026-12-29T20:50:52Z", undefined];
+    const given = page(updated.length).events.map((event, i) => ({ ...event, ...(updated[i] ? { updated: updated[i] } : {}) }));
+    const file = join(agent, "window.json");
+    writeFileSync(file, JSON.stringify({ events: given }));
+    const args = { source: "calendar_work", object: "events", rows_file: file, changed_field: "updated" };
+    const out = await call({ ...args, changed_since: "2026-12-20T10:06:49Z" });
+    assert.equal(out.ok, true, out.problem);
+    assert.deepEqual([out.result.rows, out.result.unchanged], [3, 3]);
+    assert.deepEqual(stand.calls.flatMap((c) => c.rows), [given[2], given[4], given[5]]);
+    writeFileSync(file, JSON.stringify({ events: given.slice(0, 5) }));
+    const none = await call({ ...args, changed_since: "2026-12-30T00:00:00Z" });
+    assert.deepEqual([none.ok, none.result.rows, none.result.unchanged], [true, 0, 5]);
+    assert.equal(stand.calls.length, 1, "nothing is sent when no row changed");
+  } finally { stand.close(); }
+});
+
+test("a changed_since without its field, or that is no zoned time, is refused before anything is sent", async () => {
+  const { stand, agent, call } = await setUp();
+  try {
+    const file = join(agent, "window.json");
+    writeFileSync(file, JSON.stringify(page(2)));
+    const args = { source: "calendar_work", object: "events", rows_file: file };
+    assert.match((await call({ ...args, changed_since: "2026-12-20T10:06:49Z" })).problem, /together, or neither/);
+    assert.match((await call({ ...args, changed_field: "updated" })).problem, /together, or neither/);
+    assert.match((await call({ ...args, changed_field: "updated", changed_since: "last week" })).problem, /ISO time with its zone/);
+    assert.equal(stand.calls.length, 0);
+  } finally { stand.close(); }
+});

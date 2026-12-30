@@ -25,7 +25,7 @@ export function pullsLine(result) {
   if (!waiting) return null;
   return `fabrik: ${waiting === 1 ? "1 copy made through a connector is" : `${waiting} copies made through connectors are`} due to be fetched again. `
     + "Start one background subagent with the haiku model that runs the session pull jobs, as the sources skill's section 3 says, "
-    + "fetching only what is new or changed since each object's cursor. A pull runs only through a connector signed in to the source's account, as fabrik_list_sources gives it. "
+    + "fetching only what is new or changed since each object's cursor. When the connector's list tool can't filter by when a row changed, it reads the rows by date and takes only the changed ones, as that section says, and never ends the pull with an error for it. A pull runs only through a connector signed in to the source's account, as fabrik_list_sources gives it. "
     + "A pull no connector in the session can run, or whose connector is signed in to another account, ends with fabrik_finish_job and p_error naming both accounts, never fabrik_release_job. Don't wait for it before answering the person, and don't mention it unless they ask.";
 }
 

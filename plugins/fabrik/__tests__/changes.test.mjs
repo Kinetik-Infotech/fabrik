@@ -120,6 +120,7 @@ test("pullsLine names the pulls that wait and the one haiku subagent, and gives 
   assert.match(one, /^fabrik: 1 copy made through a connector is due to be fetched again\. /);
   assert.match(one, /one background subagent with the haiku model/);
   assert.match(one, /sources skill's section 3/);
+  assert.match(one, /can't filter by when a row changed, it reads the rows by date and takes only the changed ones/);
   assert.match(one, /runs only through a connector signed in to the source's account/);
   assert.match(one, /signed in to another account, ends with fabrik_finish_job and p_error naming both accounts, never fabrik_release_job/);
   assert.match(one, /Don't wait for it before answering/);
