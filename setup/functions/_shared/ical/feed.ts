@@ -1,6 +1,6 @@
 import { normaliseInstant, validateTimezone } from "./instant.ts";
 import { type IcalAttendee, type IcalDateTime, type IcalEvent, parseIcal } from "./parse.ts";
-import { expandSeries } from "./recurrence.ts";
+import { civilOfDate, expandSeries } from "./recurrence.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -76,7 +76,9 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
   const from = window.from.toISOString(), to = window.to.toISOString();
   const parsed = parseIcal(body);
   const problems = [...parsed.problems];
-  const changed = new Set(parsed.events.filter((e) => e.recurrenceId).map((e) => `${e.uid}|${e.recurrenceId!.value.replace(/Z$/, "")}`));
+  const series = new Map(parsed.events.filter((e) => !e.recurrenceId).map((e) => [e.uid, e]));
+  const changedDate = (e: IcalEvent) => civilOfDate(e.recurrenceId!, series.get(e.uid) ?? e, zone);
+  const changed = new Set(parsed.events.filter((e) => e.recurrenceId).map((e) => `${e.uid}|${changedDate(e)}`));
   const rows: EventRow[] = [];
   for (const event of parsed.events) {
     const tz = zoneOf(event.start, zone);
@@ -93,11 +95,12 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
       problems.push(`"${event.summary || event.uid}": ${got.problem}`);
       continue;
     }
+    const repeats = !event.recurrenceId && (Boolean(event.rrule) || event.rdates.length > 0);
     if (got.capped) problems.push(`"${event.summary || event.uid}" repeats more often than is copied; the first ${got.occurrences.length} are`);
     for (const o of got.occurrences) {
-      if (!event.recurrenceId && event.rrule && changed.has(`${event.uid}|${o.civil}`)) continue;
+      if (repeats && changed.has(`${event.uid}|${o.civil}`)) continue;
       rows.push({
-        uid: event.uid, recurrence_id: event.recurrenceId?.value ?? (event.rrule ? o.civil : null),
+        uid: event.uid, recurrence_id: event.recurrenceId?.value ?? (repeats ? o.civil : null),
         start: o.start, end: new Date(Date.parse(o.start) + span).toISOString(), all_day: event.allDay,
         summary: event.summary, description: event.description === null ? null : event.description.slice(0, DESCRIPTION_CHARS),
         location: event.location, status: event.status, transparent: event.transparent, rrule: event.rrule, sequence: event.sequence,

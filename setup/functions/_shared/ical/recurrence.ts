@@ -1,4 +1,4 @@
-import { normaliseInstant } from "./instant.ts";
+import { normaliseInstant, wallAt } from "./instant.ts";
 import type { IcalDateTime, IcalEvent } from "./parse.ts";
 
 interface Civil {
@@ -194,6 +194,9 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
     }
   };
 
+  const excluded = new Set(event.exdates.map((d) => civilOfDate(d, event, opts.zone)));
+  const extras = event.rdates.flatMap((d) => civilIn(d, event, opts.zone) ?? []);
+  const included = (c: Civil) => !excluded.has(icalFromCivil(c, dateOnly));
   const fromMs = Date.parse(opts.from);
   const toMs = Date.parse(opts.to);
 
@@ -209,7 +212,7 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   };
 
   if (!event.rrule) {
-    const singles = [startCivil, ...rdateCivils(event.rdates)];
+    const singles = [startCivil, ...extras].filter(included);
     return { occurrences: dedupe(collect(singles)), capped: false, problem: null };
   }
 
@@ -231,8 +234,6 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
     }
     untilMs = parsed;
   }
-
-  const excluded = new Set(event.exdates.map((d) => d.value.trim()));
 
   const kept: Civil[] = [];
   let emitted = 0;
@@ -261,7 +262,7 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
       emitted++;
       if (parts.count !== null && emitted > parts.count) break outer;
 
-      if (!excluded.has(icalFromCivil(c, dateOnly))) {
+      if (included(c)) {
         if (instantMs >= fromMs && instantMs < toMs) {
           if (kept.length >= cap) {
             capped = true;
@@ -277,17 +278,27 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
     if (parts.count === null && periodStart(parts, startCivil, period) > toMs) break;
   }
 
-  const withRdates = [...kept, ...rdateCivils(event.rdates).filter((c) => !excluded.has(icalFromCivil(c, dateOnly)))];
+  const withRdates = [...kept, ...extras.filter(included)];
   return { occurrences: dedupe(collect(withRdates)), capped, problem: null };
 }
 
-function rdateCivils(rdates: IcalDateTime[]): Civil[] {
-  const out: Civil[] = [];
-  for (const r of rdates) {
-    const c = civilFromIcal(r.value.split("/")[0]);
-    if (c) out.push(c);
+function civilIn(d: IcalDateTime, event: IcalEvent, zone: string | null): Civil | null {
+  const value = d.value.trim().split("/")[0];
+  const civil = civilFromIcal(value);
+  if (!civil || !value.includes("T") || event.start.isDate) return civil;
+  const own = event.start.isUtc ? "UTC" : (event.start.tzid ?? zone);
+  const given = value.endsWith("Z") ? "UTC" : (d.tzid ?? own);
+  if (own === null || given === own) return civil;
+  try {
+    return civilFromIcal(wallAt(Date.parse(normaliseInstant(isoFromCivil(civil), given)), own).replace(/[-:]/g, ""));
+  } catch {
+    return civil;
   }
-  return out;
+}
+
+export function civilOfDate(d: IcalDateTime, event: IcalEvent, zone: string | null): string {
+  const civil = civilIn(d, event, zone);
+  return civil ? icalFromCivil(civil, event.start.isDate) : d.value;
 }
 
 function dedupe(list: Occurrence[]): Occurrence[] {

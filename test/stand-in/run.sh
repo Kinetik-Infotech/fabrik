@@ -10,11 +10,11 @@ SEARCH=$SETUP
 DRAWING=${DRAWING:-$HERE/../../plugins/fabrik/pages}
 PRINT=${PRINT:-$HERE/../../plugins/fabrik/skills/print}
 
-NO_BUILD="versions upgrades setup-flow"
+NO_BUILD="versions copies upgrades setup-flow"
 OWN_DATABASE="upgrades setup-flow"
 ALONE="permission-times"
 FIRST="fabrik-apps jobs search-backlog file-search"
-STEPS="versions claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack calendar chess poker"
+STEPS="versions copies claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack calendar chess poker"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -712,6 +712,12 @@ step_search_backlog() {
   status=$?
   sed -n 's/^.*NOTICE:  //p' "$WORK/out"
   [ "$status" -eq 0 ] && grep -q "NOTICE:  PASS: search backlog" "$WORK/out" || { grep -v "NOTICE:  ok" "$WORK/out"; exit 1; }
+}
+
+step_copies() {
+  echo "== copies"
+  "$DENO" run --quiet --no-lock --allow-net --allow-env --allow-read --allow-write --allow-sys --allow-ffi --allow-run --allow-import \
+    "$HERE/copies.ts" || exit 1
 }
 
 step_sources() {

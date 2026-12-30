@@ -22,7 +22,7 @@ function offsetMsAt(ms: number, zone: string): number {
   return wallUtc - Math.floor(ms / 1000) * 1000;
 }
 
-function wallAt(ms: number, zone: string): string {
+export function wallAt(ms: number, zone: string): string {
   const p = partsAt(ms, zone);
   return `${p.year}-${p.month}-${p.day}T${String(+p.hour % 24).padStart(2, "0")}:${p.minute}:${p.second}`;
 }

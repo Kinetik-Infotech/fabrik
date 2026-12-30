@@ -177,7 +177,8 @@ export async function intake(sql: Sql, scope: string, source: string, object: st
     const day = dayOf(dateField ? row[dateField] : null, today);
     days.set(day, [...(days.get(day) ?? []), row]);
   }
-  for (const [day, group] of days) {
+  const oldestDayFirst = [...days].sort(([a], [b]) => a < b ? -1 : 1);
+  for (const [day, group] of oldestDayFirst) {
     const [file] = toParquet(group, dateField, keyField, today);
     const path = await opts.path(day, group);
     await opts.upload(scope, path, file.bytes, opts.replace ?? false, PARQUET);

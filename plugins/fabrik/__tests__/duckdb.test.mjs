@@ -306,6 +306,21 @@ test("fabrik query gives a key's row copied last, though its date moved it to an
   } finally { rmSync(storage.root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
 });
 
+test("to-parquet gives a row changed between two pages of one call its later page's version, and keeps both with versions all", async () => {
+  const storage = folderStorage(), { call } = fabrik(), work = mkdtempSync(join(tmpdir(), "fabrik-pages-"));
+  try {
+    const pages = [["first.jsonl", { id: "e-1", summary: "Harbour walk", updated: "2026-05-05T09:00:00Z" }], ["second.jsonl", { id: "e-1", summary: "Harbour run", updated: "2026-05-01T09:00:00Z" }]]
+      .map(([name, row]) => { writeFileSync(join(work, name), JSON.stringify(row) + "\n"); return join(work, name); });
+    const taken = await toParquet({ source: "diary", object: "events", files: pages }, { call, storage });
+    assert.equal(taken.ok, true, taken.problem);
+    assert.equal(taken.rows, 2);
+    const ask = q => runQuery({ source: "diary", object: "events", columns: ["summary"], order: [{ column: "summary" }], ...q }, { call, storage });
+    assert.deepEqual((await ask({})).rows, [{ summary: "Harbour run" }]);
+    assert.deepEqual((await ask({ versions: "all" })).rows, [{ summary: "Harbour run" }, { summary: "Harbour walk" }]);
+    assert.deepEqual((await ask({ filters: [{ column: "updated", op: "between", value: ["2026-04-30", "2026-05-01"] }] })).rows, [{ summary: "Harbour run" }]);
+  } finally { rmSync(storage.root, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
+});
+
 async function diaryCopies(batches) {
   const storage = folderStorage();
   const { call } = fabrik();
