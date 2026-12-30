@@ -115,7 +115,7 @@ test("changed_since sends only the rows changed after the cursor, whatever their
     assert.deepEqual(stand.calls.flatMap((c) => c.rows), [given[2], given[4], given[5]]);
     writeFileSync(file, JSON.stringify({ events: given.slice(0, 5) }));
     const none = await call({ ...args, changed_since: "2026-12-30T00:00:00Z" });
-    assert.deepEqual([none.ok, none.result.rows, none.result.unchanged, none.result.latest], [true, 0, 5, null]);
+    assert.deepEqual([none.ok, none.result.rows, none.result.unchanged, none.result.latest], [true, 0, 5, "2026-12-30T00:00:00Z"]);
     assert.equal(stand.calls.length, 1, "nothing is sent when no row changed");
   } finally { stand.close(); }
 });
@@ -146,6 +146,35 @@ test("changed_field alone sends every row and gives the latest time, for an obje
     writeFileSync(file, JSON.stringify({ events: page(2).events.map((event, i) => ({ ...event, updated: updated[i] })) }));
     const out = await call({ source: "calendar_work", object: "events", rows_file: file, changed_field: "updated" });
     assert.deepEqual([out.ok, out.result.rows, out.result.unchanged, out.result.latest], [true, 2, 0, updated[0]]);
+  } finally { stand.close(); }
+});
+
+test("dated_from also sends the unchanged rows dated from then on, in any form of date, and latest never falls below the cursor", async () => {
+  const { stand, agent, call } = await setUp();
+  try {
+    const starts = [{ dateTime: "2027-12-18T10:00:00Z" }, { dateTime: "2027-12-19T10:00:00+01:00", timeZone: "Europe/Paris" }, { date: "2027-12-19" }, { date: "2027-12-17" },
+      { dateTime: "2027-12-18T13:00:00", timeZone: "Pacific/Honolulu" }, "2027-12-25", undefined];
+    const given = page(starts.length).events.map((event, i) => ({ ...event, start: starts[i], updated: "2026-01-05T09:00:00Z" }));
+    const file = join(agent, "window.json");
+    writeFileSync(file, JSON.stringify({ events: given }));
+    const args = { source: "calendar_work", object: "events", rows_file: file, changed_field: "updated", changed_since: "2026-12-20T10:06:49Z", dated_field: "start" };
+    const out = await call({ ...args, dated_from: "2027-12-19" });
+    assert.deepEqual([out.ok, out.result?.rows, out.result?.unchanged, out.result?.latest], [true, 5, 2, args.changed_since], out.problem);
+    assert.deepEqual(stand.calls.flatMap((c) => c.rows).map((r) => r.id), ["e-1", "e-2", "e-4", "e-5", "e-6"]);
+    assert.match((await call(args)).problem, /dated_field and dated_from together/);
+    assert.match((await call({ ...args, dated_from: "next year" })).problem, /dated_from must be a date/);
+    assert.equal(stand.calls.length, 1);
+  } finally { stand.close(); }
+});
+
+test("a changed_since later than now sends every row, and latest is the rows' own", async () => {
+  const { stand, agent, call } = await setUp();
+  try {
+    const updated = ["2026-01-05T09:00:00Z", "2026-01-06T09:00:00Z"];
+    const file = join(agent, "window.json");
+    writeFileSync(file, JSON.stringify({ events: page(2).events.map((event, i) => ({ ...event, updated: updated[i] })) }));
+    const out = await call({ source: "calendar_work", object: "events", rows_file: file, changed_field: "updated", changed_since: "2999-01-01T00:00:00Z" });
+    assert.deepEqual([out.ok, out.result.rows, out.result.unchanged, out.result.latest], [true, 2, 0, updated[1]]);
   } finally { stand.close(); }
 });
 

@@ -82,14 +82,17 @@ The plugin's `to-parquet` command writes Parquet for analysis on the computer al
 Some connectors list rows by their own dates alone. Google Calendar's event list is one: its start and end times are when an event takes place, never when it was edited. A pull through such a connector still runs, once `history_done` is true:
 
 1. The agent lists every row dated from 30 days ago to a year ahead, in the largest pages the tool gives, such as 250 events. Keeping the copy current needs these dates, so the agent gives them to the tool even though the person named no time.
-2. It takes only the rows changed after the object's `cursor`, by the object's `date` field, such as `updated`. In Claude Code, the fabrik plugin's `take_rows_file` does this for a saved page, with `changed_field` set to that field and `changed_since` to the cursor. For a page given in the chat, the agent passes only those rows to `take_rows`.
-3. When the object has no `cursor` yet, or its `cursor` isn't a time with its zone, it takes every row in those dates. It gives `take_rows_file` `changed_field` alone.
-4. The new cursor is the latest `date` value among the rows taken from every page. `take_rows_file` gives each page's as `latest`. When that value is later than the time the agent asked for the first page, the cursor is that time instead. The next pull then fetches an edit made while this one was reading.
-5. When no row changed, the pull still ends with `fabrik_finish_job`, with `rows` 0 and the same cursor, and the date of the last copy is saved.
+2. It finds the field that says when a row last changed, such as `updated`. The object's `date` may name another one, such as `start`, which is when an event takes place. The agent never compares that one with the cursor, and never saves it as the cursor.
+3. It takes the rows changed after the object's `cursor`. It also takes every row dated from a year after the object's `last_copy`, less a day, whenever it changed. Those rows are new to the dates, such as the next meeting of a series. With a `last_copy` of `2026-12-20T10:06:49Z`, that is every row dated from `2027-12-19`.
+4. It takes every row in the dates when the object has no `last_copy`, or when the rows have no field that says when they changed. It does the same when the `cursor` is missing, isn't a time with its zone, is later than now or falls on a day after `last_copy`.
+5. In Claude Code, the fabrik plugin's `take_rows_file` does this for a saved page. `changed_field` is the field from step 2 and `changed_since` is the cursor. `dated_field` is the row's own date, such as `start`, and `dated_from` is the date from step 3. To take every row, the agent gives `changed_field` alone. For a page given in the chat, the agent passes only the rows to take to `take_rows`. It doesn't call `take_rows` for a page with none, since that tool needs at least one row.
+6. The new cursor is the latest time in the field from step 2 among the rows taken from every page. `take_rows_file` gives each page's as `latest`. When that time is later than when the agent asked for the first page, the cursor is the time it asked. The next pull then fetches an edit made while this one was reading.
+7. The cursor never moves back, unless step 4 found it later than now or on a day after `last_copy`. When no row taken has a time with its zone, the cursor stays as it is.
+8. When there was no row to take, the pull still ends with `fabrik_finish_job`, with `rows` 0 and the same cursor. The date of the last copy is saved.
 
-The pages aren't in the order the rows changed. A pull that stops before the last page is taken calls `fabrik_release_job` with the cursor it started from, never a later one. The next pull then reads the dates again from the first page.
+The pages aren't in the order the rows changed. A pull that stops before the last page is taken calls `fabrik_release_job` with the cursor it started from. It leaves `cursor` and `last_copy` in the source record as they were. The next pull then reads the dates again from the first page.
 
-A change to a row outside those dates isn't copied. The missing filter is never a reason to end the pull with `p_error`.
+A change to a row outside the dates isn't copied. The missing filter is never a reason to end the pull with `p_error`.
 
 ### Browser and export pulls
 
