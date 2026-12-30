@@ -1,4 +1,5 @@
-import { cachedAsyncBuffer, parquetMetadataAsync, parquetReadObjects } from "npm:hyparquet@1.33.2";
+import { createHash } from "node:crypto";
+import { cachedAsyncBuffer, parquetMetadataAsync, parquetRead, snappyUncompress } from "npm:hyparquet@1.33.2";
 
 export const MOST_ROWS = 1000;
 const OPS = ["=", "!=", "<", "<=", ">", ">=", "in", "contains", "between"];
@@ -14,6 +15,18 @@ export type Query = {
 export type Copy = { path: string; day: string | null; byteLength: number; taken?: string | null; slice: (start: number, end?: number) => Promise<ArrayBuffer> };
 type Row = Record<string, unknown>;
 
+const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
+const onceEach = (totals: Total[]): Total[] => [...new Map(totals.map((t) => [totalName(t), t])).values()];
+function totalNames(q: Query): string[] {
+  const used = new Set(q.group);
+  return q.totals.map((t) => {
+    let name = totalName(t);
+    for (let i = 1; used.has(name); i++) name = `${totalName(t)}_${i}`;
+    used.add(name);
+    return name;
+  });
+}
+
 export function checkQuery(q: any): Query {
   const fail = (why: string): never => { throw new Error(why); };
   if (!q || typeof q !== "object" || Array.isArray(q)) fail("The query is a JSON object.");
@@ -22,7 +35,7 @@ export function checkQuery(q: any): Query {
   const names = (list: unknown, what: string): string[] => {
     if (list === undefined) return [];
     if (!Array.isArray(list) || list.some((c) => typeof c !== "string" || !c)) fail(`${what} is a list of field names.`);
-    return list as string[];
+    return [...new Set(list as string[])];
   };
   const columns = names(q.columns, "columns"), group = names(q.group, "group");
   const filters = q.filters ?? [];
@@ -43,7 +56,7 @@ export function checkQuery(q: any): Query {
   if ((group.length || totals.length) && columns.some((c) => !group.includes(c))) fail("With group or totals, the answer's columns are the group's fields and the totals.");
   const versions = q.versions ?? "latest";
   if (versions !== "latest" && versions !== "all") fail("versions is latest or all.");
-  return { source: q.source, object: q.object, columns, filters, group, totals, order, limit, versions };
+  return { source: q.source, object: q.object, columns, filters, group, totals: onceEach(totals), order, limit, versions };
 }
 
 const LONG_WHOLE = /^\s*-?\d{16,19}\s*$/;
@@ -55,7 +68,8 @@ const PARSERS = {
     return day;
   },
   timestampFromMicroseconds(value: bigint): Date {
-    const time: Time = new Date(Number(value / 1000n)), micros = Number(value % 1000n);
+    const part = (value % 1000n + 1000n) % 1000n, micros = Number(part);
+    const time: Time = new Date(Number((value - part) / 1000n));
     if (micros) time.micros = micros;
     return time;
   },
@@ -199,9 +213,10 @@ function against(value: unknown, asked: unknown, span: Span | null): number {
   if (typeof value === "string" && typeof asked === "string" && UUID.test(asked)) return order(value.toLowerCase(), asked.toLowerCase());
   return compare(value, asked);
 }
+const inSmall = (v: string) => v.replaceAll("İ", "i").toLowerCase().replaceAll("ς", "σ");
 export function passes(value: unknown, f: Filter): boolean {
   if (value === null || value === undefined) return false;
-  if (f.op === "contains") return text(value).toLowerCase().includes(String(f.value).toLowerCase());
+  if (f.op === "contains") return inSmall(text(value)).includes(inSmall(String(f.value)));
   const asked = valuesOf(f), days = spansOf(f), at = (i: number) => against(value, asked[i], days[i]);
   switch (f.op) {
     case "=": return at(0) === 0;
@@ -256,6 +271,8 @@ type Field = { name: string; kind: Kind; whole: boolean; large: boolean };
 const TIMED: Kind[] = ["time", "date"];
 const BOUNDED: Kind[] = ["text", "uuid", ...TIMED];
 
+const columnIn = (rg: any, name: string) => rg.columns.find((c: any) => c.meta_data?.path_in_schema?.length === 1 && c.meta_data.path_in_schema[0] === name);
+
 function fieldsOf(metadata: any): Field[] {
   const schema = metadata.schema, out: Field[] = [];
   const after = (at: number): number => {
@@ -266,7 +283,7 @@ function fieldsOf(metadata: any): Field[] {
   for (let at = 1; at < schema.length; at = after(at)) {
     const { name, type, num_children, converted_type: converted, logical_type: logical } = schema[at];
     const is = (old: string, now: string) => String(converted ?? "").startsWith(old) || logical?.type === now;
-    const stats = metadata.row_groups.map((rg: any) => rg.columns.find((c: any) => c.meta_data?.path_in_schema?.join(".") === name)?.meta_data);
+    const stats = metadata.row_groups.map((rg: any) => columnIn(rg, name)?.meta_data);
     const kind: Kind = num_children ? (is("LIST", "LIST") ? "list" : "nested")
       : stats.every((m: any) => m?.statistics?.null_count !== undefined && Number(m.statistics.null_count) === Number(m.num_values)) ? "empty"
       : is("JSON", "JSON") ? "json" : is("UTF8", "STRING") ? "text" : is("TIMESTAMP", "TIMESTAMP") ? "time" : is("DATE", "DATE") ? "date" : is("TIME_M", "TIME") ? "clock"
@@ -305,14 +322,14 @@ function asText(v: unknown, field: Field): unknown {
   if (!(v instanceof Date)) return String(v);
   const iso = v.toISOString();
   if (field.kind === "date") return iso.slice(0, 10);
-  const micros = (((microsOf(v)! % 1_000_000) + 1_000_000) % 1_000_000).toString().padStart(6, "0").replace(/0+$/, "");
-  return `${iso.slice(0, 19)}${micros ? `.${micros}` : ""}Z`;
+  const micros = `${iso.slice(-4, -1)}${String((v as Time).micros ?? 0).padStart(3, "0")}`.replace(/0+$/, "");
+  return `${iso.slice(0, -5)}${micros ? `.${micros}` : ""}Z`;
 }
 
-const totalName = (t: Total) => t.column ? `${t.fn}_${t.column}` : t.fn;
 
-export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000, block: 32 * 1024 * 1024 };
+export const LIMITS = { files: 400, bytes: 40 * 1024 * 1024, unpacked: 160 * 1024 * 1024, rows: 400_000, groups: 25_000, held: 24_000_000, block: 32 * 1024 * 1024, step: 4 * 1024 * 1024, cells: 4_000_000, nested: 400_000 };
 export class TooLarge extends Error {}
+const TRIMMED_OVER = 4_000_000;
 const MOST_ORDERED_ROWS_HELD = 5_000;
 const lengthOf = (v: unknown): number => typeof v === "string" ? v.length : v !== null && typeof v === "object" && !(v instanceof Date) ? text(v).length : 0;
 type Tally = { n: number; whole: bigint; sum: number; lost: number; numbers: number; min: unknown; max: unknown; count: number };
@@ -324,7 +341,10 @@ function add(a: Tally, v: unknown): void {
   a.sum = sum;
 }
 const fifteenDigits = (n: number) => Number.isInteger(n) ? n : Number(n.toPrecision(15));
-const lengthOfRow = (row: Row) => Object.values(row).reduce((sum: number, v) => sum + lengthOf(v), 0);
+const FIELD_HELD = 8, TOTAL_HELD = 40;
+const lengthOfRow = (row: Row) => Object.values(row).reduce((sum: number, v) => sum + FIELD_HELD + lengthOf(v), 0);
+const LONG_KEY = 64;
+const keyHeld = (k: string) => k.length > LONG_KEY ? `sha256:${createHash("sha256").update(k).digest("hex")}` : k;
 
 const fileNo = (path: string) => Number(/\/(\d+)\.parquet$/.exec(path)?.[1] ?? 0);
 export const newestFirst = (a: Copy, b: Copy) => (b.day ?? "").localeCompare(a.day ?? "") || fileNo(b.path) - fileNo(a.path) || b.path.localeCompare(a.path);
@@ -334,6 +354,73 @@ export const takenFirst = (a: Copy, b: Copy) => {
   return newestFirst(a, b);
 };
 
+const small = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+function respell(metadata: any, spelled: Map<string, string>): void {
+  const { schema } = metadata, own = new Map<string, string>(), used = new Set<string>();
+  for (let at = 1, left = schema[0].num_children ?? 0; left; left--) {
+    const name = schema[at].name;
+    let one = name;
+    for (let i = 1; used.has(small(one)); i++) one = `${name}_${i}`;
+    used.add(small(one));
+    if (!spelled.has(small(one))) spelled.set(small(one), one);
+    own.set(name, schema[at].name = spelled.get(small(one))!);
+    for (let inside = 1; inside; inside--) inside += schema[at++].num_children ?? 0;
+  }
+  for (const { meta_data: m } of metadata.row_groups.flatMap((rg: any) => rg.columns)) if (m) m.path_in_schema = [own.get(m.path_in_schema[0]) ?? m.path_in_schema[0], ...m.path_in_schema.slice(1)];
+}
+
+class StepTooLarge extends Error {}
+type Reading = { file: any; metadata: any; columns: string[] };
+type Step = { columns: [string, { from: number; values: ArrayLike<unknown> }[]][]; rowStart: number; rowEnd: number };
+async function readStep(from: Reading, rowStart: number, rowEnd: number): Promise<Step> {
+  let unpacked = 0;
+  const SNAPPY = (packed: Uint8Array, length: number): Uint8Array => {
+    unpacked += length;
+    if (unpacked > LIMITS.block) throw new StepTooLarge();
+    const page = new Uint8Array(length);
+    snappyUncompress(packed, page);
+    return page;
+  };
+  const chunks = new Map<string, { from: number; values: ArrayLike<unknown> }[]>(from.columns.map((name) => [name, []]));
+  if (from.columns.length) await parquetRead({ ...reader, ...from, compressors: { SNAPPY }, rowStart, rowEnd,
+    onChunk: ({ columnName, columnData, rowStart: at }: any) => { chunks.get(columnName)!.push({ from: at, values: columnData }); } });
+  return { columns: [...chunks], rowStart, rowEnd };
+}
+const ROWS_BUILT = 200;
+function* rowsIn({ columns, rowStart, rowEnd }: Step): Generator<Row[]> {
+  for (let end = rowEnd; end > rowStart; end -= ROWS_BUILT) {
+    const start = Math.max(rowStart, end - ROWS_BUILT), rows: Row[] = Array.from({ length: end - start }, () => ({}));
+    for (const [name, chunks] of columns) {
+      let at = chunks.length - 1;
+      for (let i = end - 1; i >= start; i--) {
+        while (at > 0 && chunks[at].from > i) at--;
+        rows[i - start][name] = chunks[at]?.values[i - chunks[at].from];
+      }
+    }
+    yield rows;
+  }
+}
+async function* readSteps(from: Reading, rowStart: number, rowEnd: number): AsyncGenerator<Row[]> {
+  let step: Step;
+  try { step = await readStep(from, rowStart, rowEnd); }
+  catch (err) {
+    if (!(err instanceof StepTooLarge)) throw err;
+    if (rowEnd - rowStart < 2) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
+    const middle = Math.floor((rowStart + rowEnd) / 2);
+    yield* readSteps(from, middle, rowEnd);
+    yield* readSteps(from, rowStart, middle);
+    return;
+  }
+  yield* rowsIn(step);
+}
+
+const PLAIN_LIST = 3;
+const nestedValues = (m: any): number => {
+  const depth = m?.path_in_schema?.length ?? 0;
+  return depth < 2 ? 0 : Number(m.num_values) / (depth > PLAIN_LIST ? 1 : 3);
+};
+const isInPages = (metadata: any): boolean => String(metadata.created_by).startsWith("hyparquet");
+
 export async function answerQuery(q: Query, copies: Copy[], date: string | null, key: string | null = null) {
   const read = { files: 0, files_skipped: 0, blocks: 0, blocks_skipped: 0, bytes: 0, unpacked: 0, rows_scanned: 0, keys_checked: 0 };
   const grouped = q.group.length > 0 || q.totals.length > 0;
@@ -342,13 +429,22 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const groups = new Map<string, { keys: Row; acc: Tally[] }>();
   const latest = q.versions !== "all" && Boolean(key);
   const seen = new Set<string>();
-  const mayRead = (rows: number, columns: any[]) => {
+  const mayRead = (rows: number, columns: any[], inPages: boolean): number => {
     const block = columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.total_uncompressed_size ?? 0), 0);
-    if (block > LIMITS.block) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
+    if (!inPages && block > LIMITS.block) throw new TooLarge(`The query would unpack more than ${LIMITS.block / 1024 / 1024} MB at once; source-query unpacks at most that.`);
     read.unpacked += block;
     if (read.unpacked > LIMITS.unpacked) throw new TooLarge(`The query would unpack more than ${LIMITS.unpacked / 1024 / 1024} MB; source-query unpacks at most that.`);
     if (read.rows_scanned + read.keys_checked + rows > LIMITS.rows) throw new TooLarge(`The query would read more than ${LIMITS.rows} rows; source-query reads at most that.`);
+    const nested = columns.reduce((sum: number, c: any) => sum + nestedValues(c.meta_data), 0);
+    if (nested > LIMITS.nested) throw new TooLarge(`The query would open more than ${LIMITS.nested} values inside lists and objects at once; source-query opens at most that.`);
+    const cells = columns.reduce((sum: number, c: any) => sum + Number(c.meta_data?.num_values ?? 0), 0);
+    return Math.ceil(rows / Math.max(1, inPages ? Math.ceil(block / LIMITS.step) : 1, Math.ceil(cells / LIMITS.cells)));
   };
+  async function* rowsOf(file: any, metadata: any, columns: string[], rowStart: number, rows: number, step: number): AsyncGenerator<Row[]> {
+    for (let end = rows; end > 0; end -= step) {
+      yield* readSteps({ file, metadata, columns }, rowStart + Math.max(0, end - step), rowStart + end);
+    }
+  }
   const counter = (c: Copy): Copy => ({ ...c, slice: async (s: number, e?: number) => {
     const buf = await c.slice(s, e);
     read.bytes += buf.byteLength;
@@ -360,10 +456,16 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const visit = sorted.filter((s, i) => s.wanted || (latest && i < lastWanted));
   read.files_skipped = copies.length - visit.length;
   if (visit.length > LIMITS.files) throw new TooLarge(`The query would read ${visit.length} files; source-query reads at most ${LIMITS.files}.`);
-  const opened = [];
+  const opened: { copy: Copy; wanted: boolean; file: any; metadata: any }[] = [], spelled = new Map<string, string>();
   for (const v of visit) {
     const file = cachedAsyncBuffer(counter(v.copy));
-    opened.push({ ...v, file, metadata: await parquetMetadataAsync(file, reader) });
+    const metadata = await parquetMetadataAsync(file, reader);
+    respell(metadata, spelled);
+    opened.push({ ...v, file, metadata });
+  }
+  if (key) {
+    if (!spelled.has(small(key))) spelled.set(small(key), key);
+    key = spelled.get(small(key))!;
   }
   const namesOf = (m: any) => fieldsOf(m).map((f) => f.name);
   const held = opened.map((o) => fieldsOf(o.metadata));
@@ -376,14 +478,16 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     for (const [looked, o] of others.entries()) {
       if (!unknown.length) break;
       if (visit.length + looked >= LIMITS.files) throw new TooLarge(`The query would read more than ${LIMITS.files} files to find its fields; source-query reads at most that.`);
-      const names = namesOf(await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy)), reader));
+      const metadata = await parquetMetadataAsync(cachedAsyncBuffer(counter(o.copy)), reader);
+      respell(metadata, spelled);
+      const names = namesOf(metadata);
       for (const n of names) if (!known.includes(n)) known.push(n);
       unknown.splice(0, unknown.length, ...unknown.filter((f) => !names.includes(f)));
     }
     if (unknown.length) throw new Error(`${unknown[0]} is not a field of ${q.object}. Its fields: ${known.join(", ")}.`);
     fields.push(...missing);
   }
-  const answered = grouped ? [...q.group, ...q.totals.map(totalName)] : q.columns.length ? q.columns : fields;
+  const named = totalNames(q), answered = grouped ? [...q.group, ...named] : q.columns.length ? q.columns : fields;
   for (const o of q.order) if (!answered.includes(o.column)) throw new Error(`${o.column} is not in the answer, so it can't order it.`);
   const inOrder = (rows: Row[]) => rows.sort((a, b) => {
     for (const o of q.order) {
@@ -403,16 +507,18 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
   const isNewest = (row: Row): boolean => {
     const v = row[key!];
     if (v === null || v === undefined || v === "") return true;
-    const k = keyText(v);
+    const k = keyHeld(keyText(v));
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   };
   files: for (const [at, o] of opened.entries()) {
-    const { file, metadata } = o;
+    const { file, metadata } = o, inPages = isInPages(metadata);
+    o.file = null;
     const names = held[at].map((f) => f.name);
     const turned = held[at].filter((f) => texts.has(f.name) && f.kind !== "text");
     const unbounded = new Set(turned.filter((f) => !BOUNDED.includes(f.kind)).map((f) => f.name));
+    const inherited = fields.filter((name) => name in Object.prototype && !names.includes(name));
     const keyHere = latest && names.includes(key!);
     read.files++;
     let start = 0;
@@ -425,7 +531,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
     for (const { rg, rows, rowStart } of blocks) {
       const columnsNamed = (wants: (name: string) => boolean) => rg.columns.filter((c: any) => wants(c.meta_data?.path_in_schema?.[0]));
       const skip = !o.wanted || q.filters.some((f) => {
-        const col = rg.columns.find((c: any) => c.meta_data?.path_in_schema?.join(".") === f.column);
+        const col = columnIn(rg, f.column);
         const st = col?.meta_data?.statistics;
         if (!names.includes(f.column)) return true;
         return st && !unbounded.has(f.column) && !couldPass(st.min_value ?? st.min, st.max_value ?? st.max, f);
@@ -433,25 +539,24 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       if (skip) {
         read.blocks_skipped++;
         if (!keyHere) continue;
-        mayRead(rows, columnsNamed((n) => n === key));
+        const step = mayRead(rows, columnsNamed((n) => n === key), inPages);
         read.keys_checked += rows;
-        const held = await parquetReadObjects({ ...reader, file, metadata, columns: [key!], rowStart, rowEnd: rowStart + rows }) as Row[];
-        for (const row of held.reverse()) isNewest(row);
+        for await (const held of rowsOf(file, metadata, [key!], rowStart, rows, step)) for (const row of held.reverse()) isNewest(row);
         continue;
       }
-      const reading = wanted.size && (grouped || q.columns.length) ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : undefined;
-      mayRead(rows, columnsNamed((n) => !reading || reading.includes(n)));
+      const reading = grouped || q.columns.length ? names.filter((n) => wanted.has(n) || (keyHere && n === key)) : names;
+      const step = mayRead(rows, columnsNamed((n) => reading.includes(n)), inPages);
       read.blocks++;
       read.rows_scanned += rows;
-      const block = await parquetReadObjects({ ...reader, file, metadata, columns: reading, rowStart, rowEnd: rowStart + rows }) as Row[];
-      for (let row = block.pop(); row; row = block.pop()) {
+      for await (const block of rowsOf(file, metadata, reading, rowStart, rows, step)) for (let row = block.pop(); row; row = block.pop()) {
         if (keyHere && !isNewest(row)) continue;
+        for (const name of inherited) row[name] = null;
         for (const f of turned) if (f.name in row) row[f.name] = asText(row[f.name], f);
         if (!q.filters.every((f) => passes(row[f.column], f))) continue;
         if (!grouped) {
           const kept = Object.fromEntries(answered.map((c) => [c, row[c] ?? null])), length = lengthOfRow(kept);
           out.push(kept);
-          if (q.order.length && out.length > q.limit + 1 && (out.length >= MOST_ORDERED_ROWS_HELD || holding + length > LIMITS.held)) {
+          if (q.order.length && out.length > q.limit + 1 && (out.length >= MOST_ORDERED_ROWS_HELD || holding + length > (out.length > 2 * q.limit + 2 ? TRIMMED_OVER : LIMITS.held))) {
             inOrder(out).length = q.limit + 1;
             holding = 0;
             hold(out.reduce((sum, r) => sum + lengthOfRow(r), 0));
@@ -463,7 +568,7 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
         const id = JSON.stringify(values.map((v) => v instanceof Date ? microsOf(v) : plain(v)));
         let g = groups.get(id);
         if (!g && groups.size >= LIMITS.groups) throw new TooLarge(`The query would give more than ${LIMITS.groups} groups; source-query keeps at most that.`);
-        if (!g) hold(id.length * 2);
+        if (!g) hold(id.length * 2 + q.totals.length * TOTAL_HELD);
         if (!g) groups.set(id, g = { keys: Object.fromEntries(q.group.map((name, i) => [name, values[i]])), acc: q.totals.map(() => ({ n: 0, whole: 0n, sum: 0, lost: 0, numbers: 0, min: undefined, max: undefined, count: 0 })) });
         q.totals.forEach((t, i) => {
           const a = g!.acc[i];
@@ -486,9 +591,9 @@ export async function answerQuery(q: Query, copies: Copy[], date: string | null,
       const a = g.acc[i];
       const sum = a.sum + a.lost + Number(a.whole);
       const v = t.fn === "count" ? (t.column ? a.count : a.n) : t.fn === "sum" ? (allWhole(t.column!) && Number.isInteger(a.sum) ? a.whole + BigInt(a.sum) : fifteenDigits(sum)) : t.fn === "avg" ? (a.numbers ? fifteenDigits(sum / a.numbers) : null) : t.fn === "min" ? a.min ?? null : a.max ?? null;
-      return [totalName(t), v];
+      return [named[i], v];
     })) }));
-    if (!rows.length && !q.group.length) rows = [Object.fromEntries(q.totals.map((t) => [totalName(t), t.fn === "count" ? 0 : t.fn === "sum" ? 0 : null]))];
+    if (!rows.length && !q.group.length) rows = [Object.fromEntries(q.totals.map((t, i) => [named[i], t.fn === "count" ? 0 : t.fn === "sum" ? 0 : null]))];
   }
   if (q.order.length) inOrder(rows);
   const cut = rows.length > q.limit;

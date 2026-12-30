@@ -12,6 +12,15 @@ type Case = { name: string; date: string; key: string; writes: ["computer" | "ho
 type Asked = [string, unknown, string];
 type Held = { name: string; writes: Case["writes"]; asked: Asked[]; column?: string };
 
+if (Deno.args[0] === "in-little-memory") {
+  const [, query, ...paths] = Deno.args;
+  const copies: Copy[] = paths.map((path, i) => ({ path: `sources/shop/orders/2026-05-01/${i + 1}.parquet`, day: "2026-05-01", taken: null, byteLength: Deno.statSync(path).size,
+    slice: async (s, e) => Deno.readFileSync(path).slice(s, e).buffer }));
+  const answer = await answerQuery(checkQuery(JSON.parse(query)), copies, "d", "id").then((r) => ({ rows: r.row_count, first: r.rows[0] }), (err) => ({ too_large: err instanceof TooLarge, problem: err.message }));
+  console.log(JSON.stringify(answer));
+  Deno.exit(0);
+}
+
 let failed = 0;
 const check = (name: string, good: boolean, seen: unknown) => {
   console.log(`${good ? "ok -" : "FAIL"} ${name}`);
@@ -97,6 +106,28 @@ cases.push(
   one("a list cut short gives the newest file's last rows", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { columns: ["id"], limit: 3 }, [{ id: "b11" }, { id: "b10" }, { id: "b09" }]),
   one("rows that tie are cut the same way", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { columns: ["id", "v"], order: [{ column: "v" }], limit: 5 }, ["b09", "b06", "b03", "b00", "a09"].map((id) => ({ id, v: 0 }))),
   one("groups that tie are cut the same way", [pulled(...tied("a", D)), taken(...tied("b", LATER))], { group: ["id"], totals: [{ fn: "count" }], order: [{ column: "count", desc: true }], limit: 2 }, [{ id: "b11", count: 1 }, { id: "b10", count: 1 }]),
+  one("a date with no end beside dates is kept as it was given", [taken({ id: "a", v: "2026-05-01", d: D }, { id: "b", v: "Infinity", d: D }, { id: "c", v: null, d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: "2026-05-01" }, { id: "b", v: "Infinity" }, { id: "c", v: null }]),
+  one("a row whose own date has no end is kept", [taken({ id: "a", d: D }, { id: "b", d: "infinity" })], { columns: ["id", "d"], order: byId }, [{ id: "a", d: D }, { id: "b", d: "infinity" }]),
+  one("a time with no end inside an object is kept as it was given", [taken({ id: "a", v: { until: "-infinity" }, d: D }, { id: "b", v: { until: "2026-05-01T10:00:00Z" }, d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: { until: "-infinity" } }, { id: "b", v: { until: "2026-05-01T10:00:00Z" } }]),
+  one("text that starts with a byte-order mark keeps it", [taken({ id: "a", v: "\uFEFFx", w: { s: "\uFEFFy" }, d: D })], { columns: ["v", "w"], filters: [{ column: "v", op: "=", value: "\uFEFFx" }] }, [{ v: "\uFEFFx", w: { s: "\uFEFFy" } }]),
+  one("an object under a field spelled with a capital in one file is one field", [taken({ id: "a", V: { n: 1 }, d: D }), taken({ id: "b", V: "x", d: D }), pulled({ id: "c", v: 2, d: LATER })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: '{"n":1}' }, { id: "b", v: "x" }, { id: "c", v: "2" }]),
+  one("a time of day beside a date in one object is kept as it was given", [taken({ id: "a", v: { on: "2026-05-02", at: "10:00" }, d: D })], { columns: ["v"] }, [{ v: { on: "2026-05-02", at: "10:00" } }]),
+  one("a field whose name holds the word TIME keeps its name and value", [taken({ id: "a", v: { "OPEN TIME FROM": "x", at: "10:00" }, d: D })], { columns: ["v"] }, [{ v: { "OPEN TIME FROM": "x", at: "10:00" } }]),
+  one("a time of day is not lost beside a field that differs by a capital", [taken({ id: "a", at: "10:00", At: "11:00", d: D })], {}, [{ id: "a", at: "10:00", At_1: "11:00:00", d: "2026-05-01T00:00:00.000Z" }]),
+  one("a field named constructor is empty where a file does not hold it", [pulled({ id: "a", d: D }), taken({ id: "b", constructor: false, d: D })], { columns: ["id", "constructor"], order: byId }, [{ id: "a", constructor: null }, { id: "b", constructor: false }] as unknown as Row[]),
+  one("a fraction of a second before 1970 is on its own day", [taken({ id: "a", v: "1969-12-31T23:59:59.999999Z", d: D }), pulled({ id: "b", v: "soon", d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: "1969-12-31T23:59:59.999999Z" }, { id: "b", v: "soon" }]),
+  one("a field spelled with a capital in an older file is one field, named as the newest file has it", [pulled({ id: "a", Email: "x", d: D }), pulled({ id: "b", email: 5, d: LATER })], { columns: ["id", "email"], order: byId }, [{ id: "a", email: "x" }, { id: "b", email: "5" }]),
+  one("so is the key, and an older row is still replaced", [pulled({ ID: "a", v: 1, d: D }, { ID: "b", v: 2, d: D }), pulled({ id: "a", v: 3, d: LATER })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: 3 }, { id: "b", v: 2 }]),
+  one("a field asked for in other capitals on a day no file holds is refused in the same words", [pulled({ id: "a", v: 1, d: D })], { totals: [{ fn: "sum", column: "V" }], filters: [{ column: "d", op: "=", value: "2027-01-01" }] }, "V is not a field of orders. Its fields: id, v, d." as unknown as Row[]),
+  one("a field with a dot in its name is not taken for a field inside an object", [taken({ id: "a", a: { b: 1 }, "a.b": 100, d: D }, { id: "b", a: { b: 2 }, "a.b": 200, d: D })], { columns: ["id", "a.b"], filters: [{ column: "a.b", op: "=", value: 100 }] }, [{ id: "a", "a.b": 100 }]),
+  one("nor is it empty because the field inside the object is", [taken({ id: "a", a: { b: null }, "a.b": "x", d: D }), pulled({ id: "b", "a.b": 5, d: LATER })], { columns: ["id", "a.b"], order: byId }, [{ id: "a", "a.b": "x" }, { id: "b", "a.b": "5" }]),
+  one("a time in the year 9999 beside text keeps its fraction of a second", [taken({ id: "a", v: "9999-12-31T23:59:59.999999Z", d: D }), pulled({ id: "b", v: "open", d: D })], { columns: ["id", "v"], order: byId }, [{ id: "a", v: "9999-12-31T23:59:59.999999Z" }, { id: "b", v: "open" }]),
+  one("Greek and Turkish capitals are found by their small letters", [pulled({ id: "a", v: "ΟΔΟΣ", d: D }, { id: "b", v: "İzmir", d: D })], { columns: ["id"], filters: [{ column: "v", op: "contains", value: "οδος" }] }, [{ id: "a" }]),
+  one("a dotted capital I is found by a small i", [pulled({ id: "a", v: "ΟΔΟΣ", d: D }, { id: "b", v: "İzmir", d: D })], { columns: ["id"], filters: [{ column: "v", op: "contains", value: "izmir" }] }, [{ id: "b" }]),
+  one("a field asked for twice is given once", [taken({ id: "a", v: 1, d: D })], { columns: ["id", "id", "v"] }, [{ id: "a", v: 1 }]),
+  one("a group and a total asked for twice are given once", [taken({ id: "a", v: 1, d: D })], { group: ["v", "v"], totals: [{ fn: "count" }, { fn: "count" }] }, [{ v: 1, count: 1 }]),
+  one("a total named as the group's field keeps both", [taken({ id: "a", count: 5, d: D })], { group: ["count"], totals: [{ fn: "count" }], order: [{ column: "count_1" }] }, [{ count: 5, count_1: 1 }]),
+  one("an order by a field no file holds is refused in the same words", [pulled({ id: "a", d: D })], { order: [{ column: "later" }] }, "later is not a field of orders. Its fields: id, d." as unknown as Row[]),
 );
 
 const TODAY = "2026-05-09";
@@ -240,8 +271,65 @@ try {
 
   const heavy = Array.from({ length: 5000 }, (_, i) => ({ id: `h-${i}`, v: i, note: `${i} “${"pallet ".repeat(1500)}`, d: "2026-05-01" }));
   const [block] = hostedParquet(heavy, "d", "id", TODAY), blockBytes = new Uint8Array(block.bytes);
-  const inOneBlock = await answerQuery(checkQuery({ source: "shop", object: "orders", columns: ["note"], limit: 1 }), [{ ...copy, byteLength: blockBytes.length, slice: async (s, e) => blockBytes.slice(s, e).buffer }], "d", "id").then(() => null, (err) => err);
-  check("a block too large to unpack in the function's memory is too large", inOneBlock instanceof TooLarge && /MB at once/.test(inOneBlock.message), String(inOneBlock));
+  const askBlock = (bytes: Uint8Array, q: Row) => answerQuery(checkQuery({ source: "shop", object: "orders", ...q }), [{ ...copy, byteLength: bytes.length, slice: async (s, e) => bytes.slice(s, e).buffer }], "d", "id").catch((err) => err);
+  const paged = await askBlock(blockBytes, { columns: ["id"], filters: [{ column: "note", op: "contains", value: " “pallet" }], limit: 3 });
+  check("a block of many pages is read a few pages at a time, however large it is", same(paged.rows, [{ id: "h-999" }, { id: "h-998" }, { id: "h-997" }]), paged.rows ?? String(paged));
+  const counts = await Promise.all([{}, { versions: "all" }].map((q) => askBlock(blockBytes, { totals: [{ fn: "count" }], ...q })));
+  check("a count of rows unpacks no field but the key", counts.every((r) => same(r.rows, [{ count: 5000 }]) && r.read.unpacked < 1024 * 1024), counts.map((r) => r.read ?? String(r)));
+  const onePage = join(work, "one-page.parquet"), duck = await openDatabase();
+  try { await duck.run(`COPY (SELECT 'h-' || i AS id, i || ' “' || repeat('pallet ', 1500) AS note, '2026-05-01' AS d FROM range(5000) r(i)) TO '${onePage}' (FORMAT parquet, ROW_GROUP_SIZE 10240)`); } finally { duck.close(); }
+  const inOneBlock = await askBlock(Deno.readFileSync(onePage), { columns: ["note"], limit: 1 });
+  check("a block in one page too large to unpack in the function's memory is too large", inOneBlock instanceof TooLarge && /MB at once/.test(inOneBlock.message), String(inOneBlock));
+
+  const named = Deno.readFileSync(onePage), madeBy = new TextEncoder().encode("DuckDB version"), at = named.findLastIndex((_, i) => madeBy.every((b, n) => named[i + n] === b));
+  named.set(new TextEncoder().encode("hyparquet     "), at);
+  const saidPaged = await askBlock(named, { columns: ["note"], limit: 1 });
+  check("a file is held to what its pages unpack to, whatever wrote it", at > 0 && saidPaged instanceof TooLarge && /MB at once/.test(saidPaged.message), String(saidPaged));
+  const uneven = Array.from({ length: 10000 }, (_, i) => ({ id: `u-${i}`, v: i, note: i < 9000 ? "" : `${i} “${"pallet ".repeat(10000)}`, more: i < 9000 ? "" : `${i} “${"carton ".repeat(8000)}`, d: "2026-05-01" }));
+  const [lopsided] = hostedParquet(uneven, "d", "id", TODAY), lopsidedBytes = new Uint8Array(lopsided.bytes);
+  const endHeavy = await askBlock(lopsidedBytes, { columns: ["id", "more"], filters: [{ column: "note", op: "contains", value: "9500 “pallet" }] });
+  check("a block whose long rows are together is read in smaller steps there", endHeavy.rows?.length === 1 && endHeavy.rows[0].id === "u-9500" && endHeavy.rows[0].more.length === 56006, endHeavy.rows?.map((r: Row) => r.id) ?? String(endHeavy));
+
+  const [wideTaken] = await answers({ writes: [["computer", [heavy]]], date: "d", key: "id" }, "wide", [{ columns: ["id"], filters: [{ column: "note", op: "contains", value: "4999 “pallet" }] }]);
+  check("wide rows written on the computer are in blocks small enough for the hosted query", same(wideTaken.hosted, [{ id: "h-4999" }]) && same(wideTaken.computer, wideTaken.hosted), wideTaken);
+
+  const inLittleMemory = async (name: string, query: Row, files: Uint8Array[]) => {
+    const paths = files.map((bytes, i) => { const path = join(work, `${name}-${i}.parquet`); Deno.writeFileSync(path, bytes); return path; });
+    const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), { stdout: "piped", stderr: "piped", args: ["run", "--quiet", "--no-lock", "--v8-flags=--max-old-space-size=100", "--allow-net", "--allow-env", "--allow-read", "--allow-sys", "--allow-ffi",
+      "--allow-import", new URL(import.meta.url).pathname, "in-little-memory", JSON.stringify({ source: "shop", object: "orders", ...query }), ...paths] }).output();
+    return code ? { died: new TextDecoder().decode(stderr).slice(-300) } : JSON.parse(new TextDecoder().decode(stdout));
+  };
+  const sparse = Array.from({ length: 10_000 }, (_, i) => ({ id: `w-${i}`, d: "2026-05-01", ...Object.fromEntries(Array.from({ length: 300 }, (_, k) => [`field_${k}`, (i * 31 + k * 17) % 100 < 5 ? i + k : null])) }));
+  const hostedFile = (rows: Row[]) => new Uint8Array(hostedParquet(rows, "d", "id", TODAY)[0].bytes);
+  const lines = Array.from({ length: 6000 }, (_, i) => ({ id: `o-${i}`, d: "2026-05-01", lines: Array.from({ length: 5 }, (_, n) => Object.fromEntries(Array.from({ length: 30 }, (_, k) => [`f${k}`, k % 3 ? n * k : `val${n}`]))) }));
+  const linesFile = join(work, "lines-one-block.parquet"), linesRows = join(work, "lines.jsonl"), writer = await openDatabase();
+  Deno.writeTextFileSync(linesRows, lines.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const keyFiles = [0, 1, 2, 3].map((f) => join(work, `long-keys-${f}.parquet`));
+  try {
+    for (const [f, file] of keyFiles.entries()) await writer.run(`COPY (SELECT 'https://shop.example.test/' || repeat('orders/', 50) || i AS id, 1 AS v, '2026-05-01' AS d FROM range(${f * 90_000}, ${(f + 1) * 90_000}) r(i)) TO '${file}' (FORMAT parquet, ROW_GROUP_SIZE 10240)`);
+    await writer.run(`COPY (SELECT * FROM read_json('${linesRows}', format = 'newline_delimited')) TO '${linesFile}' (FORMAT parquet, ROW_GROUP_SIZE 10240)`);
+  } finally { writer.close(); }
+  const [wideRows, keyed, opened] = await Promise.all([
+    inLittleMemory("sparse", {}, [hostedFile(sparse)]),
+    inLittleMemory("keys", { totals: [{ fn: "sum", column: "v" }] }, keyFiles.map((path) => Deno.readFileSync(path))),
+    inLittleMemory("lines", { limit: 5 }, [Deno.readFileSync(linesFile)]),
+  ]);
+  check("rows of many mostly empty fields are read in little memory", wideRows.rows === 1000, wideRows);
+  check("hundreds of thousands of long keys are told apart in little memory", same(keyed.first, { sum_v: 360_000 }), keyed);
+  check("a block of more lists of objects than the function's memory holds is too large", opened.too_large === true && /inside lists and objects/.test(opened.problem), opened);
+  const [linesTaken] = await answers({ writes: [["computer", [lines]]], date: "d", key: "id" }, "lines", [{ columns: ["lines"], filters: [{ column: "id", op: "=", value: "o-4321" }] }]);
+  check("lists of objects written on the computer are in blocks the hosted query reads", same(linesTaken.hosted, [{ lines: lines[4321].lines }]) && same(linesTaken.computer, linesTaken.hosted), JSON.stringify(linesTaken).slice(0, 600));
+  const patchy = Array.from({ length: 40_000 }, (_, i) => ({ id: `p-${String(i).padStart(5, "0")}`, i: 1, note: i < 36_000 ? "" : `${i} “${"pallet ".repeat(1200)}`, d: "2026-05-01" }));
+  const [patchyTaken] = await answers({ writes: [["computer", [patchy]]], date: "d", key: "id" }, "patchy", [{ columns: ["id"], filters: [{ column: "note", op: "contains", value: "39999 “pallet" }] }]);
+  check("long rows that are together are written in blocks the hosted query reads", same(patchyTaken.hosted, [{ id: "p-39999" }]) && same(patchyTaken.computer, patchyTaken.hosted), patchyTaken);
+
+  const again = Array.from({ length: 900 }, (_, i) => ({ id: `s-${i % 400}`, v: i, w: i % 5, d: "2026-05-01" })), stepped = new Uint8Array(hostedParquet(again, "d", null, TODAY)[0].bytes);
+  const asks: Row[] = [{ limit: 7 }, { columns: ["id", "v", "w"], order: [{ column: "w" }], limit: 9 }, { group: ["w"], totals: [{ fn: "count" }, { fn: "sum", column: "v" }] }, { columns: ["v"], versions: "all", limit: 4 }];
+  const whole = await Promise.all(asks.map((q) => askBlock(stepped, q))), usualStep = LIMITS.step;
+  LIMITS.step = 700;
+  const inSteps = await Promise.all(asks.map((q) => askBlock(stepped, q)));
+  LIMITS.step = usualStep;
+  check("a block read a few rows at a time gives the rows and reads the bytes it gives whole", inSteps.every((r, i) => same(r.rows, whole[i].rows) && r.read?.bytes === whole[i].read?.bytes) && same(whole[0].rows[0].v, 899), inSteps.map((r) => r.rows ?? String(r)));
 
   let looked = 0;
   const [other] = hostedParquet([{ id: "x", d: "2026-05-01" }], "d", "id", TODAY), page = new Uint8Array(other.bytes);
