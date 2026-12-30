@@ -46,23 +46,39 @@ export function takenFirst(a, b) {
   return newestFirst(a.path, b.path);
 }
 
-export async function openCopies(db, storage, scope, object, view = "src", { key = null } = {}) {
+const TIME = "^\\d{4}-\\d{2}-\\d{2}([Tt ]\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?([Zz]|[+-]\\d{2}(:?\\d{2})?)?)?$";
+const UUID = "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$";
+const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const isTimeText = value => typeof value === "string" && new RegExp(TIME).test(value);
+const isUuidText = value => typeof value === "string" && new RegExp(UUID).test(value);
+const NUMBER = "^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*$";
+const LONGEST_BIGINT = 18;
+const numberOf = text => `CASE WHEN regexp_matches(${text}, '${NUMBER}') THEN TRY_CAST(trim(${text}) AS DOUBLE) END`;
+const isTimed = type => /^(DATE|TIMESTAMP)/.test(type);
+const isNumeric = type => /^(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|U?INTEGER|FLOAT|DOUBLE|DECIMAL.*)$/.test(type);
+const numbersIn = (c, type) => isNumeric(type) ? c : type === "BOOLEAN" ? `${c}::INTEGER` : type === "VARCHAR" ? numberOf(c) : "NULL::DOUBLE";
+const textIn = (c, type) => isTimed(type) ? `strftime(${c}::TIMESTAMPTZ, '%Y-%m-%dT%H:%M:%S.%gZ')` : isNumeric(type) ? `regexp_replace(${c}::VARCHAR, '\\.0$', '')` : `${c}::VARCHAR`;
+const instantOf = text => `CASE WHEN regexp_matches(${text}, '${TIME}') THEN TRY_CAST(${text} AS TIMESTAMPTZ) END`;
+const sameKey = c => `CASE WHEN regexp_matches(${c}, '${UUID}') THEN lower(${c}) ELSE coalesce((${instantOf(c)})::VARCHAR, ${c}) END`;
+
+export async function openCopies(db, storage, scope, object, view = "src", { key = null, jsonAsText = false } = {}) {
   const listed = (storage.listed ? await storage.listed(scope.bucket, objectFolder(scope, object))
     : (await storage.list(scope.bucket, objectFolder(scope, object))).map(path => ({ path, taken: null }))).filter(f => f.path.endsWith(".parquet"));
   const paths = listed.map(f => f.path);
   if (!paths.length) return { files: 0, paths };
   const readable = await db.readable(storage, scope.bucket, paths);
-  const { from: all, names } = await readCopies(db, readable);
+  const { from: all, names } = await readCopies(db, readable, { jsonAsText });
   if (!key || !names.includes(key)) {
-    await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file) FROM ${all}`);
+    await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, file_row_number) FROM ${all}`);
     return { files: paths.length, paths };
   }
   const local = new Map(paths.map((p, i) => [p, readable[i]]));
   const ranks = [...listed].sort(takenFirst).map((f, i) => `(${literal(local.get(f.path))}, ${i})`).join(", ");
-  const k = ident(key);
-  await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, fabrik_rank) FROM (
+  const [{ column_type: keyType }] = await db.all(`SELECT column_type FROM (DESCRIBE SELECT ${ident(key)} FROM ${all})`);
+  const k = keyType === "VARCHAR" ? sameKey(ident(key)) : ident(key);
+  await db.run(`CREATE OR REPLACE TEMP VIEW ${ident(view)} AS SELECT * EXCLUDE (fabrik_file, file_row_number, fabrik_rank) FROM (
     SELECT r.*, k.fabrik_rank FROM ${all} r JOIN (VALUES ${ranks}) k(fabrik_path, fabrik_rank) ON r.fabrik_file = k.fabrik_path)
-    QUALIFY ${k} IS NULL OR row_number() OVER (PARTITION BY ${k} ORDER BY fabrik_rank) = 1`);
+    QUALIFY ${k} IS NULL OR row_number() OVER (PARTITION BY ${k} ORDER BY fabrik_rank, file_row_number DESC) = 1`);
   return { files: paths.length, paths };
 }
 
@@ -106,20 +122,44 @@ export function querySql(q, fields) {
   const known = name => { if (!types.has(name)) throw new Error(`${name} is not a field of ${q.object}. Its fields: ${[...types.keys()].join(", ")}.`); return ident(name); };
   const params = [];
   const param = value => { params.push(value); return `$${params.length}`; };
-  const as = (column, value) => /^[A-Z][A-Z0-9_ ]*(\(\d+(, ?\d+)?\))?$/.test(types.get(column)) ? `TRY_CAST(${param(value)} AS ${types.get(column)})` : param(value);
+  const scalar = type => /^[A-Z][A-Z0-9_ ]*(\(\d+(, ?\d+)?\))?$/.test(type);
+  const compared = (c, type, op, value) => {
+    const instants = held => {
+      const at = `TRY_CAST(${param(value)}::VARCHAR AS TIMESTAMPTZ)`;
+      if (!PLAIN_DAY.test(value)) return `${held} ${op} ${at}`;
+      const next = `${at} + INTERVAL 1 DAY`;
+      return { "=": `(${held} >= ${at} AND ${held} < ${next})`, "<": `${held} < ${at}`, "<=": `${held} < ${next}`, ">": `${held} >= ${next}`, ">=": `${held} >= ${at}` }[op];
+    };
+    if (isTimed(type)) return isTimeText(value) ? instants(`${c}::TIMESTAMPTZ`) : "false";
+    if (type === "VARCHAR") {
+      if (typeof value === "number") return `${numberOf(c)} ${op} ${param(value)}::DOUBLE`;
+      if (isUuidText(value)) return `lower(${c}) ${op} ${param(value.toLowerCase())}`;
+      const texts = `${c} ${op} ${param(String(value))}`;
+      return isTimeText(value) ? `coalesce(${instants(`(${instantOf(c)})`)}, ${texts})` : texts;
+    }
+    if (type === "BOOLEAN") return `${c}::VARCHAR ${op} ${param(String(value))}`;
+    if (/INT/.test(type) && String(value).length > LONGEST_BIGINT && /^-?\d+$/.test(String(value))) return `${c}::HUGEINT ${op} TRY_CAST(${param(String(value))} AS HUGEINT)`;
+    if (/INT/.test(type) && !/^-?\d+$/.test(String(value))) return `${c}::DOUBLE ${op} TRY_CAST(${param(value)} AS DOUBLE)`;
+    if (scalar(type)) return `${c} ${op} TRY_CAST(${param(value)} AS ${type})`;
+    return `${c}::VARCHAR ${op} ${param(String(value))}`;
+  };
   const where = q.filters.map(f => {
-    const c = known(f.column);
-    const plainColumn = /^[A-Z][A-Z0-9_ ]*(\(\d+(, ?\d+)?\))?$/.test(types.get(f.column)) ? c : `${c}::VARCHAR`;
-    const one = v => plainColumn === c ? as(f.column, v) : param(String(v));
+    const c = known(f.column), type = types.get(f.column);
+    const is = (op, value) => compared(c, type, op, value);
     switch (f.op) {
-      case "in": return `${plainColumn} IN (${f.value.map(one).join(", ")})`;
-      case "between": return `${plainColumn} BETWEEN ${one(f.value[0])} AND ${one(f.value[1])}`;
-      case "contains": return `contains(lower(${c}::VARCHAR), lower(${param(String(f.value))}))`;
-      case "!=": return `${plainColumn} <> ${one(f.value)}`;
-      default: return `${plainColumn} ${f.op} ${one(f.value)}`;
+      case "in": return `(${f.value.map(value => is("=", value)).join(" OR ")})`;
+      case "between": return `(${is(">=", f.value[0])} AND ${is("<=", f.value[1])})`;
+      case "contains": return `contains(lower(${textIn(c, type)}), lower(${param(String(f.value))}))`;
+      case "!=": return `(${c} IS NOT NULL AND NOT coalesce(${is("=", f.value)}, false))`;
+      default: return is(f.op, f.value);
     }
   });
-  const totals = q.totals.map(t => `${t.fn}(${t.column ? known(t.column) : "*"}) AS ${ident(totalName(t))}`);
+  const total = t => {
+    if (!t.column) return "count(*)";
+    const c = known(t.column), numbers = numbersIn(c, types.get(t.column));
+    return t.fn === "sum" ? `coalesce(sum(${numbers}), 0)` : t.fn === "avg" ? `avg(${numbers})` : `${t.fn}(${c})`;
+  };
+  const totals = q.totals.map(t => `${total(t)} AS ${ident(totalName(t))}`);
   const grouped = q.group.length > 0 || totals.length > 0;
   const shown = grouped ? [...q.group.map(known), ...totals] : (q.columns.length ? q.columns.map(known) : ["*"]);
   if (grouped && q.columns.some(c => !q.group.includes(c))) throw new Error("With group or totals, the answer's columns are the group's fields and the totals.");
@@ -144,7 +184,7 @@ export async function runQuery(query, { call, storage, db: given, open = openDat
   const db = given ?? await open();
   try {
     const own = (scope.objects ?? []).find(o => o?.name === q.object) ?? {};
-    const copies = await openCopies(db, storage, scope, q.object, "src", { key: q.versions === "all" ? null : scope.via === "feed" ? "key" : own.key ?? null });
+    const copies = await openCopies(db, storage, scope, q.object, "src", { jsonAsText: true, key: q.versions === "all" ? null : scope.via === "feed" ? "key" : own.key ?? null });
     const said = { system: scope.system ?? q.source, source: q.source, object: q.object, last_copy: lastCopy(scope, q.object) };
     if (!copies.files) return { ok: true, ...said, rows: [], row_count: 0, note: `${said.system} has no copy of ${q.object} yet.` };
     const fields = await db.all("SELECT column_name, column_type FROM (DESCRIBE src)");
@@ -171,25 +211,30 @@ export async function toParquet({ source, object, files, date, key }, { call, st
   const db = given ?? await open();
   const work = mkdtempSync(join(tmpdir(), "fabrik-parquet-"));
   try {
-    await db.run(`CREATE OR REPLACE TEMP TABLE incoming AS SELECT * FROM read_json(${literals(files)}, format = 'newline_delimited', union_by_name = true)`);
-    const columns = (await db.all("SELECT column_name FROM (DESCRIBE incoming)")).map(c => c.column_name);
+    await db.run(`CREATE OR REPLACE TEMP TABLE incoming AS SELECT * FROM read_json(${literals(files)}, format = 'newline_delimited', union_by_name = true, filename = 'fabrik_page')`);
+    const columns = (await db.all("SELECT column_name FROM (DESCRIBE incoming)")).map(c => c.column_name).filter(name => name !== "fabrik_page");
     if (date && !columns.includes(date)) return { ok: false, problem: `The rows have no field ${date}, the object's date. Name it with --date.` };
     if (key && !columns.includes(key)) return { ok: false, problem: `The rows have no field ${key}, the object's key. Name it with --key.` };
     const d = date ? ident(date) : null;
     const day = d ? `coalesce(strftime(coalesce(TRY_CAST(trim(${d}::VARCHAR, '"') AS TIMESTAMP),
       CASE WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 1e11 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE) / 1000)::TIMESTAMP
            WHEN TRY_CAST(${d}::VARCHAR AS DOUBLE) > 0 THEN to_timestamp(TRY_CAST(${d}::VARCHAR AS DOUBLE))::TIMESTAMP END), '%Y-%m-%d'), $1)` : "$1";
-    await db.run(`CREATE OR REPLACE TEMP TABLE dated AS SELECT *, ${day} AS fabrik_day FROM incoming`, [today]);
-    const days = (await db.all("SELECT fabrik_day AS day, count(*) AS rows FROM dated GROUP BY 1 ORDER BY 1 DESC")).filter(r => DAY.test(r.day));
-    const order = [d, key ? ident(key) : null].filter(Boolean);
+    await db.run(`CREATE OR REPLACE TEMP TABLE numbered AS SELECT * EXCLUDE (fabrik_page), ${day} AS fabrik_day,
+      list_position(${literals(files)}, fabrik_page) AS fabrik_page_no, row_number() OVER () AS fabrik_row FROM incoming`, [today]);
+    const newestLast = ["fabrik_page_no", d, "fabrik_row"].filter(Boolean);
+    const replaced = key ? `${ident(key)} IS NOT NULL AND row_number() OVER (PARTITION BY ${sameKey(`${ident(key)}::VARCHAR`)} ORDER BY ${newestLast.map(c => `${c} DESC NULLS LAST`).join(", ")}) > 1` : "false";
+    await db.run(`CREATE OR REPLACE TEMP TABLE dated AS SELECT *, ${replaced} AS fabrik_replaced FROM numbered`);
+    const parts = (await db.all("SELECT fabrik_day AS day, fabrik_replaced AS replaced, count(*) AS rows FROM dated GROUP BY 1, 2 ORDER BY 2 DESC, 1")).filter(r => DAY.test(r.day));
+    const order = [d, key ? ident(key) : null, "fabrik_row"].filter(Boolean);
     const paths = [];
     let rows = 0;
-    for (const { day, rows: n } of days) {
+    for (const { day, replaced, rows: n } of parts) {
       const taken = (await storage.list(scope.bucket, `${folder}${day}/`)).map(p => Number(/\/(\d+)\.parquet$/.exec(p)?.[1] ?? 0));
       const path = `${folder}${day}/${Math.max(0, ...taken) + 1}.parquet`;
       const out = join(work, `${day}.parquet`);
-      await db.run(`COPY (SELECT * EXCLUDE (fabrik_day) FROM dated WHERE fabrik_day = ${literal(day)}${order.length ? ` ORDER BY ${order.join(", ")}` : ""}) TO ${literal(out)} (FORMAT parquet, ROW_GROUP_SIZE ${ROW_GROUP_SIZE})`);
-      paths.push(await storage.upload(scope.bucket, path, readFileSync(out), "application/vnd.apache.parquet"));
+      await db.run(`COPY (SELECT * EXCLUDE (fabrik_day, fabrik_page_no, fabrik_row, fabrik_replaced) FROM dated WHERE fabrik_day = ${literal(day)} AND fabrik_replaced = ${replaced}
+        ORDER BY ${order.join(", ")}) TO ${literal(out)} (FORMAT parquet, ROW_GROUP_SIZE ${ROW_GROUP_SIZE})`);
+      paths.unshift(await storage.upload(scope.bucket, path, readFileSync(out), "application/vnd.apache.parquet"));
       rows += n;
     }
     const [span] = d ? await db.all(`SELECT max(${d})::VARCHAR AS newest, min(${d})::VARCHAR AS oldest FROM incoming`) : [{}];

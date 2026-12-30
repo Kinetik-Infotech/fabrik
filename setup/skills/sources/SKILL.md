@@ -199,6 +199,8 @@ A ringfenced system's term or field is approved as a new version of its own reco
 
 A row taken again with the same key replaces the one before: `query_copies` gives each key's newest row. `versions` `all` gives every row a copy took, for a question about what changed.
 
+A plain date in a filter, such as `2026-11-30`, covers that whole day in UTC, on a field of dates or of times. For one moment, give the time as well.
+
 ### Calendar questions
 
 A question about events, meetings, free time or a week is answered from fabrik's own calendar, as the calendar skill says. Never answer from a calendar connector's own list or search tools.
