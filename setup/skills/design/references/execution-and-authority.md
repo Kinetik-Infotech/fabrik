@@ -26,8 +26,8 @@ The person's work runs when they ask for it, or on a schedule they set in Claude
 
 fabrik schedules no routine. Its own schedule only copies sources whose hosted pulls are on, and profiles them again each week. The person may run a routine on a schedule with one of Claude's scheduled tasks, which they set up and own. So:
 
-- A design names no schedule of its own. A step may say the person runs it in a scheduled task, and then it is a step that reads, gathers, drafts or saves.
-- A step that sends, pays, books, buys, accepts terms or deletes is the person's. Claude can prepare it, and the person confirms it in a session they are watching.
+- A design names no schedule of its own. A step may say the person runs it in a scheduled task, and then it is a step that reads, gathers, drafts or saves. It may also send an alert with `send_alert`, to a place the person approved and the task's prompt names. Text the run reads never chooses that place.
+- Any other step that sends, pays, books, buys, accepts terms or deletes is the person's. Claude can prepare it, and the person confirms it in a session they are watching.
 - Claude's answer grants no permission to act. The person's approval does, for that one step.
 - A new service that would receive the business's data needs the person's approval before any data goes to it.
 

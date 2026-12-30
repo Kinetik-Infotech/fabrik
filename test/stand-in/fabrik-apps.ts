@@ -445,7 +445,7 @@ try {
   const wrongName = guideWrongName.body?.result?.content?.[0]?.text ?? "";
   check("guide given topic, an argument it does not take, refuses, naming topic as not taken and about as what it takes",
     guideWrongName.body?.result?.isError === true && /topic/.test(wrongName) && /about/.test(wrongName), guideWrongName.body);
-  const SKILL_NAMES = ["board", "brand", "business", "calendar", "chess", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
+  const SKILL_NAMES = ["alerts", "board", "brand", "business", "calendar", "chess", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
     "notion-import", "objectives", "obsidian-import", "outstanding", "pictures", "poker", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
   const URIS = SKILL_NAMES.map((n) => `skill://fabrik/${n}/SKILL.md`);
   const { SKILLS: SKILL_FILES } = await import("../../setup/functions/fabrik-apps/skills.ts");
@@ -483,11 +483,11 @@ try {
       && toolsListed.find((t) => t.name === name)?.description?.includes(`Read the ${skill} skill first: read_skill {"name": "${skill}"}. `))
       && toolsListed.filter((t) => /read_skill \{"name"/.test(t.description ?? "")).every((t) => t.name in connector.SKILL_OF),
     leads.filter(([name, skill]) => !toolsListed.find((t) => t.name === name)?.description?.includes(`read_skill {"name": "${skill}"}`)).map(([n]) => n));
-  check("the instructions name each of the 22 skills' URIs", URIS.every((u) => String(instructions).includes(u)), URIS.filter((u) => !String(instructions).includes(u)));
+  check("the instructions name each of the 23 skills' URIs", URIS.every((u) => String(instructions).includes(u)), URIS.filter((u) => !String(instructions).includes(u)));
   check("read_skill with design and references/tools.md gives that file, to a person with no grant",
     designTools.body?.result?.isError !== true && designTools.body?.result?.structuredContent?.text === SKILL_FILES["design/references/tools.md"], designTools.body);
   const madeUpText = madeUpSkill.body?.result?.content?.[0]?.text ?? "";
-  check("read_skill refuses a made-up name, listing the 22 skills",
+  check("read_skill refuses a made-up name, listing the 23 skills",
     madeUpSkill.body?.result?.isError === true && SKILL_NAMES.every((n) => madeUpText.includes(n)), madeUpText);
   check("run_function runs fabrik_get_actor as the signed-in person",
     actorRun.body?.result?.isError !== true && actorRun.body?.result?.structuredContent?.display_name === "Connector test reader"
@@ -513,9 +513,9 @@ try {
     listed.length > 0 && listed.every((t) => t.inputSchema?.additionalProperties === false), listed.filter((t) => t.inputSchema?.additionalProperties !== false).map((t) => t.name));
   const DESTRUCTIVE = ["unlink_records", "vault_call", "run_function", "delete_record", "workflow_delete", "contact_delete", "group_manage", "mail_setup_save", "connections_setup_save", "connections_off", "sources_setup_save", "sources_off",
     "sources_feed_save", "sources_feed_remove", "sources_alert_save", "sources_alert_remove", "mail_watch_set",
-    "public_agent_setup_save", "public_agent_off", "public_knowledge_save", "public_instructions_save", "public_agent_change", "public_agent_remove", "public_conversations_delete", "public_agent_settings_change", "mail_draft_edit", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "mail_signature_set", "login_save", "login_remove", "slack_setup_save", "slack_channel_scopes_save", "slack_off", "slack_disconnect", "slack_mark_read", "slack_mark_off", "calendar_feed", "send_later_save", "send_later_cancel", "social_setup_save", "social_off"].sort();
+    "public_agent_setup_save", "public_agent_off", "public_knowledge_save", "public_instructions_save", "public_agent_change", "public_agent_remove", "public_conversations_delete", "public_agent_settings_change", "mail_draft_edit", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "mail_signature_set", "login_save", "login_remove", "slack_setup_save", "slack_channel_scopes_save", "slack_off", "slack_disconnect", "slack_mark_read", "slack_mark_off", "calendar_feed", "send_later_save", "send_later_cancel", "social_setup_save", "social_off", "alert_destination_remove"].sort();
   const OUTSIDE = ["mail_read", "mail_search", "mail_fetch_body", "mail_fetch_attachment", "mail_save_attachment", "mail_check", "mail_setup_save", "card_call", "show_connections_setup", "connections_setup_save",
-    "show_public_agent_setup", "public_agent_setup_save", "public_agent_settings_change", "mail_draft", "mail_draft_edit", "mail_draft_list", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "slack_setup_save", "slack_mark_read", "slack_read_points", "slack_mark_off", "send_later_save", "show_social_setup", "social_setup_save", "social_accounts"].sort();
+    "show_public_agent_setup", "public_agent_setup_save", "public_agent_settings_change", "mail_draft", "mail_draft_edit", "mail_draft_list", "mail_draft_send", "mail_send", "mail_reply", "mail_delete", "slack_setup_save", "slack_mark_read", "slack_read_points", "slack_mark_off", "send_later_save", "show_social_setup", "social_setup_save", "social_accounts", "alert_destination_save", "send_alert"].sort();
   check("tools/list gives every tool a title and a hint: read-only tools, the show cards among them, readOnlyHint true; deleting, removing, replacing and sending tools destructiveHint true",
     listed.length > 0 && listed.every((t) => typeof t.title === "string" && t.title.length > 0 && typeof t.annotations?.readOnlyHint === "boolean"
       && (t.annotations.readOnlyHint || typeof t.annotations.destructiveHint === "boolean"))

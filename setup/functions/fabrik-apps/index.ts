@@ -16,6 +16,7 @@ import { VOICE_TOOLS } from "./voice.ts";
 import { attachmentBytes, MAIL_TOOLS } from "./mail.ts";
 import { MAIL_SEND_TOOLS } from "./mail-send.ts";
 import { SEND_LATER_TOOLS } from "./send-later.ts";
+import { ALERT_TOOLS } from "./alerts.ts";
 import { CONNECTIONS_TOOLS } from "./connections.ts";
 import { SOURCES_TOOLS } from "./sources.ts";
 import { CALENDAR_TOOLS } from "./calendar.ts";
@@ -405,7 +406,7 @@ const INSTRUCTIONS_TEXT = "{{product}} is the person's knowledge base in their S
   "The person's work runs when they ask for it, or on a schedule they set in Claude. While they're signed in, their computer also helps with {{product}}'s own jobs, " +
   "but only in scopes they may change. Act only on what they ask. " +
   "{{product}} maps their connected systems on its own, and says what it saved. Save the tasks and notes of an objective they approved without asking. Before any other save, a send, a link or a deletion, show them what will change and wait for their approval. In a scheduled run, where " +
-  "no one can approve, do only the reads, drafts and saves its prompt names, and leave anything that sends, pays, books or deletes for the person. " +
+  "no one can approve, do only the reads, drafts and saves its prompt names, and send_alert where it says. Leave anything else that sends, pays, books or deletes for the person. " +
   "Never ask for a password: the person types one only on {{product}}'s own sign-in page or card. " +
   "Answer a question about their records only from what {{product}}'s tools return. " +
   "For a customer, supplier or person they name, as in \"show me everything about\" or \"who is\", go to {{product}} first. " +
@@ -513,6 +514,7 @@ export const TOOLS: Tool[] = [
   ...PUBLIC_AGENT_TOOLS,
   ...SOCIAL_TOOLS,
   ...SLACK_TOOLS,
+  ...ALERT_TOOLS,
   ...LOGIN_TOOLS,
   ...HOME_TOOLS,
   ...HELP_TOOLS,
