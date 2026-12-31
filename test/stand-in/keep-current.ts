@@ -2,6 +2,7 @@ import postgres from "npm:postgres@3.4.9";
 import { createHash, createHmac } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { Document, Packer, Paragraph } from "npm:docx@9.7.2";
+import { occurrencesBetween } from "../../setup/functions/_shared/ical/calendar.ts";
 import { startFakeImap, type Folder } from "./fake-imap.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
@@ -387,6 +388,112 @@ try {
   const [feedRow] = await sql`select etag, sha256 is not null as hashed, events, last_error from fabrik_private.calendar_feed where label = 'work'`;
   check("the feed keeps its ETag, its SHA-256 and how many events it holds", feedRow?.etag === '"v2"' && feedRow.hashed && feedRow.events === 3 && feedRow.last_error === null, feedRow);
   check("no reply holds the feed's address", !JSON.stringify([copied, notModified, sameBody, fewer]).includes(FEED));
+  const withEvents = (events: string[][]) => ICS(false).replace("END:VCALENDAR", [...events.flatMap((e) => ["BEGIN:VEVENT", "DTSTAMP:20261101T000000Z", ...e, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n"));
+  const inFeed = async () => (await sql`select count(*)::int as n from fabrik.calendar_event e join fabrik.calendar c using (calendar_id) where c.imported_from = 'calendar_work' and e.deleted_at is null`)[0].n;
+  const many = (last: string) => withEvents(Array.from({ length: 2100 }, (_, i) => [`UID:tasting-${i}@example.test`, "DTSTART:20300107T090000Z", "DTEND:20300107T093000Z", `SUMMARY:${i === 2099 ? last : "Open tasting"}`]));
+  const beforeMany = await inFeed();
+  await sql.unsafe(`set role fabrik_owner; create function fabrik_private.stops_import() returns trigger language plpgsql as $$ begin raise exception 'stopped part way'; end $$;
+    create trigger stops_import before insert on fabrik.calendar_event for each row when (new.summary = 'Stops here') execute function fabrik_private.stops_import(); reset role`);
+  body = many("Stops here"); etag = '"m1"';
+  const stopped = await watch("calendar"), afterStop = await inFeed();
+  await sql.unsafe("set role fabrik_owner; drop trigger stops_import on fabrik.calendar_event; drop function fabrik_private.stops_import(); reset role");
+  body = many("Open tasting"); etag = '"m2"';
+  const resumed = await watch("calendar"), afterMany = await inFeed();
+  check("a feed that stops part way through leaves the shared calendar as it was, and the next run reads it whole",
+    stopped.calendars?.[0]?.ok === false && afterStop === beforeMany && resumed.calendars?.[0]?.ok === true && afterMany === beforeMany + 2100, { stopped, resumed, beforeMany, afterStop, afterMany });
+
+  const market = ["UID:market@example.test", "DTSTART:20270201T090000Z", "DTEND:20270201T100000Z", "RRULE:FREQ=WEEKLY;COUNT=3", "SUMMARY:Market day"];
+  const marketMoved = ["UID:market@example.test", "RECURRENCE-ID:20270208T090000Z", "DTSTART:20270209T090000Z", "DTEND:20270209T100000Z", "SUMMARY:Market day, moved"];
+  const marketDays = async () => {
+    const got = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_calendar_events('2027-01-30', '2027-03-01', null, 'market') as r`).then((r: any) => r[0].r);
+    return JSON.stringify(occurrencesBetween(got.events, got.calendars, "2027-01-30T00:00:00Z", "2027-03-01T00:00:00Z").occurrences.map((o) => `${o.summary} ${o.start.slice(0, 10)}`));
+  };
+  const market3 = JSON.stringify(["Market day 2027-02-01", "Market day, moved 2027-02-09", "Market day 2027-02-15"]);
+  body = withEvents([market, marketMoved]); etag = '"s1"';
+  await watch("calendar");
+  const whole = await marketDays();
+  body = withEvents([market]); etag = '"s1b"';
+  await watch("calendar");
+  const undone = await marketDays();
+  body = withEvents([market, marketMoved]); etag = '"s1c"';
+  await watch("calendar");
+  const again = await marketDays();
+  check("a change to one occurrence that a feed drops goes, its series given as it was, and comes back when the feed gives it again",
+    whole === market3 && undone === JSON.stringify(["Market day 2027-02-01", "Market day 2027-02-08", "Market day 2027-02-15"]) && again === market3, { whole, undone, again });
+  body = withEvents([marketMoved]); etag = '"s2"';
+  const single = await watch("calendar"), alone = await marketDays();
+  body = withEvents([market, marketMoved]); etag = '"s3"';
+  await watch("calendar");
+  const returned = await marketDays();
+  check("a series a feed no longer gives goes, though the feed still gives one of its occurrences, and comes back when the feed gives it again",
+    whole === market3 && alone === JSON.stringify(["Market day, moved 2027-02-09"]) && returned === market3, { whole, alone, returned, single: single.calendars?.[0] });
+
+  const stall = ["UID:stall@example.test", "DTSTART;TZID=Europe/London:20270301T090000", "DTEND;TZID=Europe/London:20270301T100000", "RRULE:FREQ=WEEKLY;COUNT=4", "SUMMARY:Stall"];
+  const stallMoved = ["UID:stall@example.test", "RECURRENCE-ID;TZID=Europe/London:20270308T090000", "DTSTART;TZID=Europe/London:20270309T150000", "DTEND;TZID=Europe/London:20270309T160000", "SUMMARY:Stall, feed"];
+  let stallTag = 0;
+  const giveStall = async (...events: string[][]) => { body = withEvents([...events, [`UID:marker-${++stallTag}@example.test`, "DTSTART:20300101T090000Z", "SUMMARY:Marker"]]); etag = `"st${stallTag}"`; return (await watch("calendar")).calendars?.[0]; };
+  const stallDays = async () => {
+    const got = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_calendar_events('2027-02-25', '2027-04-01', null, 'stall') as r`).then((r: any) => r[0].r);
+    return occurrencesBetween(got.events, got.calendars, "2027-02-25T00:00:00Z", "2027-04-01T00:00:00Z").occurrences.map((o) => `${o.summary} ${o.start_local.slice(5, 16)}`).join(" | ");
+  };
+  const change = (event: Record<string, unknown>) => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_save(${tx.json({ uid: "stall@example.test", ...event } as never)}, false) as r`);
+  const callOff = (at: string) => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_cancel('stall@example.test', ${at}, false, null, null) as r`);
+  await giveStall(stall, stallMoved);
+  await callOff("2027-03-15T09:00");
+  await change({ recurrence_id: "2027-03-22T09:00", summary: "Stall, mine" });
+  await giveStall(stall, stallMoved);
+  const keptMine = await stallDays();
+  check("an occurrence of a feed's series that a person changed or cancelled stays so when the feed is copied again",
+    keptMine === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T09:00", keptMine);
+  await change({ dtstart: "2027-03-01T11:00" });
+  await giveStall(stall, stallMoved);
+  const movedMine = await stallDays();
+  await giveStall([...stall, "SEQUENCE:9"], stallMoved);
+  const feedAgain = await stallDays();
+  check("a feed's series a person moved shows no occurrence twice when the feed is copied again, and a newer version of it takes the person's changes back to its own time",
+    movedMine === "Stall 03-01T11:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T11:00" && feedAgain === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T09:00", { movedMine, feedAgain });
+  await giveStall(["UID:other@example.test", "DTSTART:20300101T090000Z", "SUMMARY:Other"]);
+  await giveStall(stall, stallMoved);
+  await giveStall(stall);
+  await change({ recurrence_id: "2027-03-08T09:00", summary: "Stall, mine again" });
+  const changedAgain = await stallDays();
+  await giveStall(["UID:other@example.test", "DTSTART:20300101T090000Z", "SUMMARY:Other"]);
+  await giveStall(stall, stallMoved);
+  await giveStall(stall);
+  await callOff("2027-03-08T09:00");
+  const calledOff = await stallDays();
+  check("an occurrence whose change the feed dropped can be changed and cancelled again by a person",
+    changedAgain.includes("Stall, mine again 03-08T09:00") && !calledOff.includes("03-08") && !calledOff.includes("03-09"), { changedAgain, calledOff });
+  const fair = { uid: "fair@example.test", dtstart: "2027-04-05T09:00", dtend: "2027-04-05T10:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", summary: "Fair" };
+  const fairMoved = (zone: string) => ({ uid: "fair@example.test", recurrence_id: "2027-04-12T09:00", dtstart: "2027-04-13T09:00", dtend: "2027-04-13T10:00", tzid: zone, summary: "Fair, moved" });
+  const giveFair = (zone: string) => sql`select fabrik_private.calendar_feed_import('calendar_fair', 'systems', 'Fair', ${sql.json([fair, fairMoved(zone)] as never)}, array['fair@example.test']) as r`.then((r: any) => r[0].r);
+  const fairDays = async () => {
+    const got = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_calendar_events('2027-04-01', '2027-05-01', null, 'fair') as r`).then((r: any) => r[0].r);
+    return occurrencesBetween(got.events, got.calendars, "2027-04-01T00:00:00Z", "2027-05-01T00:00:00Z").occurrences.map((o) => `${o.summary} ${o.start_local.slice(5, 10)}`).join(" | ");
+  };
+  await giveFair("Europe/London");
+  const fairBefore = await fairDays();
+  const unread = await giveFair("Nowhere/Land");
+  const fairAfter = await fairDays();
+  check("a change to one occurrence that a feed gives in a zone fabrik doesn't know is refused, and the change stored before stays",
+    fairBefore === "Fair 04-05 | Fair, moved 04-13 | Fair 04-19" && fairAfter === fairBefore && unread?.refused?.length === 1 && unread.removed === 0, { fairBefore, fairAfter, unread });
+  const lotDay = (i: number) => new Date(Date.UTC(2041, 0, 1 + i)).toISOString().slice(0, 10);
+  const lots = (zone: string) => [{ uid: "lots@example.test", dtstart: "2041-01-01T09:00", tzid: "Europe/London", rrule: "FREQ=DAILY", summary: "Lots" },
+    ...Array.from({ length: 1999 }, (_, i) => ({ uid: "lots@example.test", recurrence_id: `${lotDay(i)}T09:00`, dtstart: `${lotDay(i)}T10:00`, tzid: zone, summary: "Lots, moved" }))];
+  const giveLots = (zone: string) => sql`select fabrik_private.calendar_feed_import('calendar_lots', 'systems', 'Lots', ${sql.json(lots(zone) as never)}, array['lots@example.test']) as r`.then((r: any) => r[0].r);
+  const lotsGiven = await giveLots("Europe/London");
+  const lotsBegan = Date.now();
+  const lotsUnread = await giveLots("Nowhere/Land");
+  const lotsTook = Date.now() - lotsBegan;
+  const [{ lotsHeld }] = await sql`select count(*)::int as "lotsHeld" from fabrik.calendar_event where uid = 'lots@example.test' and recurrence_id is not null and deleted_at is null`;
+  check("a feed whose 1,999 changes to one event are all refused keeps the changes stored before, within 30 seconds",
+    lotsGiven?.added === 2000 && lotsUnread?.refused?.length === 1999 && lotsUnread.removed === 0 && lotsHeld === 1999 && lotsTook < 30_000,
+    { added: lotsGiven?.added, refused: lotsUnread?.refused?.length, removed: lotsUnread?.removed, lotsHeld, lotsTook });
+  const many2 = Array.from({ length: 2001 }, (_, i) => { const d = new Date(Date.UTC(2040, 0, 2 + i)).toISOString().slice(0, 10).replaceAll("-", ""); return ["UID:daily@example.test", `RECURRENCE-ID:${d}T090000Z`, `DTSTART:${d}T100000Z`, "SUMMARY:Daily, moved"]; });
+  const crowded = await giveStall(...many2, ["UID:daily@example.test", "DTSTART:20400101T090000Z", "RRULE:FREQ=DAILY", "SUMMARY:Daily"]);
+  const [{ daily }] = await sql`select count(*)::int as daily from fabrik.calendar_event where uid = 'daily@example.test' and recurrence_id is null and deleted_at is null`;
+  check("a series the feed gives after more than 2000 changes to it is copied, and the changes over 2000 are counted as refused", crowded?.ok === true && daily === 1 && crowded.calendar.refused === 2, { crowded, daily });
+
   body = ICS(true).split("END:VCALENDAR")[0].slice(0, -40); etag = '"v3"';
   calendarUploads = uploads.length;
   const removedBefore = removed.length;

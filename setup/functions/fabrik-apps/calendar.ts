@@ -4,6 +4,7 @@ import { issuePass, passHolds } from "./connections.ts";
 import { appTool, cardUri, doneBox, withCardData } from "./cards.ts";
 import { objectPath } from "./ported.ts";
 import { addDays, dateIn, importFromIcal, importFromRow, type ImportEvent, midnightIn, occurrencesBetween, type StoredCalendar, type StoredEvent } from "../_shared/ical/calendar.ts";
+import { normaliseInstant } from "../_shared/ical/instant.ts";
 
 const MOST_EVENTS = 500;
 const IMPORT_BATCH = 2000;
@@ -24,7 +25,11 @@ async function hosted(ctx: Ctx, fn: string, args: unknown): Promise<{ status: nu
   return { status: res.status, body: body && typeof body === "object" ? body : null };
 }
 
-const momentOf = (v: string, zone: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) ? midnightIn(v, zone) : Date.parse(v);
+function momentOf(v: string, zone: string): number {
+  const t = v.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return midnightIn(t, zone);
+  try { return Date.parse(normaliseInstant(/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(t) ? `${t}:00` : t, zone)); } catch { return NaN; }
+}
 
 const ownZone = (cals: StoredCalendar[]) => cals.find((c) => c.own)?.tzid ?? "UTC";
 
@@ -141,8 +146,8 @@ const calendarTool = tool({
     "The first time it runs it imports the person's calendar copies, made through a connector, into their own calendar, and says so. " +
     "Call it for every calendar question, in place of a calendar connector's own list or search tools: answer from what it gives.",
   input: z.object({
-    from: z.string().min(10).max(40).optional().describe("The first moment, as a date, read in the zone of the person's own calendar, or an ISO time. Now when left out."),
-    to: z.string().min(10).max(40).optional().describe("The moment after the last, as a date or an ISO time. 7 days after from when left out."),
+    from: z.string().min(10).max(40).optional().describe("The first moment, as a date or an ISO time, read in the zone of the person's own calendar unless the time has an offset. Now when left out."),
+    to: z.string().min(10).max(40).optional().describe("The moment after the last, as from is given. 7 days after from when left out."),
     calendars: z.array(z.string().min(1)).max(20).optional().describe("Only these calendars, by name or calendar_id. Every calendar the person reads when left out."),
     words: z.string().max(200).optional().describe("Only events whose summary, place, description or people hold every word."),
   }),
@@ -197,6 +202,44 @@ function eventOf(a: Fields): Record<string, unknown> {
 const INVITE = "When the event has attendees, offer to send them the invitation from the person's fabrik mailbox: mail_send with invitation " +
   "{ uid }, whose organizer is that mailbox's From address.";
 
+const OWN_DETAILS = ["summary", "end", "duration", "location", "description", "url", "categories", "busy", "tentative", "organizer", "attendees", "alarms"];
+
+function offRepeat(e: StoredEvent): string | null {
+  if (!e.rrule) return null;
+  const start = Date.parse(e.dtstart);
+  const { occurrences, problems } = occurrencesBetween([{ ...e, status: "confirmed", exdate: [], exdate_local: [] }], [], new Date(start).toISOString(), new Date(start + 1000).toISOString());
+  if (problems.length || occurrences.some((o) => Date.parse(o.start) === start)) return null;
+  if (/(^|;)UNTIL=/.test(e.rrule) && !offRepeat({ ...e, rrule: e.rrule.replace(/(^|;)UNTIL=[^;]*/, "") })) {
+    return "The event starts after its repeat ends. Give an earlier start, or a repeat with a later UNTIL.";
+  }
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: e.tzid, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(start));
+  return `The event starts on ${day}, a day it does not repeat on. Give a start on a day it repeats on, or a repeat that takes in that day.`;
+}
+
+async function saveEvent(ctx: Ctx, event: Record<string, unknown>, a: Fields & { preview?: boolean; uid?: string; recurrence_id?: string; calendar?: string }): Promise<Result> {
+  const save = (p_preview: boolean) => call(ctx, "fabrik_event_save", { p_event: event, p_preview });
+  const checks = !a.recurrence_id && (a.start !== undefined || a.repeat !== undefined || a.tzid !== undefined || a.all_day !== undefined);
+  if (!checks && !a.preview) return await save(false);
+  const shown = await save(true);
+  const after = (shown.structuredContent as { after?: StoredEvent } | undefined)?.after;
+  if (shown.isError || !after) return shown;
+  const problem = checks ? offRepeat(after) : null;
+  if (problem) return refused(problem);
+  if (!a.preview) return await save(false);
+  if (!a.uid || a.recurrence_id || !(after.rrule || after.rdate.length)) return shown;
+  const notes: string[] = [];
+  const counts = shown.structuredContent as { changed_occurrences_moved?: number; changed_occurrences_dropped?: number };
+  const moves = Number(counts.changed_occurrences_moved ?? 0), drops = Number(counts.changed_occurrences_dropped ?? 0);
+  if (moves) notes.push(moves === 1 ? "The occurrence changed or cancelled on its own moves with it." : `The ${moves} occurrences changed or cancelled on their own move with it.`);
+  if (drops) notes.push(drops === 1 ? "The occurrence changed on its own that the event no longer gives goes." : `The ${drops} occurrences changed on their own that the event no longer gives go.`);
+  if (Object.keys(a).some((k) => OWN_DETAILS.includes(k) && a[k as keyof Fields] !== undefined)) {
+    const held = await rpc(ctx, "fabrik_calendar_event", { p_uid: a.uid, p_calendar: a.calendar ?? null });
+    const apart = ((held?.events ?? []) as StoredEvent[]).filter((e) => e.recurrence_id !== null && e.status !== "cancelled").length - drops;
+    if (apart > 0) notes.push(apart === 1 ? "The occurrence changed on its own keeps its own details." : `The ${apart} occurrences changed on their own keep their own details.`);
+  }
+  return notes.length ? answer({ ...shown.structuredContent, note: notes.join(" ") }) : shown;
+}
+
 const eventCreate = tool({
   name: "event_create",
   description: "Add an event to one of fabrik's calendars: the person's own, or a shared one they change. " + APPROVAL + " " + INVITE,
@@ -204,7 +247,7 @@ const eventCreate = tool({
     calendar: z.string().min(1).optional().describe("The calendar, by name or calendar_id, as calendar gives it. The person's own when left out."),
     ...fields, summary: z.string().min(1).max(1000), start: fields.start.unwrap(), reason, preview,
   }),
-  run: (ctx, a) => call(ctx, "fabrik_event_save", { p_event: { ...eventOf(a), ...(a.calendar ? { calendar: a.calendar } : {}), reason: a.reason ?? null }, p_preview: a.preview ?? false }),
+  run: (ctx, a) => saveEvent(ctx, { ...eventOf(a), ...(a.calendar ? { calendar: a.calendar } : {}), reason: a.reason ?? null }, a),
 });
 
 const eventUpdate = tool({
@@ -217,8 +260,8 @@ const eventUpdate = tool({
     calendar: z.string().min(1).optional().describe("The calendar that holds it, when the same uid is in more than one."),
     ...fields, reason, preview,
   }),
-  run: (ctx, a) => call(ctx, "fabrik_event_save", { p_event: { ...eventOf(a), uid: a.uid, ...(a.recurrence_id ? { recurrence_id: a.recurrence_id } : {}),
-    ...(a.calendar ? { calendar: a.calendar } : {}), reason: a.reason ?? null }, p_preview: a.preview ?? false }),
+  run: (ctx, a) => saveEvent(ctx, { ...eventOf(a), uid: a.uid, ...(a.recurrence_id ? { recurrence_id: a.recurrence_id } : {}),
+    ...(a.calendar ? { calendar: a.calendar } : {}), reason: a.reason ?? null }, a),
 });
 
 const eventCancel = tool({
