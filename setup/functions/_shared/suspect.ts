@@ -140,7 +140,7 @@ export function topResults(headers: MailFacts["headers"]): Record<string, string
 
 export function provenDomain(headers: MailFacts["headers"] | null | undefined): string | null {
   const top = (headers ?? []).find((h) => h.key === "authentication-results");
-  if (!top || !top.value.includes(";") || top.value.includes('"')) return null;
+  if (!top || !top.value.includes(";") || /["\\]/.test(top.value)) return null;
   let body = top.value.slice(top.value.indexOf(";") + 1);
   for (let before = ""; before !== body;) { before = body; body = body.replace(/\([^()]*\)/g, " "); }
   if (/[()]/.test(body)) return null;

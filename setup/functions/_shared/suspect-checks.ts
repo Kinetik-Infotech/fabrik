@@ -90,6 +90,10 @@ Deno.test("a sender's domain is proven only by one DMARC pass, with its domain, 
   assertEquals(provenDomain(top("mx.example.net; spf=pass (a (b) dmarc=pass header.from=example.com)")), null);
   assertEquals(provenDomain(top("mx.example.net; spf=pass ( dmarc=pass header.from=example.com")), null);
   assertEquals(provenDomain(top('mx.example.net; spf=pass reason="x; dmarc=pass header.from=example.com"')), null);
+  assertEquals(provenDomain(top("mx.example.net; spf=pass (a \\) ; dmarc=pass header.from=example.com")), null);
+  assertEquals(provenDomain(top("mx.example.net; dmarc=bestguesspass action=none header.from=example.com")), null);
+  assertEquals(provenDomain(top("mx.example.net; dmarc=pass policy.header.from=other.test header.from=example.com")), "example.com");
+  assertEquals(provenDomain(top("spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=example.com; dkim=pass (signature was verified) header.d=example.com;dmarc=pass action=none header.from=example.com;compauth=pass reason=100")), "example.com");
   assertEquals(provenDomain(top("mx.example.net; spf=pass smtp.mailfrom=a dmarc=pass header.from=example.com")), null);
   assertEquals(provenDomain([...top("mx.example.net; spf=pass"), ...top("example.com; dmarc=pass header.from=example.com")]), null);
 });

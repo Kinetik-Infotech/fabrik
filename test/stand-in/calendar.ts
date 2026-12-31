@@ -438,6 +438,23 @@ try {
     check("skipping the start of an occurrence changed on its own drops it, and leaves the others as they were",
       same(skipped.seen, [0, 1]) && same(skipped.saved, [0, 1]) && skipped.shown === "Skips 05-07T09:00 | Skips, third 05-21T09:00 | Skips 05-28T09:00" && skipped.stored === "Skips, second gone 1 2 | Skips, third 0 1", skipped);
   }
+  const twiceDaily = async (label: string, change: Record<string, unknown>) => {
+    const uid = `twice-daily-${label}@bakery.example`;
+    await as(ann, "fabrik_events_import", [rota, [
+      { uid, summary: "Twice daily", dtstart: "2029-07-02T09:00", dtend: "2029-07-02T09:30", tzid: "Europe/London", rrule: "FREQ=DAILY;BYHOUR=9,15;COUNT=10" },
+      { uid, recurrence_id: "2029-07-03T15:00", summary: "Twice daily, afternoon", dtstart: "2029-07-03T15:00", dtend: "2029-07-03T15:30", tzid: "Europe/London" },
+      { uid, recurrence_id: "2029-07-04T09:00", summary: "Twice daily, morning", dtstart: "2029-07-04T09:00", dtend: "2029-07-04T09:30", tzid: "Europe/London" }], false, false]);
+    const seen = await as(ann, "fabrik_event_save", [{ uid, ...change }, true]);
+    const saved = await as(ann, "fabrik_event_save", [{ uid, ...change }, false]);
+    const rows = (await sql`select to_char(e.recurrence_id at time zone 'Europe/London', 'MM-DD"T"HH24:MI') as rid, e.deleted_at is null as live, e.sequence
+      from fabrik.calendar_event e where e.uid = ${uid} and e.recurrence_id is not null order by e.recurrence_id`).map((x: any) => `${x.rid} ${x.live ? "kept" : "gone"} s${x.sequence}`).join(", ");
+    return `seen ${seen.changed_occurrences_moved}/${seen.changed_occurrences_dropped} saved ${saved.changed_occurrences_moved}/${saved.changed_occurrences_dropped}; ${rows}`;
+  };
+  const twiceDailySkip = await twiceDaily("skip", { exdate: ["2029-07-08T09:00"] });
+  const twiceDailyLater = await twiceDaily("later", { dtstart: "2029-07-02T10:00", dtend: "2029-07-02T10:30" });
+  check("an imported event whose rule fabrik can't read keeps an occurrence changed on its own at another time of day, when another start is skipped and when the event moves",
+    twiceDailySkip === "seen 0/0 saved 0/0; 07-03T15:00 kept s0, 07-04T09:00 kept s0" && twiceDailyLater === "seen 2/0 saved 2/0; 07-03T16:00 kept s1, 07-04T10:00 kept s1",
+    { twiceDailySkip, twiceDailyLater });
   const skipped = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Skipped", dtstart: "2027-03-21T01:30", dtend: "2027-03-21T02:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", exdate: ["2027-03-28T01:30"] }, false])).event.uid;
   const skippedDays = (await week(ann, "2027-03-20", "2027-04-10", [rota])).occurrences.filter((o) => o.uid === skipped).map((o) => o.start_local.slice(5, 16)).join(" | ");
   check("a start skipped in the hour the clocks skip stays skipped", skippedDays === "03-21T01:30 | 04-04T01:30", skippedDays);

@@ -49,7 +49,7 @@ Each change is kept with the event's earlier version and the person's `reason`, 
 
 An event's `attendees` lists the people invited, each with an `email`. `organizer` is the person's own fabrik mailbox's From address. To send the invitations, the agent drafts an email with `mail_draft`, with `invitation` `{ uid, method: "request" }`, to the attendees. It sends it with `mail_send` once the person approves. Each guest's calendar then shows the invitation with Accept and Decline. A change is sent the same way, and a cancelling with `method` `"cancel"`.
 
-When a guest answers, the reply reaches the mailbox, and fabrik marks the guest accepted, declined or tentative. It marks an answer only from a reply the mail server says passed DMARC. `calendar` gives each attendee's `partstat`.
+When a guest answers, the reply reaches the mailbox, and fabrik marks the guest accepted, declined or tentative. It marks an answer only from a reply the mail server says passed DMARC for the guest's own domain. `calendar` gives each attendee's `partstat`.
 
 ## 5. Shared calendars
 

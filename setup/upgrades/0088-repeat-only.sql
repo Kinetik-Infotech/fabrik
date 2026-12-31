@@ -1,12 +1,12 @@
 -- 0088-repeat-only
 -- base: 92c3671
--- redeploy: fabrik-apps
+-- redeploy: source-watch, source-pull, fabrik-apps
 
 set role fabrik_owner;
 create or replace function fabrik_private.move_occurrences(series fabrik.calendar_event, n fabrik.calendar_event, p_actor uuid, p_by text, p_reason text) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare r record; was fabrik.calendar_event; o fabrik.calendar_event; live boolean; off boolean; moved integer:=0; dropped integer:=0;
- ends timestamptz; asked boolean:=false; gone fabrik.calendar_event;
+ ends timestamptz; asked boolean:=false; gone fabrik.calendar_event; given boolean;
 begin
  for r in select x.event_id from (select q.event_id,q.recurrence_id as old_id,fabrik_private.moved_start(q.recurrence_id,series,n) as new_id from fabrik.calendar_event q
    where q.calendar_id=series.calendar_id and q.uid=series.uid and q.recurrence_id is not null and (p_by is null or fabrik_private.person_changed(q.event_id))) x
@@ -15,10 +15,11 @@ begin
   select * into was from fabrik.calendar_event q where q.event_id=r.event_id;
   o:=fabrik_private.moved_occurrence(was,series,n);
   live:=was.deleted_at is null;
+  given:=fabrik_private.rule_gives(n,(o.recurrence_id at time zone n.tzid)::date);
   off:=(n.rrule is null and cardinality(n.rdate)=0) or o.recurrence_id=any(n.exdate) or (not o.recurrence_id=n.dtstart and not o.recurrence_id=any(n.rdate) and (o.recurrence_id<n.dtstart
-   or coalesce(o.recurrence_id>ends,false) or not coalesce(fabrik_private.rule_gives(n,(o.recurrence_id at time zone n.tzid)::date),true)
-   or not ((o.recurrence_id at time zone n.tzid)::time=(n.dtstart at time zone n.tzid)::time
-    or ((o.recurrence_id at time zone n.tzid)::date+(n.dtstart at time zone n.tzid)::time) at time zone n.tzid=o.recurrence_id)));
+   or coalesce(o.recurrence_id>ends,false) or not coalesce(given,true)
+   or (given is not null and not ((o.recurrence_id at time zone n.tzid)::time=(n.dtstart at time zone n.tzid)::time
+    or ((o.recurrence_id at time zone n.tzid)::date+(n.dtstart at time zone n.tzid)::time) at time zone n.tzid=o.recurrence_id))));
   if (not off or not live) and o.recurrence_id=was.recurrence_id and (n.dtstart,n.tzid,n.all_day) is not distinct from (series.dtstart,series.tzid,series.all_day) then continue; end if;
   if live and off then o.deleted_at:=clock_timestamp(); end if;
   begin
