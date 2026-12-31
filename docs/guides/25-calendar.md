@@ -34,7 +34,7 @@ To change one time, name it, such as "Move next Monday's team call to 10:00". To
 
 Name the people to invite when you add the event, with their email addresses. Claude drafts the invitation as an email from your fabrik mailbox, and sends it once you approve. Each person's calendar shows the invitation with Accept and Decline. You need a fabrik mailbox that sends email, as [Email](10-email.md) explains.
 
-When someone answers, fabrik marks them as accepted, declined or maybe. It marks an answer only when your mail server says the reply passed DMARC for the guest's own domain, the check that it really comes from there. Any other answer stays in the mailbox for you to read. Ask Claude who is coming. When you change or cancel the event, ask Claude to send the change to the people invited.
+When someone answers, fabrik marks them as accepted, declined or maybe. It marks an answer only when your mail server says the reply passed DMARC for the guest's own domain. DMARC is the check that an email really comes from its sender's domain. Any other answer stays in the mailbox for you to read. Ask Claude who is coming. When you change or cancel the event, ask Claude to send the change to the people invited.
 
 ## 5. Seeing the calendar in Google, Apple or Outlook
 
