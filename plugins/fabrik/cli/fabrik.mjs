@@ -40,7 +40,7 @@ export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <
        node fabrik.mjs chat-page [--domain <address>] [--project <ref> --email <email>]
        node fabrik.mjs embed [--project <ref> --email <email>]
        node fabrik.mjs work [--project <ref> --email <email>]
-       node fabrik.mjs listen chess|poker <game_id> [--project <ref> --email <email>]
+       node fabrik.mjs listen chess|poker <game_id> [<moves>] [--project <ref> --email <email>]
        node fabrik.mjs query <query as JSON, or @file> [--project <ref> --email <email>]
        node fabrik.mjs export [--to <folder>] [--project <ref> --email <email>]
        node fabrik.mjs backup [--to <folder>] [--every <days>] [--project <ref> --email <email>]
@@ -89,7 +89,7 @@ node fabrik.mjs embed --help says more.
 work runs fabrik's device jobs on this computer, one at a time, for up to 5 minutes: the jobs that need no Claude, such
 as making file search's vectors. fabrik starts it after each of your turns. node fabrik.mjs work --help says more.
 
-listen watches one chess or poker game, and prints a line each time Claude has something to do in it. Claude runs it in
+listen watches one chess or poker game, and speaks each time Claude has something to say or do in it. Claude runs it in
 the background while you play. node fabrik.mjs listen --help says more.
 
 watch_folders lists, adds or removes a folder on this computer that fabrik keeps current while the fabrik plugin's
@@ -412,10 +412,11 @@ function splitOptions(argv, named = []) {
 
 export async function listenCommand(argv, cwd = process.cwd(), home = homedir(), say = () => {}) {
   const { sign, words } = splitOptions(argv);
-  const [kind, id] = words;
-  if (words.length !== 2 || !["chess", "poker"].includes(kind) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error(LISTEN_USAGE);
+  const [kind, id, moves] = words;
+  const counted = moves === undefined || (kind === "chess" && /^\d{1,4}$/.test(moves));
+  if (words.length < 2 || words.length > 3 || !counted || !["chess", "poker"].includes(kind) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error(LISTEN_USAGE);
   const { call, connector } = signedInTools(sign, LISTEN_USAGE, cwd, home);
-  return listen({ kind, id, call, connector, say });
+  return listen({ kind, id, call, connector, say, ...(moves === undefined ? {} : { known: Number(moves) }) });
 }
 
 export async function queryCommand(argv, cwd = process.cwd(), home = homedir()) {
