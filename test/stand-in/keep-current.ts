@@ -412,6 +412,14 @@ try {
   body = withEvents([market, marketMoved]); etag = '"s1"';
   await watch("calendar");
   const whole = await marketDays();
+  body = withEvents([market]); etag = '"s1b"';
+  await watch("calendar");
+  const undone = await marketDays();
+  body = withEvents([market, marketMoved]); etag = '"s1c"';
+  await watch("calendar");
+  const again = await marketDays();
+  check("a change to one occurrence that a feed drops goes, its series given as it was, and comes back when the feed gives it again",
+    whole === market3 && undone === JSON.stringify(["Market day 2027-02-01", "Market day 2027-02-08", "Market day 2027-02-15"]) && again === market3, { whole, undone, again });
   body = withEvents([marketMoved]); etag = '"s2"';
   const single = await watch("calendar"), alone = await marketDays();
   body = withEvents([market, marketMoved]); etag = '"s3"';

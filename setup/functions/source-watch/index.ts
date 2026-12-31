@@ -426,13 +426,23 @@ async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: strin
   const read = importFromIcal(text, f.source);
   const series = new Set(read.events.filter((e) => !e.recurrence_id).map((e) => e.uid));
   const events = read.events.map(({ recurrence_id, ...e }) => !recurrence_id ? e : series.has(e.uid) ? { ...e, recurrence_id } : { ...e, uid: `${e.uid}#${recurrence_id}` });
-  const keep = [...new Set(events.map((e) => e.uid))];
+  const byUid = new Map<string, typeof events>();
+  for (const e of events) {
+    const group = byUid.get(e.uid);
+    if (group) group.push(e); else byUid.set(e.uid, [e]);
+  }
+  const keep = [...byUid.keys()];
   const counts = { added: 0, replaced: 0, kept: 0, refused: 0, removed: 0 };
+  const batches: (typeof events)[] = [[]];
+  for (const group of byUid.values()) {
+    if (batches[batches.length - 1].length + group.length > 2000) batches.push([]);
+    batches[batches.length - 1].push(...group.slice(0, 2000));
+    counts.refused += Math.max(0, group.length - 2000);
+  }
   await sql.begin(async (tx) => {
-    for (let at = 0; at === 0 || at < events.length; at += 2000) {
-      const last = at + 2000 >= events.length;
-      const [{ got }] = await tx`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${read.name ?? f.label}, ${tx.json(events.slice(at, at + 2000) as never)},
-        ${last ? keep : null}::text[]) as got`;
+    for (const [i, batch] of batches.entries()) {
+      const [{ got }] = await tx`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${read.name ?? f.label}, ${tx.json(batch as never)},
+        ${i === batches.length - 1 ? keep : null}::text[]) as got`;
       counts.added += got.added; counts.replaced += got.replaced; counts.kept += got.kept; counts.refused += (got.refused ?? []).length; counts.removed += got.removed ?? 0;
     }
   });

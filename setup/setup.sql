@@ -12846,6 +12846,69 @@ exception when invalid_text_representation or datetime_field_overflow or invalid
  raise exception 'An event''s value isn''t of its kind: %',sqlerrm using errcode='22023';
 end $$;
 
+create or replace function fabrik_private.series_days(was fabrik.calendar_event, now fabrik.calendar_event) returns integer
+language plpgsql stable set search_path=pg_catalog as $$
+declare a date:=was.dtstart at time zone was.tzid; b date:=now.dtstart at time zone now.tzid; d integer; f text; every integer; by_was text; by_now text;
+begin
+ d:=b-a;
+ if d=0 or was.dtstart=now.dtstart then return d; end if;
+ if now.rrule is null then return 0; end if;
+ select string_agg(p,';' order by p) into by_was from unnest(string_to_array(was.rrule,';')) p where p ~ '^BY(DAY|MONTHDAY|SETPOS)=';
+ select string_agg(p,';' order by p) into by_now from unnest(string_to_array(now.rrule,';')) p where p ~ '^BY(DAY|MONTHDAY|SETPOS)=';
+ if by_was=by_now then return 0; end if;
+ f:=substring(now.rrule from 'FREQ=([A-Z]+)');
+ every:=greatest(1,coalesce(substring(now.rrule from 'INTERVAL=([0-9]{1,4})')::integer,1));
+ return case f when 'DAILY' then mod(d,every) when 'WEEKLY' then mod(d,7*every)
+  when 'MONTHLY' then extract(day from b)::integer-extract(day from a)::integer else case when abs(d)<=183 then d else 0 end end;
+end $$;
+
+create or replace function fabrik_private.moved_start(p timestamptz, was fabrik.calendar_event, now fabrik.calendar_event, p_days integer) returns timestamptz
+language sql stable set search_path=pg_catalog as $$
+ select (case when (now).all_day then date_trunc('day',c.v) else c.v end) at time zone (now).tzid
+ from (select (p at time zone (was).tzid)+make_interval(days=>p_days)
+  +(((now).dtstart at time zone (now).tzid)::time-((was).dtstart at time zone (was).tzid)::time) as v) c
+$$;
+
+create or replace function fabrik_private.moved_until(p_rule text, was fabrik.calendar_event, now fabrik.calendar_event, p_days integer) returns text
+language plpgsql stable set search_path=pg_catalog as $$
+declare u text:=substring(p_rule from '(?:^|;)UNTIL=([^;]+)'); l timestamp; d date; n text;
+begin
+ if u is null or u !~ '^[0-9]{8}(T[0-9]{6}Z?)?$' then return p_rule; end if;
+ if u ~ 'T' then
+  l:=to_timestamp(rtrim(u,'Z'),'YYYYMMDD"T"HH24MISS') at time zone current_setting('TimeZone');
+  if u ~ 'Z$' then l:=(l at time zone 'UTC') at time zone was.tzid; end if;
+  d:=l::date-case when l::time<(was.dtstart at time zone was.tzid)::time then 1 else 0 end;
+ else d:=to_date(u,'YYYYMMDD'); end if;
+ d:=d+p_days;
+ n:=case when now.all_day then to_char(d,'YYYYMMDD')
+  else to_char(((d+(now.dtstart at time zone now.tzid)::time) at time zone now.tzid) at time zone 'UTC','YYYYMMDD"T"HH24MISS"Z"') end;
+ return regexp_replace(p_rule,'(^|;)UNTIL=[^;]+','\1UNTIL='||n);
+end $$;
+
+create or replace function fabrik_private.ends_after(p_start timestamptz, p_tzid text, p_like fabrik.calendar_event) returns timestamptz
+language sql stable set search_path=pg_catalog as $$
+ select case when (p_like).dtend is null then null
+  when (p_like).all_day then ((p_start at time zone p_tzid)::date
+   +(((p_like).dtend at time zone (p_like).tzid)::date-((p_like).dtstart at time zone (p_like).tzid)::date))::timestamp at time zone p_tzid
+  else p_start+((p_like).dtend-(p_like).dtstart) end
+$$;
+
+create or replace function fabrik_private.moved_occurrence(was fabrik.calendar_event, series fabrik.calendar_event, n fabrik.calendar_event, p_days integer)
+returns fabrik.calendar_event language plpgsql volatile set search_path=pg_catalog as $$
+declare o fabrik.calendar_event:=was;
+begin
+ o.recurrence_id:=fabrik_private.moved_start(was.recurrence_id,series,n,p_days);
+ o.tzid:=n.tzid; o.all_day:=n.all_day;
+ if was.dtstart=was.recurrence_id then o.dtstart:=o.recurrence_id;
+ elsif n.all_day then o.dtstart:=(was.dtstart at time zone was.tzid)::date::timestamp at time zone n.tzid;
+ elsif was.all_day then o.dtstart:=((was.dtstart at time zone was.tzid)::date+(n.dtstart at time zone n.tzid)::time) at time zone n.tzid;
+ end if;
+ if was.all_day<>n.all_day then o.dtend:=fabrik_private.ends_after(o.dtstart,n.tzid,n); o.duration:=n.duration;
+ else o.dtend:=fabrik_private.ends_after(o.dtstart,n.tzid,was); end if;
+ o.sequence:=was.sequence+1; o.last_modified:=clock_timestamp();
+ return o;
+end $$;
+
 create or replace function fabrik_private.event_json(e fabrik.calendar_event) returns jsonb
 language sql stable set search_path=pg_catalog as $$
  select jsonb_build_object('event_id',e.event_id,'calendar_id',e.calendar_id,'uid',e.uid,
@@ -12941,7 +13004,7 @@ end $$;
 create or replace function fabrik_private.import_events(cal fabrik.calendar, p_events jsonb, p_preview boolean, p_actor uuid, p_by text)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare x jsonb; o fabrik.calendar_event; n fabrik.calendar_event; rid timestamptz; tz text; day boolean;
- added integer:=0; replaced integer:=0; kept integer:=0; refused jsonb:='[]'; zones text[]:='{}';
+ added integer:=0; replaced integer:=0; kept integer:=0; refused jsonb:='[]'; zones text[]:='{}'; held uuid[]:='{}';
 begin
  if p_events is null or jsonb_typeof(p_events)<>'array' then raise exception 'Give the events as a list' using errcode='22023'; end if;
  if jsonb_array_length(p_events)>2000 then raise exception 'Import up to 2000 events at a time' using errcode='22023'; end if;
@@ -12958,21 +13021,22 @@ begin
    select * into o from fabrik.calendar_event e where e.calendar_id=cal.calendar_id and e.uid=btrim(x->>'uid') and e.recurrence_id is not distinct from rid;
    if o.event_id is not null and o.deleted_at is null and not (coalesce((x->>'sequence')::integer,0)>o.sequence
      or (coalesce((x->>'sequence')::integer,0)=o.sequence and nullif(x->>'last_modified','')::timestamptz>o.last_modified)) then
-    kept:=kept+1;
+    kept:=kept+1; held:=held||o.event_id;
    else
     n:=fabrik_private.event_from((x-'event_id'-'calendar_id')||jsonb_build_object('tzid',tz),cal,case when o.event_id is not null then o end,true);
-    n.uid:=btrim(x->>'uid'); n.recurrence_id:=rid; n.deleted_at:=null;
+    n.uid:=btrim(x->>'uid'); n.recurrence_id:=rid; n.deleted_at:=null; held:=held||n.event_id;
     if rid is not null then n.rrule:=null; n.rdate:='{}'; end if;
     if o.event_id is null then added:=added+1; else replaced:=replaced+1; end if;
     if not p_preview then perform fabrik_private.store_event(n,'imported',o,p_actor,p_by,null); end if;
    end if;
   exception when data_exception or integrity_constraint_violation then
+   if o.event_id is not null then held:=held||o.event_id; end if;
    refused:=refused||jsonb_build_array(jsonb_build_object('uid',left(x->>'uid',500),'summary',left(x->>'summary',200),'problem',sqlerrm));
   end;
   o:=null;
  end loop;
  return jsonb_build_object('calendar_id',cal.calendar_id,'calendar',cal.name,'added',added,'replaced',replaced,'kept',kept,
-  'refused',refused,'preview',p_preview);
+  'refused',refused,'preview',p_preview)||case when p_by is not null then jsonb_build_object('held',to_jsonb(held)) else '{}'::jsonb end;
 end $$;
 
 create or replace function fabrik_private.actor_calendar() returns trigger
@@ -13004,6 +13068,14 @@ grant execute on function fabrik_private.readable_calendars(), fabrik_private.ch
  fabrik_private.event_from(jsonb,fabrik.calendar,fabrik.calendar_event,boolean), fabrik_private.event_json(fabrik.calendar_event),
  fabrik_private.calendar_json(fabrik.calendar,boolean), fabrik_private.calendar_named(text,boolean), fabrik_private.event_named(text,text,boolean)
  to fabrik_reader, fabrik_writer;
+revoke all on function fabrik_private.series_days(fabrik.calendar_event,fabrik.calendar_event),
+ fabrik_private.moved_start(timestamptz,fabrik.calendar_event,fabrik.calendar_event,integer), fabrik_private.moved_until(text,fabrik.calendar_event,fabrik.calendar_event,integer),
+ fabrik_private.ends_after(timestamptz,text,fabrik.calendar_event),
+ fabrik_private.moved_occurrence(fabrik.calendar_event,fabrik.calendar_event,fabrik.calendar_event,integer) from public, anon, authenticated;
+grant execute on function fabrik_private.series_days(fabrik.calendar_event,fabrik.calendar_event),
+ fabrik_private.moved_start(timestamptz,fabrik.calendar_event,fabrik.calendar_event,integer), fabrik_private.moved_until(text,fabrik.calendar_event,fabrik.calendar_event,integer),
+ fabrik_private.ends_after(timestamptz,text,fabrik.calendar_event),
+ fabrik_private.moved_occurrence(fabrik.calendar_event,fabrik.calendar_event,fabrik.calendar_event,integer) to fabrik_writer;
 grant execute on function fabrik_private.store_event(fabrik.calendar_event,text,fabrik.calendar_event,uuid,text,text),
  fabrik_private.import_events(fabrik.calendar,jsonb,boolean,uuid,text) to fabrik_writer;
 
@@ -13092,7 +13164,7 @@ set role fabrik_writer;
 create or replace function fabrik.fabrik_event_save(p_event jsonb, p_preview boolean default false) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare a fabrik.actor; cal fabrik.calendar; series fabrik.calendar_event; old fabrik.calendar_event; base fabrik.calendar_event;
- n fabrik.calendar_event; rid timestamptz; m text; c text; fields jsonb;
+ n fabrik.calendar_event; rid timestamptz; m text; c text; fields jsonb; days integer; moves integer:=0; was fabrik.calendar_event;
 begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  if p_event is null or jsonb_typeof(p_event)<>'object' then raise exception 'Give the event as an object' using errcode='22023'; end if;
@@ -13120,13 +13192,28 @@ begin
   end if;
   n:=fabrik_private.event_from(fields,cal,base,false);
   n.sequence:=base.sequence+case when old.event_id is not null then 1 else 0 end;
+  if rid is null and (series.rrule is not null or cardinality(series.rdate)>0) and (n.rrule is not null or cardinality(n.rdate)>0)
+    and (n.dtstart,n.tzid,n.all_day) is distinct from (series.dtstart,series.tzid,series.all_day) then
+   days:=fabrik_private.series_days(series,n);
+   if not fields ? 'exdate' then n.exdate:=array(select fabrik_private.moved_start(d,series,n,days) from unnest(series.exdate) d order by 1); end if;
+   if not fields ? 'rdate' then n.rdate:=array(select fabrik_private.moved_start(d,series,n,days) from unnest(series.rdate) d order by 1); end if;
+   if not fields ? 'rrule' then n.rrule:=fabrik_private.moved_until(n.rrule,series,n,days); end if;
+   select count(*) into moves from fabrik.calendar_event q where q.calendar_id=cal.calendar_id and q.uid=series.uid and q.recurrence_id is not null and q.deleted_at is null;
+  end if;
  end if;
  if p_preview then
   return jsonb_build_object('preview',true,'calendar',fabrik_private.calendar_json(cal,true),
-   'before',case when old.event_id is not null then fabrik_private.event_json(old) end,'after',fabrik_private.event_json(n));
+   'before',case when old.event_id is not null then fabrik_private.event_json(old) end,'after',fabrik_private.event_json(n),
+   'changed_occurrences_moved',moves);
  end if;
  perform fabrik_private.store_event(n,case when old.event_id is null then 'created' else 'changed' end,old,a.actor_id,null,p_event->>'reason');
- return jsonb_build_object('saved',true,'calendar',fabrik_private.calendar_json(cal,true),'event',fabrik_private.event_json(n));
+ if days is not null then
+  for was in select * from fabrik.calendar_event q where q.calendar_id=cal.calendar_id and q.uid=series.uid and q.recurrence_id is not null
+   order by extract(epoch from q.recurrence_id)*case when fabrik_private.moved_start(series.dtstart,series,n,days)>series.dtstart then -1 else 1 end loop
+   perform fabrik_private.store_event(fabrik_private.moved_occurrence(was,series,n,days),'changed',was,a.actor_id,null,p_event->>'reason');
+  end loop;
+ end if;
+ return jsonb_build_object('saved',true,'calendar',fabrik_private.calendar_json(cal,true),'event',fabrik_private.event_json(n),'changed_occurrences_moved',moves);
 exception when insufficient_privilege then
  get stacked diagnostics m=message_text, c=pg_exception_context;
  if split_part(c,E'\n',1) not like '%at RAISE' then raise; end if;
@@ -13297,7 +13384,7 @@ $$;
 
 create or replace function fabrik_private.calendar_feed_import(p_source text, p_scope text, p_name text, p_events jsonb, p_keep text[] default null)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare cal fabrik.calendar; sc fabrik.scope; got jsonb; gone integer:=0;
+declare cal fabrik.calendar; sc fabrik.scope; got jsonb; gone integer; n integer;
 begin
  if p_source !~ '^calendar_[a-z][a-z0-9_]{0,39}$' then raise exception 'A feed''s source is calendar_<label>' using errcode='22023'; end if;
  select * into sc from fabrik.scope where code=p_scope and enabled;
@@ -13308,15 +13395,23 @@ begin
   returning * into cal;
  end if;
  got:=fabrik_private.import_events(cal,p_events,false,null,p_source);
+ with removed as (
+  update fabrik.calendar_event e set deleted_at=clock_timestamp() where e.calendar_id=cal.calendar_id and e.deleted_at is null and e.recurrence_id is not null
+   and e.uid=any(array(select btrim(x->>'uid') from jsonb_array_elements(p_events) x))
+   and not e.event_id=any(array(select h::uuid from jsonb_array_elements_text(got->'held') h)) returning e.*)
+ insert into fabrik_private.calendar_event_version(event_id,calendar_id,uid,summary,change,earlier,by_whom)
+ select r.event_id,r.calendar_id,r.uid,r.summary,'cancelled',to_jsonb(r)-'deleted_at',p_source from removed r;
+ get diagnostics gone=row_count;
  if p_keep is not null then
   with removed as (
    update fabrik.calendar_event e set deleted_at=clock_timestamp() where e.calendar_id=cal.calendar_id and e.deleted_at is null
     and not e.uid=any(p_keep) returning e.*)
   insert into fabrik_private.calendar_event_version(event_id,calendar_id,uid,summary,change,earlier,by_whom)
   select r.event_id,r.calendar_id,r.uid,r.summary,'cancelled',to_jsonb(r)-'deleted_at',p_source from removed r;
-  get diagnostics gone=row_count;
+  get diagnostics n=row_count;
+  gone:=gone+n;
  end if;
- return got||jsonb_build_object('removed',gone);
+ return (got-'held')||jsonb_build_object('removed',gone);
 end $$;
 
 create or replace function fabrik_private.calendar_reply(p_uid text, p_recurrence_id timestamptz, p_email text, p_partstat text,

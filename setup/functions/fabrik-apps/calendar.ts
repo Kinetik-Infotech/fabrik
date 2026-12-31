@@ -223,11 +223,16 @@ async function saveEvent(ctx: Ctx, event: Record<string, unknown>, a: Fields & {
   const problem = checks ? offRepeat(after) : null;
   if (problem) return refused(problem);
   if (!a.preview) return await save(false);
-  if (!a.uid || a.recurrence_id || !(after.rrule || after.rdate.length) || !Object.keys(a).some((k) => OWN_DETAILS.includes(k) && a[k as keyof Fields] !== undefined)) return shown;
-  const held = await rpc(ctx, "fabrik_calendar_event", { p_uid: a.uid, p_calendar: a.calendar ?? null });
-  const apart = ((held?.events ?? []) as StoredEvent[]).filter((e) => e.recurrence_id !== null && e.status !== "cancelled").length;
-  if (!apart) return shown;
-  return answer({ ...shown.structuredContent, note: apart === 1 ? "The occurrence changed on its own keeps its own details." : `The ${apart} occurrences changed on their own keep their own details.` });
+  if (!a.uid || a.recurrence_id || !(after.rrule || after.rdate.length)) return shown;
+  const notes: string[] = [];
+  const moves = Number((shown.structuredContent as { changed_occurrences_moved?: number }).changed_occurrences_moved ?? 0);
+  if (moves) notes.push(moves === 1 ? "The occurrence changed or cancelled on its own moves with it." : `The ${moves} occurrences changed or cancelled on their own move with it.`);
+  if (Object.keys(a).some((k) => OWN_DETAILS.includes(k) && a[k as keyof Fields] !== undefined)) {
+    const held = await rpc(ctx, "fabrik_calendar_event", { p_uid: a.uid, p_calendar: a.calendar ?? null });
+    const apart = ((held?.events ?? []) as StoredEvent[]).filter((e) => e.recurrence_id !== null && e.status !== "cancelled").length;
+    if (apart) notes.push(apart === 1 ? "The occurrence changed on its own keeps its own details." : `The ${apart} occurrences changed on their own keep their own details.`);
+  }
+  return notes.length ? answer({ ...shown.structuredContent, note: notes.join(" ") }) : shown;
 }
 
 const eventCreate = tool({

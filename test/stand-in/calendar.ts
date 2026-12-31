@@ -179,6 +179,31 @@ try {
   check("a first occurrence moved to before its series starts is read on its new day, by its days and by its words",
     JSON.stringify(early) === '["Freezer count 2027-03-05T09:00:00"]' && earlyWords === 2, { early, earlyWords });
 
+  const round = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Round", dtstart: "2027-05-03T09:00", dtend: "2027-05-03T09:30", tzid: "Europe/London", rrule: "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270607T080000Z", exdate: ["2027-05-24T09:00"] }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: round, recurrence_id: "2027-05-10T09:00", summary: "Round, own title" }, false]);
+  await as(ann, "fabrik_event_cancel", [round, "2027-05-17T09:00", false, null, null]);
+  await as(ann, "fabrik_event_save", [{ uid: round, recurrence_id: "2027-05-31T09:00", dtstart: "2027-06-01T15:00" }, false]);
+  const rounds = async () => (await week(ann, "2027-05-01", "2027-07-01", [rota])).occurrences.filter((o) => o.uid === round).map((o) => `${o.summary} ${o.start_local.slice(5, 16)}-${o.end_local.slice(11, 16)}`);
+  const moveRound = { uid: round, dtstart: "2027-05-03T11:00" };
+  const roundPreview = await as(ann, "fabrik_event_save", [moveRound, true]);
+  const unmoved = await rounds();
+  await as(ann, "fabrik_event_save", [moveRound, false]);
+  const later = await rounds();
+  await as(ann, "fabrik_event_save", [{ uid: round, dtstart: "2027-05-11T08:00", rrule: "FREQ=WEEKLY;BYDAY=TU;UNTIL=20270615T070000Z" }, false]);
+  const nextWeek = await rounds();
+  await as(ann, "fabrik_event_save", [{ uid: round, dtstart: "2027-05-04T08:00" }, false]);
+  const weekBack = await rounds();
+  check("moving a whole series moves its changed, cancelled and skipped occurrences and its end with it: none comes back, and none shows twice",
+    roundPreview.changed_occurrences_moved === 3 && JSON.stringify(unmoved) === JSON.stringify(["Round 05-03T09:00-09:30", "Round, own title 05-10T09:00-09:30", "Round 06-01T15:00-15:30", "Round 06-07T09:00-09:30"])
+      && JSON.stringify(later) === JSON.stringify(["Round 05-03T11:00-11:30", "Round, own title 05-10T11:00-11:30", "Round 06-01T15:00-15:30", "Round 06-07T11:00-11:30"]),
+    { moves: roundPreview.changed_occurrences_moved, unmoved, later });
+  const tuesdays = ["Round, own title 05-11T08:00-08:30", "Round 06-01T15:00-15:30", "Round 06-08T08:00-08:30", "Round 06-15T08:00-08:30"];
+  check("a series moved to another weekday takes its changed, cancelled and skipped occurrences to that day, and starting it a week earlier leaves them where they are",
+    JSON.stringify(nextWeek) === JSON.stringify(tuesdays) && JSON.stringify(weekBack) === JSON.stringify(["Round 05-04T08:00-08:30", ...tuesdays]), { nextWeek, weekBack });
+  const kept3 = (await as(ann, "fabrik_event_save", [{ uid: round, dtstart: "2027-05-04", all_day: true }, false])).saved && await rounds();
+  check("a series made all-day takes its changed occurrences with it, and none shows twice",
+    JSON.stringify(kept3) === JSON.stringify(["Round 05-04-", "Round, own title 05-11-", "Round 06-01-", "Round 06-08-", "Round 06-15-"]), kept3);
+
   const cat = crypto.randomUUID();
   await sql`insert into auth.users(id, email) values (${cat}, 'cat@bakery.example')`;
   const [{ two }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${cat}::uuid, 'Cat Baker', 'human', null, 'restricted', false) as two`;

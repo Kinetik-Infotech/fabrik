@@ -41,7 +41,8 @@ Each change is kept with the event's earlier version and the person's `reason`, 
 
 - To change one time, call `event_update` with its `recurrence_id`. To change every time, leave `recurrence_id` out.
 - The event starts on a day its `repeat` gives. A rule that names its days, such as `BYDAY=MO`, keeps them, so a move to another weekday gives `repeat` as well. Without it, the move is refused.
-- When every time changes, a time changed on its own before keeps its own details. The preview's `note` says how many do, and the agent tells the person.
+- Moving every time also moves the times changed, cancelled or skipped on their own. A time given a start of its own keeps that start.
+- When every time changes, a time changed on its own before keeps its own details. The preview's `note` says how many times move and how many keep their details, and the agent tells the person.
 - To cancel one time, call `event_cancel` with its `recurrence_id`. To end the series, cancel it with no `recurrence_id`.
 
 ## 4. Inviting people

@@ -2982,6 +2982,9 @@ try {
   check("a repeating event's preview says how many occurrences, changed on their own, keep their own details, and says nothing when there are none",
     ok(vans) && plainNote?.structuredContent?.preview === true && plainNote.structuredContent.note === undefined
       && retitled?.structuredContent?.note === "The occurrence changed on its own keeps its own details.", { plainNote: plainNote?.structuredContent, retitled: retitled?.structuredContent ?? retitled });
+  const shifted = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-04T11:00", summary: "Vehicle check", preview: true });
+  check("a repeating event's preview says how many occurrences, changed or cancelled on their own, move with it",
+    shifted?.structuredContent?.note === "The 2 occurrences changed or cancelled on their own move with it. The occurrence changed on its own keeps its own details.", shifted?.structuredContent ?? shifted);
   const catchUp = (more: Record<string, unknown>) => tool(ownerToken, "event_create", { summary: "Team catch-up", tzid: "Europe/London", duration: "PT30M", repeat: "FREQ=WEEKLY;BYDAY=MO", preview: true, ...more });
   const wrongDay = await catchUp({ start: "2027-11-03T09:00", preview: false }), wrongMove = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-05T10:00" });
   const wrongDaySaved = (await sql`select count(*)::int as n from fabrik.calendar_event where summary = 'Team catch-up'`)[0].n;
