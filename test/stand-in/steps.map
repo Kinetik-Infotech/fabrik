@@ -29,6 +29,7 @@ setup/upgrades/0084-retry-failed-hosted-jobs.*     versions upgrades setup-flow 
 setup/upgrades/0085-alerts.*                       versions upgrades setup-flow fabrik-apps alerts
 setup/upgrades/0086-coming-events.*                versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0087-calendar-fixes.*               versions upgrades setup-flow fabrik-apps calendar keep-current
+setup/upgrades/0088-repeat-only.*                  versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary
