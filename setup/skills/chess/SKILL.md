@@ -1,6 +1,6 @@
 ---
 name: chess
-description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, training games with coaching and no clock, the review after a game, chess lessons and named openings. Covers the connector's chess tools and the chess card.
+description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, training games with coaching and no clock, draft mode where each move is ranked and explained before it is played, the review after a game, chess lessons and named openings. Covers the connector's chess tools and the chess card.
 ---
 
 # Chess
@@ -164,7 +164,7 @@ Then the agent saves its notes on the person, as section 9 says, except after a 
 
 The card's Review the game lists the turning point and each marked move from the same scores. For an older game, it adds Where I played my own way, from the same moves as `claude_play`. Its Show, like Explain beside a marked move, shows that move's position with the best move there. Explain the score says who is ahead, each side's material and what the rest of the score comes from. The card tells the agent what it showed, and the agent answers any question about it from `chess_game`'s lines.
 
-New game or Training on the card starts another game, and Back to my game, in a lesson, opens the game in play. A new game keeps the clock of the game the card showed, and after a training game it has the usual one. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one. In Claude Code it also moves the listener to the new game, as section 4 says.
+New game or Training on the card starts another game, and Back to my game, in a lesson, opens the game in play. Draft starts a training game from a game that counts. A new game keeps the clock of the game the card showed, and after a training game it has the usual one. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one. In Claude Code it also moves the listener to the new game, as section 4 says.
 
 Dashboard on the card shows the person's rating, results and last five games, and Help shows how to play. Both are drawn on the card, which tells the agent what it showed. The agent says nothing about either unless the person asks.
 
@@ -239,3 +239,20 @@ A training game has no clock and doesn't count towards the person's rating, thei
 - **Evidence:** `training` in `chess_game`, and the same rating in `chess_progress`.
 
 The agent uses plain words, and explains a chess term the first time it says one. It points with `chess_point` as it explains. The person may ask anything between moves, for as long as they like. A hint works as section 6 says. When the game ends, the agent reviews it as section 8 says, and saves no notes.
+
+### Draft mode
+
+In draft mode each move the person makes in a training game is a draft. It shows on the card, but it isn't played until they confirm it, and Claude doesn't answer it. The card grades the draft within a second or two. It marks a mistake or a blunder in red, and draws Claude's strongest answers as arrows.
+
+- **Person:** asks for draft mode, or presses More, then Draft, on the card.
+- **Agent:**
+  1. Calls `show_chess` with `draft` true. It opens the training game in play with draft mode on, or starts one. In a training game already open, it calls `chess_move` with `draft_mode` true. `draft_mode` false turns it off, as the card's Stop drafting does.
+  2. Listens as section 4 says. Each drafted move comes as `draft`, with no move played. It gives the `move`, its `grade`, its `cost` against the best move, its `rank` among the `legal_moves`, and `my_replies`. A grade is `best`, `good`, `inaccuracy`, `mistake` or `blunder`. `my_replies` are Claude's strongest answers, each with the score it leads to.
+  3. With `chess_wait`, passes the `id` of the last `draft` it was given as `draft_id`, so each draft is given once. A draft has an `id` once the card has graded it. When `show_chess` opens a game where a graded draft stands, its answer gives that `draft` and its `id`.
+  4. Explains the draft in plain words: what the move does, its grade, what it costs and where it ranks. It says a mistake or a blunder plainly, and what it loses. Then it says what each answer in `my_replies` does, since those answers decide the grade, and shows them with `chess_point`.
+  5. Doesn't name the best move unless the person asks. Then it reads it with `chess_game` and `hint` true.
+  6. Never plays a draft by itself. The person presses Confirm on the card, or drafts another move there. When they tell the agent to play it, the agent calls `chess_move` with `confirm` true. When they say another move, it calls `chess_move` with `move`, which drafts that move. The card grades it, and the grade comes as the next `draft`.
+  7. Once a draft is confirmed, Claude's answer is played at once, whatever the draft's grade. Draft mode never asks whether to take a move back. The agent says Claude's move and what it does, and doesn't explain the confirmed move again.
+- **Evidence:** `draft_mode` in `chess_game`, and `draft` while a move is drafted.
+
+Only a training game has draft mode. A draft is never one of the game's moves or side lines.

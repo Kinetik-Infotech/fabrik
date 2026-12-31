@@ -59,6 +59,14 @@
 @keyframes cb-pulse { 0%, 100% { opacity: .35; box-shadow: inset 0 0 0 2px var(--cb-move); } 50% { opacity: 1; box-shadow: inset 0 0 0 5px var(--cb-move); } }
 @keyframes cb-snap { 0% { opacity: 0; box-shadow: inset 0 0 0 14px var(--cb-move); } 60% { opacity: 1; } 100% { opacity: 1; box-shadow: inset 0 0 0 3px var(--cb-move); } }
 @media (prefers-reduced-motion: reduce) { .cb-sq.last.from::before, .cb-sq.fresh.from::before, .cb-sq.fresh.to::before, .cb-sq.target::after, .cb-sq.point::after, .cb-arrows g { animation: none; } }
+.cb-sq.last.draft::before { animation: none; opacity: 1; background: color-mix(in srgb, var(--cb-pick) 20%, transparent); box-shadow: inset 0 0 0 3px var(--cb-pick); }
+.cb-sq.last.draft.from::before { background: none; box-shadow: inset 0 0 0 2px var(--cb-pick); }
+.cb-sq.last.draft.bad::before { background: color-mix(in srgb, var(--danger, #c0392b) 32%, transparent); box-shadow: inset 0 0 0 4px var(--danger, #c0392b); }
+.cb-sq.last.draft.bad.from::before { background: none; box-shadow: inset 0 0 0 2px var(--danger, #c0392b); }
+.cb-arrows g.reply line { stroke: var(--muted); }
+.cb-arrows g.reply path { fill: var(--muted); }
+.cb-arrows g.reply.bad line { stroke: var(--danger, #c0392b); }
+.cb-arrows g.reply.bad path { fill: var(--danger, #c0392b); }
 .cb-sq.check { box-shadow: inset 0 0 0 3px var(--danger, #c0392b); }
 .cb-frame { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; grid-template-rows: 26px 16px auto 16px 26px; grid-template-areas: ". c ." ". t ." "l b r" ". f ." ". y ."; min-width: 0; }
 .cb-taken { display: flex; align-items: center; min-width: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -134,6 +142,11 @@
 .cb-moves .n { color: var(--muted); }
 .cb-mark { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--fk-late-bg); color: var(--fk-late-ink); }
 .cb-mark.missed { background: var(--fk-today-bg); color: var(--fk-today-ink); }
+.cb-mark.fine { background: var(--fk-pending-bg); color: var(--fk-pending-ink); }
+.cb-draft[hidden] { display: none; }
+.cb-draft .cb-mark { margin-left: 0; font-size: 12.5px; padding: 1px 8px; }
+.cb-draft li span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cb-draft .cb-answers { color: var(--muted); font-size: 12.5px; }
 .cb-explain { margin-left: 4px; min-height: 24px; padding: 0 8px; font-size: 12px; }
 .cb-side .fk-h { margin-top: 2px; }
 .cb-clocks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -175,6 +188,7 @@
         </div>
         <p class="cb-score" id="cb-score" hidden><b id="cb-score-word"></b><span id="cb-score-num"></span></p>
         <p class="cb-state" id="cb-state" aria-live="polite"></p>
+        <div class="cb-note cb-draft" id="cb-draft" aria-live="polite" hidden></div>
         <div class="cb-note" id="cb-note" aria-live="polite" hidden></div>
         <p class="cb-question" id="cb-question" hidden></p>
         <details class="cb-movebox" id="cb-movebox" hidden><summary>Moves <span id="cb-moves-n"></span><b id="cb-moves-last"></b></summary>
@@ -201,6 +215,10 @@ var MATE_CP = 100000;
 var PROGRESS = null, LEVELS = [];
 var GAME = null, S = null, PASS = "", VERSION = 0, TAKE_BACKS = 0, board = null, busy = false, startLines = null, chosen = null, drag = null;
 var engine = null, engineReady = null, engineQueue = Promise.resolve(), listeners = [];
+var DRAFT = null, RANKS = null, draftCalls = Promise.resolve(), draftSaves = 0;
+var RANK_MS = 1200;
+var GRADES = { best: "Best", good: "Good", inaccuracy: "Inaccuracy", mistake: "Mistake", blunder: "Blunder" };
+var GRADE_CLASS = { best: "fine", good: "fine", inaccuracy: "missed", mistake: "missed", blunder: "blunder" };
 
 function piecesOf(colour) { return colour === "white" ? "w" : "b"; }
 function personToMove() { return S && board.turn() === piecesOf(S.person_colour); }
@@ -208,7 +226,8 @@ function over() { return S && ["playing", "waiting"].indexOf(S.status) < 0; }
 function isClaudes(m) { return !!m && (m.by === "claude" || m.by === "engine"); }
 function turnNow() { var t = S && S.claude_turn; return t && t.ply === S.moves.length + 1 && !over() ? t : null; }
 function replyDue() { var t = turnNow(); return !!t && !choosing() && Date.now() + SKEW >= Date.parse(t.ready_at) + (t.think_ms || 0); }
-function choosing() { var t = turnNow(), last = S && S.moves[S.moves.length - 1]; return !!(t && S.training && last && last.mark && !isClaudes(last)); }
+function choosing() { var t = turnNow(), last = S && S.moves[S.moves.length - 1]; return !!(t && S.training && !S.draft && last && last.mark && !isClaudes(last)); }
+function drafting() { return !!S && S.kind === "game" && !!S.training && !!S.draft && !over(); }
 function rebuild() {
   board = new Chess(S.start_fen);
   S.moves.forEach(function (m) { board.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] }); });
@@ -273,7 +292,7 @@ function levelOf(rating) {
 function drawSub() {
   var sub = $("cb-sub");
   if (S.kind === "lesson") { sub.textContent = "Find the best move."; return; }
-  sub.textContent = (S.training ? "Training. " : "") + "You play " + S.person_colour + " against Claude at ";
+  sub.textContent = (S.training ? S.draft ? "Training, draft mode. " : "Training. " : "") + "You play " + S.person_colour + " against Claude at ";
   if (!LEVELS.length) { sub.appendChild(document.createTextNode(S.rating + ".")); return; }
   var b = document.createElement("button");
   b.type = "button"; b.className = "cb-level"; b.id = "cb-level";
@@ -393,6 +412,27 @@ function analyse(fen) {
     });
   });
 }
+function analyseAll(fen) {
+  var b = new Chess(fen), n = b.moves().length, colour = b.turn();
+  if (!n) return Promise.resolve({ of: 0, scores: null });
+  return startEngine().then(function () {
+    return queued(function () {
+      var depths = {};
+      send("setoption name UCI_LimitStrength value false");
+      send("setoption name Skill Level value 20");
+      send("setoption name MultiPV value " + n);
+      send("position fen " + fen);
+      return untilLine("go movetime " + RANK_MS, /^bestmove/, function (line) {
+        var d = /\bdepth (\d+)/.exec(line), sc = /\bscore (cp|mate) (-?\d+)/.exec(line), pv = /\bpv (\S+)/.exec(line);
+        if (!/^info /.test(line) || !d || !sc || !pv) return;
+        (depths[d[1]] = depths[d[1]] || {})[pv[1]] = cpFor(whiteSide(sc[1], Number(sc[2]), colour === "w"), colour);
+      }).then(function () {
+        var whole = Object.keys(depths).map(Number).sort(function (x, y) { return y - x; }).filter(function (d) { return Object.keys(depths[d]).length >= n; })[0];
+        return { of: n, scores: whole === undefined ? null : depths[whole] };
+      });
+    });
+  });
+}
 function engineMove(fen, rating) {
   return startEngine().then(function () {
     return queued(function () {
@@ -457,13 +497,16 @@ function scoreAndSave(ply, uci, colour, isPerson, movedAt) {
     var mark = isPerson && S.kind === "game" ? markOf(before, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
-    return saveMove(args, ply, uci, movedAt).then(function (r) {
-      if (r.count < ply) return resync();
-      S.moves[ply - 1] = Object.assign({}, S.moves[ply - 1] || {}, r.last || {});
-      S.status = r.status; S.result = r.result; if (r.lesson) S.lesson = r.lesson;
-      draw();
-    });
+    return saveMove(args, ply, uci, movedAt).then(moveSaved(ply));
   });
+}
+function moveSaved(ply) {
+  return function (r) {
+    if (r.count < ply) return resync();
+    S.moves[ply - 1] = Object.assign({}, S.moves[ply - 1] || {}, r.last || {});
+    S.status = r.status; S.result = r.result; if (r.lesson) S.lesson = r.lesson;
+    draw();
+  };
 }
 var MISSES_SHOWN = 5;
 var misses = { game: 0, poll: 0 }, restUntil = 0;
@@ -490,6 +533,7 @@ function owes() {
 }
 function tick() {
   drawClocks();
+  if (drafting() && !busy && personToMove()) ranksOf();
   if (S && !busy && Date.now() >= restUntil && owes()) advance();
 }
 var PIECE_NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
@@ -572,6 +616,7 @@ function replied(r) {
 }
 function tryMove(from, to) {
   if (busy || over() || !personToMove() || (S.kind === "lesson" && S.moves.length)) return false;
+  if (drafting()) return draftMove(from, to, "q");
   var m = null;
   try { m = board.move({ from: from, to: to, promotion: "q" }); } catch (e) { m = null; }
   if (!m) return false;
@@ -588,6 +633,134 @@ function tryMove(from, to) {
     return resync().catch(function () {}).then(function () { busy = false; draw(); return advance(); });
   });
   return true;
+}
+function nth(n) { var v = n % 100, s = ["th", "st", "nd", "rd"]; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function ranksOf(again) {
+  var fen = board.fen();
+  if (!RANKS || RANKS.fen !== fen || (again && RANKS.failed)) {
+    var asked = RANKS = { fen: fen, failed: false };
+    asked.got = analyseAll(fen).catch(function () { asked.failed = true; return null; });
+  }
+  return RANKS.got;
+}
+function cpFromBefore(after, colour) {
+  var cp = cpFor(after, colour);
+  if (after.mate !== undefined && after.mate !== null) return cp > 0 ? cp - 100 : cp;
+  return cp >= MATE_CP ? MATE_CP - 100 : cp;
+}
+function gradeOf(before, uci, after, colour, ranks, legal) {
+  var best = before[0], top = best.uci[0] === uci, cost = top ? 0 : Math.max(0, cpFor(best, colour) - cpFromBefore(after.score, colour)), mark = top ? null : markOf(before, after.score, colour);
+  var grade = mark === "blunder" ? "blunder" : mark === "missed" ? "mistake" : top || cost <= 0 ? "best" : cost <= GOOD_CP ? "good" : "inaccuracy";
+  var scores = ranks && ranks.scores, mine = scores ? scores[uci] : undefined, rank = grade === "best" ? 1 : 0;
+  if (!rank && mine !== undefined) rank = Math.max(2, 1 + Object.keys(scores).filter(function (m) { return m !== uci && scores[m] > mine; }).length);
+  var g = Object.assign({ grade: grade, lines: after.lines, of: legal, cost_cp: Math.min(250000, Math.round(cost)) }, after.score);
+  if (mark) g.mark = mark;
+  if (rank) g.rank = rank;
+  return g;
+}
+function draftCost(d, whose) {
+  var g = d.graded, a = cpFor(d.best, d.colour), b = cpFor(g, d.colour), pawns = (Math.round(g.cost_cp / 10) / 10).toFixed(1);
+  if (g.grade === "best") return "";
+  if (b >= MATE_CP / 2) return "A slower forced mate";
+  if (a <= -MATE_CP / 2) return "A quicker forced mate against " + (whose || "you");
+  if (b <= -MATE_CP / 2) return "Walks into a forced mate";
+  if (a >= MATE_CP / 2) return "Misses a forced mate";
+  return pawns === "0.0" ? "" : "Costs " + pawns + (pawns === "1.0" ? " pawn" : " pawns");
+}
+function draftSaid(d) {
+  var g = d.graded, facts = [draftCost(d, "them").toLowerCase(), g.rank ? nth(g.rank) + " of " + counted(g.of, "legal move") : ""].filter(Boolean).join(", ");
+  return "The person drafted " + spoken(d.san) + " and hasn't played it. The card grades it " + GRADES[g.grade].toLowerCase() + (facts ? ": " + facts : "") + "." +
+    (g.lines.length ? " Claude's answers to it: " + g.lines.map(function (l) { return uciSaid(d.board, l.uci[0]) + ", " + scoreText(l); }).join("; ") + "." : "");
+}
+function keepDraft(args) {
+  var asked = GAME, saved = function () { draftSaves--; };
+  draftSaves++;
+  var mine = draftCalls.then(function () {
+    if (GAME !== asked) return null;
+    return read("card_chess_draft", Object.assign({ game_id: asked, pass: PASS }, args)).then(function (r) {
+      if (GAME === asked) { VERSION = Math.max(VERSION, r.version_number || 0); S.draft = !!r.draft_mode; }
+      return r;
+    });
+  });
+  mine.then(saved, saved);
+  draftCalls = mine.catch(function () {});
+  return mine;
+}
+function draftMove(from, to, promotion, theirs) {
+  var b = new Chess(board.fen()), m = null;
+  try { m = b.move({ from: from, to: to, promotion: promotion || "q" }); } catch (e) { m = null; }
+  if (!m) return false;
+  var d = DRAFT = { ply: S.moves.length + 1, uci: m.from + m.to + (m.promotion || ""), san: m.san, to: m.to, colour: m.color, board: b, legal: board.moves().length, graded: null,
+    id: theirs ? theirs.id : null, kept: !!theirs, silent: !!(theirs && theirs.graded) };
+  chosen = null; hinted = null; VIEW = null; POINTED = null; fresh = null; note(""); tell("");
+  draw();
+  d.grading = gradeDraft(d);
+  return true;
+}
+function gradeDraft(d) {
+  var before = linesBefore(d.ply);
+  return Promise.all([before && before.length ? before : analyse(board.fen()).then(function (a) { return a.lines; }), analyse(d.board.fen()), ranksOf(true)]).then(function (r) {
+    if (DRAFT !== d) return;
+    d.best = r[0][0]; d.after = r[1];
+    d.graded = gradeOf(r[0], d.uci, r[1], d.colour, r[2], d.legal);
+    draw();
+    if (d.silent) return;
+    d.kept = true;
+    reported("a draft", true, draftSaid(d) + " " + told(), { game_id: GAME });
+    return keepDraft({ draft: Object.assign({ ply: d.ply, uci: d.uci }, d.graded) }).then(function (r) { if (DRAFT === d && r && r.draft) d.id = r.draft.id; });
+  }).catch(function (e) { if (DRAFT === d) tell(String(e && e.message || e), true); });
+}
+function dropDraft() {
+  var d = DRAFT;
+  if (!d) return;
+  DRAFT = null; POINTED = null;
+  draw();
+  if (d.kept) keepDraft({ clear: true }).catch(function () {});
+}
+function confirmDraft() {
+  var d = DRAFT;
+  if (!d || busy) return;
+  busy = true;
+  return Promise.resolve(d.grading).then(function () {
+    return d.graded || d.kept || DRAFT !== d ? null : (d.grading = gradeDraft(d));
+  }).then(function () {
+    if (DRAFT !== d || !drafting() || d.ply !== S.moves.length + 1 || !(d.graded || d.kept)) return false;
+    var movedAt = movedLocal = Date.now();
+    DRAFT = null; POINTED = null;
+    board.move({ from: d.uci.slice(0, 2), to: d.uci.slice(2, 4), promotion: d.uci[4] });
+    S.moves.push({ ply: d.ply, uci: d.uci, san: d.san, by: "person", fen_after: board.fen() });
+    draw();
+    $("cb-state").textContent = "Claude is looking at your move…";
+    return (d.graded ? saveMove({ move: entry(d.ply, d.uci, d.after, d.graded.mark) }, d.ply, d.uci, movedAt).then(moveSaved(d.ply)) : scoreAndSave(d.ply, d.uci, d.colour, true, movedAt)).then(function () { return true; });
+  }).then(function (played) { if (played) shareBoard(); busy = false; draw(); return advance(); }, function () {
+    return resync().catch(function () {}).then(function () { busy = false; draw(); return advance(); });
+  });
+}
+function draftSync(r) {
+  if (!S || draftSaves || r.draft_mode === undefined || r.count !== S.moves.length) return;
+  var was = !!S.draft, theirs = r.draft;
+  S.draft = !!r.draft_mode;
+  if (DRAFT && DRAFT.id && !theirs) DRAFT = null;
+  var elsewhere = !!theirs && (!DRAFT || (DRAFT.uci !== theirs.uci && (!theirs.graded || (!!DRAFT.id && DRAFT.id !== theirs.id))));
+  if (elsewhere && drafting() && personToMove()) draftMove(theirs.uci.slice(0, 2), theirs.uci.slice(2, 4), theirs.uci[4], theirs);
+  else if (theirs && !theirs.graded && DRAFT && DRAFT.graded && DRAFT.told !== theirs.id) {
+    DRAFT.told = theirs.id;
+    keepDraft({ draft: Object.assign({ ply: DRAFT.ply, uci: DRAFT.uci }, DRAFT.graded) }).catch(function () {});
+  }
+  if (was !== S.draft) buttons();
+  draw();
+}
+function draftMode(b) {
+  if (!S || S.kind !== "game") return;
+  if (!S.training || over()) return switchGame(b, "card_chess_new", function () { return { game_id: GAME, draft: true, pass: PASS }; }, function () { return "A training game in draft mode. You play " + S.person_colour + "."; });
+  var on = !S.draft;
+  return claimed().then(function () { return keepDraft({ on: on }); }).then(function () {
+    if (!on) DRAFT = null;
+    $("fk-acts").hidden = true;
+    tell(on ? "Draft mode is on." : "Draft mode is off.");
+    buttons();
+    notify(b.textContent.trim(), true, on ? "Draft mode is on: each move the person makes is a draft, which the card ranks, until they confirm it." : "Draft mode is off: moves are played as they are made.");
+  }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; draw(); return advance(); });
 }
 function resync() {
   var asked = GAME, held = S.moves[S.moves.length - 1];
@@ -631,6 +804,7 @@ function poll() {
     if (r.pass) PASS = r.pass;
     if (busy || GAME !== asked || r.version_number < VERSION) return;
     tookClock(r);
+    draftSync(r);
     if (!rewound(r) && r.version_number === VERSION && r.count === S.moves.length) { if (pointAt(r.pointed)) drawBoard(); return; }
     busy = true;
     return Promise.resolve(r).then(function () {
@@ -675,21 +849,23 @@ function spoken(san) {
 }
 function drawBoard() {
   if (drag) return;
-  var flip = S.person_colour === "black", last = VIEW ? null : S.moves[S.moves.length - 1], html = "", b = VIEW ? VIEW.board : board;
+  var d = VIEW ? null : DRAFT, grade = d && d.graded ? d.graded.grade : "", bad = grade === "blunder" || grade === "mistake", drafted = d ? " draft" + (bad ? " bad" : "") : "";
+  var flip = S.person_colour === "black", last = VIEW ? null : d || S.moves[S.moves.length - 1], html = "", b = VIEW ? VIEW.board : d ? d.board : board;
   if (POINTED && POINTED.plies !== S.moves.length) POINTED = null;
   var points = VIEW ? [] : POINTED ? POINTED.squares : [];
   var targets = chosen && !VIEW ? board.moves({ square: chosen, verbose: true }).map(function (m) { return m.to; }) : [];
   var checked = b.inCheck() ? b.board().flat().filter(function (p) { return p && p.type === "k" && p.color === b.turn(); })[0] : null;
   for (var r = 0; r < 8; r++) for (var f = 0; f < 8; f++) {
     var rank = flip ? r + 1 : 8 - r, file = flip ? 7 - f : f, sq = FILES[file] + rank, p = b.get(sq);
-    var cls = "cb-sq" + ((file + rank) % 2 === 1 ? " dark" : "") + (last && last.uci.slice(0, 2) === sq ? " last from" : "") + (last && last.uci.slice(2, 4) === sq ? " last to" : "") +
+    var cls = "cb-sq" + ((file + rank) % 2 === 1 ? " dark" : "") + (last && last.uci.slice(0, 2) === sq ? " last from" + drafted : "") + (last && last.uci.slice(2, 4) === sq ? " last to" + drafted : "") +
       (last && fresh === last.uci && (last.uci.slice(0, 2) === sq || last.uci.slice(2, 4) === sq) ? " fresh" : "") +
       (chosen === sq ? " chosen" : "") + (targets.indexOf(sq) >= 0 ? " target" : "") + (checked && checked.square === sq ? " check" : "") +
       (points.indexOf(sq) >= 0 && targets.indexOf(sq) < 0 ? " point" : "");
     html += '<div class="' + cls + '" data-sq="' + sq + '" role="gridcell" aria-label="' + sq + (p ? " " + (p.color === "w" ? "white " : "black ") + p.type : "") + '">' +
       (p ? '<span class="cb-pc" data-pc="' + sq + '">' + (PIECES[p.color + p.type.toUpperCase()] || "") + "</span>" : "") + "</div>";
   }
-  var arrows = VIEW ? VIEW.arrows : POINTED ? POINTED.arrows : [];
+  var arrows = VIEW ? VIEW.arrows : POINTED && (POINTED.arrows.length || !grade) ? POINTED.arrows
+    : grade ? d.graded.lines.map(function (l, i) { return { uci: l.uci[0], cls: "reply" + (i === 0 && bad ? " bad" : "") }; }) : [];
   if (arrows.length) html += arrowsSvg(flip, arrows);
   $("cb-board").innerHTML = html;
   $("cb-board").classList.toggle("past", !!VIEW);
@@ -698,6 +874,16 @@ function drawBoard() {
   $("cb-files-top").innerHTML = $("cb-files-bottom").innerHTML = files;
   $("cb-ranks-left").innerHTML = $("cb-ranks-right").innerHTML = ranks;
   fresh = null;
+  drawDraft();
+}
+function drawDraft() {
+  var el = $("cb-draft"), d = VIEW ? null : DRAFT, g = d && d.graded;
+  el.hidden = !d;
+  if (!d) { el.innerHTML = ""; return; }
+  var facts = g ? [draftCost(d), g.rank ? nth(g.rank) + " of " + g.of : ""].filter(Boolean).join(" · ") : "";
+  el.innerHTML = '<div class="cb-note-head"><span>Draft: ' + esc(spoken(d.san)) + "</span>" + (g ? '<b class="cb-mark ' + GRADE_CLASS[g.grade] + '">' + GRADES[g.grade] + "</b>" : "") + "</div>" +
+    (facts ? "<p>" + esc(facts) + "</p>" : "") +
+    (g && g.lines.length ? '<p class="cb-answers">Claude\'s answers</p><ul>' + g.lines.map(function (l) { return "<li><span>" + esc(uciSaid(d.board, l.uci[0])) + "</span><span>" + esc(scoreText(l)) + "</span></li>"; }).join("") + "</ul>" : "");
 }
 var boxSet = false;
 var MARKS = { blunder: "Blunder", missed: "Missed chance" };
@@ -773,18 +959,21 @@ function stateLine() {
       (PROGRESS && !S.training ? " Your rating is " + PROGRESS.rating + "." : "");
   }
   var last = S.moves[S.moves.length - 1], played = isClaudes(last) && last.san ? "Claude played " + spoken(last.san) + ". " : "";
-  if (personToMove()) return (busy && !played ? "Claude is looking at your move…" : played + "Your move.") + (board.inCheck() ? " You are in check." : "");
+  if (DRAFT) return DRAFT.graded ? "Confirm it, or try another move." : "Ranking your move…";
+  if (personToMove()) return (busy && !played ? "Claude is looking at your move…" : played + (drafting() ? "Draft a move." : "Your move.")) + (board.inCheck() ? " You are in check." : "");
   if (choosing()) return MARKS[last.mark] + ". Redo the move, or play on?";
   return "Claude is thinking…";
 }
+function draftKey() { return (drafting() ? "on" : "") + (DRAFT ? DRAFT.uci : ""); }
 function draw() {
   if (!S) return;
+  if (DRAFT && (!drafting() || DRAFT.ply !== S.moves.length + 1 || !personToMove())) DRAFT = null;
   $("cb-title").textContent = S.kind === "lesson" ? "Chess lesson: " + (S.lesson ? S.lesson.topic : "") : "Chess";
   drawSub();
   $("cb-question").hidden = S.kind !== "lesson";
   if (S.lesson) $("cb-question").textContent = S.lesson.question;
   drawBoard(); drawTaken(); drawMoves(); drawClocks(); drawScore();
-  if (buttonsOver !== null && (buttonsOver !== over() || buttonsChoosing !== choosing())) buttons();
+  if (buttonsOver !== null && (buttonsOver !== over() || buttonsChoosing !== choosing() || buttonsDraft !== draftKey())) buttons();
   $("cb-state").textContent = stateLine();
 }
 
@@ -792,6 +981,12 @@ $("cb-board").addEventListener("pointerdown", function (e) {
   var sq = squareAt(e.clientX, e.clientY);
   if (!sq || !S) return;
   if (VIEW) { closeNote(); return; }
+  if (DRAFT) {
+    var own = board.get(sq), back = sq === DRAFT.to;
+    if (busy || (!back && !(own && own.color === board.turn()))) return;
+    dropDraft();
+    if (back) return;
+  }
   var p = board.get(sq);
   if (chosen && sq !== chosen && (!p || p.color !== board.turn())) { if (!tryMove(chosen, sq)) { chosen = null; drawBoard(); } return; }
   if (!p || p.color !== board.turn() || !personToMove() || busy) return;
@@ -999,7 +1194,7 @@ function begin(data) {
   GAME = data.game_id; S = data.game; VERSION = data.version_number || 0; TAKE_BACKS = (S.side_lines || []).length;
   PROGRESS = data.progress || PROGRESS; LEVELS = data.levels || LEVELS;
   if (typeof data.now === "number") SKEW = data.now - Date.now();
-  startLines = null; POINTED = null; VIEW = null; hinted = null; flagged = false; resignAsked = false; chosen = null;
+  startLines = null; POINTED = null; VIEW = null; hinted = null; flagged = false; resignAsked = false; chosen = null; DRAFT = null; RANKS = null;
   note(""); rebuild(); buttons(); draw();
 }
 var switching = false;
@@ -1012,7 +1207,7 @@ function switchGame(b, name, args, said) {
     begin(r);
     $("fk-acts").hidden = true;
     tell(said(r));
-    notify(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" : "opened the game in play") + ", game_id " + r.game_id +
+    notify(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" + (S.draft ? " in draft mode" : "") : "opened the game in play") + ", game_id " + r.game_id +
       ": the person plays " + S.person_colour + ", " + counted(S.moves.length, "move") + " played.");
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; switching = false; advance(); });
 }
@@ -1079,19 +1274,23 @@ function openHelp(b) {
     "<li>Claude's answer appears on the board by itself.</li>" +
     "<li>Hint lights up the piece to move. Press it again to see the move.</li>" +
     "<li>Redo move takes back your last move and Claude's answer.</li>" +
-    "<li>Press the level beside your colour to change it. Training has no clock, and your rating stays as it is.</li></ul>", true);
+    "<li>Press the level beside your colour to change it. Training has no clock, and your rating stays as it is.</li>" +
+    "<li>Draft is training where each move waits for Confirm. The card ranks it and shows Claude's answers first.</li></ul>", true);
   reported("Help", true, "The card shows how to play chess on it.", {});
 }
-var buttonsOver = null, buttonsChoosing = false;
+var buttonsOver = null, buttonsChoosing = false, buttonsDraft = "";
 function buttons() {
   if ($("fk-said").textContent === RESIGN_AGAIN) tell("");
-  buttonsOver = over(); buttonsChoosing = choosing(); resignAsked = false; clearTimeout(resignTimer);
+  buttonsOver = over(); buttonsChoosing = choosing(); buttonsDraft = draftKey(); resignAsked = false; clearTimeout(resignTimer);
   var row = $("cb-acts"), menu = $("fk-acts");
   row.innerHTML = "";
   var play = S.kind === "lesson" ? [
     { label: "Next lesson", icon: "plus", ask: "Give me my next chess lesson." },
     { label: "Back to my game", icon: "refresh", press: backToGame },
-  ] : buttonsOver ? [] : buttonsChoosing ? [
+  ] : buttonsOver ? [] : DRAFT ? [
+    { label: "Confirm", icon: "check", press: confirmDraft },
+    { label: "Change", icon: "undo", press: dropDraft },
+  ] : buttonsChoosing ? [
     { label: "Redo move", icon: "undo", press: takeBack },
     { label: "Play on", icon: "refresh", press: playOn },
     { label: "Resign", king: true, press: resign },
@@ -1122,6 +1321,7 @@ function buttons() {
     { label: "Review the game", icon: "note", press: review, main: buttonsOver },
     { label: "New game", icon: "plus", press: newGame },
     { label: "Training", icon: "clue", press: training },
+    { label: drafting() ? "Stop drafting" : "Draft", icon: "note", press: draftMode },
     { label: SHOW_SCORE ? "Hide the score" : "Show the score", icon: SHOW_SCORE ? "close" : "search", press: function () { keepShowScore(!SHOW_SCORE); buttons(); draw(); } },
   ]);
   menu.hidden = !buttonsOver;

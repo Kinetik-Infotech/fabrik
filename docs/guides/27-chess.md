@@ -2,7 +2,7 @@
 
 # Chess
 
-<!-- Also called: chess; play chess; chess lessons; chess coach; chess engine; chess training; practice game; what Claude noted about my chess -->
+<!-- Also called: chess; play chess; chess lessons; chess coach; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
 
 Claude plays chess with you on the chess card, and coaches you as you play. Claude uses a chess engine, set to your level, to find its moves and to score every position. Claude says each move, explains yours and sets you lessons.
 
@@ -28,6 +28,14 @@ Ask for a training game, such as "Let's play a training game", or press More, th
 
 Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude tells you before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
 
+### Draft mode
+
+In a training game, press More, then Draft, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft starts a training game in draft mode.
+
+Within a second or two the card grades the draft as best, good, an inaccuracy, a mistake or a blunder. It says what the move costs against the best one, and where it stands among your legal moves, such as "3rd of 31". A mistake or a blunder is marked in red on the board. Arrows show Claude's strongest answers, up to three, and the card lists each with the score it leads to. Claude then explains the move and each answer in words.
+
+Press Confirm to play the draft, and Claude answers at once. To try something else, move another piece, or press Change. You can also say a move to draft it, and say "play it" to confirm. Claude names the best move only when you ask. Press More, then Stop drafting, to play as before.
+
 ## 2. Your level
 
 Claude plays at one of six levels: Beginner, Casual, Club, Strong, Expert and Master. The card shows the level after "You play white against Claude at". Press it to choose another, or tell Claude, such as "play me at Club".
@@ -50,7 +58,7 @@ You can also say your move on a voice call with Claude, such as "knight to f3" o
 
 When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer. Claude is told the whole board after every move, so ask about any piece at any time.
 
-In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and speaks after each move by itself. It stops after 20 minutes with no move, and when you press New game or Training on the card. The board still answers your moves. To start Claude listening again, say something to it. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
+In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and speaks after each move by itself. It stops after 20 minutes with no move, and when you press New game, Training or, in a game that counts, Draft on the card. The board still answers your moves. To start Claude listening again, say something to it. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
 
 A pawn that reaches the last rank becomes a queen. To make it another piece, say so, such as "e8, make it a knight".
 
