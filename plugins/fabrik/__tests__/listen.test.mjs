@@ -17,12 +17,25 @@ const ID = "11111111-2222-4333-8444-555555555555";
 const by = i => (i % 2 ? "claude" : "person");
 const chess = (plies, more = {}) => ({ kind: "game", status: "playing", side_lines: [], moves: Array.from({ length: plies }, (_, i) => ({ ply: i + 1, uci: `m${i + 1}`, by: by(i) })), ...more });
 const thinking = (ply, more = {}) => ({ claude_turn: { ply, ready_at: "2026-01-01T00:00:00.000Z", advice_uci: "e7e5", ...more } });
-const told = (state, after) => ({ say: state.moves.slice(after).map(m => `${m.by === "claude" ? "I" : "You"} played ${m.uci}.`).join(" "), next_after_ply: state.moves.length,
+const drafted = (id, uci, more = {}) => ({ props: { chess_draft: { id, at: "2026-01-01T00:00:00.000Z", uci, graded: { grade: "good" }, ...more } } });
+const told = (state, after, draftId) => ({ say: state.moves.slice(after).map(m => `${m.by === "claude" ? "I" : "You"} played ${m.uci}.`).join(" "), next_after_ply: state.moves.length,
+  ...(state.draft && state.props?.chess_draft?.graded && state.props.chess_draft.ply === state.moves.length && state.props.chess_draft.id !== draftId
+    ? { draft: { id: state.props.chess_draft.id, move: state.props.chess_draft.uci, grade: "good" } } : {}),
   board: { last_move: `move ${state.moves.length}`, white: ["king e1"], black: ["king e8"], taken_from_white: ["knight", "pawn"], taken_from_black: [], rows: ["8: r n b q k b n r", "7: p p p p p p p p"], files: "a b c d e f g h", line: `Position after ${state.moves.length} moves. White (you): Ke1. Black (me): Ke8. White to move.` },
   advantage: "It's level.", clock: { said: "You have 14:00, and I have 13:00." }, act: "Say the moves aloud." });
 const poker = (number, seats, street = "preflop", status = "playing") => ({ kind: "game", status, seats: [{ kind: "person" }, { kind: "claude" }, { kind: "computer" }],
   hands: [{ number, street, actions: seats.map(seat => typeof seat === "number" ? { seat, by: "card" } : seat) }] });
 const claudes = claimed => ({ kind: "claude", turn: { claimed } });
+
+async function listenOnce(state) {
+  const lines = [];
+  let clock = 0;
+  const { props, ...game } = state;
+  listen({ kind: "chess", id: ID, now: () => clock, say: line => lines.push(line), sleep: async wait => { clock += wait; if (clock > 5_000) await new Promise(() => {}); },
+    call: async () => ({ version_id: "v", payload: { properties: { chess: game, ...props } } }), connector: async (_name, args) => told(game, args.after_ply, args.draft_id) });
+  await new Promise(done => setTimeout(done, 100));
+  return lines;
+}
 
 async function heard(kind, steps, { ms = 60_000, toAct = [], sleeps = {}, limit, real = 100, known, sides } = {}) {
   let clock = 0;
@@ -36,9 +49,10 @@ async function heard(kind, steps, { ms = 60_000, toAct = [], sleeps = {}, limit,
       const state = at(steps);
       if (state instanceof Error) throw state;
       if (state === "hangs") await new Promise(() => {});
-      return { version_id: JSON.stringify(state), payload: { properties: { [kind]: state } } };
+      const { props, ...game } = state;
+      return { version_id: JSON.stringify(state), payload: { properties: { [kind]: game, ...props } } };
     },
-    connector: async (name, args) => { asked.push([name, args.game_id, args.after_ply]); if (kind === "chess") return told(at(steps), args.after_ply); const next = at(toAct);
+    connector: async (name, args) => { asked.push([name, args.game_id, args.after_ply, args.draft_id]); if (kind === "chess") return told(at(steps), args.after_ply, args.draft_id); const next = at(toAct);
       return { hand: { to_act: next ? { kind: next.kind ?? next } : null }, ...(next?.kind ? { claude_turn: next.turn } : {}) }; },
   });
   const ended = await Promise.race([ran.then(() => true), new Promise(done => setTimeout(() => done(false), real))]);
@@ -117,6 +131,29 @@ test("a marked move in a training game is told once, before Claude's answer, and
   marked.moves[2].mark = "blunder";
   const { lines } = await heard("chess", [[0, chess(2, { training: true })], [5_000, marked], [30_000, chess(4, { training: true })]]);
   assert.deepEqual(lines.map(([at, line]) => [at, line.split("\n")[0]]), [[6_000, "Chess: You played m3."], [31_000, "Chess: I played m4."]]);
+});
+
+test("in draft mode each graded draft is told once, with no move played, and a confirmed draft is told as a move with Claude's answer", async () => {
+  const mode = { training: true, draft: true };
+  const { lines, asked } = await heard("chess", [[0, chess(2, mode)], [5_000, chess(2, { ...mode, ...drafted("d1", "e2e4", { ply: 2, graded: undefined }) })],
+    [8_000, chess(2, { ...mode, ...drafted("d1", "e2e4", { ply: 2 }) })], [20_000, chess(2, mode)], [25_000, chess(2, { ...mode, ...drafted("d2", "d2d4", { ply: 2 }) })],
+    [40_000, chess(3, mode)], [41_000, chess(4, mode)]]);
+  assert.deepEqual(lines.map(([at, line]) => [at, line.split("\n")[0], line.split("\n").find(l => l.startsWith("draft: ")) ?? null]), [
+    [8_000, "Chess: move 2.", 'draft: {"id":"d1","move":"e2e4","grade":"good"}'], [25_000, "Chess: move 2.", 'draft: {"id":"d2","move":"d2d4","grade":"good"}'], [42_000, "Chess: You played m3. I played m4.", null]]);
+  assert.match(lines[0][1], /\nThen end your turn\. This listener is still running\.$/);
+  assert.deepEqual(asked.filter(([name]) => name === "chess_wait").map(([, , after, draft]) => [after, draft]), [[2, undefined], [2, "d1"], [2, "d2"]]);
+});
+
+test("a draft a listener is started on with a count is taken as told, one started with none tells it, and a draft dropped before the wait answers gives no line", async () => {
+  const mode = { training: true, draft: true }, standing = chess(2, { ...mode, ...drafted("d1", "e2e4", { ply: 2 }) });
+  assert.deepEqual((await heard("chess", [[0, standing]], { known: 2, sides: 0 })).lines, []);
+  assert.equal((await heard("chess", [[0, standing]])).lines.length, 1);
+  const marked = chess(3, { training: true, draft: true, ...thinking(4) });
+  marked.moves[2].mark = "blunder";
+  assert.deepEqual((await heard("chess", [[0, chess(2, mode)], [5_000, marked], [30_000, chess(4, mode)]])).lines.map(([at, line]) => [at, line.split("\n")[0]]), [[31_000, "Chess: You played m3. I played m4."]]);
+  const gone = { ...chess(2, mode), props: { chess_draft: { id: "d3", uci: "e2e4", ply: 2, graded: { grade: "good" } } } };
+  const quiet = await listenOnce(gone);
+  assert.deepEqual(quiet, []);
 });
 
 test("a move the person said gives no notice when chess_move told Claude's answer, and one when the answer took longer", async () => {

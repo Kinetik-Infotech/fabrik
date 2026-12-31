@@ -1,6 +1,9 @@
 import postgres from "npm:postgres@3.4.9";
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17";
 
+import { answerEngine } from "../../setup/functions/_shared/engine-serve.ts";
+import { FILES as ENGINE_FILES } from "../../setup/functions/poker-engine/files.ts";
+
 const DB = Deno.env.get("STAND_IN_DB")!;
 const FUNCTION = new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url);
 
@@ -16,9 +19,15 @@ const jwk = { ...(await exportJWK(publicKey)), kid: "stand-in", alg: "ES256", us
 const tokenOf = (user: string) => new SignJWT({ role: "authenticated", aal: "aal1" })
   .setProtectedHeader({ alg: "ES256", kid: "stand-in" }).setSubject(user).setIssuedAt().setExpirationTime("10m").sign(privateKey);
 
+const SERVICE_KEY = "stand-in-service-key";
+const own = { asked: 0 }, outside = { swapped: 0 };
 const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
   const path = new URL(req.url).pathname;
+  if (path.startsWith("/functions/v1/poker-engine/")) {
+    own.asked++;
+    return await answerEngine(req, ENGINE_FILES, SERVICE_KEY);
+  }
   let claims: { sub?: string; aal?: string };
   try { claims = (await jwtVerify(token, publicKey)).payload; }
   catch { return Response.json({ code: "PGRST301", message: "JWT could not be verified" }, { status: 401 }); }
@@ -60,11 +69,8 @@ Deno.env.set("SUPABASE_DB_URL", DB);
 
 
 const ENGINE_FOLDER = new URL("../../setup/functions/_shared/vendor/rs_poker-5.0.0", import.meta.url).pathname;
-const vendored = Deno.serve({ port: 0, onListen() {} }, (req) => {
-  try { return new Response(Deno.readFileSync(`${ENGINE_FOLDER}/${new URL(req.url).pathname.split("/").pop()!}`)); }
-  catch { return new Response("missing", { status: 404 }); }
-});
 const swapped = Deno.serve({ port: 0, onListen() {} }, (req) => {
+  outside.swapped++;
   const bytes = Deno.readFileSync(`${ENGINE_FOLDER}/${new URL(req.url).pathname.split("/").pop()!}`);
   bytes[bytes.length - 1] ^= 1;
   return new Response(bytes);
@@ -199,16 +205,17 @@ try {
 
   Deno.env.set("POKER_ENGINE_SOURCE", `http://127.0.0.1:${swapped.addr.port}/`);
   const badEngine = await card("card_poker_engine", { part: 0 });
-  Deno.env.set("POKER_ENGINE_SOURCE", `http://127.0.0.1:${vendored.addr.port}/`);
+  const beforeOwn = { ...outside, asked: own.asked };
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", SERVICE_KEY);
   const engine0 = await card("card_poker_engine", { part: 0 });
   const parts = [v(engine0)?.wasm as string];
   for (let n = 1; n < (v(engine0)?.parts ?? 0); n++) parts.push(v(await card("card_poker_engine", { part: n }))?.wasm);
   const joined = parts.every((x) => typeof x === "string") ? Uint8Array.from(atob(parts.join("")), (c) => c.charCodeAt(0)) : null;
   const wasm = Deno.readFileSync(`${ENGINE_FOLDER}/poker_engine_bg.wasm`);
-  check("card_poker_engine refuses an engine file that isn't the pinned one, then gives the vendored engine whole, with its script",
-    badEngine.isError && /not the pinned file/.test(textOf(badEngine)) && joined !== null && joined.length === wasm.length
+  check("card_poker_engine refuses an engine file that isn't the pinned one, then gives the vendored engine whole, with its script, from the project's own poker-engine function, and asks no outside source",
+    badEngine.isError && /not the pinned file/.test(textOf(badEngine)) && own.asked === beforeOwn.asked + 2 && outside.swapped === beforeOwn.swapped && joined !== null && joined.length === wasm.length
       && joined.every((b, i) => b === wasm[i]) && v(engine0)?.js === Deno.readTextFileSync(`${ENGINE_FOLDER}/poker_engine.js`),
-    { bad: textOf(badEngine), parts: v(engine0)?.parts, joined: joined?.length, want: wasm.length });
+    { bad: textOf(badEngine), parts: v(engine0)?.parts, joined: joined?.length, want: wasm.length, beforeOwn, own, outside });
 
   const game1 = await call("poker_game", { game_id: id });
   const rec1 = await call("get_record", { record: id });
@@ -596,7 +603,6 @@ try {
 } finally {
   await sql.end();
   await api.shutdown();
-  await vendored.shutdown();
   await swapped.shutdown();
 }
 if (failed) { console.log(`FAIL ${failed} poker check(s)`); Deno.exit(1); }

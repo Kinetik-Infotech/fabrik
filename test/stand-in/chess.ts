@@ -2,6 +2,11 @@ import postgres from "npm:postgres@3.4.9";
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17";
 import { ENGINE_FOLDER, ENGINE_TS, made as engineMade } from "../../plugins/fabrik/cards/make-chess.ts";
 import { OPENINGS_TS, made as openingsMade } from "../../plugins/fabrik/cards/make-openings.ts";
+import { ENGINES, madeFiles } from "../../plugins/fabrik/cards/make-engines.ts";
+import { answerEngine } from "../../setup/functions/_shared/engine-serve.ts";
+import { FILES as ENGINE_FILES } from "../../setup/functions/chess-engine/files.ts";
+import { ENGINE_JS } from "../../setup/functions/fabrik-apps/chess-engine.ts";
+import { engineSources, pinnedFile } from "../../setup/functions/fabrik-apps/engine-fetch.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const FUNCTION = new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url);
@@ -21,9 +26,15 @@ const jwk = { ...(await exportJWK(publicKey)), kid: "stand-in", alg: "ES256", us
 const tokenOf = (user: string) => new SignJWT({ role: "authenticated", aal: "aal1" })
   .setProtectedHeader({ alg: "ES256", kid: "stand-in" }).setSubject(user).setIssuedAt().setExpirationTime("10m").sign(privateKey);
 
+const SERVICE_KEY = "stand-in-service-key";
+const own = { served: false, asked: 0 }, outside = { vendored: 0, tampered: 0 };
 const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
   const path = new URL(req.url).pathname;
+  if (path.startsWith("/functions/v1/chess-engine/")) {
+    own.asked++;
+    return own.served ? await answerEngine(req, ENGINE_FILES, SERVICE_KEY) : new Response(null, { status: 404 });
+  }
   let claims: { sub?: string; aal?: string };
   try { claims = (await jwtVerify(token, publicKey)).payload; }
   catch { return Response.json({ code: "PGRST301", message: "JWT could not be verified" }, { status: 401 }); }
@@ -64,10 +75,11 @@ Deno.env.set("SUPABASE_FUNCTION_SLUG", "fabrik-apps");
 Deno.env.set("SUPABASE_DB_URL", DB);
 
 const vendored = Deno.serve({ port: 0, onListen() {} }, (req) => {
+  outside.vendored++;
   const name = new URL(req.url).pathname.split("/").pop()!;
   try { return new Response(Deno.readFileSync(`${ENGINE_FOLDER}/${name}`)); } catch { return new Response("missing", { status: 404 }); }
 });
-const tampered = Deno.serve({ port: 0, onListen() {} }, () => new Response("not the engine"));
+const tampered = Deno.serve({ port: 0, onListen() {} }, () => { outside.tampered++; return new Response("not the engine"); });
 const swapped = Deno.serve({ port: 0, onListen() {} }, (req) => {
   const bytes = Deno.readFileSync(`${ENGINE_FOLDER}/${new URL(req.url).pathname.split("/").pop()!}`);
   bytes[bytes.length - 1] ^= 1;
@@ -117,6 +129,8 @@ const v = (r: Answer): any => r.structuredContent;
 try {
   check("chess-engine.ts and chess-openings.ts are what make-chess.ts and make-openings.ts write",
     Deno.readTextFileSync(ENGINE_TS) === engineMade() && Deno.readTextFileSync(OPENINGS_TS) === openingsMade(), { ENGINE_TS, OPENINGS_TS });
+  check("each engine function's files.ts is what make-engines.ts writes from the vendored files",
+    ENGINES.length === 2 && ENGINES.every((e) => Deno.readTextFileSync(e.to) === madeFiles(e.folder, e.files, e.notice)), ENGINES.map((e) => e.to));
 
   const admin = crypto.randomUUID(), pat = crypto.randomUUID(), lee = crypto.randomUUID();
   await sql`insert into auth.users(id, email) values (${admin}, 'owner@chess.example'), (${pat}, 'pat@chess.example'), (${lee}, 'lee@chess.example')`;
@@ -184,17 +198,32 @@ try {
   const endlessFrom = Date.now();
   const tooLong = await card("card_chess_engine", { part: 0 });
   const endlessMs = Date.now() - endlessFrom;
-  Deno.env.set("CHESS_ENGINE_SOURCE", ENGINE_AT);
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", SERVICE_KEY);
+  const before = { ...outside, asked: own.asked };
+  const fellBack = await pinnedFile(ENGINE_JS, engineSources("chess-engine", ENGINE_AT)).then((b: Uint8Array) => b.length, (e: Error) => e.message);
+  const afterFallBack = { ...outside, asked: own.asked };
+  check("while the project has no chess-engine function, the engine's file comes from the outside source",
+    fellBack === ENGINE_JS.bytes && afterFallBack.asked === before.asked + 1 && afterFallBack.vendored === before.vendored + 1, { fellBack, before, afterFallBack });
+  own.served = true;
+  const asEngine = (headers: Record<string, string>, name = ENGINE_JS.name, method = "GET") =>
+    answerEngine(new Request(`http://127.0.0.1/functions/v1/chess-engine/${name}`, { method, headers }), ENGINE_FILES, SERVICE_KEY).then((r: Response) => r.status);
+  const keyed = { Authorization: `Bearer ${SERVICE_KEY}` };
+  const statuses = [await asEngine({}), await asEngine({ Authorization: "Bearer another-key" }), await asEngine(keyed, "index.ts"), await asEngine(keyed, ENGINE_JS.name, "POST"), await asEngine(keyed)];
+  const unkeyed = await answerEngine(new Request(`http://127.0.0.1/functions/v1/chess-engine/${ENGINE_JS.name}`), ENGINE_FILES, "").then((r: Response) => r.status);
+  check("the chess-engine function gives a file only to the project's own key, by GET, and only a file it holds",
+    JSON.stringify(statuses) === "[404,404,404,404,200]" && unkeyed === 404, { statuses, unkeyed });
+  Deno.env.set("CHESS_ENGINE_SOURCE", TAMPERED_AT);
+  const beforeOwn = { ...outside, asked: own.asked };
   const engine0 = await card("card_chess_engine", { part: 0 });
   const wasmParts = [v(engine0)?.wasm as string];
   for (let n = 1; n < (v(engine0)?.parts ?? 0); n++) wasmParts.push(v(await card("card_chess_engine", { part: n }))?.wasm);
   const joined = wasmParts.every((w) => typeof w === "string") ? Uint8Array.from(atob(wasmParts.join("")), (c) => c.charCodeAt(0)) : null;
   const want = Deno.readFileSync(`${ENGINE_FOLDER}/stockfish-19-lite-single.wasm`);
-  check("card_chess_engine refuses an engine file that is not the pinned one, then gives the vendored engine whole",
-    bad.isError === true && /couldn't be fetched/.test(textOf(bad)) && !engine0.isError
+  check("card_chess_engine refuses an engine file that is not the pinned one, then gives the vendored engine whole from the project's own chess-engine function, and asks no outside source",
+    bad.isError === true && /couldn't be fetched/.test(textOf(bad)) && !engine0.isError && own.asked === beforeOwn.asked + 2 && outside.tampered === beforeOwn.tampered && outside.vendored === beforeOwn.vendored
       && v(engine0)?.js === Deno.readTextFileSync(`${ENGINE_FOLDER}/stockfish-19-lite-single.js`)
       && joined !== null && joined.length === want.length && joined.every((b, i) => b === want[i]),
-    { bad: textOf(bad), parts: v(engine0)?.parts, bytes: joined?.length });
+    { bad: textOf(bad), parts: v(engine0)?.parts, bytes: joined?.length, beforeOwn, own, outside });
   check("card_chess_engine refuses an engine file of the pinned size whose hash differs",
     badHash.isError === true && /SHA-256/.test(textOf(badHash)), { badHash: textOf(badHash) });
   check("card_chess_engine stops reading a body longer than the pinned file, well before the fetch's timeout",
@@ -350,8 +379,16 @@ try {
       && overTen.isError === true,
     { stillQuiet, longQuiet, overTen });
 
+  const keptFirst = v(await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3" }, moved_ms_ago: 0 }));
+  const keptAgain = v(await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3" } }));
+  const unscoredGame = await game(id);
   const waiting = call("chess_wait", { game_id: id, after_ply: 2, seconds: 2 });
-  await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3", score_cp: -300, mark: "blunder", lines: lines(["b8c6"]) } });
+  const thenScored = v(await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3", score_cp: -300, mark: "blunder", lines: lines(["b8c6"]) } }));
+  check("the card saves Pat's Nf3 before the engine has scored it, and again unchanged; the game holds it with Claude to move; its score and mark are then saved for the same ply",
+    keptFirst?.count === 3 && keptFirst.last?.uci === "g1f3" && keptFirst.last.by === "person" && keptFirst.last.score_cp === undefined && keptFirst.last.lines === undefined
+      && keptAgain?.count === 3 && keptAgain.last?.score_cp === undefined && unscoredGame?.moves?.length === 3 && unscoredGame.turn === "claude"
+      && thenScored?.count === 3 && thenScored.last?.score_cp === -300 && thenScored.last.mark === "blunder" && thenScored.last.by === "person",
+    { keptFirst, keptAgain, turn: unscoredGame?.turn, moves: unscoredGame?.moves?.length, thenScored });
   await new Promise((r) => setTimeout(r, 2500));
   await claudePlays(id, 4, "b8c6", { score_cp: -290, lines: lines(["f1b5"]) });
   const heard = v(await waiting);
@@ -376,6 +413,20 @@ try {
     marked && !back.isError && g.moves.length === 2 && g.side_lines.length === 1 && g.side_lines[0].from_ply === 3
       && g.side_lines[0].moves.map((m: { move: string }) => m.move).join(" ") === "Nf3 Nc6" && polled?.count === 2 && polled?.game?.moves?.length === 2,
     { back, g, polled });
+
+  const goneId = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, scored late", reason: "Chess stand-in",
+    fields: { summary: "A game whose move is taken back before its score", standing: "observed", type: "Chess game", properties: { chess: {
+      version: 1, kind: "game", rating: 1200, person_colour: "white", start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", status: "playing", moves: [], side_lines: [], hints: [] } } } }))?.record_id;
+  const goneKept = v(await card("card_chess_save", { game_id: goneId, move: { ply: 1, uci: "e2e4" }, moved_ms_ago: 0 }));
+  const goneBack = await call("chess_move", { game_id: goneId, take_back: true });
+  const goneScore = await card("card_chess_save", { game_id: goneId, kept: true, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
+  const goneGame = await game(goneId);
+  const keptScore = v(await card("card_chess_save", { game_id: goneId, move: { ply: 1, uci: "d2d4" } }))?.count === 1
+    ? v(await card("card_chess_save", { game_id: goneId, kept: true, move: { ply: 1, uci: "d2d4", score_cp: 25, lines: lines(["d7d5"]) } })) : null;
+  check("the score of a move taken back since the card kept it is refused and plays no move, and the score of a kept move that is still the last one is saved",
+    goneKept?.count === 1 && !goneBack.isError && goneScore.isError === true && /Ply 1 isn't the last move/.test(textOf(goneScore))
+      && goneGame?.moves?.length === 0 && goneGame.side_lines?.length === 1 && goneGame.turn === "person" && keptScore?.count === 1 && keptScore.last?.score_cp === 25,
+    { goneKept, goneBack: textOf(goneBack), goneScore: textOf(goneScore), moves: goneGame?.moves?.length, sides: goneGame?.side_lines?.length, keptScore });
 
   for (const [ply, uci] of [[3, "g1f3"], [4, "b8c6"], [5, "f1c4"], [6, "g8f6"]] as const) {
     if (ply % 2) await card("card_chess_save", { game_id: id, move: { ply, uci, score_cp: 20, lines: lines(["a2a3"]) } });
@@ -458,6 +509,10 @@ try {
       && levelled?.rating === 2000 && levelled?.progress?.level === "Expert" && atExpert?.rating === 2000 && atExpert?.level === "Expert",
     { next: next._meta?.card_data, levelled, atExpert });
   await card("card_chess_save", { game_id: nid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
+  const scoredTwice = await card("card_chess_save", { game_id: nid, move: { ply: 1, uci: "e2e4", score_cp: 10, lines: lines(["c7c5"]) } });
+  const scoredOnce = v(await card("card_chess_poll", { game_id: nid, since_ply: 0 }));
+  check("a move's score is saved once: a second score for the same ply is refused, and the first stays",
+    scoredTwice.isError === true && /Ply 1 is scored already/.test(textOf(scoredTwice)) && scoredOnce?.moves?.[0]?.score_cp === 30, { scoredTwice: textOf(scoredTwice), move: scoredOnce?.moves?.[0] });
   const toClub = v(await call("chess_progress", { level: "Club" }));
   const stillExpert = await game(nid);
   check("once a move is played, choosing Club keeps the game at Expert and plays the next game at Club, 1200",
@@ -824,6 +879,127 @@ try {
   const opens = v(await call("chess_wait", { game_id: bid, after_ply: 0 }));
   check("when Claude opens a training game, chess_wait asks for no words on a move Pat hasn't made",
     opens?.say === "I played pawn to e4." && opens.coaching === undefined && !/coaching|the person's last move/.test(opens.act) && /explain in plain words/.test(opens.act), opens);
+
+  {
+  const drafty = await call("show_chess", { draft: true, new_game: true });
+  const did = v(drafty)?.game_id as string;
+  pass = drafty._meta?.pass ?? pass;
+  check("show_chess with draft starts a training game in draft mode, with no clock, and tells Claude each move is a draft",
+    drafty._meta?.card_data?.game?.training === true && drafty._meta.card_data.game.draft === true && drafty._meta.card_data.game.clock === undefined
+      && /Draft mode is on: each move the person makes is a draft\./.test(textOf(drafty)), textOf(drafty));
+  const slip = { grade: "inaccuracy", score_cp: -60, lines: lines(["e7e5", "e2e4"], ["d7d5"]), cost_cp: 90, rank: 17, of: 20 };
+  const kept = v(await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "f2f3", ...slip } }));
+  const draftTold = v(await call("chess_wait", { game_id: did, after_ply: 0 }));
+  const draftAgain = v(await call("chess_wait", { game_id: did, after_ply: 0, seconds: 1, draft_id: kept?.draft?.id }));
+  const draftRead = await game(did), draftPolled = v(await card("card_chess_poll", { game_id: did, since_ply: 0 }));
+  const draftHeard = await listened("chess", did, 6000);
+  check("a move drafted on the card isn't played: chess_wait gives it once, with its grade, cost, rank and Claude's answers, and what to do about it",
+    kept?.draft_mode === true && kept.draft?.uci === "f2f3" && kept.draft.graded === true && draftTold?.moves === 0 && draftTold.say === "You drafted pawn to f3, and haven't played it."
+      && draftTold.draft?.id === kept.draft.id && draftTold.draft.move === "pawn to f3" && draftTold.draft.grade === "inaccuracy" && draftTold.draft.cost === "0.9 pawns"
+      && draftTold.draft.rank === 17 && draftTold.draft.legal_moves === 20 && JSON.stringify(draftTold.draft.my_replies) === JSON.stringify([{ moves: ["e5", "e4"], score: "+0.30" }, { moves: ["d5"], score: "+0.20" }])
+      && /hasn't played it\. Explain it from draft/.test(draftTold.act) && /chess_move with confirm true/.test(draftTold.act) && /End your reply with this position line, copied exactly, on a line of its own: Position after 0 moves\. .* White to move\.$/.test(draftTold.act)
+      && /^Position after 0 moves\. .* White to move\.$/.test(draftTold.board?.line) && new RegExp(`draft_id ${kept.draft.id}`).test(draftTold.next)
+      && draftAgain?.draft === undefined && draftAgain.waited_out === true && new RegExp(`draft_id ${kept.draft.id}`).test(draftAgain.next),
+    { kept, told: { ...draftTold, board: draftTold?.board?.line }, again: { ...draftAgain, board: undefined } });
+  check("chess_game, the card's poll and the listener each give the drafted move, and the game has no move yet",
+    draftRead?.draft_mode === true && draftRead.draft?.grade === "inaccuracy" && draftRead.moves.length === 0 && draftPolled?.draft_mode === true && draftPolled.draft?.id === kept?.draft?.id && draftPolled.count === 0
+      && /^Chess: You drafted pawn to f3, and haven't played it\.\n/.test(draftHeard ?? "") && (draftHeard ?? "").includes(`\ndraft: {"id":"${kept?.draft?.id}","move":"pawn to f3","grade":"inaccuracy","cost":"0.9 pawns","rank":17,"legal_moves":20,`)
+      && /on a line of its own: Position after 0 moves\. /.test(draftHeard ?? "") && /This listener is still running\.$/.test(draftHeard ?? ""),
+    { draft: draftRead?.draft, draftPolled, draftHeard });
+  const dropped = v(await card("card_chess_draft", { game_id: did, clear: true }));
+  const afterDrop = await game(did);
+  const said = v(await call("chess_move", { game_id: did, move: "e4" }));
+  const saidPolled = v(await card("card_chess_poll", { game_id: did, since_ply: 0 }));
+  const ungraded = v(await call("chess_wait", { game_id: did, after_ply: 0, seconds: 1 }));
+  const best = { grade: "best", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"]), cost_cp: 0, rank: 1, of: 20 };
+  const gradedSaid = v(await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "e2e4", ...best } }));
+  const sameAgain = v(await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "e2e4", ...best } }));
+  const otherMove = v(await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "d2d4", ...best } }));
+  await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "e2e4", ...best } });
+  check("the same move drafted again keeps its id, so Claude hears it once, and another move gets a new one",
+    sameAgain?.draft?.id === gradedSaid?.draft?.id && typeof otherMove?.draft?.id === "string" && otherMove.draft.id !== gradedSaid?.draft?.id, { gradedSaid, sameAgain, otherMove });
+  check("Change drops the drafted move; a move said in draft mode is drafted, not played, and waits for the card's grade under the same id",
+    dropped?.draft === null && afterDrop?.draft === undefined && said?.done === "Drafted e4. It isn't played." && said.draft?.graded === false && said.draft.move === "pawn to e4"
+      && /drafted and not played.* on a line of its own: Position after 0 moves\. /.test(said.act) && saidPolled?.count === 0 && saidPolled.draft?.uci === "e2e4" && saidPolled.draft.graded === false && ungraded?.draft === undefined && ungraded.moves === 0
+      && said.draft.id === undefined && typeof saidPolled.draft.id === "string" && gradedSaid?.draft?.id === saidPolled.draft.id && gradedSaid.draft.graded === true,
+    { dropped, said: { ...said, board: undefined }, saidPolled: { count: saidPolled?.count, draft: saidPolled?.draft }, ungraded: { draft: ungraded?.draft, moves: ungraded?.moves }, gradedSaid });
+  const [confirmed] = (await Promise.all([call("chess_move", { game_id: did, confirm: true }),
+    new Promise((r) => setTimeout(r, 1500)).then(() => claudePlays(did, 2, "e7e5", { score_cp: 25, lines: lines(["g1f3"]) }))])).map((r) => v(r as Answer));
+  const afterConfirm = await game(did);
+  const noDraft = await call("chess_move", { game_id: did, confirm: true });
+  check("chess_move with confirm plays the drafted move with the card's score of it, and gives Claude's answer without explaining the move again",
+    confirmed?.done === "Played e4." && confirmed.say === "I played pawn to e5." && /confirmed the move they drafted/.test(confirmed.act) && !/so coach/.test(confirmed.act)
+      && afterConfirm?.moves?.[0]?.by === "claude_for_person" && afterConfirm.moves[0].score_cp === 30 && afterConfirm.moves[0].scored === undefined && afterConfirm.draft === undefined
+      && noDraft.isError === true && /No move is drafted/.test(textOf(noDraft)), { confirmed: { ...confirmed, board: undefined }, first: afterConfirm?.moves?.[0], noDraft: textOf(noDraft) });
+  const hung = { grade: "blunder", score_cp: -420, lines: lines(["d8h4"]), mark: "blunder", cost_cp: 445, rank: 28, of: 29 };
+  await card("card_chess_draft", { game_id: did, draft: { ply: 3, uci: "g2g4", ...hung } });
+  const blunderTold = v(await call("chess_wait", { game_id: did, after_ply: 2 }));
+  await card("card_chess_save", { game_id: did, move: { ply: 3, uci: "g2g4", score_cp: -420, lines: lines(["d8h4"]), mark: "blunder" }, moved_ms_ago: 0 });
+  const unheld = await claudePlays(did, 4, "d8h4", { mate: -1, lines: [] });
+  const afterBlunder = v(await call("chess_wait", { game_id: did, after_ply: 2, draft_id: blunderTold?.draft?.id }));
+  check("a drafted blunder is told as one, and once confirmed Claude's answer is played at once, with no offer to take it back",
+    blunderTold?.draft?.grade === "blunder" && blunderTold.draft.cost === "4.5 pawns" && v(unheld.reply)?.count === 4 && afterBlunder?.say === "You played pawn to g4. I played queen to h4."
+      && afterBlunder.coaching?.offer_take_back === false && /confirmed the move they drafted/.test(afterBlunder.act) && afterBlunder.draft === undefined
+      && (await game(did))?.moves?.[2]?.mark === "blunder", { draft: blunderTold?.draft, reply: { count: v(unheld.reply)?.count, turn: v(unheld.reply)?.claude_turn }, after: { ...afterBlunder, board: undefined }, third: (await game(did))?.moves?.[2] });
+  const off = v(await call("chess_move", { game_id: did, draft_mode: false }));
+  const played5 = call("chess_move", { game_id: did, move: "Nf3" });
+  await new Promise((r) => setTimeout(r, 1500));
+  await claudePlays(did, 6, "b8c6");
+  const offPlayed = v(await played5), offGame = await game(did);
+  const ratedDraft = await card("card_chess_draft", { game_id: id, on: true });
+  const cardDraftGame = v(await card("card_chess_new", { game_id: did, draft: true }));
+  check("with draft mode off a said move is played; a rated game has no draft mode; the card's Draft starts a training game in draft mode",
+    off?.draft_mode === false && offPlayed?.done === "Played Nf3." && offGame?.moves?.length === 6 && offGame.draft_mode === undefined
+      && ratedDraft.isError === true && /Only a training game has draft mode/.test(textOf(ratedDraft)) && cardDraftGame?.game?.training === true && cardDraftGame.game.draft === true,
+    { off, offPlayed: offPlayed?.done, moves: offGame?.moves?.length, ratedDraft: textOf(ratedDraft), cardDraftGame: cardDraftGame?.game });
+  }
+
+  {
+  const opened = await call("show_chess", { draft: true, new_game: true });
+  const eid = v(opened)?.game_id as string;
+  pass = opened._meta?.pass ?? pass;
+  const best = { grade: "best", score_cp: 30, lines: lines(["d7d5", "c2c4"]), cost_cp: 0, rank: 1, of: 20 };
+  const spoken = v(await call("chess_move", { game_id: eid, move: "d4" }));
+  const spokenRead = await game(eid);
+  const spokenKept = v(await card("card_chess_draft", { game_id: eid, draft: { ply: 1, uci: "d2d4", ...best } }));
+  const spokenTold = v(await call("chess_wait", { game_id: eid, after_ply: 0, seconds: 1, ...(spoken?.draft?.id ? { draft_id: spoken.draft.id } : {}) }));
+  check("a move drafted by voice has no id until the card has graded it, so chess_wait gives its grade whatever Claude passes on from chess_move",
+    spoken?.draft?.graded === false && spoken.draft.id === undefined && spokenRead?.draft?.graded === false && spokenRead.draft.id === undefined
+      && spokenTold?.draft?.grade === "best" && spokenTold.draft.id === spokenKept?.draft?.id,
+    { spoken: spoken?.draft, read: spokenRead?.draft, kept: spokenKept?.draft, told: spokenTold?.draft, waited_out: spokenTold?.waited_out });
+  const other = await card("card_chess_save", { game_id: eid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) }, moved_ms_ago: 0 });
+  const afterOther = await game(eid);
+  await card("card_chess_draft", { game_id: eid, clear: true });
+  const undrafted = await card("card_chess_save", { game_id: eid, move: { ply: 1, uci: "d2d4", score_cp: 30, lines: lines(["d7d5"]) }, moved_ms_ago: 0 });
+  const afterUndrafted = await game(eid);
+  await card("card_chess_draft", { game_id: eid, draft: { ply: 1, uci: "d2d4", ...best } });
+  const confirmedOnCard = await card("card_chess_save", { game_id: eid, move: { ply: 1, uci: "d2d4", score_cp: 30, lines: lines(["d7d5"]) }, moved_ms_ago: 0 });
+  check("in draft mode the card saves only the drafted move: another move, or a move with none drafted, is refused and the game has no move",
+    other.isError === true && /Draft mode is on/.test(textOf(other)) && afterOther?.moves?.length === 0 && afterOther.draft?.move === "pawn to d4"
+      && undrafted.isError === true && afterUndrafted?.moves?.length === 0 && v(confirmedOnCard)?.count === 1,
+    { other: textOf(other), moves: afterOther?.moves?.length, undrafted: textOf(undrafted), after: afterUndrafted?.moves?.length, confirmed: v(confirmedOnCard)?.count });
+  await claudePlays(eid, 2, "d7d5", { score_cp: 25, lines: lines(["c2c4"]) });
+  const standing = v(await card("card_chess_draft", { game_id: eid, draft: { ply: 3, uci: "c2c4", ...best } }));
+  const reopened = await call("show_chess", { game_id: eid });
+  const reopenedHeard = await listened("chess", eid, 3000, 2);
+  const reopenedWait = v(await call("chess_wait", { game_id: eid, after_ply: 2, seconds: 1, draft_id: standing?.draft?.id }));
+  check("show_chess on a game with a graded draft tells Claude the draft and its id, so a listener started with the count and a chess_wait with that id say it no more",
+    textOf(reopened).includes(` draft: {"id":"${standing?.draft?.id}","move":"pawn to c4","grade":"best",`) && /The person drafted a move in the training game and hasn't played it\. Explain it from draft/.test(textOf(reopened))
+      && typeof standing?.draft?.id === "string" && textOf(reopened).includes(`after_ply 2 and draft_id ${standing.draft.id},`) && reopenedHeard === null && reopenedWait?.draft === undefined,
+    { text: textOf(reopened), reopenedHeard, wait: reopenedWait?.draft });
+  }
+
+  {
+  const { draftView } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  const rooks = "7k/R7/8/8/8/8/8/1R4K1 w - - 0 1", afterRb6 = "7k/R7/1R6/8/8/8/8/6K1 b - - 1 1";
+  const view = (graded: Record<string, unknown>, bestLine: Record<string, unknown>) => draftView({ id: "d", at: "", ply: 1, uci: "b1b6", san: "Rb6", fen_after: afterRb6, graded: { grade: "inaccuracy", lines: [], of: 31, ...graded } },
+    { kind: "game", training: true, draft: true, status: "playing", person_colour: "white", start_fen: rooks, moves: [{ ply: 1, uci: "g1h1", san: "Kh1", by: "claude", fen_after: rooks, lines: [{ uci: ["b1b8"], ...bestLine }] }] });
+  const slowerMate = view({ mate: 1, cost_cp: 100, rank: 2 }, { mate: 1 }), fine = view({ grade: "best", mate: 1, cost_cp: 0, rank: 1 }, { mate: 2 });
+  const quicker = view({ grade: "mistake", mate: -2, cost_cp: 300 }, { mate: -5 }), pawns = view({ score_cp: -40, cost_cp: 120, rank: 4 }, { score_cp: 80 });
+  check("a draft's cost is told from the card's own count of it: a mate one move slower costs a slower forced mate, not little or nothing",
+    slowerMate.cost === "a slower forced mate" && fine.cost === "little or nothing" && quicker.cost === "a quicker forced mate against them" && pawns.cost === "1.2 pawns",
+    { slowerMate: slowerMate.cost, fine: fine.cost, quicker: quicker.cost, pawns: pawns.cost });
+  }
 
   const { coachingOf } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const mateCost = (best: number, after: number, colour = "white") => coachingOf({ training: true, person_colour: colour, start_fen: startFen, moves: [

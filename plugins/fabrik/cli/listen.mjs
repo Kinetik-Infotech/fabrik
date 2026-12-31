@@ -1,7 +1,8 @@
 export const LISTEN_USAGE = `Usage: node fabrik.mjs listen chess|poker <game_id> [<moves>] [--project <ref> --email <email>]
 
 listen watches one chess or poker game, signed in as you, and speaks each time Claude has something to say or do in it.
-In chess that is each time you have played and Claude's answer is on the board: it prints both moves and the board. moves
+In chess that is each time you have played and Claude's answer is on the board: it prints both moves and the board. In draft
+mode it also prints each move you draft, with the card's grade of it. moves
 is how many moves of the chess game Claude has already told you about, such as 4, or the count the listener's last line
 gave, such as 4-1: 4 moves, after 1 take-back. Claude runs it in the background while you play, so
 it answers without being told. It only reads the game. It stops when the game ends, after 20 minutes with nothing played, or after
@@ -24,7 +25,12 @@ export function chessNews(game) {
   const played = last(game.moves), at = `${game.moves.length} ${played?.uci ?? ""} ${(game.side_lines ?? []).length}`;
   if (!played) return game.side_lines?.length ? `played ${at}` : null;
   if (playedByClaude(played)) return `played ${at}`;
-  return game.training && game.claude_turn && played.mark ? `choice ${at}` : null;
+  return game.training && !game.draft && game.claude_turn && played.mark ? `choice ${at}` : null;
+}
+
+export function draftGraded(game, draft) {
+  const on = game.kind === "game" && game.status === "playing" && game.training && game.draft;
+  return on && draft?.graded && draft.ply === game.moves.length ? draft.id : null;
 }
 
 export function chessKnown(game, known, sides) {
@@ -47,7 +53,7 @@ export function chessSaid(got, back = false) {
   const { board, clock, coaching } = got;
   return [`Chess: ${[back ? "Moves were taken back." : "", got.say].filter(Boolean).join(" ") || `${board.last_move ?? "No move is played yet"}.`}`, `White: ${board.white.join(", ")}.`, `Black: ${board.black.join(", ")}.`,
     `Taken from White: ${took(board.taken_from_white)}. Taken from Black: ${took(board.taken_from_black)}.`, ...board.rows, `   ${board.files}`,
-    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(board.line && !got.act?.includes(board.line) ? [`Position line: ${board.line}`] : []), ...(got.act ? [got.act] : [])].join("\n");
+    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(got.draft ? [`draft: ${JSON.stringify(got.draft)}`] : []), ...(board.line && !got.act?.includes(board.line) ? [`Position line: ${board.line}`] : []), ...(got.act ? [got.act] : [])].join("\n");
 }
 
 export function pokerWaits(game, seen) {
@@ -90,10 +96,12 @@ const UNSURE = "You may have said this already, after chess_move. If so, say not
 
 async function listenChess({ id, known: given, sides: givenSides, call, connector, say, now, sleep, limit }) {
   const began = now();
-  let version = null, playedAt = began, failedAt = null, news = null, since = 0, said = null, known = given ?? null, sides = givenSides ?? 0, game = null, voice = null, unsure = "", lines = Infinity;
+  let version = null, playedAt = began, failedAt = null, news = null, since = 0, said = null, known = given ?? null, sides = givenSides ?? 0, game = null, voice = null, unsure = "", lines = Infinity, drafted = null;
   const count = () => `${known ?? 0}-${sides}`;
-  const tell = async (more) => {
-    const got = await within(limit, connector("chess_wait", { game_id: id, after_ply: chessKnown(game, known, sides), seconds: 1 }));
+  const tell = async (more, draft) => {
+    const got = await within(limit, connector("chess_wait", { game_id: id, after_ply: chessKnown(game, known, sides), seconds: 1, ...(drafted ? { draft_id: drafted } : {}) }));
+    drafted = got.draft?.id ?? draft ?? drafted;
+    if (draft && !got.draft && !got.say) return;
     say(`${chessSaid(got, (game.side_lines ?? []).length > sides)}\n${more}`);
     known = got.next_after_ply; sides = (game.side_lines ?? []).length;
   };
@@ -123,6 +131,9 @@ async function listenChess({ id, known: given, sides: givenSides, call, connecto
         version = record.version_id;
       }
       if (news && news !== said && now() - since >= CHESS_SETTLED_MS) { await tell(unsure + LISTENING_STILL); said = news; }
+      const draft = draftGraded(game, record.payload.properties.chess_draft);
+      if (first && given !== undefined) drafted = draft;
+      if (draft && draft !== drafted && (!news || news === said)) await tell(LISTENING_STILL, draft);
       failedAt = null;
     } catch (err) {
       failedAt ??= now();
