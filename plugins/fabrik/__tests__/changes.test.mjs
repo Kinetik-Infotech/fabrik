@@ -253,15 +253,17 @@ test("an invitation's own words reach a button only as a quoted title, and its u
   assert.equal(coming([stored({ summary: "?!" })])[0].item.actions[0].text, "Prepare me for “Untitled event” today at 14:00.");
 });
 
-test("a rule made to take long is stopped inside the hook's limit, and the events beside it still show", async () => {
+test("rules made to take long are worked out or refused inside the hook's limit, and the events beside it still show", async () => {
   const days = Array.from({ length: 53 }, (_, n) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].map(d => `${n + 1}${d}`)).flat();
-  const rrule = `FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=${days.join(",")}`;
+  const rrule = `FREQ=YEARLY;COUNT=900000;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=${days.join(",")}`;
   assert.ok(rrule.length < 2000);
   const slow = Array.from({ length: 50 }, (_, i) => stored({ uid: `slow${i}@example.com`, summary: `Slow ${i}`, rrule, dtstart: "0101-01-01T00:00:00Z", dtstart_local: "01010101T000000", dtend: "0101-01-01T00:30:00Z", dtend_local: "01010101T003000" }));
+  const weekly = stored({ uid: "weekly@example.com", summary: "Weekly", rrule: "FREQ=WEEKLY", dtstart: "2024-12-06T14:10:00Z", dtstart_local: "20241206T141000", dtend: "2024-12-06T14:30:00Z", dtend_local: "20241206T143000" });
+  const moved = { ...slow[0], event_id: COPY, rrule: null, recurrence_id: "2026-12-01T00:00:00Z", recurrence_local: "20261201T000000", summary: "Moved by hand", dtstart: "2026-12-04T14:15:00Z", dtstart_local: "20261204T141500", dtend: "2026-12-04T14:30:00Z", dtend_local: "20261204T143000" };
   const began = performance.now();
-  const out = await run({}, { env: {}, call: async fn => fn === "fabrik_coming_events" ? answer([stored(), ...slow]) : { items: [] } });
+  const out = await run({}, { env: {}, call: async fn => fn === "fabrik_coming_events" ? answer([stored(), ...slow, moved, weekly]) : { items: [] } });
   const took = performance.now() - began;
-  assert.match(out.hookSpecificOutput.additionalContext, /Supplier call/);
-  assert.ok(took < LIMIT_MS, `the hook took ${Math.round(took)} ms`);
+  for (const title of ["Supplier call", "Weekly", "Moved by hand"]) assert.match(out.hookSpecificOutput.additionalContext, new RegExp(`"title":"${title}"`));
+  assert.ok(took < LIMIT_MS / 2, `the hook took ${Math.round(took)} ms`);
   assert.match(bundle.occurrencesBetween([stored({ rrule: `FREQ=DAILY;BYMONTH=${Array(3000).fill(12).join(",")}` })], [], NOW, "2026-12-04T14:20:00.000Z").problems[0], /longer than 2000 characters/);
 });

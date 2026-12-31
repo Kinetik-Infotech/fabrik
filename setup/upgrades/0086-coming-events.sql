@@ -27,15 +27,15 @@ begin
  changeable:=array(select fabrik_private.changeable_calendars());
  past:=to_char(lo-interval '2 days','YYYYMMDD');
  select coalesce(jsonb_agg(fabrik_private.event_json(e)-'description'-'alarms' order by e.dtstart),'[]'::jsonb) into singles from (
-  select e.* from fabrik.calendar_event e where e.calendar_id=any(cals) and e.deleted_at is null and e.recurrence_id is null
-   and e.rrule is null and cardinality(e.rdate)=0 and not e.all_day and e.status<>'cancelled' and e.dtstart>=lo and e.dtstart<hi
-  order by e.dtstart limit 200) e;
+  select e.* from unnest(cals) c cross join lateral (select x.* from fabrik.calendar_event x where x.calendar_id=c and x.dtstart>=lo and x.dtstart<hi
+    and x.deleted_at is null and x.recurrence_id is null and x.rrule is null and cardinality(x.rdate)=0 and not x.all_day and x.status<>'cancelled'
+   order by x.dtstart limit 200) e order by e.dtstart limit 200) e;
  with changed as materialized (
-  select o.* from fabrik.calendar_event o where o.calendar_id=any(cals) and o.deleted_at is null and o.recurrence_id is not null
-   and o.recurrence_id>=lo-interval '1 day' and o.recurrence_id<hi+interval '1 day'
+  select o.* from unnest(cals) c cross join lateral (select x.* from fabrik.calendar_event x where x.calendar_id=c and x.recurrence_id is not null
+    and x.recurrence_id>=lo-interval '1 day' and x.recurrence_id<hi+interval '1 day' and x.deleted_at is null offset 0) o
   union all
-  select o.* from fabrik.calendar_event o where o.calendar_id=any(cals) and o.deleted_at is null and o.recurrence_id is not null
-   and o.dtstart>=lo and o.dtstart<hi and (o.recurrence_id<lo-interval '1 day' or o.recurrence_id>=hi+interval '1 day')),
+  select o.* from unnest(cals) c cross join lateral (select x.* from fabrik.calendar_event x where x.calendar_id=c and x.dtstart>=lo and x.dtstart<hi
+    and x.recurrence_id is not null and x.deleted_at is null and (x.recurrence_id<lo-interval '1 day' or x.recurrence_id>=hi+interval '1 day') offset 0) o),
  repeating as (
   select e.* from fabrik.calendar_event e where e.calendar_id=any(cals) and e.deleted_at is null and e.recurrence_id is null
    and (e.rrule is not null or cardinality(e.rdate)>0) and not e.all_day and e.status<>'cancelled' and e.dtstart<hi

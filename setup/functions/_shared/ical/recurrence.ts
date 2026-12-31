@@ -181,6 +181,8 @@ export interface ExpandResult {
 }
 
 const MAX_PERIODS = 20_000;
+const MAX_CANDIDATES = 20_000;
+const TOO_MUCH = "it has more dates to work through than this reader allows";
 const WIDEST_OFFSET_MS = 2 * 86_400_000;
 
 export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResult {
@@ -245,11 +247,17 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   const kept: Civil[] = [];
   let emitted = 0;
   let capped = false;
-  let period = 0;
+  const first = parts.count === null ? periodBefore(parts, startCivil, fromMs - WIDEST_OFFSET_MS) : 0;
+  let period = first;
+  let worked = 0;
+  const months = parts.freq === "YEARLY" ? Math.max(1, parts.bymonth.length) : parts.freq === "MONTHLY" ? 1 : 0;
+  const periodCost = Math.max(1, months * Math.max(4, parts.byday.length));
 
-  outer: while (period < MAX_PERIODS) {
+  outer: while (period - first < MAX_PERIODS) {
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return { occurrences: [], capped: false, problem: "working it out took too long" };
     const set = periodSet(parts, startCivil, period, dateOnly);
+    worked += Math.max(set.length, periodCost);
+    if (worked > MAX_CANDIDATES) return { occurrences: [], capped: false, problem: TOO_MUCH };
     period++;
 
     if (set.length === 0) {
@@ -331,6 +339,14 @@ function periodStart(parts: RRuleParts, start: Civil, n: number): number {
   return msOf(addMonths(start, step * 12));
 }
 
+function periodBefore(parts: RRuleParts, start: Civil, ms: number): number {
+  const target = civilOf(ms, start);
+  const months = (target.y - start.y) * 12 + target.mo - start.mo;
+  const days = Math.floor((ms - msOf(start)) / 86_400_000);
+  const units = parts.freq === "DAILY" ? days : parts.freq === "WEEKLY" ? days / 7 : parts.freq === "MONTHLY" ? months : target.y - start.y;
+  return Math.max(0, Math.floor(units / parts.interval) - 1);
+}
+
 function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean): Civil[] {
   const step = parts.interval * n;
   let candidates: Civil[] = [];
@@ -391,11 +407,10 @@ function monthCandidates(parts: RRuleParts, monthAnchor: Civil, start: Civil): C
   }
 
   if (parts.byday.length > 0) {
+    const firstWeekday = weekdayOf({ ...start, y, mo, d: 1 });
     for (const [ordinal, wd] of parts.byday) {
       const matching: number[] = [];
-      for (let d = 1; d <= last; d++) {
-        if (weekdayOf({ ...start, y, mo, d }) === wd) matching.push(d);
-      }
+      for (let d = 1 + (wd - firstWeekday + 7) % 7; d <= last; d += 7) matching.push(d);
       if (ordinal === 0) {
         for (const d of matching) out.push({ ...start, y, mo, d });
       } else {

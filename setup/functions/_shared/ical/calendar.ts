@@ -130,7 +130,7 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
     if (master.status === "cancelled") continue;
     const moved = new Set(overrides.map((o) => o.recurrence_local));
     const got = expandSeries(toIcal(master), { from: new Date(lo - spanOf(master)).toISOString(), to, zone: master.tzid, cap, deadline });
-    if (got.problem) { problems.push(`"${master.summary || master.uid}" repeats by a rule fabrik can't expand: ${got.problem}`); emit(master, master.dtstart, null, true, false); continue; }
+    if (got.problem) { problems.push(`"${master.summary || master.uid}" repeats by a rule fabrik can't expand: ${got.problem}`); emit(master, master.dtstart, null, true, false); }
     if (got.capped) problems.push(`"${master.summary || master.uid}" repeats more often than one answer gives: the first ${got.occurrences.length} are given`);
     for (const o of got.occurrences) if (!moved.has(o.civil)) emit(master, o.start, isoLocal(o.civil), true, false);
     for (const o of overrides) if (o.status !== "cancelled") emit(o, o.dtstart, isoLocal(o.recurrence_local!), true, true);
