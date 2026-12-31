@@ -554,6 +554,21 @@ try {
   check("a pull whose failed job was dismissed in the last 15 minutes is not queued again",
     dismissedPull?.dismissed === 1 && afterDismissed?.waiting === 1 && await pulls() === "pull:ledger:entries",
     { dismissedPull, afterDismissed, pulls: await pulls() });
+  const [{ r: invited }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_save(${tx.json({ summary: "Tasting", dtstart: "2027-03-18T15:00", dtend: "2027-03-18T16:00", tzid: "Europe/London",
+    organizer: { email: USER, name: "Harbour" }, attendees: [{ email: "ann@example.com", name: "Ann Lee" }] })}, false) as r`);
+  const answerFile = (partstat: string, ago: number) => ({ type: "text", subtype: "calendar", filename: "reply.ics", body: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Stand-in//EN", "METHOD:REPLY", "BEGIN:VEVENT",
+    `UID:${invited.event.uid}`, `DTSTAMP:${new Date(Date.now() - ago).toISOString().replace(/[-:]|\.\d+/g, "")}`, "SEQUENCE:0", `ORGANIZER:mailto:${USER}`, `ATTENDEE;PARTSTAT=${partstat}:mailto:ann@example.com`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n") });
+  await sql`update fabrik_private.mailbox set address = ${USER} where name = 'harbour'`;
+  const answer = async () => (await sql`select attendees->0->>'partstat' as p from fabrik.calendar_event where uid = ${invited.event.uid}`)[0].p ?? "NEEDS-ACTION";
+  INBOX.messages.push({ ...message(20, "2026-12-01", "Declined: Tasting"), date: today, attachments: [answerFile("DECLINED", 60_000)] });
+  INBOX.messages.push({ ...message(21, "2026-12-01", "Declined: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=none header.from=example.com"], attachments: [answerFile("DECLINED", 50_000)] });
+  await watch("mail");
+  const unproven = await answer();
+  INBOX.messages.push({ ...message(22, "2026-12-01", "Accepted: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=pass header.from=example.com"], attachments: [answerFile("ACCEPTED", 40_000)] });
+  await watch("mail");
+  const provenAnswer = await answer();
+  check("a guest's answer is marked only from an email the mail server says passed DMARC: one with no result, or with none for DMARC, changes nothing",
+    unproven === "NEEDS-ACTION" && provenAnswer === "ACCEPTED", { unproven, provenAnswer });
 } finally {
   await fake.close();
   await sql.end();

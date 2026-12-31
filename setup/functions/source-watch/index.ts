@@ -6,7 +6,7 @@ import {
   attachments, category, examine, type Folder, folderPath, htmlText, line, logFailure, type Mailbox, readPart, Refusal, text, unwrap, using,
 } from "../_shared/imap.ts";
 import { ATTACHMENT_BYTES, intake } from "../_shared/intake.ts";
-import { domainOf, headersOf, type SuspectReason, suspectReasons } from "../_shared/suspect.ts";
+import { domainOf, headersOf, type SuspectReason, suspectReasons, senderProven } from "../_shared/suspect.ts";
 import { httpsGet } from "../_shared/https.ts";
 import { eventRows, feedUrlProblem, MAX_FEED_BYTES, normaliseFeedUrl } from "../_shared/ical/feed.ts";
 import { importFromIcal, repliesOf } from "../_shared/ical/calendar.ts";
@@ -250,6 +250,7 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
   const rows: Record<string, unknown>[] = [];
   const parts = new Map<number, Map<string, string>>();
   const suspect = new Map<string, SuspectReason[]>();
+  const proven = new Set<string>();
   const wroteTo = new Set<string>();
   const asked = { uid: true, flags: true, envelope: true, internalDate: true, bodyStructure: true, source: { start: 0, maxLength: LIMITS.sourceBytes } };
   for await (const m of client.fetch(take, asked, { uid: true })) {
@@ -260,8 +261,10 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       const parsed = await simpleParser(m.source.subarray(0, LIMITS.sourceBytes));
       body = clip(text(parsed.text?.trim() || htmlText(String(parsed.html || ""))), LIMITS.textBytes);
       if (folder === "inbox") {
+        const headers = headersOf(parsed.headerLines);
+        if (senderProven(headers)) proven.add(key);
         const reasons = suspectReasons({
-          headers: headersOf(parsed.headerLines), flags: m.flags, from: addressesOf(parsed.from)[0] ?? m.envelope?.from?.[0]?.address,
+          headers, flags: m.flags, from: addressesOf(parsed.from)[0] ?? m.envelope?.from?.[0]?.address,
           replyTo: addressesOf(parsed.replyTo), html: typeof parsed.html === "string" ? parsed.html : null,
         }, mail.known.size ? [...mail.known, ...mail.own] : []);
         if (reasons.length) suspect.set(key, reasons);
@@ -293,7 +296,7 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       return decoded.length > ATTACHMENT_BYTES ? null : new Uint8Array(decoded.buffer as ArrayBuffer, decoded.byteOffset, decoded.length);
     },
   });
-  const replied = folder === "inbox" && !history ? await takeReplies(sql, client, rows, parts, suspect, mail) : 0;
+  const replied = folder === "inbox" && !history ? await takeReplies(sql, client, rows, parts, suspect, proven, mail) : 0;
   if (wroteTo.size) {
     const fresh = [...wroteTo].filter((d) => !mail.known.has(d) && d.length <= 253);
     if (fresh.length) {
@@ -307,11 +310,11 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
 const REPLY_BYTES = 256 * 1024;
 
 async function takeReplies(sql: postgres.Sql, client: ImapFlow, rows: Record<string, unknown>[], parts: Map<number, Map<string, string>>,
-  suspect: Map<string, SuspectReason[]>, mail: MailCtx): Promise<number> {
+  suspect: Map<string, SuspectReason[]>, proven: Set<string>, mail: MailCtx): Promise<number> {
   if (!mail.address) return 0;
   let changed = 0;
   for (const row of rows) {
-    if (suspect.has(String(row.key))) continue;
+    if (suspect.has(String(row.key)) || !proven.has(String(row.key))) continue;
     const fromText = String(row.from ?? "").toLowerCase();
     const bracketed = [...fromText.matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]);
     const from = bracketed.length ? bracketed : [...fromText.matchAll(/[^\s,<>"]+@[^\s,<>"]+/g)].map((m) => m[0]);

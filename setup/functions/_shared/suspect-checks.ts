@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { domainOf, headersOf, isSpam, lookAlike, suspectReasons, type MailFacts } from "./suspect.ts";
+import { domainOf, headersOf, isSpam, lookAlike, suspectReasons, type MailFacts, senderProven } from "./suspect.ts";
 
 const KNOWN = ["example.com", "example.co.uk"];
 const h = (key: string, value: string) => ({ key, value });
@@ -73,4 +73,17 @@ Deno.test("a punycode domain that decodes to no letter is kept as written, and t
   assertEquals(suspectReasons({ from: "pay@xn--gb12mx4y6vj.test", headers: [] }, KNOWN), []);
   assertEquals(domainOf("pay@xn--q7_.test"), "xn--q7_.test");
   assertEquals(domainOf("pay@xn--mnchen-3ya.test"), "münchen.test");
+});
+
+Deno.test("a sender is proven only when the receiving server's own header gives DMARC a pass", () => {
+  const top = (value: string) => [{ key: "authentication-results", value }];
+  assertEquals(senderProven(top("mx.example.net; dkim=pass header.d=example.com; spf=pass; dmarc=pass header.from=example.com")), true);
+  assertEquals(senderProven([]), false);
+  assertEquals(senderProven(null), false);
+  assertEquals(senderProven(top("mx.example.net; dkim=pass header.d=other.test; spf=pass smtp.mailfrom=other.test")), false);
+  assertEquals(senderProven(top("mx.example.net; dkim=pass; spf=pass; dmarc=none")), false);
+  assertEquals(senderProven(top("mx.example.net; dmarc=fail header.from=example.com")), false);
+  assertEquals(senderProven(top("mx.example.net; dmarc=pass; dmarc=fail")), false);
+  assertEquals(senderProven(top("mx.example.net; spf=pass (dmarc=pass)")), false);
+  assertEquals(senderProven([...top("mx.example.net; spf=pass"), ...top("example.com; dmarc=pass")]), false);
 });

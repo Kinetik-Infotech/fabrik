@@ -138,6 +138,11 @@ export function topResults(headers: MailFacts["headers"]): Record<string, string
   return out;
 }
 
+export function senderProven(headers: MailFacts["headers"] | null | undefined): boolean {
+  const dmarc = topResults(headers ?? [])?.dmarc ?? [];
+  return dmarc.length > 0 && dmarc.every((r) => r === "pass");
+}
+
 export function suspectReasons(m: MailFacts, knownDomains: Iterable<string>): SuspectReason[] {
   const reasons: SuspectReason[] = [];
   const known = [...knownDomains].map(cleanDomain).filter(Boolean);
