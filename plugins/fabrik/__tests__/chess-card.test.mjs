@@ -100,13 +100,20 @@ test("a poll that started before the last save is passed over, and one that find
   assert.match(card.reports.at(-1), /^Moves were taken back\. The board now, after 0 moves\./);
 });
 
-test("a move of the person's that never reached fabrik leaves the board, and the card asks for it again", async () => {
+test("a move of the person's that never reached fabrik leaves the board, and the card asks for it again; a move fabrik kept and has no more leaves the board with no such message", async () => {
+  const gone = () => ({ version_number: 3, count: 0, status: "playing", moves: [], claude_turn: null });
   const S = afterE4();
-  S.moves[0] = { ply: 1, uci: "e2e4", san: "e4", by: "person" };
+  S.moves[0] = { ply: 1, uci: "e2e4", san: "e4", by: "person", unsaved: true };
   const card = cardParts(S);
-  card.answer = () => ({ version_number: 3, count: 0, status: "playing", moves: [], claude_turn: null });
+  card.answer = gone;
   await card.resync();
   assert.deepEqual([card.S.moves.length, card.said], [0, ["Your move wasn't saved. Make it again."]]);
+  const kept = afterE4();
+  kept.moves[0] = { ply: 1, uci: "e2e4", san: "e4", by: "person", unsaved: false };
+  const other = cardParts(kept);
+  other.answer = gone;
+  await other.resync();
+  assert.deepEqual([other.S.moves.length, other.said], [0, []]);
 });
 
 test("in a training game, a marked move of the person's asks to take it back or play on, and Claude's answer waits", async () => {
@@ -597,4 +604,111 @@ test("on the real card a draft made after the engine could not be fetched is ran
   assert.deepEqual([lastDraft(ranked).uci, lastDraft(ranked).rank > 1, ranked.said], ["h5f7", true, ""]);
   assert.deepEqual([stuck.said, stuck.draft, stuck.calls], ["The chess engine couldn't be fetched: offline. Try again in a minute.", "Draft: bishop to c4", []]);
   assert.deepEqual([pressed.draft, pressed.played, pressed.calls], ["Draft: bishop to c4", 0, []]);
+});
+
+test("on the real card a move is saved before the engine scores it, stays on the board while the engine can't be fetched, and Claude answers once it can", { skip: !BROWSER }, async () => {
+  const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
+  const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [], training: false, draft: false, moves: [] };
+  const shell = `var heard = {}, reports = [], calls = [], refused = true, asked = 0, G = { moves: [], version: 3 };
+    function ok(x) { return Promise.resolve({ structuredContent: x }); }
+    window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+      call: function (tool, args) {
+        if (tool === "card_chess_engine") {
+          asked++;
+          if (refused) return Promise.resolve({ isError: true, content: [{ type: "text", text: "The chess engine couldn't be fetched: it gave HTTP 503. Try again in a minute." }] });
+          return ok({ part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} });
+        }
+        if (tool === "card_chess_poll") return ok({ count: G.moves.length, version_number: G.version, status: "playing", now: Date.now(), claude_turn: null, moves: G.moves.slice(args.since_ply) });
+        calls.push([tool, JSON.parse(JSON.stringify(args))]);
+        G.version++;
+        if (tool === "card_chess_save") {
+          var m = G.moves[args.move.ply - 1];
+          if (m) Object.assign(m, args.move); else { m = Object.assign({ by: "person" }, args.move); G.moves.push(m); }
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), last: m });
+        }
+        if (tool === "card_chess_reply") {
+          var r = { ply: args.ply, uci: args.uci, san: args.uci, by: "claude" };
+          G.moves.push(r);
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), claude_turn: null, moves: [r] });
+        }
+        return new Promise(function () {}); } };`;
+  const read = `var out = [];
+    function text(id) { var el = document.getElementById(id); return el && !el.hidden ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+    function press(sq, type) { var r = document.querySelector('[data-sq="' + sq + '"]').getBoundingClientRect(), p = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, bubbles: true };
+      document.elementFromPoint(p.clientX, p.clientY).dispatchEvent(new PointerEvent(type, p)); }
+    function snap() { out.push({ state: text("cb-state"), last: [].slice.call(document.querySelectorAll(".cb-sq.last")).map(function (e) { return e.getAttribute("data-sq"); }).sort().join(","),
+      calls: calls.splice(0), kept: JSON.parse(JSON.stringify(G.moves)), reports: reports.splice(0), asked: asked }); }
+    function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Casual", rating: 900 }], now: Date.now() } } });
+    when(function () { return text("cb-state") === "Your move." && document.querySelector('[data-sq="e2"]'); }, function () {
+      var before = asked;
+      press("e2", "pointerdown"); press("e4", "pointerup");
+      when(function () { return calls.length && asked >= before + 2; }, function () {
+        snap(); refused = false;
+        when(function () { return G.moves.length === 2 && /Your move\\.$/.test(text("cb-state")); }, function () {
+          snap(); var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p);
+        });
+      });
+    });`;
+  const [waiting, answered] = await playedBy(shell, read);
+  assert.deepEqual(waiting.calls, [["card_chess_save", { move: { ply: 1, uci: "e2e4" }, moved_ms_ago: waiting.calls[0][1].moved_ms_ago, game_id: "g1", pass: "p" }]]);
+  assert.ok(waiting.calls[0][1].moved_ms_ago < 1000, JSON.stringify(waiting.calls));
+  assert.deepEqual([waiting.state, waiting.last, waiting.kept.map((m) => m.uci), waiting.kept[0].lines], ["Claude is thinking…", "e2,e4", ["e2e4"], undefined]);
+  assert.match(waiting.reports.at(-1), /^On the chess card, a move was done: The person played pawn to e4\. The board now, after 1 move\. .* Claude's move comes next\. Position line: Position after 1 move\. .* Black to move\.$/);
+  const [scored, reply] = answered.calls;
+  assert.deepEqual([scored[0], scored[1].move.ply, scored[1].move.uci, Array.isArray(scored[1].move.lines), scored[1].moved_ms_ago], ["card_chess_save", 1, "e2e4", true, undefined]);
+  assert.deepEqual([reply[0], reply[1].ply, answered.kept.length, answered.kept[1].by], ["card_chess_reply", 2, 2, "claude"]);
+  assert.match(answered.state, /^Claude played .*\. Your move\.$/);
+});
+
+test("the real card asks again for a move whose save fabrik never took; the score of a move taken back while the card scored it is sent once as the score of a kept move, plays no move, and the card doesn't say the move wasn't saved", { skip: !BROWSER }, async () => {
+  const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
+  const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [], training: false, draft: false,
+    moves: [{ ply: 1, uci: "e2e4", san: "e4", by: "person", score_cp: 30, lines: [{ uci: ["e7e5"], score_cp: 30 }] }, { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [{ uci: ["g1f3"], score_cp: 20 }] }] };
+  const shell = `var heard = {}, reports = [], calls = [], lost = true, kept = 0, G = { moves: ${JSON.stringify(game.moves)}, version: 3, sides: 0 };
+    function ok(x) { return Promise.resolve({ structuredContent: x }); }
+    function no(text) { return Promise.resolve({ isError: true, content: [{ type: "text", text: text }] }); }
+    window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+      call: function (tool, args) {
+        if (tool === "card_chess_engine") return ok({ part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} });
+        if (tool === "card_chess_poll") return ok({ count: G.moves.length, version_number: G.version, side_lines: G.sides, status: "playing", now: Date.now(), claude_turn: null, moves: G.moves.slice(args.since_ply) });
+        calls.push([tool, JSON.parse(JSON.stringify(args))]);
+        if (tool === "card_chess_save") {
+          var m = G.moves[args.move.ply - 1];
+          if (lost) return no("offline");
+          if (args.kept && args.move.ply !== G.moves.length) return no("Ply " + args.move.ply + " isn't the last move any more, so its score isn't saved.");
+          G.version++;
+          if (m) Object.assign(m, args.move); else { m = Object.assign({ by: "person" }, args.move); G.moves.push(m); }
+          if (!args.move.lines) { kept = G.moves.length; setTimeout(function () { G.moves.pop(); G.sides = 1; G.version++; }, 50); }
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), last: m });
+        }
+        return new Promise(function () {}); } };`;
+  const read = `function text(id) { var el = document.getElementById(id); return el && !el.hidden ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+    function press(sq, type) { var r = document.querySelector('[data-sq="' + sq + '"]').getBoundingClientRect(), p = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, bubbles: true };
+      document.elementFromPoint(p.clientX, p.clientY).dispatchEvent(new PointerEvent(type, p)); }
+    function scores() { return calls.filter(function (c) { return c[0] === "card_chess_save" && c[1].move.lines; }); }
+    function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Casual", rating: 900 }], now: Date.now() } } });
+    var yours = "Claude played pawn to e5. Your move.";
+    function knight() { return ["g1", "f3"].filter(function (sq) { return document.querySelector('[data-pc="' + sq + '"]'); }).join(","); }
+    when(function () { return text("cb-state") === yours && document.querySelector('[data-sq="g1"]'); }, function () {
+      press("g1", "pointerdown"); press("f3", "pointerup");
+      when(function () { return text("fk-said") === "Your move wasn't saved. Make it again." && text("cb-state") === yours; }, function () {
+        var unsaved = { knight: knight(), saves: calls.splice(0).map(function (c) { return [c[0], c[1].kept, c[1].move.uci]; }) };
+        lost = false;
+        press("g1", "pointerdown"); press("f3", "pointerup");
+        when(function () { return scores().length; }, function () {
+          setTimeout(function () {
+            var p = document.createElement("p"); p.id = "out";
+            p.textContent = JSON.stringify({ unsaved: unsaved, kept: kept, knight: knight(), state: text("cb-state"), said: text("fk-said"), moves: G.moves.length, tools: calls.map(function (c) { return c[0]; }),
+              scores: scores().map(function (c) { return [c[1].kept, c[1].move.ply, c[1].move.uci, c[1].moved_ms_ago]; }) });
+            document.body.appendChild(p);
+          }, 3500);
+        });
+      });
+    });`;
+  const seen = await playedBy(shell, read);
+  const save = ["card_chess_save", null, "g1f3"];
+  assert.deepEqual(seen.unsaved, { knight: "g1", saves: [save, save, save, save] });
+  assert.deepEqual({ ...seen, unsaved: null }, { unsaved: null, kept: 3, knight: "g1", state: "Claude played pawn to e5. Your move.", said: "", moves: 2, tools: ["card_chess_save", "card_chess_save"], scores: [[true, 3, "g1f3", null]] });
 });

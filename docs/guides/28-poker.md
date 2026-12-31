@@ -6,7 +6,9 @@
 
 Claude plays No-Limit Texas Hold'em with you on the poker card, for play chips, and coaches you as you play. No money is involved. Play heads-up against Claude at your level, or set up a table of up to six around one computer, with friends, computer players and Claude.
 
-Claude deals each hand, keeps the chips and the pots, and says who won. A poker engine runs on your own device, inside the card. It plays the computer players, and advises Claude, who chooses its own action as a person would. The engine is a free poker library, under the Apache License. fabrik fetches it from fabrik's own releases on GitHub, and checks that the copy is the exact one it expects before the card gets it.
+Claude deals each hand, keeps the chips and the pots, and says who won. A poker engine runs on your own device, inside the card. It plays the computer players, and advises Claude, who chooses its own action as a person would.
+
+The engine is a free poker library, under the Apache License. fabrik stores it in your own project, and gives it to the card from there. It checks that the copy is the exact one it expects first. A project that hasn't been updated yet fetches it from fabrik's own releases on GitHub.
 
 ## 1. Starting a game
 

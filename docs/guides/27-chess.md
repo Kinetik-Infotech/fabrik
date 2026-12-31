@@ -6,7 +6,7 @@
 
 Claude plays chess with you on the chess card, and coaches you as you play. Claude uses a chess engine, set to your level, to find its moves and to score every position. Claude says each move, explains yours and sets you lessons.
 
-The engine runs on your own device, inside the card. It is a free chess engine, under the GPL. No fabrik server plays chess. fabrik fetches the engine from npm, the public store of JavaScript packages. It checks that the copy is the exact one it expects before the card gets it.
+The engine runs on your own device, inside the card. It is a free chess engine, under the GPL. No fabrik server plays chess. fabrik stores the engine in your own project, and gives it to the card from there. It checks that the copy is the exact one it expects first. A project that hasn't been updated yet fetches it from npm, the public store of JavaScript packages.
 
 ## 1. Starting a game
 

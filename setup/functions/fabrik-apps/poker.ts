@@ -6,6 +6,7 @@ import { appTool, cardUri } from "./cards.ts";
 import { brandNow } from "./brand.ts";
 import { privateScope } from "./chess.ts";
 import { ENGINE_JS, ENGINE_SOURCE, ENGINE_WASM, PART_CHARS } from "./poker-engine.ts";
+import { engineSources, type PinnedFile, pinnedFile } from "./engine-fetch.ts";
 import {
   act, BIG_BLIND, type By, chipsNow, cryptoRandom, dealBoard, type Hand, legal, type Move, nextStep, type Next, rank, type Seat, settle,
   shuffled, snapshot, type Snapshot, startHand, type Street,
@@ -1343,28 +1344,7 @@ const passArg = z.string().max(1000).optional();
 type Engine = { js: string; parts: string[] };
 let engine: Promise<Engine> | null = null;
 
-async function engineFile(file: { name: string; bytes: number; sha256: string }): Promise<Uint8Array> {
-  const source = Deno.env.get("POKER_ENGINE_SOURCE") || ENGINE_SOURCE;
-  const res = await fetch(`${source}${file.name}`, { signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) { await res.body?.cancel(); throw new Error(`${file.name} gave HTTP ${res.status}`); }
-  const tooLong = () => new Error(`${file.name} is longer than the pinned file's ${file.bytes} bytes`);
-  const length = res.headers.get("content-length");
-  if (length !== null && Number(length) > file.bytes) { await res.body?.cancel(); throw tooLong(); }
-  const bytes = new Uint8Array(file.bytes);
-  let got = 0;
-  const reader = res.body!.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (got + value.length > file.bytes) { await reader.cancel(); throw tooLong(); }
-    bytes.set(value, got);
-    got += value.length;
-  }
-  if (got !== file.bytes) throw new Error(`${file.name} is not the pinned file: ${got} bytes, not ${file.bytes}`);
-  const sha = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-  if (sha !== file.sha256) throw new Error(`${file.name} is not the pinned file: SHA-256 ${sha}`);
-  return bytes;
-}
+const engineFile = (file: PinnedFile) => pinnedFile(file, engineSources("poker-engine", Deno.env.get("POKER_ENGINE_SOURCE") || ENGINE_SOURCE));
 
 function engineOnce(): Promise<Engine> {
   engine ??= (async () => {

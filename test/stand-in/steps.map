@@ -53,7 +53,9 @@ setup/functions/_shared/windsor.ts                  versions send-later fabrik-a
 setup/functions/_shared/alert-out.ts                versions alerts fabrik-apps setup-flow
 setup/functions/_shared/mail-out.ts                 versions mail send-later fabrik-apps setup-flow
 setup/functions/_shared/imap.ts                     versions keep-current mail send-later fabrik-apps setup-flow
+setup/functions/_shared/engine-serve.ts             versions chess poker setup-flow
 setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
+setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker fabrik-apps setup-flow
 setup/functions/fabrik-apps/chess*                 versions chess fabrik-apps setup-flow
 setup/functions/fabrik-apps/poker*                 versions poker fabrik-apps setup-flow
 setup/functions/fabrik-apps/social*                versions send-later fabrik-apps setup-flow
@@ -72,6 +74,8 @@ setup/functions/source-pull/*                       versions sources setup-flow
 setup/functions/source-query/*                      versions fabrik-apps setup-flow copies
 setup/functions/send-later/*                       versions send-later setup-flow
 setup/functions/calendar-feed/*                     versions calendar setup-flow
+setup/functions/chess-engine/*                      versions chess setup-flow
+setup/functions/poker-engine/*                      versions poker setup-flow
 setup/functions/poker-seat/*                        versions poker setup-flow
 setup/functions/*                                   versions fabrik-apps setup-flow
 setup/build.mjs                                     versions fabrik-apps setup-flow
@@ -125,6 +129,7 @@ plugins/fabrik/__tests__/*                          versions
 plugins/fabrik/pages/*                              versions drawings
 plugins/fabrik/skills/print/*                       versions drawings
 plugins/fabrik/cards/make-chess.ts                  versions chess fabrik-apps
+plugins/fabrik/cards/make-engines.ts                versions chess poker
 plugins/fabrik/cards/make-openings.ts               versions chess fabrik-apps
 plugins/fabrik/cards/chess*                         versions chess fabrik-apps
 plugins/fabrik/cards/poker*                         versions poker fabrik-apps
