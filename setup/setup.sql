@@ -13140,6 +13140,7 @@ create or replace function fabrik_private.move_occurrences(series fabrik.calenda
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare r record; was fabrik.calendar_event; o fabrik.calendar_event; live boolean; off boolean; moved integer:=0; dropped integer:=0;
  ends timestamptz; asked boolean:=false; gone fabrik.calendar_event;
+ stays boolean:=(n.dtstart,n.tzid,n.all_day) is not distinct from (series.dtstart,series.tzid,series.all_day);
 begin
  for r in select x.event_id from (select q.event_id,q.recurrence_id as old_id,fabrik_private.moved_start(q.recurrence_id,series,n) as new_id from fabrik.calendar_event q
    where q.calendar_id=series.calendar_id and q.uid=series.uid and q.recurrence_id is not null and (p_by is null or fabrik_private.person_changed(q.event_id))) x
@@ -13150,7 +13151,11 @@ begin
   live:=was.deleted_at is null;
   off:=not o.recurrence_id=n.dtstart and not o.recurrence_id=any(n.rdate) and (o.recurrence_id<n.dtstart
    or coalesce(o.recurrence_id>ends,false) or not coalesce(fabrik_private.rule_gives(n,(o.recurrence_id at time zone n.tzid)::date),true));
-  if not off and o.recurrence_id=was.recurrence_id and (n.dtstart,n.tzid,n.all_day) is not distinct from (series.dtstart,series.tzid,series.all_day) then continue; end if;
+  if stays and o.recurrence_id=was.recurrence_id then
+   off:=off or (n.rrule is null and cardinality(n.rdate)=0) or o.recurrence_id=any(n.exdate) or (o.recurrence_id=any(series.rdate) and not o.recurrence_id=any(n.rdate)
+    and o.recurrence_id<>((o.recurrence_id at time zone n.tzid)::date+(n.dtstart at time zone n.tzid)::time) at time zone n.tzid);
+   if not off or not live then continue; end if;
+  end if;
   if live and off then o.deleted_at:=clock_timestamp(); end if;
   begin
    perform fabrik_private.store_event(o,case when live and off then 'cancelled' else 'changed' end,was,p_actor,p_by,p_reason);
@@ -13389,13 +13394,13 @@ begin
   end if;
   n:=fabrik_private.event_from(fields,cal,base,false);
   n.sequence:=base.sequence+case when old.event_id is not null then 1 else 0 end;
-  if rid is null and (series.rrule is not null or cardinality(series.rdate)>0) and (n.rrule is not null or cardinality(n.rdate)>0) then
-   if (n.dtstart,n.tzid,n.all_day) is distinct from (series.dtstart,series.tzid,series.all_day) then
+  if rid is null and (series.rrule is not null or cardinality(series.rdate)>0) then
+   if (n.dtstart,n.tzid,n.all_day) is not distinct from (series.dtstart,series.tzid,series.all_day) then
+    moving:=(n.rrule,n.rdate,n.exdate) is distinct from (series.rrule,series.rdate,series.exdate);
+   elsif n.rrule is not null or cardinality(n.rdate)>0 then
     if not fields ? 'exdate' then n.exdate:=array(select fabrik_private.moved_start(d,series,n) from unnest(series.exdate) d order by 1); end if;
     if not fields ? 'rdate' then n.rdate:=array(select fabrik_private.moved_start(d,series,n) from unnest(series.rdate) d order by 1); end if;
     if not fields ? 'rrule' then n.rrule:=fabrik_private.moved_until(n.rrule,series,n); end if;
-    moving:=true;
-   elsif (n.rrule,n.rdate) is distinct from (series.rrule,series.rdate) then
     moving:=true;
    end if;
   end if;

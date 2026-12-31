@@ -2988,6 +2988,12 @@ try {
   const startsLater = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-18T10:00", preview: true });
   check("a repeating event's preview says how many occurrences changed on their own go, the event no longer giving them",
     startsLater?.structuredContent?.note === "The occurrence changed or cancelled on its own moves with it. The occurrence changed on its own that the event no longer gives goes.", startsLater?.structuredContent ?? startsLater);
+  const skipsOne = await tool(ownerToken, "event_update", { uid: vanUid, skip: ["2027-10-11T10:00"], preview: true });
+  const stopsRepeating = await tool(ownerToken, "event_update", { uid: vanUid, repeat: "", preview: true });
+  check("a repeating event's preview says an occurrence changed on its own goes when the event skips it, and when the event stops repeating",
+    skipsOne?.structuredContent?.note === "The occurrence changed on its own that the event no longer gives goes."
+      && stopsRepeating?.structuredContent?.note === "The occurrence changed on its own that the event no longer gives goes.",
+    { skipsOne: skipsOne?.structuredContent ?? skipsOne, stopsRepeating: stopsRepeating?.structuredContent ?? stopsRepeating });
   const zoneMoved = await tool(ownerToken, "event_update", { uid: vanUid, tzid: "Pacific/Pago_Pago" });
   const tooLate = await tool(ownerToken, "event_create", { summary: "Ended", start: "2027-11-08T09:00", tzid: "Europe/London", repeat: "FREQ=WEEKLY;BYDAY=MO;UNTIL=20271101T090000Z", preview: true });
   check("a zone that moves a repeating event to a day its repeat never gives is refused", zoneMoved?.isError === true && toldOf(zoneMoved).includes("does not repeat on"), zoneMoved);

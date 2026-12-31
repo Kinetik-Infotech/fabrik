@@ -226,10 +226,10 @@ async function saveEvent(ctx: Ctx, event: Record<string, unknown>, a: Fields & {
   const problem = checks ? offRepeat(after) : null;
   if (problem) return refused(problem);
   if (!a.preview) return await save(false);
-  if (!a.uid || a.recurrence_id || !(after.rrule || after.rdate.length)) return shown;
-  const notes: string[] = [];
   const counts = shown.structuredContent as { changed_occurrences_moved?: number; changed_occurrences_dropped?: number };
   const moves = Number(counts.changed_occurrences_moved ?? 0), drops = Number(counts.changed_occurrences_dropped ?? 0);
+  if (!a.uid || a.recurrence_id || !(after.rrule || after.rdate.length || drops)) return shown;
+  const notes: string[] = [];
   if (moves) notes.push(moves === 1 ? "The occurrence changed or cancelled on its own moves with it." : `The ${moves} occurrences changed or cancelled on their own move with it.`);
   if (drops) notes.push(drops === 1 ? "The occurrence changed on its own that the event no longer gives goes." : `The ${drops} occurrences changed on their own that the event no longer gives go.`);
   if (Object.keys(a).some((k) => OWN_DETAILS.includes(k) && a[k as keyof Fields] !== undefined)) {
