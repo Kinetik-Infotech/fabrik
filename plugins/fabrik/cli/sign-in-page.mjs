@@ -35,6 +35,10 @@ class PageStopped extends Error {}
 
 const missingNpx = where => new PageStopped(`npx, which comes with Node.js, is not ${where}. Install Node.js again from https://nodejs.org, open a new terminal, then run this command again.`);
 
+const EMAIL_NOT_VERIFIED = /\[code: 8000077\]/;
+const emailNotVerified = email => `Cloudflare puts no page up until your account's email address${email ? `, ${email},` : ""} is verified. Open the email Cloudflare sent there when you made the account, and choose its link. `
+  + "If you can't find it, check your spam folder. To get a new one, open My Profile at https://dash.cloudflare.com/profile and choose Send verification email. Verify the address before you run this command again.";
+
 function lastLines(text, count = 6) {
   return text.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(-count).join("\n");
 }
@@ -63,7 +67,8 @@ export async function publishPage({ ref, name, folder, what }, { ask, say, wrang
   };
   const json = ran => { try { return JSON.parse(ran.out); } catch { return null; } };
   const whoami = () => { const ran = run(["whoami", "--json"]); return json(ran) ?? { loggedIn: false }; };
-  const failed = (what, ran) => new PageStopped(`${what} failed. Cloudflare's Wrangler said:\n${lastLines(ran.text) || "nothing"}`);
+  const failed = (what, ran) => new PageStopped(EMAIL_NOT_VERIFIED.test(ran.text) ? emailNotVerified(me.email)
+    : `${what} failed. Cloudflare's Wrangler said:\n${lastLines(ran.text) || "nothing"}`);
 
   say(`Putting your ${what} up on Cloudflare Pages. The first time, this downloads Cloudflare's Wrangler tool, which takes a minute.`);
   let me = whoami();

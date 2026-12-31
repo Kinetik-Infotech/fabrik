@@ -29,7 +29,9 @@ if (cmd === "whoami --json") {
 } else if (args[0] === "login") { mkdirSync(join(dir, "config"), { recursive: true }); writeFileSync(join(dir, "config", "default.toml"), "fabrik"); s.signedIn = s.loginWorks; if (s.scopes) s.scopes = [...(s.grants ?? args.slice(2)), "offline_access"]; save(); }
 else if (cmd === "pages project list --json") {
   console.log(JSON.stringify(s.projects.map(p => ({ "Project Name": p, "Project Domains": p + "-3x7.pages.dev", "Git Provider": "No" }))));
-} else if (args.slice(0, 3).join(" ") === "pages project create") { s.projects.push(args[3]); save(); console.log("Successfully created the project."); }
+} else if (args.slice(0, 3).join(" ") === "pages project create") {
+  if (s.unverified) { console.error("\\u001b[31mX [ERROR]\\u001b[0m A request to the Cloudflare API (/accounts/acc-1/pages/projects) failed.\\n\\n  Your user email must been verified [code: 8000077]\\n\\n  If you think this is a bug, please open an issue at: https://github.com/cloudflare/workers-sdk/issues/new/choose"); process.exit(1); }
+  s.projects.push(args[3]); save(); console.log("Successfully created the project."); }
 else if (args.slice(0, 2).join(" ") === "pages deploy") {
   if (s.refuseDeploy) { console.error("\\u001b[31m✘ [ERROR]\\u001b[0m A request to the Cloudflare API failed. Project not found. [code: 8000007]"); process.exit(1); }
   s.deployed = args[2]; save(); console.log("✨ Deployment complete!");
@@ -179,6 +181,16 @@ test("a browser sign-in that does not finish: one plain line, and nothing create
   const s = stage(t, { signedIn: false, loginWorks: false });
   await assert.rejects(s.go(), e => e.message === "Cloudflare's sign-in did not finish. Wrangler waits two minutes for you to sign in and allow it in the browser.");
   assert.ok(!s.log().some(x => x.args[0] === "pages"));
+});
+
+test("a new Cloudflare account whose email isn't verified: setup says how to verify it, and the next run asks nothing and puts the page up", async t => {
+  const s = stage(t, { signedIn: false, unverified: true });
+  s.answers.push("yes");
+  await assert.rejects(s.go(), { message: "Cloudflare puts no page up until your account's email address, olive@owner.example, is verified. Open the email Cloudflare sent there when you made the account, and choose its link. "
+    + "If you can't find it, check your spam folder. To get a new one, open My Profile at https://dash.cloudflare.com/profile and choose Send verification email. Verify the address before you run this command again." });
+  writeFileSync(join(s.dir, "wrangler-state.json"), JSON.stringify({ ...s.st(), unverified: false }));
+  assert.equal(await s.go(), `https://${NAME}-3x7.pages.dev`);
+  assert.deepEqual(s.asked, [CONFIRM], "the second run asks nothing");
 });
 
 test("a deploy Cloudflare refuses: Wrangler's own words, without its colour codes", async t => {
