@@ -395,6 +395,49 @@ try {
     ["2029-05-07T09:00", "2029-06-04T09:00"], [], { rrule: "FREQ=MONTHLY;INTERVAL=2;BYDAY=1MO;COUNT=4" });
   check("a monthly repeat every other month drops the changed occurrence in a month it leaves out and keeps the one it gives",
     repeatMonthly === "seen 0/1 saved 0/1; 05-07T09:00 gone s1 v2, 06-04T09:00 kept s0 v1; 04-02T09:00 *06-04T09:00", repeatMonthly);
+  const repeatStops = await repeatOnly("Moves and stops", repeatTwice, ["2029-04-09T09:00", "2029-04-11T09:00"], [], { dtstart: "2029-04-03T10:00", dtend: "2029-04-03T11:00", rrule: "" });
+  check("an event moved to a new start that also stops repeating drops every occurrence changed on its own, counted in the preview and the save",
+    repeatStops.startsWith("seen 0/2 saved 0/2;") && !repeatStops.includes(" kept ") && repeatStops.endsWith("; 04-03T10:00"), repeatStops);
+  const repeatOntoSkip = await repeatOnly("Moves onto a skip", { dtstart: "2029-05-07T09:00", dtend: "2029-05-07T10:00", rrule: "FREQ=WEEKLY;COUNT=6" }, ["2029-05-14T09:00"], [],
+    { dtstart: "2029-05-08T09:00", dtend: "2029-05-08T10:00", exdate: ["2029-05-15T09:00"] });
+  check("a move drops an occurrence changed on its own that lands on a start the event now skips",
+    repeatOntoSkip === "seen 0/1 saved 0/1; 05-15T09:00 gone s1 v2; 05-08T09:00 05-22T09:00 05-29T09:00 06-05T09:00 06-12T09:00", repeatOntoSkip);
+  {
+    const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+    const make = async (e: Record<string, unknown>) => (await as(ann, "fabrik_event_save", [{ calendar: rota, tzid: "Europe/London", ...e }, false])).event.uid;
+    const own = (uid: string, at: string, summary: string) => as(ann, "fabrik_event_save", [{ uid, recurrence_id: at, summary }, false]);
+    const shown = async (uid: string) => (await week(ann, "2029-05-01", "2029-08-01", [rota])).occurrences.filter((o) => o.uid === uid).map((o) => `${o.summary} ${o.start_local.slice(5, 16)}`).join(" | ");
+    const stored = (uid: string) => sql`select e.summary, e.deleted_at is not null as gone, e.sequence, (select count(*)::int from fabrik_private.calendar_event_version v where v.event_id = e.event_id) as versions
+      from fabrik.calendar_event e where e.uid = ${uid} and e.recurrence_id is not null order by e.recurrence_id`.then((r: any) => r.map((x: any) => `${x.summary}${x.gone ? " gone" : ""} ${x.sequence} ${x.versions}`).join(" | "));
+    const change = async (uid: string, to: Record<string, unknown>) => {
+      const seen = await as(ann, "fabrik_event_save", [{ uid, ...to }, true]);
+      const saved = await as(ann, "fabrik_event_save", [{ uid, ...to }, false]);
+      return { seen: [seen.changed_occurrences_moved, seen.changed_occurrences_dropped], saved: [saved.changed_occurrences_moved, saved.changed_occurrences_dropped], shown: await shown(uid), stored: await stored(uid) };
+    };
+    const extra = await make({ summary: "Extra", dtstart: "2029-05-07T09:00", rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4", rdate: ["2029-05-10T14:00", "2029-05-21T14:00"] });
+    await own(extra, "2029-05-10T14:00", "Extra, Thursday"); await own(extra, "2029-05-14T09:00", "Extra, second"); await own(extra, "2029-05-21T14:00", "Extra, Monday afternoon");
+    const fewer = await change(extra, { rdate: [] });
+    const more = await change(extra, { rdate: ["2029-05-16T12:00"] });
+    check("taking away a repeating event's extra starts drops the occurrences changed on those starts, one on a day the rule gives at another time among them, and adding a start drops none",
+      same(fewer.seen, [0, 2]) && same(fewer.saved, [0, 2]) && fewer.shown === "Extra 05-07T09:00 | Extra, second 05-14T09:00 | Extra 05-21T09:00 | Extra 05-28T09:00"
+        && fewer.stored === "Extra, Thursday gone 1 2 | Extra, second 0 1 | Extra, Monday afternoon gone 1 2" && same(more.seen, [0, 0]) && same(more.saved, [0, 0]) && more.stored === fewer.stored
+        && more.shown === "Extra 05-07T09:00 | Extra, second 05-14T09:00 | Extra 05-16T12:00 | Extra 05-21T09:00 | Extra 05-28T09:00", { fewer, more });
+    const ends = await make({ summary: "Ends", dtstart: "2029-05-07T09:00", rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=6" });
+    await own(ends, "2029-05-14T09:00", "Ends, second"); await own(ends, "2029-06-04T09:00", "Ends, fifth"); await as(ann, "fabrik_event_cancel", [ends, "2029-06-11T09:00", false, null]);
+    const three = await change(ends, { rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=3" });
+    const two = await change(ends, { rrule: "FREQ=WEEKLY;BYDAY=MO;UNTIL=20290514T080000Z" });
+    const six = await change(ends, { rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=6" });
+    check("a repeat that ends sooner drops the occurrences changed after its end, counts only those not cancelled, and a later change to the repeat saves no version of one already gone or of one kept",
+      same(three.seen, [0, 1]) && same(three.saved, [0, 1]) && three.shown === "Ends 05-07T09:00 | Ends, second 05-14T09:00 | Ends 05-21T09:00"
+        && three.stored === "Ends, second 0 1 | Ends, fifth gone 1 2 | Ends gone 1 2" && same(two.seen, [0, 0]) && same(two.saved, [0, 0]) && two.stored === three.stored
+        && two.shown === "Ends 05-07T09:00 | Ends, second 05-14T09:00" && same(six.saved, [0, 0]) && six.stored === three.stored
+        && six.shown === "Ends 05-07T09:00 | Ends, second 05-14T09:00 | Ends 05-21T09:00 | Ends 05-28T09:00 | Ends 06-04T09:00 | Ends 06-11T09:00", { three, two, six });
+    const skips = await make({ summary: "Skips", dtstart: "2029-05-07T09:00", rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" });
+    await own(skips, "2029-05-14T09:00", "Skips, second"); await own(skips, "2029-05-21T09:00", "Skips, third");
+    const skipped = await change(skips, { exdate: ["2029-05-14T09:00"] });
+    check("skipping the start of an occurrence changed on its own drops it, and leaves the others as they were",
+      same(skipped.seen, [0, 1]) && same(skipped.saved, [0, 1]) && skipped.shown === "Skips 05-07T09:00 | Skips, third 05-21T09:00 | Skips 05-28T09:00" && skipped.stored === "Skips, second gone 1 2 | Skips, third 0 1", skipped);
+  }
   const skipped = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Skipped", dtstart: "2027-03-21T01:30", dtend: "2027-03-21T02:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", exdate: ["2027-03-28T01:30"] }, false])).event.uid;
   const skippedDays = (await week(ann, "2027-03-20", "2027-04-10", [rota])).occurrences.filter((o) => o.uid === skipped).map((o) => o.start_local.slice(5, 16)).join(" | ");
   check("a start skipped in the hour the clocks skip stays skipped", skippedDays === "03-21T01:30 | 04-04T01:30", skippedDays);
