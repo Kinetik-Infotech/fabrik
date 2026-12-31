@@ -41,7 +41,7 @@ Each change is kept with the event's earlier version and the person's `reason`, 
 
 - To change one time, call `event_update` with its `recurrence_id`. To change every time, leave `recurrence_id` out.
 - The event starts on a day its `repeat` gives. A rule that names its days, such as `BYDAY=MO`, keeps them, so a move to another weekday gives `repeat` as well. Without it, the move is refused.
-- Moving every time also moves the times changed, cancelled or skipped on their own. A time given a start of its own keeps that start.
+- Moving every time also moves the times changed, cancelled or skipped on their own. A time given a start of its own keeps that start. A time changed on its own that falls before the new start goes, and the preview's `note` counts it.
 - When every time changes, a time changed on its own before keeps its own details. The preview's `note` says how many times move and how many keep their details, and the agent tells the person.
 - To cancel one time, call `event_cancel` with its `recurrence_id`. To end the series, cancel it with no `recurrence_id`.
 
@@ -67,7 +67,7 @@ On the calendar card, Turn feed on under a calendar gives its feed's address, on
   2. Gives `preview` true first, says how many events would be added and replaced, and imports once the person approves.
 - **Evidence:** the counts `calendar_import` gives.
 
-An event imported again replaces the one before only when the copy is newer. A calendar feed's events come in on their own. Each time fabrik copies a feed, it imports the events into a calendar named after the feed, in the feed's scope. It removes the events the feed no longer holds.
+An event imported again replaces the one before only when the copy is newer. A calendar feed's events come in on their own. Each time fabrik copies a feed, it imports the events into a calendar named after the feed, in the feed's scope. It removes the events the feed no longer holds. A change the person made to one time of a feed's repeating event stays.
 
 ## 8. Events coming up
 

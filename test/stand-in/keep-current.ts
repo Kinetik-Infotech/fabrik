@@ -428,6 +428,47 @@ try {
   check("a series a feed no longer gives goes, though the feed still gives one of its occurrences, and comes back when the feed gives it again",
     whole === market3 && alone === JSON.stringify(["Market day, moved 2027-02-09"]) && returned === market3, { whole, alone, returned, single: single.calendars?.[0] });
 
+  const stall = ["UID:stall@example.test", "DTSTART;TZID=Europe/London:20270301T090000", "DTEND;TZID=Europe/London:20270301T100000", "RRULE:FREQ=WEEKLY;COUNT=4", "SUMMARY:Stall"];
+  const stallMoved = ["UID:stall@example.test", "RECURRENCE-ID;TZID=Europe/London:20270308T090000", "DTSTART;TZID=Europe/London:20270309T150000", "DTEND;TZID=Europe/London:20270309T160000", "SUMMARY:Stall, feed"];
+  let stallTag = 0;
+  const giveStall = async (...events: string[][]) => { body = withEvents([...events, [`UID:marker-${++stallTag}@example.test`, "DTSTART:20300101T090000Z", "SUMMARY:Marker"]]); etag = `"st${stallTag}"`; return (await watch("calendar")).calendars?.[0]; };
+  const stallDays = async () => {
+    const got = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_calendar_events('2027-02-25', '2027-04-01', null, 'stall') as r`).then((r: any) => r[0].r);
+    return occurrencesBetween(got.events, got.calendars, "2027-02-25T00:00:00Z", "2027-04-01T00:00:00Z").occurrences.map((o) => `${o.summary} ${o.start_local.slice(5, 16)}`).join(" | ");
+  };
+  const change = (event: Record<string, unknown>) => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_save(${tx.json({ uid: "stall@example.test", ...event } as never)}, false) as r`);
+  const callOff = (at: string) => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_cancel('stall@example.test', ${at}, false, null, null) as r`);
+  await giveStall(stall, stallMoved);
+  await callOff("2027-03-15T09:00");
+  await change({ recurrence_id: "2027-03-22T09:00", summary: "Stall, mine" });
+  await giveStall(stall, stallMoved);
+  const keptMine = await stallDays();
+  check("an occurrence of a feed's series that a person changed or cancelled stays so when the feed is copied again",
+    keptMine === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T09:00", keptMine);
+  await change({ dtstart: "2027-03-01T11:00" });
+  await giveStall(stall, stallMoved);
+  const movedMine = await stallDays();
+  await giveStall([...stall, "SEQUENCE:9"], stallMoved);
+  const feedAgain = await stallDays();
+  check("a feed's series a person moved shows no occurrence twice when the feed is copied again, and a newer version of it takes the person's changes back to its own time",
+    movedMine === "Stall 03-01T11:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T11:00" && feedAgain === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T09:00", { movedMine, feedAgain });
+  await giveStall(["UID:other@example.test", "DTSTART:20300101T090000Z", "SUMMARY:Other"]);
+  await giveStall(stall, stallMoved);
+  await giveStall(stall);
+  await change({ recurrence_id: "2027-03-08T09:00", summary: "Stall, mine again" });
+  const changedAgain = await stallDays();
+  await giveStall(["UID:other@example.test", "DTSTART:20300101T090000Z", "SUMMARY:Other"]);
+  await giveStall(stall, stallMoved);
+  await giveStall(stall);
+  await callOff("2027-03-08T09:00");
+  const calledOff = await stallDays();
+  check("an occurrence whose change the feed dropped can be changed and cancelled again by a person",
+    changedAgain.includes("Stall, mine again 03-08T09:00") && !calledOff.includes("03-08") && !calledOff.includes("03-09"), { changedAgain, calledOff });
+  const many2 = Array.from({ length: 2001 }, (_, i) => { const d = new Date(Date.UTC(2040, 0, 2 + i)).toISOString().slice(0, 10).replaceAll("-", ""); return ["UID:daily@example.test", `RECURRENCE-ID:${d}T090000Z`, `DTSTART:${d}T100000Z`, "SUMMARY:Daily, moved"]; });
+  const crowded = await giveStall(...many2, ["UID:daily@example.test", "DTSTART:20400101T090000Z", "RRULE:FREQ=DAILY", "SUMMARY:Daily"]);
+  const [{ daily }] = await sql`select count(*)::int as daily from fabrik.calendar_event where uid = 'daily@example.test' and recurrence_id is null and deleted_at is null`;
+  check("a series the feed gives after more than 2000 changes to it is copied, and the changes over 2000 are counted as refused", crowded?.ok === true && daily === 1 && crowded.calendar.refused === 2, { crowded, daily });
+
   body = ICS(true).split("END:VCALENDAR")[0].slice(0, -40); etag = '"v3"';
   calendarUploads = uploads.length;
   const removedBefore = removed.length;

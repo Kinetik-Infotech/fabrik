@@ -2985,6 +2985,13 @@ try {
   const shifted = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-04T11:00", summary: "Vehicle check", preview: true });
   check("a repeating event's preview says how many occurrences, changed or cancelled on their own, move with it",
     shifted?.structuredContent?.note === "The 2 occurrences changed or cancelled on their own move with it. The occurrence changed on its own keeps its own details.", shifted?.structuredContent ?? shifted);
+  const startsLater = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-18T10:00", preview: true });
+  check("a repeating event's preview says how many occurrences changed on their own go, being before the new start",
+    startsLater?.structuredContent?.note === "The occurrence changed or cancelled on its own moves with it. The occurrence changed on its own before the new start goes.", startsLater?.structuredContent ?? startsLater);
+  const zoneMoved = await tool(ownerToken, "event_update", { uid: vanUid, tzid: "Pacific/Pago_Pago" });
+  const tooLate = await tool(ownerToken, "event_create", { summary: "Ended", start: "2027-11-08T09:00", tzid: "Europe/London", repeat: "FREQ=WEEKLY;BYDAY=MO;UNTIL=20271101T090000Z", preview: true });
+  check("a zone that moves a repeating event to a day its repeat never gives is refused", zoneMoved?.isError === true && toldOf(zoneMoved).includes("does not repeat on"), zoneMoved);
+  check("a start after the repeat ends is refused as that", tooLate?.isError === true && toldOf(tooLate).includes("after its repeat ends"), tooLate);
   const catchUp = (more: Record<string, unknown>) => tool(ownerToken, "event_create", { summary: "Team catch-up", tzid: "Europe/London", duration: "PT30M", repeat: "FREQ=WEEKLY;BYDAY=MO", preview: true, ...more });
   const wrongDay = await catchUp({ start: "2027-11-03T09:00", preview: false }), wrongMove = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-05T10:00" });
   const wrongDaySaved = (await sql`select count(*)::int as n from fabrik.calendar_event where summary = 'Team catch-up'`)[0].n;

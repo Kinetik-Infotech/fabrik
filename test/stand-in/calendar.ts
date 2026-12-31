@@ -204,6 +204,48 @@ try {
   check("a series made all-day takes its changed occurrences with it, and none shows twice",
     JSON.stringify(kept3) === JSON.stringify(["Round 05-04-", "Round, own title 05-11-", "Round 06-01-", "Round 06-08-", "Round 06-15-"]), kept3);
 
+  const shiftSeries = async (title: string, first: string, rule: string, cancelled: string, own: string | null, move: Record<string, unknown>, from: string, to: string, more: Record<string, unknown> = {}) => {
+    const id = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: title, dtstart: `${first}T09:00`, dtend: `${first}T10:00`, tzid: "Europe/London", rrule: rule, ...more }, false])).event.uid;
+    await as(ann, "fabrik_event_cancel", [id, `${cancelled}T09:00`, false, null, null]);
+    if (own) await as(ann, "fabrik_event_save", [{ uid: id, recurrence_id: `${own}T09:00`, summary: `${title}, own` }, false]);
+    const seen = await as(ann, "fabrik_event_save", [{ uid: id, ...move }, true]);
+    await as(ann, "fabrik_event_save", [{ uid: id, ...move }, false]);
+    const days = (await week(ann, from, to, [rota])).occurrences.filter((o) => o.uid === id).map((o) => `${o.summary === title ? "" : "own "}${o.start_local.slice(0, 10)}`).join(" ");
+    return { days, moved: seen.changed_occurrences_moved, dropped: seen.changed_occurrences_dropped };
+  };
+  const shifts = {
+    lastDay: await shiftSeries("Month end", "2027-01-31", "FREQ=MONTHLY;COUNT=5", "2027-04-30", "2027-02-28", { dtstart: "2027-01-30T09:00" }, "2027-01-01", "2027-07-01"),
+    nthDay: await shiftSeries("Second Tuesday", "2027-07-13", "FREQ=MONTHLY;BYDAY=2TU;COUNT=5", "2027-09-14", "2027-10-12", { dtstart: "2027-07-21T09:00", rrule: "FREQ=MONTHLY;BYDAY=3WE;COUNT=5" }, "2027-07-01", "2027-12-31"),
+    nextMonth: await shiftSeries("Late in the month", "2027-01-28", "FREQ=MONTHLY;COUNT=4", "2027-01-28", "2027-03-28", { dtstart: "2027-02-02T09:00" }, "2027-01-01", "2027-07-01"),
+    quarterly: await shiftSeries("Each quarter", "2027-01-10", "FREQ=MONTHLY;INTERVAL=3;COUNT=4", "2027-04-10", "2027-07-10", { dtstart: "2027-02-10T09:00" }, "2027-01-01", "2028-01-31"),
+    fortnightly: await shiftSeries("Each fortnight", "2027-05-03", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;COUNT=4", "2027-05-17", "2027-05-31", { dtstart: "2027-05-10T09:00" }, "2027-05-01", "2027-08-01"),
+    twoDays: await shiftSeries("Twice a week", "2027-05-03", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6", "2027-05-12", "2027-05-19", { dtstart: "2027-05-04T09:00", rrule: "FREQ=WEEKLY;BYDAY=TU,FR;COUNT=6" }, "2027-05-01", "2027-07-01"),
+  };
+  const yearly = await shiftSeries("Each year", "2027-01-10", "FREQ=YEARLY;COUNT=3", "2028-01-10", null, { dtstart: "2027-11-10T09:00" }, "2028-01-01", "2029-01-31");
+  check("a monthly, quarterly, fortnightly, yearly or twice-weekly series moved to other days takes its changed and cancelled occurrences to the days its rule now gives",
+    shifts.lastDay.days === "2027-01-30 own 2027-02-28 2027-03-30 2027-05-30" && shifts.nthDay.days === "2027-07-21 2027-08-18 own 2027-10-20 2027-11-17"
+      && shifts.nextMonth.days === "2027-03-02 own 2027-04-02 2027-05-02" && shifts.quarterly.days === "2027-02-10 own 2027-08-10 2027-11-10"
+      && shifts.fortnightly.days === "2027-05-10 own 2027-06-07 2027-06-21" && shifts.twoDays.days === "2027-05-04 2027-05-07 2027-05-11 2027-05-18 own 2027-05-21"
+      && yearly.days === "", { shifts, yearly });
+  const laterStart = await shiftSeries("Starts later", "2027-05-03", "FREQ=WEEKLY;BYDAY=MO;COUNT=4", "2027-05-24", "2027-05-10", { dtstart: "2027-05-17T09:00" }, "2027-05-01", "2027-08-01");
+  check("a series moved to start later drops an occurrence changed on its own before the new start, and its preview counts it apart",
+    laterStart.days === "2027-05-17 2027-05-31 2027-06-07" && laterStart.moved === 1 && laterStart.dropped === 1, laterStart);
+  const endsOn = await shiftSeries("Ends on a date", "2027-05-03", "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270524", "2027-05-10", null, { dtstart: "2027-05-03T11:00" }, "2027-05-01", "2027-08-01");
+  check("a series that ends on a date with no time gains no occurrence when its time moves", endsOn.days === "2027-05-03 2027-05-17", endsOn);
+  const listed = await shiftSeries("Listed days", "2027-05-03", "", "2027-05-10", "2027-05-03", { dtstart: "2027-05-04T09:00" }, "2027-05-01", "2027-08-01", { rdate: ["2027-05-10T09:00", "2027-05-20T09:00"] });
+  check("a series of listed days whose first is moved takes that day's own change with it", listed.days === "own 2027-05-04 2027-05-20", listed);
+  const wholeDay = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Whole day", dtstart: "2027-05-03T09:00", dtend: "2027-05-03T10:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=2" }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: wholeDay, recurrence_id: "2027-05-10T09:00", summary: "Whole day, own" }, false]);
+  const spans = async () => (await week(ann, "2027-05-01", "2027-11-30", [rota])).occurrences.filter((o) => o.uid === wholeDay).map((o) => `${o.start_local}>${o.end_local}`).join(" ");
+  await as(ann, "fabrik_event_save", [{ uid: wholeDay, dtstart: "2027-05-03", all_day: true }, false]);
+  const madeWhole = await spans();
+  await as(ann, "fabrik_event_save", [{ uid: wholeDay, tzid: "America/New_York" }, false]);
+  const otherZone = await spans();
+  const overClocks = (await as(ann, "fabrik_event_save", [{ uid: wholeDay, tzid: "Europe/London", dtstart: "2027-10-31" }, false])).event;
+  check("a timed series made all-day ends on the day it starts, keeps its days in another zone, and keeps its length over a clock change",
+    madeWhole === "2027-05-03>2027-05-03 2027-05-10>2027-05-10" && otherZone === madeWhole && overClocks.dtstart_local === "20271031" && overClocks.dtend_local === "20271101",
+    { madeWhole, otherZone, overClocks });
+
   const cat = crypto.randomUUID();
   await sql`insert into auth.users(id, email) values (${cat}, 'cat@bakery.example')`;
   const [{ two }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${cat}::uuid, 'Cat Baker', 'human', null, 'restricted', false) as two`;

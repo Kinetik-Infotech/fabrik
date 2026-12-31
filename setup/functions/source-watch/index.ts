@@ -427,7 +427,7 @@ async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: strin
   const series = new Set(read.events.filter((e) => !e.recurrence_id).map((e) => e.uid));
   const events = read.events.map(({ recurrence_id, ...e }) => !recurrence_id ? e : series.has(e.uid) ? { ...e, recurrence_id } : { ...e, uid: `${e.uid}#${recurrence_id}` });
   const byUid = new Map<string, typeof events>();
-  for (const e of events) {
+  for (const e of [...events.filter((x) => !("recurrence_id" in x)), ...events.filter((x) => "recurrence_id" in x)]) {
     const group = byUid.get(e.uid);
     if (group) group.push(e); else byUid.set(e.uid, [e]);
   }

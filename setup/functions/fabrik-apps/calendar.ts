@@ -209,13 +209,16 @@ function offRepeat(e: StoredEvent): string | null {
   const start = Date.parse(e.dtstart);
   const { occurrences, problems } = occurrencesBetween([{ ...e, status: "confirmed", exdate: [], exdate_local: [] }], [], new Date(start).toISOString(), new Date(start + 1000).toISOString());
   if (problems.length || occurrences.some((o) => Date.parse(o.start) === start)) return null;
+  if (/(^|;)UNTIL=/.test(e.rrule) && !offRepeat({ ...e, rrule: e.rrule.replace(/(^|;)UNTIL=[^;]*/, "") })) {
+    return "The event starts after its repeat ends. Give an earlier start, or a repeat with a later UNTIL.";
+  }
   const day = new Intl.DateTimeFormat("en-GB", { timeZone: e.tzid, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(start));
   return `The event starts on ${day}, a day it does not repeat on. Give a start on a day it repeats on, or a repeat that takes in that day.`;
 }
 
 async function saveEvent(ctx: Ctx, event: Record<string, unknown>, a: Fields & { preview?: boolean; uid?: string; recurrence_id?: string; calendar?: string }): Promise<Result> {
   const save = (p_preview: boolean) => call(ctx, "fabrik_event_save", { p_event: event, p_preview });
-  const checks = !a.recurrence_id && (a.start !== undefined || a.repeat !== undefined);
+  const checks = !a.recurrence_id && (a.start !== undefined || a.repeat !== undefined || a.tzid !== undefined || a.all_day !== undefined);
   if (!checks && !a.preview) return await save(false);
   const shown = await save(true);
   const after = (shown.structuredContent as { after?: StoredEvent } | undefined)?.after;
@@ -225,12 +228,14 @@ async function saveEvent(ctx: Ctx, event: Record<string, unknown>, a: Fields & {
   if (!a.preview) return await save(false);
   if (!a.uid || a.recurrence_id || !(after.rrule || after.rdate.length)) return shown;
   const notes: string[] = [];
-  const moves = Number((shown.structuredContent as { changed_occurrences_moved?: number }).changed_occurrences_moved ?? 0);
+  const counts = shown.structuredContent as { changed_occurrences_moved?: number; changed_occurrences_dropped?: number };
+  const moves = Number(counts.changed_occurrences_moved ?? 0), drops = Number(counts.changed_occurrences_dropped ?? 0);
   if (moves) notes.push(moves === 1 ? "The occurrence changed or cancelled on its own moves with it." : `The ${moves} occurrences changed or cancelled on their own move with it.`);
+  if (drops) notes.push(drops === 1 ? "The occurrence changed on its own before the new start goes." : `The ${drops} occurrences changed on their own before the new start go.`);
   if (Object.keys(a).some((k) => OWN_DETAILS.includes(k) && a[k as keyof Fields] !== undefined)) {
     const held = await rpc(ctx, "fabrik_calendar_event", { p_uid: a.uid, p_calendar: a.calendar ?? null });
-    const apart = ((held?.events ?? []) as StoredEvent[]).filter((e) => e.recurrence_id !== null && e.status !== "cancelled").length;
-    if (apart) notes.push(apart === 1 ? "The occurrence changed on its own keeps its own details." : `The ${apart} occurrences changed on their own keep their own details.`);
+    const apart = ((held?.events ?? []) as StoredEvent[]).filter((e) => e.recurrence_id !== null && e.status !== "cancelled").length - drops;
+    if (apart > 0) notes.push(apart === 1 ? "The occurrence changed on its own keeps its own details." : `The ${apart} occurrences changed on their own keep their own details.`);
   }
   return notes.length ? answer({ ...shown.structuredContent, note: notes.join(" ") }) : shown;
 }
