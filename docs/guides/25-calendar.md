@@ -28,7 +28,7 @@ fabrik keeps each event's earlier versions, and the audit log shows who changed 
 
 Ask for an event that repeats, such as "Team call every Monday at 9:00". You can leave out one time, such as "except 22 December", or end it on a date.
 
-To change one time, name it, such as "Move next Monday's team call to 10:00". To change every time, say so. To stop the event repeating, cancel the whole series.
+To change one time, name it, such as "Move next Monday's team call to 10:00". To change every time, say so. A time you changed on its own before keeps its own title, place and notes. To stop the event repeating, cancel the whole series.
 
 ## 4. Inviting people
 
