@@ -15,7 +15,9 @@ The agent never speaks to the person of an engine or a computer that plays for i
 
 The agent is told the board after every move, with the pieces taken from each side. `chess_wait`, `chess_move`, `chess_game` and the listener each give `board`, and the card gives it with each thing the person does there. The agent names a move, or says what is on the board, only from the latest of these. When it has none, as on a voice call that joined a game in play, it calls `chess_game` first. It never says it can't see the board, and never names a move from memory.
 
-Each `board` has `line`, the position line: every piece's square, whose move it is, and which side is the person's. The listener gives it as `Position line:`, and so does the card. While a game is in play, the agent ends every reply with the position line from the latest board. That covers a reply after a move and an answer to a question between moves. The agent copies the line exactly, on a line of its own, and never writes it from memory. When the game ends, the reply that says so ends with the line, and later replies leave it out.
+Each `board` has `line`, the position line: every piece's square, whose move it is, and which side is the person's. The line is worded as the agent says it to the person: `(you)` marks the person's side, and `(me)` the agent's. `chess_move` and `chess_wait` give the line again at the end of `act`. The listener and the card give it in their text, where it starts with `Position after`.
+
+While a game is in play, the agent ends every reply with the position line from the latest board. That covers a reply after a move and an answer to a question between moves. The agent copies the line exactly, on a line of its own, and never writes it from memory. When the game ends, the reply that says so ends with the line. Later replies about that game leave it out, and so does a reply about a lesson.
 
 On a voice call in Claude's desktop app, a voice assistant speaks with the person, and it reads the agent's replies. The position line is the only board it has.
 

@@ -46,7 +46,7 @@ test("on Claude's turn the card finds the move at the game's rating and plays it
   await card.advance();
   assert.deepEqual(plain(card.calls), [["engineMove", "fen after 1 moves", 900], ["card_chess_reply", { game_id: "g1", ply: 2, uci: "e7e5", pass: "p" }]]);
   assert.deepEqual([card.S.moves.length, card.VERSION, card.stateLine()], [2, 4, "Claude played e5. Your move."]);
-  assert.equal(card.reports.at(-1), "The person played e4. Claude played e5. The board now, after 2 moves. White: king e1, pawn e4. Black: king e8. Taken from White: nothing. Taken from Black: queen, pawn. It is the person's move. Position line: Position after 2 moves. White (you): Ke1, pawns e4. Black (me): Ke8. White to move.");
+  assert.equal(card.reports.at(-1), "The person played e4. Claude played e5. The board now, after 2 moves. White: king e1, pawn e4. Black: king e8. Taken from White: nothing. Taken from Black: queen, pawn. It is the person's move. Position line: Position after 2 moves. White (you): Ke1, pawn e4. Black (me): Ke8. White to move.");
   card.calls.length = 0;
   card.tick();
   await settled();
@@ -118,7 +118,7 @@ test("in a training game, a marked move of the person's asks to take it back or 
   card.tick();
   await settled();
   assert.deepEqual([card.calls.length, card.stateLine()], [0, "Blunder. Redo the move, or play on?"]);
-  assert.match(card.told(), /The person chooses between taking the move back and playing on\. Position line: Position after 1 move\. White \(you\): Ke1, pawns e4\. Black \(me\): Ke8\. Black to move\.$/);
+  assert.match(card.told(), /The person chooses between taking the move back and playing on\. Position line: Position after 1 move\. White \(you\): Ke1, pawn e4\. Black \(me\): Ke8\. Black to move\.$/);
   card.S.training = false;
   assert.equal(card.stateLine(), "Claude is thinking…", "a rated game never asks");
 });

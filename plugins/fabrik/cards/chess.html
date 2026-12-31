@@ -514,8 +514,8 @@ function positionLine() {
   var sides = { w: { pieces: [], pawns: [] }, b: { pieces: [], pawns: [] } };
   board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) sides[p.color][p.type === "p" ? "pawns" : "pieces"].push(p.type === "p" ? p.square : p.type.toUpperCase() + p.square); }); });
   function side(c, name) {
-    var pieces = sides[c].pieces.sort(function (a, b) { return "KQRBN".indexOf(a[0]) - "KQRBN".indexOf(b[0]) || a.localeCompare(b); }).join(" "), pawns = sides[c].pawns.sort().join(" ");
-    return name + (S.person_colour === name.toLowerCase() ? " (you)" : " (me)") + ": " + pieces + (pawns ? ", pawns " + pawns : "") + ".";
+    var pieces = sides[c].pieces.sort(function (a, b) { return "KQRBN".indexOf(a[0]) - "KQRBN".indexOf(b[0]) || a.localeCompare(b); }).join(" "), pawns = sides[c].pawns.sort();
+    return name + (S.person_colour === name.toLowerCase() ? " (you)" : " (me)") + ": " + pieces + (pawns.length ? ", " + (pawns.length === 1 ? "pawn " : "pawns ") + pawns.join(" ") : "") + ".";
   }
   return "Position after " + counted(S.moves.length, "move") + ". " + side("w", "White") + " " + side("b", "Black") + " " + (over() ? "The game is over." : (board.turn() === "w" ? "White" : "Black") + " to move.");
 }

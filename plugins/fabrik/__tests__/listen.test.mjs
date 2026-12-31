@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFil
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listen, QUIET_MS, RUN_MS, UNREAD_MS } from "../cli/listen.mjs";
+import { chessSaid, listen, QUIET_MS, RUN_MS, UNREAD_MS } from "../cli/listen.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "cli", "fabrik.mjs");
 const REF = "abcdefghijklmnopqrst";
@@ -94,6 +94,15 @@ test("each move of Claude's gives one notice with both moves and the board, a se
   assert.match(lines[1][1], /^Chess: You played m5\. I played m6\.\n/);
   assert.deepEqual(asked.filter(([name]) => name === "chess_wait").map(([, , after]) => after), [2, 4]);
   assert.equal(ended, false);
+});
+
+test("the chess notice gives the position line once: in act when the function put it there, on a row of its own when act has none, and never from a function that gives none", () => {
+  const got = told(chess(2), 0), { line, ...older } = got.board, ended = `Say the moves aloud. End your reply with this position line, copied exactly, on a line of its own: ${line}`;
+  const rows = said => said.split("\n").filter(row => row.includes("Position after"));
+  assert.deepEqual(rows(chessSaid({ ...got, act: ended })), [ended]);
+  assert.deepEqual(rows(chessSaid(got)), [`Position line: ${line}`]);
+  assert.deepEqual(rows(chessSaid({ ...got, board: older })), []);
+  assert.match(chessSaid({ ...got, board: older }), /\nIt's level\. You have 14:00, and I have 13:00\.\nSay the moves aloud\.$/);
 });
 
 test("moves played before the listener started are told when it is given the count Claude knows, and none is told twice", async () => {
