@@ -47,7 +47,7 @@ export function chessSaid(got, back = false) {
   const { board, clock, coaching } = got;
   return [`Chess: ${[back ? "Moves were taken back." : "", got.say].filter(Boolean).join(" ") || `${board.last_move ?? "No move is played yet"}.`}`, `White: ${board.white.join(", ")}.`, `Black: ${board.black.join(", ")}.`,
     `Taken from White: ${took(board.taken_from_white)}. Taken from Black: ${took(board.taken_from_black)}.`, ...board.rows, `   ${board.files}`,
-    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(got.act ? [got.act] : [])].join("\n");
+    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(board.line ? [`Position line: ${board.line}`] : []), ...(got.act ? [got.act] : [])].join("\n");
 }
 
 export function pokerWaits(game, seen) {

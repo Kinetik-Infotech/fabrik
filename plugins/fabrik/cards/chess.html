@@ -510,11 +510,21 @@ function lastSaid() {
   var last = S.moves.length - 1, from = last > 0 && isClaudes(S.moves[last]) && !isClaudes(S.moves[last - 1]) ? last - 1 : last;
   return S.moves.slice(Math.max(0, from)).map(function (m) { return (isClaudes(m) ? "Claude" : "The person") + " played " + spoken(m.san) + "."; }).join(" ");
 }
+function positionLine() {
+  var sides = { w: { pieces: [], pawns: [] }, b: { pieces: [], pawns: [] } };
+  board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) sides[p.color][p.type === "p" ? "pawns" : "pieces"].push(p.type === "p" ? p.square : p.type.toUpperCase() + p.square); }); });
+  function side(c, name) {
+    var pieces = sides[c].pieces.sort(function (a, b) { return "KQRBN".indexOf(a[0]) - "KQRBN".indexOf(b[0]) || a.localeCompare(b); }).join(" "), pawns = sides[c].pawns.sort().join(" ");
+    return name + (S.person_colour === name.toLowerCase() ? " (you)" : " (me)") + ": " + pieces + (pawns ? ", pawns " + pawns : "") + ".";
+  }
+  return "Position after " + counted(S.moves.length, "move") + ". " + side("w", "White") + " " + side("b", "Black") + " " + (over() ? "The game is over." : (board.turn() === "w" ? "White" : "Black") + " to move.");
+}
 function told() {
   var side = { w: [], b: [] };
   board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) side[p.color].push(PIECE_NAMES[p.type] + " " + p.square); }); });
   return ["The board now, after " + counted(S.moves.length, "move") + ". White: " + side.w.join(", ") + ". Black: " + side.b.join(", ") + ". Taken from White: " + named(lostBy("w")) + ". Taken from Black: " + named(lostBy("b")) + ".",
-    over() ? "The game is over." : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next."].join(" ");
+    over() ? "The game is over." : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
+    "Position line: " + positionLine()].join(" ");
 }
 function notify(action, done, said, ids) { return reported(action, done, said + (S.kind === "game" ? " " + told() : ""), Object.assign({ game_id: GAME }, ids)); }
 function shareBoard(said) { if (S.kind === "game") reported("a move", true, [said || lastSaid(), told()].filter(Boolean).join(" "), { game_id: GAME }); }

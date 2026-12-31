@@ -44,6 +44,8 @@ Each game is a record in your private scope, so only you can read it. Asking for
 
 Drag a piece to its square, or tap the piece and then the square. The card shows "Claude is thinking…", and then Claude's answer appears on the board. You don't need to tell Claude you have moved.
 
+Claude ends each reply in a game with one line that gives every piece's square and whose move it is.
+
 You can also say your move on a voice call with Claude, such as "knight to f3" or "castle kingside". Claude plays it, and the board shows it within a second or two. When the move isn't legal, Claude says why and asks again.
 
 When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer. Claude is told the whole board after every move, so ask about any piece at any time.

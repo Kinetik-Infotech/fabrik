@@ -18,7 +18,7 @@ const by = i => (i % 2 ? "claude" : "person");
 const chess = (plies, more = {}) => ({ kind: "game", status: "playing", side_lines: [], moves: Array.from({ length: plies }, (_, i) => ({ ply: i + 1, uci: `m${i + 1}`, by: by(i) })), ...more });
 const thinking = (ply, more = {}) => ({ claude_turn: { ply, ready_at: "2026-01-01T00:00:00.000Z", advice_uci: "e7e5", ...more } });
 const told = (state, after) => ({ say: state.moves.slice(after).map(m => `${m.by === "claude" ? "I" : "You"} played ${m.uci}.`).join(" "), next_after_ply: state.moves.length,
-  board: { last_move: `move ${state.moves.length}`, white: ["king e1"], black: ["king e8"], taken_from_white: ["knight", "pawn"], taken_from_black: [], rows: ["8: r n b q k b n r", "7: p p p p p p p p"], files: "a b c d e f g h" },
+  board: { last_move: `move ${state.moves.length}`, white: ["king e1"], black: ["king e8"], taken_from_white: ["knight", "pawn"], taken_from_black: [], rows: ["8: r n b q k b n r", "7: p p p p p p p p"], files: "a b c d e f g h", line: `Position after ${state.moves.length} moves. White (you): Ke1. Black (me): Ke8. White to move.` },
   advantage: "It's level.", clock: { said: "You have 14:00, and I have 13:00." }, act: "Say the moves aloud." });
 const poker = (number, seats, street = "preflop", status = "playing") => ({ kind: "game", status, seats: [{ kind: "person" }, { kind: "claude" }, { kind: "computer" }],
   hands: [{ number, street, actions: seats.map(seat => typeof seat === "number" ? { seat, by: "card" } : seat) }] });
@@ -90,7 +90,7 @@ test("each move of Claude's gives one notice with both moves and the board, a se
   ]);
   assert.deepEqual(lines.map(([at]) => at), [16_000, 31_000]);
   assert.equal(lines[0][1], ["Chess: You played m3. I played m4.", "White: king e1.", "Black: king e8.", "Taken from White: knight, pawn. Taken from Black: nothing.", "8: r n b q k b n r", "7: p p p p p p p p", "   a b c d e f g h",
-    "It's level. You have 14:00, and I have 13:00.", "Say the moves aloud.", "Then end your turn. This listener is still running."].join("\n"));
+    "It's level. You have 14:00, and I have 13:00.", "Position line: Position after 4 moves. White (you): Ke1. Black (me): Ke8. White to move.", "Say the moves aloud.", "Then end your turn. This listener is still running."].join("\n"));
   assert.match(lines[1][1], /^Chess: You played m5\. I played m6\.\n/);
   assert.deepEqual(asked.filter(([name]) => name === "chess_wait").map(([, , after]) => after), [2, 4]);
   assert.equal(ended, false);

@@ -16,7 +16,7 @@ function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
-    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "poll"].map(take),
+    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "poll"].map(take),
     ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
@@ -46,7 +46,7 @@ test("on Claude's turn the card finds the move at the game's rating and plays it
   await card.advance();
   assert.deepEqual(plain(card.calls), [["engineMove", "fen after 1 moves", 900], ["card_chess_reply", { game_id: "g1", ply: 2, uci: "e7e5", pass: "p" }]]);
   assert.deepEqual([card.S.moves.length, card.VERSION, card.stateLine()], [2, 4, "Claude played e5. Your move."]);
-  assert.equal(card.reports.at(-1), "The person played e4. Claude played e5. The board now, after 2 moves. White: king e1, pawn e4. Black: king e8. Taken from White: nothing. Taken from Black: queen, pawn. It is the person's move.");
+  assert.equal(card.reports.at(-1), "The person played e4. Claude played e5. The board now, after 2 moves. White: king e1, pawn e4. Black: king e8. Taken from White: nothing. Taken from Black: queen, pawn. It is the person's move. Position line: Position after 2 moves. White (you): Ke1, pawns e4. Black (me): Ke8. White to move.");
   card.calls.length = 0;
   card.tick();
   await settled();
@@ -118,7 +118,7 @@ test("in a training game, a marked move of the person's asks to take it back or 
   card.tick();
   await settled();
   assert.deepEqual([card.calls.length, card.stateLine()], [0, "Blunder. Redo the move, or play on?"]);
-  assert.match(card.told(), /The person chooses between taking the move back and playing on\.$/);
+  assert.match(card.told(), /The person chooses between taking the move back and playing on\. Position line: Position after 1 move\. White \(you\): Ke1, pawns e4\. Black \(me\): Ke8\. Black to move\.$/);
   card.S.training = false;
   assert.equal(card.stateLine(), "Claude is thinking…", "a rated game never asks");
 });
@@ -144,6 +144,8 @@ test("the chess guide and skill say Claude's moves are its own, come by themselv
   for (const words of [guide, skill]) assert.doesNotMatch(words, /your_turn|It's your move|`mine`|\*\*Claude's turn\*\*/);
   assert.match(skill, /never speaks to the person of an engine/);
   assert.match(skill, /The agent is told the board after every move/);
+  assert.match(skill, /the agent ends every reply with the position line from the latest board/);
+  assert.match(guide, /Claude ends each reply in a game with one line that gives every piece's square and whose move it is/);
   assert.match(guide, /Claude is told the whole board after every move/);
   assert.match(guide, /In a game with a clock, Claude takes time over its moves too/);
   assert.match(guide, /After a training game, New game starts a game that counts, with 15 minutes each/);
@@ -217,7 +219,7 @@ test("the real card plays Claude's kept move once its time is up, through a clas
   const [states, asked, told] = shownBy(shell, read);
   assert.deepEqual(states, [["Claude is thinking…", false], ["Claude is thinking…", false], ["Claude played pawn to e5. Your move.", false]]);
   assert.equal(asked, 2);
-  assert.match(told, /The person played pawn to e4\. Claude played pawn to e5\. The board now, after 2 moves\. White: .*pawn e4.* Black: .*pawn e5.*Taken from White: nothing\. Taken from Black: nothing\. It is the person's move\./);
+  assert.match(told, /The person played pawn to e4\. Claude played pawn to e5\. The board now, after 2 moves\. White: .*pawn e4.* Black: .*pawn e5.*Taken from White: nothing\. Taken from Black: nothing\. It is the person's move\. Position line: Position after 2 moves\. White \(you\): Ke1 Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1, pawns a2 b2 c2 d2 e4 f2 g2 h2\. Black \(me\): Ke8 Qd8 Ra8 Rh8 Bc8 Bf8 Nb8 Ng8, pawns a7 b7 c7 d7 e5 f7 g7 h7\. White to move\.$/);
 });
 
 test("the real card reads the whole game again when its moves were taken back and others played while it was hidden, and shows a lead no capture gave", { skip: !BROWSER }, () => {

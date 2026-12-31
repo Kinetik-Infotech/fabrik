@@ -247,6 +247,8 @@ try {
       && inWords?.black?.includes("pawn e5") && inWords?.white?.length === 16 && inWords?.black?.length === 16
       && inWords?.rows?.[0] === "8: r n b q k b n r" && inWords?.rows?.[3] === "5: . . . . p . . ." && inWords?.rows?.[4] === "4: . . . . P . . ."
       && inWords?.rows?.[7] === "1: R N B Q K B N R" && inWords?.files === "a b c d e f g h", inWords);
+  const LINE_E4_E5 = "Position after 2 moves. White (you): Ke1 Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1, pawns a2 b2 c2 d2 e4 f2 g2 h2. Black (me): Ke8 Qd8 Ra8 Rh8 Bc8 Bf8 Nb8 Ng8, pawns a7 b7 c7 d7 e5 f7 g7 h7. White to move.";
+  check("chess_game gives the position line after e4 e5: each side's pieces and pawns by square, whose side is whose, and whose move it is", inWords?.line === LINE_E4_E5, inWords?.line);
   const { boardWords, boardOf, START_FEN } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const spoken = [{ ply: 1, uci: "e2e4", san: "e4", fen_after: "", by: "claude_for_person" }, { ply: 2, uci: "c7c5", san: "c5", fen_after: "", by: "person" }];
   const traded = boardWords(boardOf({ start_fen: START_FEN, moves: ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "d5g2", "f1g2"].map((uci) => ({ uci })) }));
@@ -458,6 +460,9 @@ try {
 
   const strayShown = await call("show_chess", { new_game: true });
   const sid = v(strayShown)?.game_id as string;
+  check("show_chess tells Claude to end each reply with the position line, and gives the line of the new game",
+    /end each reply with the position line from the latest board, copied exactly, on a line of its own\. It is now: Position after 0 moves\. White \((you|me)\): Ke1 Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1, pawns a2 b2 c2 d2 e2 f2 g2 h2\. Black \((you|me)\): Ke8 .* White to move\./.test(JSON.stringify(strayShown.content)),
+    strayShown.content);
   pass = strayShown._meta?.pass ?? pass;
   await card("card_chess_save", { game_id: sid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"], ["e7e6"]) } });
   const alone = listened("chess", sid, 4000);
@@ -475,7 +480,9 @@ try {
   const late = await listened("chess", sid, 6000, 0), nothingNew = await listened("chess", sid, 3000, 2);
   check("the listener says nothing until Claude's move is played, then gives it with the board, and nothing Claude already knows",
     beforeReply === null && /^Chess: I played pawn to e5\.\nWhite: king e1, .*pawn e4.*\nBlack: king e8, .*pawn e5.*\nTaken from White: nothing\. Taken from Black: nothing\.\n8: r n b q k b n r\n/.test(onReply ?? "") && /5: \. \. \. \. p/.test(onReply ?? "")
-      && /Say the moves aloud, yours in the first person\./.test(onReply ?? "") && /This listener is still running\.$/.test(onReply ?? "") && /^Chess: You played pawn to e4\. I played pawn to e5\.\n/.test(late ?? "") && nothingNew === null,
+      && /Say the moves aloud, yours in the first person\. End your reply with the position line, board\.line, copied exactly, on a line of its own\./.test(onReply ?? "")
+      && (onReply ?? "").includes("\nPosition line: Position after 2 moves. White (you): Ke1 Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1, pawns a2 b2 c2 d2 e4 f2 g2 h2. Black (me): Ke8 Qd8 Ra8 Rh8 Bc8 Bf8 Nb8 Ng8, pawns a7 b7 c7 d7 e5 f7 g7 h7. White to move.\n")
+      && /This listener is still running\.$/.test(onReply ?? "") && /^Chess: You played pawn to e4\. I played pawn to e5\.\n/.test(late ?? "") && nothingNew === null,
     { beforeReply, onReply, late, nothingNew });
   const habit = "Grabs material without looking at the king.", habit2 = "Pushes the centre pawns before developing.";
   const oldGame = v(await planted("chess_pat", [

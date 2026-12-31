@@ -617,7 +617,7 @@ export function gameView(g: GameRecord, hint = false, hint_problem?: string) {
   return {
     game_id: g.record_id, title: g.title, kind: s.kind, rating: s.rating, ...(s.kind === "game" ? { level: levelOf(s.rating) } : {}), ...(s.training ? { training: true } : {}), person_colour: s.person_colour, status: s.status,
     ...(s.result ? { result: s.result } : {}), ...(s.draw_reason ? { draw_reason: s.draw_reason } : {}),
-    turn: over ? null : turnOf(board, s.person_colour), board: boardWords(board, s.moves[last]), clock: clockView(s, Date.now()), fen: board.fen(), start_fen: s.start_fen,
+    turn: over ? null : turnOf(board, s.person_colour), board: boardWords(board, s.moves[last], s), clock: clockView(s, Date.now()), fen: board.fen(), start_fen: s.start_fen,
     opening: s.start_fen === START_FEN ? openingOf(s.moves.map((m) => m.fen_after), s.moves.map((m) => m.san)) : null,
     advantage: advantageOf(s), material: materialOf(board, s.person_colour),
     moves: s.moves.map((m, i) => view(m, i, upTo(m, i))),
@@ -742,7 +742,8 @@ const showChess = tool({
       const text = ended + (s.kind === "lesson" ? `The chess card shows the lesson on ${s.lesson?.topic}, game_id ${g.record_id}.`
         : `The chess card shows "${g.title}", game_id ${g.record_id}: the person plays ${s.person_colour} against Claude at ${levelOf(s.rating)}, rated ${s.rating}, ${s.moves.length} moves played, ${s.status === "playing" ? "in play" : s.status}.` +
           (clock ? ` The clock: ${clock.control}; ${clock.said}` : " No clock.") + (s.training ? " It is a training game: you coach, and it doesn't count towards the person's rating." : "") + ` ${boardSaid(s)}` +
-          (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}, for the moves on the board. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn; when it can't start, call chess_wait.` : "") + owed);
+          (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}, for the moves on the board. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn; when it can't start, call chess_wait.` : "") + owed +
+          (s.kind === "game" && s.status === "playing" ? ` While the game is in play, end each reply with the position line from the latest board, copied exactly, on a line of its own. It is now: ${positionLine(boardOf(s), s)}` : ""));
       return await shown(ctx, g, text, progress);
     } catch (err) { return refused((err as Error).message); }
   },
@@ -786,6 +787,7 @@ export function coachingOf(s: ChessState) {
 const COACH_ACT = "It is a training game, so coach. Say in a sentence or two of plain words what the person's last move did, from coaching: " +
   "what it cost, and better_move with why when it cost something. Then say your own move in the first person, and explain what it does and what it threatens, from board. " +
   "Point at the squares you name with chess_point. Don't name the best move for the person's turn.";
+const LINE_ACT = "End your reply with the position line, board.line, copied exactly, on a line of its own.";
 const OPEN_ACT = "You opened the training game. Say your move, and explain in plain words what it does and what it threatens, from board.";
 const OFFER_ACT = "It is a training game, and the person's last move was a serious mistake, so your answer waits. Say so kindly, and say in plain words what it lets you do, from coaching.lets_me. " +
   "Show it with chess_point. Don't name the better move unless they ask. Then ask whether they want to take the move back or play on. " +
@@ -826,8 +828,8 @@ export function toldOf(s: ChessState, after: number, now = Date.now()) {
   return {
     status: s.status, ...(s.result ? { result: s.result } : {}), moves: s.moves.length,
     played: fresh.map((m) => ({ ply: m.ply, by: isClaudes(m) ? "claude" : "person", move: m.san, said: spokenMove(m.san) })),
-    say: say.join(" "), turn: finished(s) ? null : turnOf(boardOf(s), s.person_colour), board: boardWords(boardOf(s), s.moves[s.moves.length - 1]),
-    advantage: advantageOf(s).said, clock: clockView(s, now), ...(coaching ? { coaching } : {}), ...(thinking ? { thinking_s: Math.ceil(thinking / 1000) } : {}), act,
+    say: say.join(" "), turn: finished(s) ? null : turnOf(boardOf(s), s.person_colour), board: boardWords(boardOf(s), s.moves[s.moves.length - 1], s),
+    advantage: advantageOf(s).said, clock: clockView(s, now), ...(coaching ? { coaching } : {}), ...(thinking ? { thinking_s: Math.ceil(thinking / 1000) } : {}), act: act ? `${act} ${LINE_ACT}` : act,
   };
 }
 function endSaid(s: ChessState): string {
@@ -844,7 +846,25 @@ export function lostBy(board: any, colour: "w" | "b"): string[] {
   return (board.history({ verbose: true }) as { color: "w" | "b"; captured?: string }[]).filter((m) => m.captured && m.color !== colour).map((m) => m.captured!)
     .sort((a, b) => PIECE_ORDER.indexOf(a) - PIECE_ORDER.indexOf(b)).map((t) => PIECE_NAMES[t]);
 }
-export function boardWords(board: any, lastMove?: MoveEntry) {
+const PIECE_LETTERS = "KQRBN";
+type Placed = Pick<ChessState, "moves"> & Partial<Pick<ChessState, "kind" | "person_colour" | "status">>;
+export function positionLine(board: any, s: Placed): string {
+  const sides: Record<"w" | "b", { pieces: string[]; pawns: string[] }> = { w: { pieces: [], pawns: [] }, b: { pieces: [], pawns: [] } };
+  for (const sq of (board.board() as ({ type: string; color: "w" | "b"; square: string } | null)[][]).flat()) {
+    if (!sq) continue;
+    if (sq.type === "p") sides[sq.color].pawns.push(sq.square);
+    else sides[sq.color].pieces.push(sq.type.toUpperCase() + sq.square);
+  }
+  const side = (c: "w" | "b", name: "White" | "Black") => {
+    const who = s.kind === "game" && s.person_colour ? (s.person_colour === name.toLowerCase() ? " (you)" : " (me)") : "";
+    const pieces = sides[c].pieces.sort((a, b) => PIECE_LETTERS.indexOf(a[0]) - PIECE_LETTERS.indexOf(b[0]) || a.localeCompare(b)).join(" ");
+    const pawns = sides[c].pawns.sort().join(" ");
+    return `${name}${who}: ${pieces}${pawns ? `, pawns ${pawns}` : ""}.`;
+  };
+  const over = !!s.status && !["playing", "waiting"].includes(s.status);
+  return `Position after ${s.moves.length} move${s.moves.length === 1 ? "" : "s"}. ${side("w", "White")} ${side("b", "Black")} ${over ? "The game is over." : `${board.turn() === "w" ? "White" : "Black"} to move.`}`;
+}
+export function boardWords(board: any, lastMove?: MoveEntry, s?: Placed) {
   const sides: Record<"w" | "b", { order: number; text: string }[]> = { w: [], b: [] };
   const rows = (board.board() as ({ type: string; color: "w" | "b"; square: string } | null)[][]).map((rank, i) =>
     `${8 - i}: ` + rank.map((sq) => {
@@ -857,6 +877,7 @@ export function boardWords(board: any, lastMove?: MoveEntry) {
   return {
     last_move: lastMove ? `${by} ${spokenMove(lastMove.san)}` : null,
     white: listed("w"), black: listed("b"), taken_from_white: lostBy(board, "w"), taken_from_black: lostBy(board, "b"), rows, files: "a b c d e f g h",
+    ...(s ? { line: positionLine(board, s) } : {}),
   };
 }
 
