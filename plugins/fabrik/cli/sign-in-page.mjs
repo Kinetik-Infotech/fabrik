@@ -37,7 +37,7 @@ const missingNpx = where => new PageStopped(`npx, which comes with Node.js, is n
 
 const EMAIL_NOT_VERIFIED = /\[code: 8000077\]/;
 const emailNotVerified = email => `Cloudflare puts no page up until your account's email address${email ? `, ${email},` : ""} is verified. Open the email Cloudflare sent there when you made the account, and choose its link. `
-  + "If you can't find it, check your spam folder. To get a new one, open My Profile at https://dash.cloudflare.com/profile and choose Send verification email. Verify the address before you run this command again.";
+  + "If you can't find it, check your spam folder. To get a new one, open My Profile at https://dash.cloudflare.com/profile and choose Send verification email. If My Profile already shows the address as verified, give Cloudflare's support the code 8000077. Otherwise, verify the address before you run this command again.";
 
 function lastLines(text, count = 6) {
   return text.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(-count).join("\n");

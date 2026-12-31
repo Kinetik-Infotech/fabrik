@@ -187,7 +187,7 @@ test("a new Cloudflare account whose email isn't verified: setup says how to ver
   const s = stage(t, { signedIn: false, unverified: true });
   s.answers.push("yes");
   await assert.rejects(s.go(), { message: "Cloudflare puts no page up until your account's email address, olive@owner.example, is verified. Open the email Cloudflare sent there when you made the account, and choose its link. "
-    + "If you can't find it, check your spam folder. To get a new one, open My Profile at https://dash.cloudflare.com/profile and choose Send verification email. Verify the address before you run this command again." });
+    + "If you can't find it, check your spam folder. To get a new one, open My Profile at https://dash.cloudflare.com/profile and choose Send verification email. If My Profile already shows the address as verified, give Cloudflare's support the code 8000077. Otherwise, verify the address before you run this command again." });
   writeFileSync(join(s.dir, "wrangler-state.json"), JSON.stringify({ ...s.st(), unverified: false }));
   assert.equal(await s.go(), `https://${NAME}-3x7.pages.dev`);
   assert.deepEqual(s.asked, [CONFIRM], "the second run asks nothing");
