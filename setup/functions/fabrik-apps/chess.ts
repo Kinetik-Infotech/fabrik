@@ -1343,6 +1343,20 @@ function answered(s: ChessState, a: { judged: "best" | "good" | "wrong" } | unde
   return { ...s, status: "answered", lesson: { ...s.lesson!, answer: { uci, judged: a.judged } } };
 }
 
+const cardProgress = appTool([CARD], {
+  name: "card_chess_progress",
+  description: "Give the chess card the person's chess progress for its Dashboard: their level, rating, games won, lost and drawn, and their last 10 games.",
+  input: z.object({ pass: passArg }),
+  run: async (ctx, a) => {
+    if (await cardFirst(a.pass, ctx.person) === null) return refused(CARD_ONLY);
+    try {
+      const progress = await progressOf(ctx);
+      if (typeof progress === "string") return refused(progress);
+      return { content: [{ type: "text", text: `The person's rating is ${progress.rating}.` }], structuredContent: { progress: progressView(progress, 10) } };
+    } catch (err) { return refused((err as Error).message); }
+  },
+});
+
 const cardLevel = appTool([CARD], {
   name: "card_chess_level",
   description: "Set the person's chess level from the chess card. The game shown moves to it while no move has been played in it.",
@@ -1515,5 +1529,5 @@ const cardOpen = appTool([CARD], {
   },
 });
 
-export const CHESS_TOOLS: Tool[] = [showChess, chessMove, chessWait, chessPoint, chessGame, chessProgress, chessLesson, chessOpening, cardEngine, cardPoll, cardLevel, cardSave,
+export const CHESS_TOOLS: Tool[] = [showChess, chessMove, chessWait, chessPoint, chessGame, chessProgress, chessLesson, chessOpening, cardEngine, cardPoll, cardProgress, cardLevel, cardSave,
   cardReply, cardTakeBack, cardPlayOn, cardHint, cardNew, cardOpen];

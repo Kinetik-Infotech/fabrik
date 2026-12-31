@@ -70,13 +70,15 @@ Ask Claude for a hint, or press Hint. The first press lights up the piece to mov
 
 Say "take that back", or press Redo move. Your last move and Claude's answer leave the board at once. The game keeps them as a side line, and Claude can show you what would have happened.
 
-Press Resign to end the game. The card asks you to press it again within five seconds.
+Press Resign to end the game. The button turns red, and a second press within five seconds ends the game.
 
 ## 6. After a game
 
 Press Review the game. The card lists the move where the game turned and each move it marked. Show beside each one shows its position with the best move. Ask Claude how you played, and Claude goes through the same moves and gives you one thing to practise.
 
-Press New game to start another game at your level, with the same colour and clock, or Training for a training game. After a training game, New game starts a game that counts, with 15 minutes each. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
+Press New game to start another game at your level, with the same colour and clock, or Training for a training game. After a training game, New game starts a game that counts, with 15 minutes each. The card sets up the new board at once, and sends nothing to the chat. In a lesson, Back to my game opens the game you have in play, or a new one.
+
+Press Dashboard to see your rating, your results and your last five games on the card. Press Help to see how to play.
 
 ## 7. Claude's notes on you
 

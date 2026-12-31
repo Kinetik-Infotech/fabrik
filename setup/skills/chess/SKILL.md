@@ -154,11 +154,13 @@ When a game ends, or the person asks how they played, the agent reads it with `c
 
 In an older game, Claude chose its own moves. Its `claude_play` lists each that differed from the engine's and cost half a pawn or more, and each played against a habit. Each gives `engine_move`, `reason`, `against`, `cost` and `punished`: whether the person's next move found the answer. The agent says each one plainly.
 
-Then the agent saves its notes on the person, as section 9 says, except after a training game.
+Then the agent saves its notes on the person, as section 9 says, except after a training game. The agent doesn't offer to start another game. New game on the card starts one, and the agent starts one only when the person asks for it.
 
 The card's Review the game lists the turning point and each marked move from the same scores. For an older game, it adds Where I played my own way, from the same moves as `claude_play`. Its Show, like Explain beside a marked move, shows that move's position with the best move there. Explain the score says who is ahead, each side's material and what the rest of the score comes from. The card tells the agent what it showed, and the agent answers any question about it from `chess_game`'s lines.
 
 New game or Training on the card starts another game, and Back to my game, in a lesson, opens the game in play. A new game keeps the clock of the game the card showed, and after a training game it has the usual one. The card tells the agent the new `game_id`: the agent calls `chess_wait` with it, and stops waiting on the old one. In Claude Code it also moves the listener to the new game, as section 4 says.
+
+Dashboard on the card shows the person's rating, results and last five games, and Help shows how to play. Both are drawn on the card, which tells the agent what it showed. The agent says nothing about either unless the person asks.
 
 ## 9. Claude's notes on the person
 
