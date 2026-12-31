@@ -320,8 +320,9 @@ function sends(button, ask) {
   if (!card.ask) return Promise.resolve(typed());
   return card.ask(ask).then(function () { tell("Press Allow if Claude asks, or Enter if it's in your message box."); return true; }, typed);
 }
+var atWork = {};
 function working(button, work) {
-  if (!button || !work || typeof work.then !== "function") return work;
+  if (!button || !work || typeof work.then !== "function" || button.classList.contains("is-asked")) return work;
   button.classList.add("is-busy");
   button.setAttribute("aria-busy", "true");
   button.disabled = true;
@@ -335,7 +336,16 @@ function actButton(a) {
   b.className = "fk-btn" + (a.main ? " main" : "");
   if (a.id) b.id = a.id;
   b.innerHTML = (a.icon ? icon(a.icon, true) : "") + "<span>" + esc(a.label) + "</span>";
-  b.addEventListener("click", function () { if (a.ask) sends(b, a.ask); else if (a.press) working(b, a.press(b)); });
+  b.addEventListener("click", function () {
+    if (a.ask) { sends(b, a.ask); return; }
+    if (!a.press) return;
+    var work = working(b, a.press(b));
+    if (!b.classList.contains("is-busy")) return;
+    atWork[a.label] = work;
+    var done = function () { if (atWork[a.label] === work) delete atWork[a.label]; };
+    work.then(done, done);
+  });
+  working(b, atWork[a.label]);
   return b;
 }
 function actions(list) {

@@ -21,7 +21,7 @@ function cardParts(S) {
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
   const sandbox = {
-    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, chosen: null, fresh: null,
+    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, noteStays: false, chosen: null, fresh: null,
     board: { turn: () => (S.moves.length % 2 ? "b" : "w"), inCheck: () => false, fen: () => `fen after ${S.moves.length} moves`, move() {}, history: () => [{ color: "w", captured: "p" }, { color: "w", captured: "q" }, { color: "b" }], board: () => [[{ type: "k", color: "b", square: "e8" }], [{ type: "k", color: "w", square: "e1" }, { type: "p", color: "w", square: "e4" }]] },
     engineMove: (fen, rating) => { calls.push(["engineMove", fen, rating]); return Promise.resolve("e7e5"); },
     answer: () => ({ version_number: 4, count: 2, status: "playing", claude_turn: null, now: NOW, moves: [e5] }),
@@ -249,26 +249,28 @@ test("the real card reads the whole game again when its moves were taken back an
 
 const inPlay = () => ({ kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [],
   moves: [{ ply: 1, uci: "e2e4", san: "e4", by: "person", score_cp: 30, lines: [{ uci: ["e7e5"], score_cp: 30 }] }, { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [{ uci: ["g1f3"], score_cp: 20 }] }] });
-function pressed(steps) {
-  const game = inPlay(), progress = { level: "Automatic", rating: 784, plays_at: "Casual", won: 1, lost: 2, drawn: 0, games: [{ game_id: "x", date: "2026-12-30", result: "won", opponent: 900, rating_after: 800 }] };
+function pressed(steps, { newMs = 800, saveMs = 0, game = inPlay() } = {}) {
+  const progress = { level: "Automatic", rating: 784, plays_at: "Casual", won: 1, lost: 2, drawn: 0, games: [{ game_id: "x", date: "2026-12-30", result: "won", opponent: 900, rating_after: 800 }] };
   const later = (ms, answer) => `new Promise(function (done) { setTimeout(function () { done({ structuredContent: ${JSON.stringify(answer)} }); }, ${ms}); })`;
-  const shell = `var heard = {}, reports = [], calls = [], asks = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; },
+  const played = inPlay().moves, more = [...played, { ply: 3, uci: "g1f3", san: "Nf3", by: "person", score_cp: 20, lines: [{ uci: ["b8c6"], score_cp: 20 }] }, { ply: 4, uci: "b8c6", san: "Nc6", by: "claude", score_cp: 20, lines: [{ uci: ["f1c4"], score_cp: 20 }] }];
+  const shell = `var heard = {}, reports = [], calls = [], asks = [], arrived = false; window.card = { name: "chess", on: function (m, f) { heard[m] = f; },
     ask: function (text) { asks.push(text); return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
     call: function (tool, args) {
-      if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: { count: 2, version_number: 3, status: "playing", now: Date.now(), claude_turn: null, moves: ${JSON.stringify(game.moves)}.slice(args.since_ply) } });
+      if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: { count: arrived ? 4 : 2, version_number: arrived ? 5 : 3, status: "playing", now: Date.now(), claude_turn: null, moves: (arrived ? ${JSON.stringify(more)} : ${JSON.stringify(played)}).slice(args.since_ply) } });
       if (tool !== "card_chess_engine") calls.push(tool);
-      if (tool === "card_chess_new") return ${later(800, { game_id: "g2", version_number: 1, game: { ...game, moves: [] }, now: 0 })};
+      if (tool === "card_chess_new") return ${later(newMs, { game_id: "g2", version_number: 1, game: { ...inPlay(), moves: [] }, now: 0 })};
       if (tool === "card_chess_progress") return ${later(400, { progress })};
-      if (tool === "card_chess_save") return Promise.resolve({ structuredContent: { version_number: 4, count: 2, status: "resigned", result: "0-1", progress: ${JSON.stringify({ ...progress, rating: 772, lost: 3 })} } });
+      if (tool === "card_chess_save") return ${later(saveMs, { version_number: 4, count: 2, status: "resigned", result: "0-1", progress: { ...progress, rating: 772, lost: 3 } })};
       return new Promise(function () {}); } };`;
   const read = `var out = [], at = 300;
     function button(label) { return [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === label; })[0]; }
-    function seen(label) { var b = button(label); return { busy: !!b && b.disabled && b.classList.contains("is-busy"), armed: !!b && b.classList.contains("is-armed"), state: document.getElementById("cb-state").textContent,
-      note: document.getElementById("cb-note").innerText.replace(/\\s+/g, " ").trim().slice(0, 60), calls: calls.slice(), asks: asks.slice(), told: (reports[reports.length - 1] || "").slice(0, 120) }; }
+    function text(id) { var el = document.getElementById(id); return el ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+    function seen(label) { var b = button(label); return { busy: !!b && b.disabled && b.classList.contains("is-busy"), armed: !!b && b.classList.contains("is-armed"), state: text("cb-state"), said: text("fk-said"),
+      note: (text("cb-note") || "").slice(0, 60), calls: calls.slice(), asks: asks.slice(), told: (reports[reports.length - 1] || "").slice(0, 120) }; }
     setTimeout(function () {
-      heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, progress: ${JSON.stringify(progress)}, now: Date.now() } } });
+      heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: ${JSON.stringify(game ? { game_id: "g1", version_number: 3, game, progress } : {})} } });
       ${JSON.stringify(steps)}.forEach(function (step) {
-        setTimeout(function () { button(step[0]).click(); }, at);
+        setTimeout(function () { if (step[0] === "moves arrive") arrived = true; else button(step[0]).click(); }, at);
         at += step[1];
         setTimeout(function () { out.push(seen(step[2] || step[0])); }, at);
         at += 50;
@@ -294,4 +296,32 @@ test("Dashboard and Help draw on the real card, Resign turns red and ends the ga
   assert.deepEqual([armed.armed, armed.calls, armed.state], [true, ["card_chess_progress"], "Claude played pawn to e5. Your move."]);
   assert.deepEqual([resigned.calls, resigned.state], [["card_chess_progress", "card_chess_save"], "Game over. You resigned. Claude won. Your rating is 772."]);
   assert.deepEqual(resigned.asks, []);
+});
+
+test("a button drawn again on the real card while its press is at work stays busy, and Resign's line goes when the buttons are drawn again", { skip: !BROWSER }, () => {
+  const [, drawnAgain] = pressed([["New game", 50], ["Hide the score", 50, "New game"]]);
+  assert.deepEqual([drawnAgain.busy, drawnAgain.calls], [true, ["card_chess_new"]]);
+  const [asked, disarmed] = pressed([["Resign", 50], ["Hide the score", 50, "Resign"]]);
+  assert.deepEqual([asked.armed, asked.said], [true, "Press Resign again to end the game."]);
+  assert.deepEqual([disarmed.armed, disarmed.said, disarmed.calls], [false, "", []]);
+});
+
+test("a resignation answered after New game on the real card leaves the new game in play", { skip: !BROWSER }, () => {
+  const [, , started] = pressed([["Resign", 50], ["Resign", 20], ["New game", 1500, "Hint"]], { newMs: 300, saveMs: 900 });
+  assert.deepEqual(started.calls, ["card_chess_save", "card_chess_new"]);
+  assert.doesNotMatch(started.state, /Game over/);
+  assert.match(started.told, /^On the chess card, New game was done: The card started a new game, game_id g2/);
+});
+
+test("Dashboard on the real card stays open when moves arrive, and gives way to Help pressed while it reads", { skip: !BROWSER }, () => {
+  const [, kept] = pressed([["Dashboard", 600], ["moves arrive", 1800, "Dashboard"]]);
+  assert.deepEqual([kept.state, kept.note], ["Claude played knight to c6. Your move.", "Your progress Close Rating 784 Automatic: your next game is "]);
+  const [, help] = pressed([["Dashboard", 50], ["Help", 600]]);
+  assert.match(help.note, /^How to play Close Drag a piece to its square/);
+});
+
+test("on a real card that has no game, Dashboard and Help each send their request to the chat once", { skip: !BROWSER }, () => {
+  const [, dashboard, help] = pressed([["Dashboard", 20], ["Dashboard", 1500], ["Help", 100]], { game: null });
+  assert.deepEqual(dashboard.asks, ["Dashboard"], "a second press within the rest sends nothing more");
+  assert.deepEqual([help.asks, help.calls], [["Dashboard", "Help"], []]);
 });

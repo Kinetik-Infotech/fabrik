@@ -213,7 +213,16 @@ function rebuild() {
   board = new Chess(S.start_fen);
   S.moves.forEach(function (m) { board.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] }); });
 }
-function save(args) { args.game_id = GAME; args.pass = PASS; return read("card_chess_save", args).then(function (r) { VERSION = r.version_number; if (r.progress) PROGRESS = r.progress; tookClock(r); return r; }); }
+function save(args) {
+  var asked = GAME;
+  args.game_id = GAME; args.pass = PASS;
+  return read("card_chess_save", args).then(function (r) {
+    if (r.progress) PROGRESS = r.progress;
+    if (GAME !== asked) return { left: true };
+    VERSION = r.version_number; tookClock(r);
+    return r;
+  });
+}
 
 var SKEW = 0, flagged = false, movedLocal = 0;
 var CLAUDE_TURN_MOST_MS = 30000;
@@ -248,6 +257,7 @@ function drawClocks() {
   if (at.running && at[at.running] === 0 && !flagged && GAME) {
     flagged = true;
     save({ flag: true }).then(function (r) {
+      if (r.left) return;
       S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason; draw();
       notify("card_chess_save", true, "Time ran out on the chess clock.");
     }, function () { flagged = false; return resync().catch(function () {}); });
@@ -306,11 +316,12 @@ document.addEventListener("keydown", function (e) { if (e.key === "Escape") clos
 $("cb-levels").addEventListener("click", function (e) {
   var b = e.target.closest ? e.target.closest("[data-level]") : null;
   if (!b) return;
-  var level = b.dataset.level;
+  var level = b.dataset.level, asked = GAME;
   $("cb-levels").hidden = true;
   tell("Setting the level…", false, true);
   read("card_chess_level", { game_id: GAME, level: level, pass: PASS }).then(function (r) {
     PROGRESS = r.progress;
+    if (GAME !== asked) { draw(); return; }
     if (r.rating) { S.rating = r.rating; VERSION = r.version_number; tell("Claude now plays at " + levelOf(S.rating) + "."); }
     else tell("Your next game is at " + (level === "Automatic" ? levelOf(PROGRESS.next_game_rating) + ", and rises as you win" : level) + ".");
     draw();
@@ -540,7 +551,7 @@ function arrived(r) {
   if (r.progress || ended) PROGRESS = r.progress || null;
   S.claude_turn = r.claude_turn || undefined;
   tookClock(r);
-  if (uci) { VIEW = null; note(""); chosen = null; }
+  if (uci) { VIEW = null; if (!noteStays) note(""); chosen = null; }
   fresh = uci; draw();
   if (uci || ended || choosing()) shareBoard();
   return uci ? slide(uci) : Promise.resolve();
@@ -814,8 +825,10 @@ function scoreText(sc) {
   if (Math.abs(cp) >= MATE_CP / 2) return cp > 0 ? "a win for you" : "a win for me";
   return (cp > 0 ? "+" : cp < 0 ? "\u2212" : "") + pawns;
 }
-function note(title, html) {
+var noteStays = false;
+function note(title, html, stays) {
   var n = $("cb-note");
+  noteStays = !!title && !!stays;
   if (!title) { n.hidden = true; n.innerHTML = ""; return; }
   n.innerHTML = '<div class="cb-note-head"><span>' + esc(title) + '</span><button type="button" class="fk-btn small" id="cb-note-close">' +
     (VIEW ? "Back to the game" : "Close") + "</button></div>" + html;
@@ -1023,37 +1036,45 @@ function resign(b) {
   if (!resignAsked) { armed(b, true); tell(RESIGN_AGAIN); return; }
   armed(b, false);
   return save({ resign: true }).then(function (r) {
+    if (r.left) return;
     S.status = r.status; S.result = r.result; PROGRESS = r.progress || null; draw();
     notify("card_chess_save", true, "The person resigned the game.");
   }, function (e) { tell(String(e && e.message || e), true); });
 }
-function openDashboard() {
-  note("Your progress", '<p class="fk-wait">Reading your progress…</p>');
+function openDashboard(b) {
+  if (!S) return sends(b, "Dashboard");
+  VIEW = null; drawBoard();
+  note("Your progress", '<p class="fk-wait" id="cb-reading">Reading your progress…</p>', true);
+  var reading = $("cb-reading");
   return read("card_chess_progress", { pass: PASS }).then(function (r) {
     PROGRESS = r.progress;
+    if (!reading.isConnected) { draw(); return; }
     var p = r.progress, last = (p.games || []).slice(-5).reverse();
     var words = { won: "Won", lost: "Lost", drawn: "Drew" };
     note("Your progress", '<p><b>Rating ' + p.rating + "</b></p><p>" + (p.level === "Automatic" ? "Automatic: your next game is at " + esc(p.plays_at) + "." : "Every game is at " + esc(p.level) + ".") + "</p>" +
       "<p>Won " + p.won + ", lost " + p.lost + ", drew " + p.drawn + ".</p>" +
       (last.length ? '<ul class="cb-games">' + last.map(function (g) {
         return "<li><span>" + esc(new Date(g.date + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Europe/London" })) + '</span><span class="' + esc(g.result) + '">' + words[g.result] + "</span><span>" + g.rating_after + "</span></li>";
-      }).join("") + "</ul>" : ""));
+      }).join("") + "</ul>" : ""), true);
     draw();
     reported("Dashboard", true, "The card shows the person's chess progress: rating " + p.rating + ", " + p.won + " won, " + p.lost + " lost and " + p.drawn + " drawn.", {});
   }, function (e) {
-    note("Your progress", '<p class="fk-refused">' + esc(e && e.message || e) + "</p>");
+    if (reading.isConnected) note("Your progress", '<p class="fk-refused">' + esc(e && e.message || e) + "</p>", true);
   });
 }
-function openHelp() {
+function openHelp(b) {
+  if (!S) return sends(b, "Help");
+  VIEW = null; drawBoard();
   note("How to play", "<ul class=\"cb-help\"><li>Drag a piece to its square, or tap the piece and then the square. You can also say your move to Claude.</li>" +
     "<li>Claude's answer appears on the board by itself.</li>" +
     "<li>Hint lights up the piece to move. Press it again to see the move.</li>" +
     "<li>Redo move takes back your last move and Claude's answer.</li>" +
-    "<li>Press the level beside your colour to change it. Training has no clock, and your rating stays as it is.</li></ul>");
+    "<li>Press the level beside your colour to change it. Training has no clock, and your rating stays as it is.</li></ul>", true);
   reported("Help", true, "The card shows how to play chess on it.", {});
 }
 var buttonsOver = null, buttonsChoosing = false;
 function buttons() {
+  if ($("fk-said").textContent === RESIGN_AGAIN) tell("");
   buttonsOver = over(); buttonsChoosing = choosing(); resignAsked = false; clearTimeout(resignTimer);
   var row = $("cb-acts"), menu = $("fk-acts");
   row.innerHTML = "";
