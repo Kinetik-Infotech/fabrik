@@ -498,7 +498,7 @@ try {
     select ${rota}::uuid, 'series-' || g, 'Series ' || g, date_trunc('minute', now()) - interval '700 days' + interval '5 hours' + g * interval '1 second',
      date_trunc('minute', now()) - interval '700 days' + interval '6 hours', 'Europe/London', 'FREQ=DAILY' from generate_series(1, 990) g`;
   const readPages = async () => {
-    await sql`analyze fabrik.calendar_event`;
+    await sql`vacuum (analyze) fabrik.calendar_event, fabrik.calendar`;
     const plan = await sql.begin(async (tx) => {
       await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: ann, role: "authenticated", aal: "aal1" })}, true)`;
       await tx`set local role authenticated`;
