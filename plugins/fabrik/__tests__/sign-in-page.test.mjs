@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { accountsFile, pagesProject, putUpSignInPage, wranglerCommand, wranglerHome } from "../cli/sign-in-page.mjs";
@@ -74,7 +74,8 @@ function windowsNode(dir) {
   const execPath = join(dir, "nodejs", "node.exe");
   const npx = join(dir, "nodejs", "node_modules", "npm", "bin", "npx-cli.js");
   mkdirSync(dirname(npx), { recursive: true });
-  symlinkSync(process.execPath, execPath);
+  if (process.platform === "win32") copyFileSync(process.execPath, execPath);
+  else symlinkSync(process.execPath, execPath);
   return { execPath, npx, wrangler: wranglerCommand({ platform: "win32", execPath }) };
 }
 
@@ -85,7 +86,7 @@ const onlyNpxCmd = dir => {
   return { ...process.env, PATH: bin, Path: bin };
 };
 
-test("on Windows, where PATH holds npx.cmd and no npx, npm's own npx runs under the Node in use and the page goes up", { skip: process.platform === "win32" && "a symlink to node.exe needs a right most Windows sign-ins lack" }, async t => {
+test("on Windows, where PATH holds npx.cmd and no npx, npm's own npx runs under the Node in use and the page goes up", async t => {
   const s = stage(t);
   const node = windowsNode(s.dir);
   writeFileSync(node.npx, `const { spawnSync } = require("node:child_process");
@@ -98,7 +99,7 @@ process.exit(spawnSync(process.execPath, [${JSON.stringify(join(s.dir, "wrangler
   assert.equal(s.st().deployed, s.page);
 });
 
-test("npx missing: the message names where it was looked for, on Windows and elsewhere", { skip: process.platform === "win32" && "a symlink to node.exe needs a right most Windows sign-ins lack" }, async t => {
+test("npx missing: the message names where it was looked for, on Windows and elsewhere", async t => {
   const s = stage(t);
   const node = windowsNode(s.dir);
   const env = onlyNpxCmd(s.dir);
