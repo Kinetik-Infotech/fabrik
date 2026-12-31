@@ -598,3 +598,58 @@ test("on the real card a draft made after the engine could not be fetched is ran
   assert.deepEqual([stuck.said, stuck.draft, stuck.calls], ["The chess engine couldn't be fetched: offline. Try again in a minute.", "Draft: bishop to c4", []]);
   assert.deepEqual([pressed.draft, pressed.played, pressed.calls], ["Draft: bishop to c4", 0, []]);
 });
+
+test("on the real card a move is saved before the engine scores it, stays on the board while the engine can't be fetched, and Claude answers once it can", { skip: !BROWSER }, async () => {
+  const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
+  const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [], training: false, draft: false, moves: [] };
+  const shell = `var heard = {}, reports = [], calls = [], refused = true, asked = 0, G = { moves: [], version: 3 };
+    function ok(x) { return Promise.resolve({ structuredContent: x }); }
+    window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+      call: function (tool, args) {
+        if (tool === "card_chess_engine") {
+          asked++;
+          if (refused) return Promise.resolve({ isError: true, content: [{ type: "text", text: "The chess engine couldn't be fetched: it gave HTTP 503. Try again in a minute." }] });
+          return ok({ part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} });
+        }
+        if (tool === "card_chess_poll") return ok({ count: G.moves.length, version_number: G.version, status: "playing", now: Date.now(), claude_turn: null, moves: G.moves.slice(args.since_ply) });
+        calls.push([tool, JSON.parse(JSON.stringify(args))]);
+        G.version++;
+        if (tool === "card_chess_save") {
+          var m = G.moves[args.move.ply - 1];
+          if (m) Object.assign(m, args.move); else { m = Object.assign({ by: "person" }, args.move); G.moves.push(m); }
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), last: m });
+        }
+        if (tool === "card_chess_reply") {
+          var r = { ply: args.ply, uci: args.uci, san: args.uci, by: "claude" };
+          G.moves.push(r);
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), claude_turn: null, moves: [r] });
+        }
+        return new Promise(function () {}); } };`;
+  const read = `var out = [];
+    function text(id) { var el = document.getElementById(id); return el && !el.hidden ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+    function press(sq, type) { var r = document.querySelector('[data-sq="' + sq + '"]').getBoundingClientRect(), p = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, bubbles: true };
+      document.elementFromPoint(p.clientX, p.clientY).dispatchEvent(new PointerEvent(type, p)); }
+    function snap() { out.push({ state: text("cb-state"), last: [].slice.call(document.querySelectorAll(".cb-sq.last")).map(function (e) { return e.getAttribute("data-sq"); }).sort().join(","),
+      calls: calls.splice(0), kept: JSON.parse(JSON.stringify(G.moves)), reports: reports.splice(0), asked: asked }); }
+    function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Casual", rating: 900 }], now: Date.now() } } });
+    when(function () { return text("cb-state") === "Your move." && document.querySelector('[data-sq="e2"]'); }, function () {
+      var before = asked;
+      press("e2", "pointerdown"); press("e4", "pointerup");
+      when(function () { return calls.length && asked >= before + 2; }, function () {
+        snap(); refused = false;
+        when(function () { return G.moves.length === 2 && /Your move\\.$/.test(text("cb-state")); }, function () {
+          snap(); var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p);
+        });
+      });
+    });`;
+  const [waiting, answered] = await playedBy(shell, read);
+  assert.deepEqual(waiting.calls, [["card_chess_save", { move: { ply: 1, uci: "e2e4" }, moved_ms_ago: waiting.calls[0][1].moved_ms_ago, game_id: "g1", pass: "p" }]]);
+  assert.ok(waiting.calls[0][1].moved_ms_ago < 1000, JSON.stringify(waiting.calls));
+  assert.deepEqual([waiting.state, waiting.last, waiting.kept.map((m) => m.uci), waiting.kept[0].lines], ["Claude is thinking…", "e2,e4", ["e2e4"], undefined]);
+  assert.match(waiting.reports.at(-1), /^On the chess card, a move was done: The person played pawn to e4\. The board now, after 1 move\. .* Claude's move comes next\. Position line: Position after 1 move\. .* Black to move\.$/);
+  const [scored, reply] = answered.calls;
+  assert.deepEqual([scored[0], scored[1].move.ply, scored[1].move.uci, Array.isArray(scored[1].move.lines), scored[1].moved_ms_ago], ["card_chess_save", 1, "e2e4", true, undefined]);
+  assert.deepEqual([reply[0], reply[1].ply, answered.kept.length, answered.kept[1].by], ["card_chess_reply", 2, 2, "claude"]);
+  assert.match(answered.state, /^Claude played .*\. Your move\.$/);
+});

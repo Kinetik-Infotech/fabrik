@@ -491,13 +491,14 @@ function saveMove(args, ply, uci, movedAt) {
   }
   return go();
 }
-function scoreAndSave(ply, uci, colour, isPerson, movedAt) {
+function keepMove(ply, uci, movedAt) { return saveMove({ move: { ply: ply, uci: uci } }, ply, uci, movedAt).then(moveSaved(ply)); }
+function scoreAndSave(ply, uci, colour, isPerson) {
   return analyse(board.fen()).then(function (after) {
     var args = {}, before = linesBefore(ply);
     var mark = isPerson && S.kind === "game" ? markOf(before, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
-    return saveMove(args, ply, uci, movedAt).then(moveSaved(ply));
+    return saveMove(args, ply, uci).then(moveSaved(ply));
   });
 }
 function moveSaved(ply) {
@@ -620,7 +621,7 @@ function tryMove(from, to) {
   var m = null;
   try { m = board.move({ from: from, to: to, promotion: "q" }); } catch (e) { m = null; }
   if (!m) return false;
-  var uci = m.from + m.to + (m.promotion || ""), colour = m.color;
+  var uci = m.from + m.to + (m.promotion || "");
   var ply = S.moves.length + 1;
   S.moves.push({ ply: ply, uci: uci, san: m.san, by: "person", fen_after: board.fen() });
   chosen = null; busy = true; fresh = uci; tell(""); hinted = null;
@@ -629,7 +630,7 @@ function tryMove(from, to) {
   $("cb-board").style.setProperty("--cb-slide", "0ms");
   draw();
   $("cb-state").textContent = "Claude is looking at your move…";
-  pause(FRAME_MS).then(function () { return scoreAndSave(ply, uci, colour, true, movedAt); }).then(function () { shareBoard(); busy = false; return advance(); }, function () {
+  pause(FRAME_MS).then(function () { return keepMove(ply, uci, movedAt); }).then(function () { shareBoard(); busy = false; return advance(); }, function () {
     return resync().catch(function () {}).then(function () { busy = false; draw(); return advance(); });
   });
   return true;
@@ -731,7 +732,7 @@ function confirmDraft() {
     S.moves.push({ ply: d.ply, uci: d.uci, san: d.san, by: "person", fen_after: board.fen() });
     draw();
     $("cb-state").textContent = "Claude is looking at your move…";
-    return (d.graded ? saveMove({ move: entry(d.ply, d.uci, d.after, d.graded.mark) }, d.ply, d.uci, movedAt).then(moveSaved(d.ply)) : scoreAndSave(d.ply, d.uci, d.colour, true, movedAt)).then(function () { return true; });
+    return (d.graded ? saveMove({ move: entry(d.ply, d.uci, d.after, d.graded.mark) }, d.ply, d.uci, movedAt).then(moveSaved(d.ply)) : keepMove(d.ply, d.uci, movedAt)).then(function () { return true; });
   }).then(function (played) { if (played) shareBoard(); busy = false; draw(); return advance(); }, function () {
     return resync().catch(function () {}).then(function () { busy = false; draw(); return advance(); });
   });

@@ -2,6 +2,11 @@ import postgres from "npm:postgres@3.4.9";
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17";
 import { ENGINE_FOLDER, ENGINE_TS, made as engineMade } from "../../plugins/fabrik/cards/make-chess.ts";
 import { OPENINGS_TS, made as openingsMade } from "../../plugins/fabrik/cards/make-openings.ts";
+import { ENGINES, madeFiles } from "../../plugins/fabrik/cards/make-engines.ts";
+import { answerEngine } from "../../setup/functions/_shared/engine-serve.ts";
+import { FILES as ENGINE_FILES } from "../../setup/functions/chess-engine/files.ts";
+import { ENGINE_JS } from "../../setup/functions/fabrik-apps/chess-engine.ts";
+import { engineSources, pinnedFile } from "../../setup/functions/fabrik-apps/engine-fetch.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const FUNCTION = new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url);
@@ -21,9 +26,15 @@ const jwk = { ...(await exportJWK(publicKey)), kid: "stand-in", alg: "ES256", us
 const tokenOf = (user: string) => new SignJWT({ role: "authenticated", aal: "aal1" })
   .setProtectedHeader({ alg: "ES256", kid: "stand-in" }).setSubject(user).setIssuedAt().setExpirationTime("10m").sign(privateKey);
 
+const SERVICE_KEY = "stand-in-service-key";
+const own = { served: false, asked: 0 }, outside = { vendored: 0, tampered: 0 };
 const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
   const path = new URL(req.url).pathname;
+  if (path.startsWith("/functions/v1/chess-engine/")) {
+    own.asked++;
+    return own.served ? await answerEngine(req, ENGINE_FILES, SERVICE_KEY) : new Response(null, { status: 404 });
+  }
   let claims: { sub?: string; aal?: string };
   try { claims = (await jwtVerify(token, publicKey)).payload; }
   catch { return Response.json({ code: "PGRST301", message: "JWT could not be verified" }, { status: 401 }); }
@@ -64,10 +75,11 @@ Deno.env.set("SUPABASE_FUNCTION_SLUG", "fabrik-apps");
 Deno.env.set("SUPABASE_DB_URL", DB);
 
 const vendored = Deno.serve({ port: 0, onListen() {} }, (req) => {
+  outside.vendored++;
   const name = new URL(req.url).pathname.split("/").pop()!;
   try { return new Response(Deno.readFileSync(`${ENGINE_FOLDER}/${name}`)); } catch { return new Response("missing", { status: 404 }); }
 });
-const tampered = Deno.serve({ port: 0, onListen() {} }, () => new Response("not the engine"));
+const tampered = Deno.serve({ port: 0, onListen() {} }, () => { outside.tampered++; return new Response("not the engine"); });
 const swapped = Deno.serve({ port: 0, onListen() {} }, (req) => {
   const bytes = Deno.readFileSync(`${ENGINE_FOLDER}/${new URL(req.url).pathname.split("/").pop()!}`);
   bytes[bytes.length - 1] ^= 1;
@@ -117,6 +129,8 @@ const v = (r: Answer): any => r.structuredContent;
 try {
   check("chess-engine.ts and chess-openings.ts are what make-chess.ts and make-openings.ts write",
     Deno.readTextFileSync(ENGINE_TS) === engineMade() && Deno.readTextFileSync(OPENINGS_TS) === openingsMade(), { ENGINE_TS, OPENINGS_TS });
+  check("each engine function's files.ts is what make-engines.ts writes from the vendored files",
+    ENGINES.length === 2 && ENGINES.every((e) => Deno.readTextFileSync(e.to) === madeFiles(e.folder, e.files, e.notice)), ENGINES.map((e) => e.to));
 
   const admin = crypto.randomUUID(), pat = crypto.randomUUID(), lee = crypto.randomUUID();
   await sql`insert into auth.users(id, email) values (${admin}, 'owner@chess.example'), (${pat}, 'pat@chess.example'), (${lee}, 'lee@chess.example')`;
@@ -184,17 +198,32 @@ try {
   const endlessFrom = Date.now();
   const tooLong = await card("card_chess_engine", { part: 0 });
   const endlessMs = Date.now() - endlessFrom;
-  Deno.env.set("CHESS_ENGINE_SOURCE", ENGINE_AT);
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", SERVICE_KEY);
+  const before = { ...outside, asked: own.asked };
+  const fellBack = await pinnedFile(ENGINE_JS, engineSources("chess-engine", ENGINE_AT)).then((b: Uint8Array) => b.length, (e: Error) => e.message);
+  const afterFallBack = { ...outside, asked: own.asked };
+  check("while the project has no chess-engine function, the engine's file comes from the outside source",
+    fellBack === ENGINE_JS.bytes && afterFallBack.asked === before.asked + 1 && afterFallBack.vendored === before.vendored + 1, { fellBack, before, afterFallBack });
+  own.served = true;
+  const asEngine = (headers: Record<string, string>, name = ENGINE_JS.name, method = "GET") =>
+    answerEngine(new Request(`http://127.0.0.1/functions/v1/chess-engine/${name}`, { method, headers }), ENGINE_FILES, SERVICE_KEY).then((r: Response) => r.status);
+  const keyed = { Authorization: `Bearer ${SERVICE_KEY}` };
+  const statuses = [await asEngine({}), await asEngine({ Authorization: "Bearer another-key" }), await asEngine(keyed, "index.ts"), await asEngine(keyed, ENGINE_JS.name, "POST"), await asEngine(keyed)];
+  const unkeyed = await answerEngine(new Request(`http://127.0.0.1/functions/v1/chess-engine/${ENGINE_JS.name}`), ENGINE_FILES, "").then((r: Response) => r.status);
+  check("the chess-engine function gives a file only to the project's own key, by GET, and only a file it holds",
+    JSON.stringify(statuses) === "[404,404,404,404,200]" && unkeyed === 404, { statuses, unkeyed });
+  Deno.env.set("CHESS_ENGINE_SOURCE", TAMPERED_AT);
+  const beforeOwn = { ...outside, asked: own.asked };
   const engine0 = await card("card_chess_engine", { part: 0 });
   const wasmParts = [v(engine0)?.wasm as string];
   for (let n = 1; n < (v(engine0)?.parts ?? 0); n++) wasmParts.push(v(await card("card_chess_engine", { part: n }))?.wasm);
   const joined = wasmParts.every((w) => typeof w === "string") ? Uint8Array.from(atob(wasmParts.join("")), (c) => c.charCodeAt(0)) : null;
   const want = Deno.readFileSync(`${ENGINE_FOLDER}/stockfish-19-lite-single.wasm`);
-  check("card_chess_engine refuses an engine file that is not the pinned one, then gives the vendored engine whole",
-    bad.isError === true && /couldn't be fetched/.test(textOf(bad)) && !engine0.isError
+  check("card_chess_engine refuses an engine file that is not the pinned one, then gives the vendored engine whole from the project's own chess-engine function, and asks no outside source",
+    bad.isError === true && /couldn't be fetched/.test(textOf(bad)) && !engine0.isError && own.asked === beforeOwn.asked + 2 && outside.tampered === beforeOwn.tampered && outside.vendored === beforeOwn.vendored
       && v(engine0)?.js === Deno.readTextFileSync(`${ENGINE_FOLDER}/stockfish-19-lite-single.js`)
       && joined !== null && joined.length === want.length && joined.every((b, i) => b === want[i]),
-    { bad: textOf(bad), parts: v(engine0)?.parts, bytes: joined?.length });
+    { bad: textOf(bad), parts: v(engine0)?.parts, bytes: joined?.length, beforeOwn, own, outside });
   check("card_chess_engine refuses an engine file of the pinned size whose hash differs",
     badHash.isError === true && /SHA-256/.test(textOf(badHash)), { badHash: textOf(badHash) });
   check("card_chess_engine stops reading a body longer than the pinned file, well before the fetch's timeout",
@@ -350,8 +379,16 @@ try {
       && overTen.isError === true,
     { stillQuiet, longQuiet, overTen });
 
+  const keptFirst = v(await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3" }, moved_ms_ago: 0 }));
+  const keptAgain = v(await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3" } }));
+  const unscoredGame = await game(id);
   const waiting = call("chess_wait", { game_id: id, after_ply: 2, seconds: 2 });
-  await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3", score_cp: -300, mark: "blunder", lines: lines(["b8c6"]) } });
+  const thenScored = v(await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3", score_cp: -300, mark: "blunder", lines: lines(["b8c6"]) } }));
+  check("the card saves Pat's Nf3 before the engine has scored it, and again unchanged; the game holds it with Claude to move; its score and mark are then saved for the same ply",
+    keptFirst?.count === 3 && keptFirst.last?.uci === "g1f3" && keptFirst.last.by === "person" && keptFirst.last.score_cp === undefined && keptFirst.last.lines === undefined
+      && keptAgain?.count === 3 && keptAgain.last?.score_cp === undefined && unscoredGame?.moves?.length === 3 && unscoredGame.turn === "claude"
+      && thenScored?.count === 3 && thenScored.last?.score_cp === -300 && thenScored.last.mark === "blunder" && thenScored.last.by === "person",
+    { keptFirst, keptAgain, turn: unscoredGame?.turn, moves: unscoredGame?.moves?.length, thenScored });
   await new Promise((r) => setTimeout(r, 2500));
   await claudePlays(id, 4, "b8c6", { score_cp: -290, lines: lines(["f1b5"]) });
   const heard = v(await waiting);
@@ -458,6 +495,10 @@ try {
       && levelled?.rating === 2000 && levelled?.progress?.level === "Expert" && atExpert?.rating === 2000 && atExpert?.level === "Expert",
     { next: next._meta?.card_data, levelled, atExpert });
   await card("card_chess_save", { game_id: nid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
+  const scoredTwice = await card("card_chess_save", { game_id: nid, move: { ply: 1, uci: "e2e4", score_cp: 10, lines: lines(["c7c5"]) } });
+  const scoredOnce = v(await card("card_chess_poll", { game_id: nid, since_ply: 0 }));
+  check("a move's score is saved once: a second score for the same ply is refused, and the first stays",
+    scoredTwice.isError === true && /Ply 1 is scored already/.test(textOf(scoredTwice)) && scoredOnce?.moves?.[0]?.score_cp === 30, { scoredTwice: textOf(scoredTwice), move: scoredOnce?.moves?.[0] });
   const toClub = v(await call("chess_progress", { level: "Club" }));
   const stillExpert = await game(nid);
   check("once a move is played, choosing Club keeps the game at Expert and plays the next game at Club, 1200",
