@@ -1,11 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { workerFolder } from "./chat-domain.mjs";
 
-export const WRANGLER = ["npx", "--yes", "wrangler@4.123.0"];
+export const npxCommand = ({ platform = process.platform, execPath = process.execPath } = {}) =>
+  platform === "win32" ? [execPath, join(dirname(execPath), "node_modules", "npm", "bin", "npx-cli.js")] : ["npx"];
+export const wranglerCommand = options => [...npxCommand(options), "--yes", "wrangler@4.123.0"];
+export const WRANGLER = wranglerCommand();
 export const SCOPES = ["account:read", "user:read", "pages:write", "zone:read", "workers:write", "workers_scripts:write"];
 export const wranglerHome = (home = homedir()) => join(home, ".config", "fabrik", "wrangler");
 export const accountsFile = (home = homedir()) => join(wranglerHome(home), "accounts.json");
@@ -30,6 +33,8 @@ export const pagesProject = ref => `fabrik-sign-in-${ref}`;
 
 class PageStopped extends Error {}
 
+const missingNpx = where => new PageStopped(`npx, which comes with Node.js, is not ${where}. Install Node.js again from https://nodejs.org, open a new terminal, then run this command again.`);
+
 function lastLines(text, count = 6) {
   return text.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(-count).join("\n");
 }
@@ -43,6 +48,7 @@ export async function putUpPage(page, options = {}) {
 }
 
 export async function publishPage({ ref, name, folder, what }, { ask, say, wrangler = WRANGLER, home = homedir(), env = process.env } = {}) {
+  if (/[\\/]npx-cli\.js$/.test(wrangler[1] ?? "") && !existsSync(wrangler[1])) throw missingNpx(`at ${wrangler[1]}`);
   const base = wranglerEnv(env, home);
   const runFolder = join(wranglerHome(home), "run");
   mkdirSync(runFolder, { recursive: true, mode: 0o700 });
@@ -52,7 +58,7 @@ export async function publishPage({ ref, name, folder, what }, { ask, say, wrang
       cwd: runFolder, encoding: "utf8", env: accountId ? { ...base, CLOUDFLARE_ACCOUNT_ID: accountId } : base,
       stdio: terminal ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
     });
-    if (ran.error?.code === "ENOENT") throw new PageStopped("npx was not found. It comes with Node.js: install Node.js again, then run this command again.");
+    if (ran.error?.code === "ENOENT") throw missingNpx("on this terminal's PATH");
     return { ok: ran.status === 0, out: ran.stdout ?? "", text: `${ran.stdout ?? ""}${ran.stderr ?? ""}` };
   };
   const json = ran => { try { return JSON.parse(ran.out); } catch { return null; } };
