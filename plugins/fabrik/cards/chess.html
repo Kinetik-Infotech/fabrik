@@ -215,7 +215,7 @@ var MATE_CP = 100000;
 var PROGRESS = null, LEVELS = [];
 var GAME = null, S = null, PASS = "", VERSION = 0, TAKE_BACKS = 0, board = null, busy = false, startLines = null, chosen = null, drag = null;
 var engine = null, engineReady = null, engineQueue = Promise.resolve(), listeners = [];
-var DRAFT = null, RANKS = null, draftCalls = Promise.resolve();
+var DRAFT = null, RANKS = null, draftCalls = Promise.resolve(), draftSaves = 0;
 var RANK_MS = 1200;
 var GRADES = { best: "Best", good: "Good", inaccuracy: "Inaccuracy", mistake: "Mistake", blunder: "Blunder" };
 var GRADE_CLASS = { best: "fine", good: "fine", inaccuracy: "missed", mistake: "missed", blunder: "blunder" };
@@ -635,13 +635,21 @@ function tryMove(from, to) {
   return true;
 }
 function nth(n) { var v = n % 100, s = ["th", "st", "nd", "rd"]; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
-function ranksOf() {
+function ranksOf(again) {
   var fen = board.fen();
-  if (!RANKS || RANKS.fen !== fen) RANKS = { fen: fen, got: analyseAll(fen).catch(function () { return null; }) };
+  if (!RANKS || RANKS.fen !== fen || (again && RANKS.failed)) {
+    var asked = RANKS = { fen: fen, failed: false };
+    asked.got = analyseAll(fen).catch(function () { asked.failed = true; return null; });
+  }
   return RANKS.got;
 }
+function cpFromBefore(after, colour) {
+  var cp = cpFor(after, colour);
+  if (after.mate !== undefined && after.mate !== null) return cp > 0 ? cp - 100 : cp;
+  return cp >= MATE_CP ? MATE_CP - 100 : cp;
+}
 function gradeOf(before, uci, after, colour, ranks, legal) {
-  var best = before[0], top = best.uci[0] === uci, cost = top ? 0 : Math.max(0, cpFor(best, colour) - cpFor(after.score, colour)), mark = top ? null : markOf(before, after.score, colour);
+  var best = before[0], top = best.uci[0] === uci, cost = top ? 0 : Math.max(0, cpFor(best, colour) - cpFromBefore(after.score, colour)), mark = top ? null : markOf(before, after.score, colour);
   var grade = mark === "blunder" ? "blunder" : mark === "missed" ? "mistake" : top || cost <= 0 ? "best" : cost <= GOOD_CP ? "good" : "inaccuracy";
   var scores = ranks && ranks.scores, mine = scores ? scores[uci] : undefined, rank = grade === "best" ? 1 : 0;
   if (!rank && mine !== undefined) rank = Math.max(2, 1 + Object.keys(scores).filter(function (m) { return m !== uci && scores[m] > mine; }).length);
@@ -650,20 +658,23 @@ function gradeOf(before, uci, after, colour, ranks, legal) {
   if (rank) g.rank = rank;
   return g;
 }
-function draftCost(d) {
+function draftCost(d, whose) {
   var g = d.graded, a = cpFor(d.best, d.colour), b = cpFor(g, d.colour), pawns = (Math.round(g.cost_cp / 10) / 10).toFixed(1);
   if (g.grade === "best") return "";
-  if (b <= -MATE_CP / 2 && a > -MATE_CP / 2) return "Walks into a forced mate";
-  if (a >= MATE_CP / 2 && b < MATE_CP / 2) return "Misses a forced mate";
+  if (b >= MATE_CP / 2) return "A slower forced mate";
+  if (a <= -MATE_CP / 2) return "A quicker forced mate against " + (whose || "you");
+  if (b <= -MATE_CP / 2) return "Walks into a forced mate";
+  if (a >= MATE_CP / 2) return "Misses a forced mate";
   return pawns === "0.0" ? "" : "Costs " + pawns + (pawns === "1.0" ? " pawn" : " pawns");
 }
 function draftSaid(d) {
-  var g = d.graded, facts = [draftCost(d).toLowerCase(), g.rank ? nth(g.rank) + " of " + counted(g.of, "legal move") : ""].filter(Boolean).join(", ");
+  var g = d.graded, facts = [draftCost(d, "them").toLowerCase(), g.rank ? nth(g.rank) + " of " + counted(g.of, "legal move") : ""].filter(Boolean).join(", ");
   return "The person drafted " + spoken(d.san) + " and hasn't played it. The card grades it " + GRADES[g.grade].toLowerCase() + (facts ? ": " + facts : "") + "." +
     (g.lines.length ? " Claude's answers to it: " + g.lines.map(function (l) { return uciSaid(d.board, l.uci[0]) + ", " + scoreText(l); }).join("; ") + "." : "");
 }
 function keepDraft(args) {
-  var asked = GAME;
+  var asked = GAME, saved = function () { draftSaves--; };
+  draftSaves++;
   var mine = draftCalls.then(function () {
     if (GAME !== asked) return null;
     return read("card_chess_draft", Object.assign({ game_id: asked, pass: PASS }, args)).then(function (r) {
@@ -671,6 +682,7 @@ function keepDraft(args) {
       return r;
     });
   });
+  mine.then(saved, saved);
   draftCalls = mine.catch(function () {});
   return mine;
 }
@@ -679,7 +691,7 @@ function draftMove(from, to, promotion, theirs) {
   try { m = b.move({ from: from, to: to, promotion: promotion || "q" }); } catch (e) { m = null; }
   if (!m) return false;
   var d = DRAFT = { ply: S.moves.length + 1, uci: m.from + m.to + (m.promotion || ""), san: m.san, to: m.to, colour: m.color, board: b, legal: board.moves().length, graded: null,
-    id: theirs && theirs.graded ? theirs.id : null, kept: !!theirs, silent: !!(theirs && theirs.graded) };
+    id: theirs ? theirs.id : null, kept: !!theirs, silent: !!(theirs && theirs.graded) };
   chosen = null; hinted = null; VIEW = null; POINTED = null; fresh = null; note(""); tell("");
   draw();
   d.grading = gradeDraft(d);
@@ -687,7 +699,7 @@ function draftMove(from, to, promotion, theirs) {
 }
 function gradeDraft(d) {
   var before = linesBefore(d.ply);
-  return Promise.all([before && before.length ? before : analyse(board.fen()).then(function (a) { return a.lines; }), analyse(d.board.fen()), ranksOf()]).then(function (r) {
+  return Promise.all([before && before.length ? before : analyse(board.fen()).then(function (a) { return a.lines; }), analyse(d.board.fen()), ranksOf(true)]).then(function (r) {
     if (DRAFT !== d) return;
     d.best = r[0][0]; d.after = r[1];
     d.graded = gradeOf(r[0], d.uci, r[1], d.colour, r[2], d.legal);
@@ -710,7 +722,9 @@ function confirmDraft() {
   if (!d || busy) return;
   busy = true;
   return Promise.resolve(d.grading).then(function () {
-    if (DRAFT !== d || !drafting() || d.ply !== S.moves.length + 1) return false;
+    return d.graded || d.kept || DRAFT !== d ? null : (d.grading = gradeDraft(d));
+  }).then(function () {
+    if (DRAFT !== d || !drafting() || d.ply !== S.moves.length + 1 || !(d.graded || d.kept)) return false;
     var movedAt = movedLocal = Date.now();
     DRAFT = null; POINTED = null;
     board.move({ from: d.uci.slice(0, 2), to: d.uci.slice(2, 4), promotion: d.uci[4] });
@@ -723,11 +737,12 @@ function confirmDraft() {
   });
 }
 function draftSync(r) {
-  if (!S || r.draft_mode === undefined || r.count !== S.moves.length) return;
+  if (!S || draftSaves || r.draft_mode === undefined || r.count !== S.moves.length) return;
   var was = !!S.draft, theirs = r.draft;
   S.draft = !!r.draft_mode;
   if (DRAFT && DRAFT.id && !theirs) DRAFT = null;
-  if (theirs && drafting() && personToMove() && (!DRAFT || DRAFT.uci !== theirs.uci) && (!theirs.graded || !DRAFT)) draftMove(theirs.uci.slice(0, 2), theirs.uci.slice(2, 4), theirs.uci[4], theirs);
+  var elsewhere = !!theirs && (!DRAFT || (DRAFT.uci !== theirs.uci && (!theirs.graded || (!!DRAFT.id && DRAFT.id !== theirs.id))));
+  if (elsewhere && drafting() && personToMove()) draftMove(theirs.uci.slice(0, 2), theirs.uci.slice(2, 4), theirs.uci[4], theirs);
   else if (theirs && !theirs.graded && DRAFT && DRAFT.graded && DRAFT.told !== theirs.id) {
     DRAFT.told = theirs.id;
     keepDraft({ draft: Object.assign({ ply: DRAFT.ply, uci: DRAFT.uci }, DRAFT.graded) }).catch(function () {});
@@ -834,7 +849,7 @@ function spoken(san) {
 }
 function drawBoard() {
   if (drag) return;
-  var d = VIEW ? null : DRAFT, grade = d && d.graded ? d.graded.grade : "", drafted = d ? " draft" + (grade === "blunder" ? " bad" : "") : "";
+  var d = VIEW ? null : DRAFT, grade = d && d.graded ? d.graded.grade : "", bad = grade === "blunder" || grade === "mistake", drafted = d ? " draft" + (bad ? " bad" : "") : "";
   var flip = S.person_colour === "black", last = VIEW ? null : d || S.moves[S.moves.length - 1], html = "", b = VIEW ? VIEW.board : d ? d.board : board;
   if (POINTED && POINTED.plies !== S.moves.length) POINTED = null;
   var points = VIEW ? [] : POINTED ? POINTED.squares : [];
@@ -850,7 +865,7 @@ function drawBoard() {
       (p ? '<span class="cb-pc" data-pc="' + sq + '">' + (PIECES[p.color + p.type.toUpperCase()] || "") + "</span>" : "") + "</div>";
   }
   var arrows = VIEW ? VIEW.arrows : POINTED && (POINTED.arrows.length || !grade) ? POINTED.arrows
-    : grade ? d.graded.lines.map(function (l, i) { return { uci: l.uci[0], cls: "reply" + (i === 0 && (grade === "blunder" || grade === "mistake") ? " bad" : "") }; }) : [];
+    : grade ? d.graded.lines.map(function (l, i) { return { uci: l.uci[0], cls: "reply" + (i === 0 && bad ? " bad" : "") }; }) : [];
   if (arrows.length) html += arrowsSvg(flip, arrows);
   $("cb-board").innerHTML = html;
   $("cb-board").classList.toggle("past", !!VIEW);

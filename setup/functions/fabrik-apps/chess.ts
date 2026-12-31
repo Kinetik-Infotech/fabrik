@@ -767,7 +767,7 @@ const showChess = tool({
         if (typeof on === "string") return refused(on);
         g = on.game;
       }
-      const s = g.chess;
+      const s = g.chess, stands = draftOf(g.payload, s), standing = stands?.graded ? draftView(stands, s) : null;
       if (!progress && s.kind === "game") { const p = await progressOf(ctx).catch(() => null); if (p && typeof p !== "string") progress = p; }
       const clock = clockView(s, Date.now());
       const owed = progress?.review_owed?.length ? ` You owe a review of ${progress.review_owed.length} finished game${progress.review_owed.length === 1 ? "" : "s"} for your notes on the person: review_owed says how.` : "";
@@ -775,7 +775,8 @@ const showChess = tool({
         : `The chess card shows "${g.title}", game_id ${g.record_id}: the person plays ${s.person_colour} against Claude at ${levelOf(s.rating)}, rated ${s.rating}, ${s.moves.length} moves played, ${s.status === "playing" ? "in play" : s.status}.` +
           (clock ? ` The clock: ${clock.control}; ${clock.said}` : " No clock.") + (s.training ? " It is a training game: you coach, and it doesn't count towards the person's rating." : "") +
           (drafting(s) ? " Draft mode is on: each move the person makes is a draft. The card ranks it, you explain it as draft and act say, and it is played once they confirm it." : "") + ` ${boardSaid(s)}` +
-          (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}, for the moves on the board. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn; when it can't start, call chess_wait.` : "") + owed +
+          (standing ? ` draft: ${JSON.stringify(standing)}. ${DRAFT_ACT}` : "") +
+          (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}${standing && stands ? ` and draft_id ${stands.id}` : ""}, for the moves on the board. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn; when it can't start, call chess_wait.` : "") + owed +
           (s.kind === "game" && s.status === "playing" ? ` While the game is in play, end each reply with the position line from the latest board, copied exactly, on a line of its own. It is now: ${positionLine(boardOf(s), s)}` : ""));
       return await shown(ctx, g, text, progress);
     } catch (err) { return refused((err as Error).message); }
@@ -826,8 +827,12 @@ const DRAFT_ACT = "The person drafted a move in the training game and hasn't pla
 const CONFIRMED_ACT = "The person confirmed the move they drafted, which you have explained already, so don't explain it again. Say your own move in the first person, and explain what it does and what it threatens, from board.";
 export function draftView(d: Draft, s: ChessState) {
   const g = d.graded, you: "w" | "b" = s.person_colour === "white" ? "w" : "b", best = s.moves[s.moves.length - 1]?.lines?.[0];
-  if (!g) return { id: d.id, move: spokenMove(d.san), graded: false };
-  const cost = best ? costSaid(best, g, you) : g.cost_cp === undefined ? null : g.cost_cp < GOOD_ANSWER_CP ? "little or nothing" : dropSaid(g.cost_cp);
+  if (!g) return { move: spokenMove(d.san), graded: false };
+  const cost = g.cost_cp === undefined ? best ? costSaid(best, g, you) : null
+    : g.cost_cp < GOOD_ANSWER_CP ? "little or nothing"
+    : cpFor(g, you) >= MATE_CP / 2 ? "a slower forced mate"
+    : best && cpFor(best, you) <= -MATE_CP / 2 ? "a quicker forced mate against them"
+    : dropSaid(g.cost_cp);
   return {
     id: d.id, move: spokenMove(d.san), grade: g.grade, cost, ...(g.rank ? { rank: g.rank } : {}), legal_moves: g.of, score_after: scoreText(g),
     my_replies: g.lines.map((l) => ({ moves: sanLine(d.fen_after, l.uci), score: scoreText(l) })),
@@ -1046,7 +1051,7 @@ const chessMove = tool({
       if (typeof saved === "string") return refused(saved);
       if (mode) return answer({ game_id: saved.game.record_id, done: summary, draft_mode: a.draft_mode,
         act: a.draft_mode ? "Say draft mode is on: each move is drafted first, the card ranks it and you explain it, and it is played once they confirm." : "Say draft mode is off: moves are played as they are made.", next: null });
-      if (drafted) return answer({ game_id: saved.game.record_id, done: summary, draft: { id: draftId, move: spokenMove(draftedSan), graded: false }, board: boardWords(boardOf(saved.game.chess), saved.game.chess.moves[saved.game.chess.moves.length - 1], saved.game.chess),
+      if (drafted) return answer({ game_id: saved.game.record_id, done: summary, draft: { move: spokenMove(draftedSan), graded: false }, board: boardWords(boardOf(saved.game.chess), saved.game.chess.moves[saved.game.chess.moves.length - 1], saved.game.chess),
         act: endedWithLine("Say the move is drafted and not played, and that you are looking at it.", saved.game.chess),
         next: `The card grades the draft within a few seconds, while it is open. Then call chess_wait with game_id and after_ply ${saved.game.chess.moves.length}, which gives the grade.${LISTENING}` });
       const now = saved.game.chess, count = now.moves.length, after = a.play_on ? count - 1 : count;
@@ -1473,10 +1478,11 @@ const cardLevel = appTool([CARD], {
 });
 
 const MOVED_MOST_MS = 5000;
+const NOT_DRAFTED = "Draft mode is on, and this isn't the drafted move, so it isn't played. Draft the move, then confirm it.";
 const cardSave = appTool([CARD], {
   name: "card_chess_save",
   description: "Save a move from the chess card, with the engine's score and lines for the position after it: the person's move, " +
-    "or the score of a move Claude played. In a lesson it saves the person's answer as the card judged it. resign ends the game.",
+    "or the score of a move Claude played. In draft mode it saves the person's move only when it is the drafted move. In a lesson it saves the person's answer as the card judged it. resign ends the game.",
   input: z.object({
     game_id: gameIdArg, move: cardMove.optional(), answer: z.object({ judged: z.enum(["best", "good", "wrong"]) }).optional(),
     resign: z.boolean().optional(),
@@ -1498,6 +1504,7 @@ const cardSave = appTool([CARD], {
         if (finished(g.chess) || g.chess.kind === "lesson") return "This game can't be resigned.";
         return { ...g.chess, status: "resigned", result: g.chess.person_colour === "white" ? "0-1" : "1-0" };
       }
+      if (drafting(g.chess) && a.move!.ply === g.chess.moves.length + 1 && turnOf(boardOf(g.chess), g.chess.person_colour) === "person" && draftOf(g.payload, g.chess)?.uci !== a.move!.uci) return NOT_DRAFTED;
       return withCardMove(g.chess, a.move!, a.answer, Date.now() - (a.moved_ms_ago ?? 0));
     });
     if (typeof saved === "string") return refused(saved);
