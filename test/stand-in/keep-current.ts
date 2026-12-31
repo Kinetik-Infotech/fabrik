@@ -477,6 +477,18 @@ try {
   const fairAfter = await fairDays();
   check("a change to one occurrence that a feed gives in a zone fabrik doesn't know is refused, and the change stored before stays",
     fairBefore === "Fair 04-05 | Fair, moved 04-13 | Fair 04-19" && fairAfter === fairBefore && unread?.refused?.length === 1 && unread.removed === 0, { fairBefore, fairAfter, unread });
+  const lotDay = (i: number) => new Date(Date.UTC(2041, 0, 1 + i)).toISOString().slice(0, 10);
+  const lots = (zone: string) => [{ uid: "lots@example.test", dtstart: "2041-01-01T09:00", tzid: "Europe/London", rrule: "FREQ=DAILY", summary: "Lots" },
+    ...Array.from({ length: 1999 }, (_, i) => ({ uid: "lots@example.test", recurrence_id: `${lotDay(i)}T09:00`, dtstart: `${lotDay(i)}T10:00`, tzid: zone, summary: "Lots, moved" }))];
+  const giveLots = (zone: string) => sql`select fabrik_private.calendar_feed_import('calendar_lots', 'systems', 'Lots', ${sql.json(lots(zone) as never)}, array['lots@example.test']) as r`.then((r: any) => r[0].r);
+  const lotsGiven = await giveLots("Europe/London");
+  const lotsBegan = Date.now();
+  const lotsUnread = await giveLots("Nowhere/Land");
+  const lotsTook = Date.now() - lotsBegan;
+  const [{ lotsHeld }] = await sql`select count(*)::int as "lotsHeld" from fabrik.calendar_event where uid = 'lots@example.test' and recurrence_id is not null and deleted_at is null`;
+  check("a feed whose 1,999 changes to one event are all refused keeps the changes stored before, within 30 seconds",
+    lotsGiven?.added === 2000 && lotsUnread?.refused?.length === 1999 && lotsUnread.removed === 0 && lotsHeld === 1999 && lotsTook < 30_000,
+    { added: lotsGiven?.added, refused: lotsUnread?.refused?.length, removed: lotsUnread?.removed, lotsHeld, lotsTook });
   const many2 = Array.from({ length: 2001 }, (_, i) => { const d = new Date(Date.UTC(2040, 0, 2 + i)).toISOString().slice(0, 10).replaceAll("-", ""); return ["UID:daily@example.test", `RECURRENCE-ID:${d}T090000Z`, `DTSTART:${d}T100000Z`, "SUMMARY:Daily, moved"]; });
   const crowded = await giveStall(...many2, ["UID:daily@example.test", "DTSTART:20400101T090000Z", "RRULE:FREQ=DAILY", "SUMMARY:Daily"]);
   const [{ daily }] = await sql`select count(*)::int as daily from fabrik.calendar_event where uid = 'daily@example.test' and recurrence_id is null and deleted_at is null`;

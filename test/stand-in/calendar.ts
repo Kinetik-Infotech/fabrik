@@ -281,6 +281,40 @@ try {
   const skipped = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Skipped", dtstart: "2027-03-21T01:30", dtend: "2027-03-21T02:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", exdate: ["2027-03-28T01:30"] }, false])).event.uid;
   const skippedDays = (await week(ann, "2027-03-20", "2027-04-10", [rota])).occurrences.filter((o) => o.uid === skipped).map((o) => o.start_local.slice(5, 16)).join(" | ");
   check("a start skipped in the hour the clocks skip stays skipped", skippedDays === "03-21T01:30 | 04-04T01:30", skippedDays);
+  const shown = async (id: string, from: string, to: string) => (await week(ann, from, to, [rota])).occurrences.filter((o) => o.uid === id).map((o) => `${o.summary} ${o.start_local.slice(0, 10)}`).join(" | ");
+  const counted = (r: any) => `${r.changed_occurrences_moved} ${r.changed_occurrences_dropped}`;
+  const run = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Run", dtstart: "2028-10-02T09:00", dtend: "2028-10-02T10:00", tzid: "Europe/London", rrule: "FREQ=DAILY;COUNT=10" }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: run, recurrence_id: "2028-10-10T09:00", summary: "Run, own" }, false]);
+  const shorter = { uid: run, dtstart: "2028-10-03T09:00", rrule: "FREQ=DAILY;COUNT=3" };
+  const runSeen = await as(ann, "fabrik_event_save", [shorter, true]);
+  const runSaved = await as(ann, "fabrik_event_save", [shorter, false]);
+  const runDays = await shown(run, "2028-10-01", "2028-11-01");
+  const lasting = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Lasting", dtstart: "2028-11-06T09:00", dtend: "2028-11-06T10:00", tzid: "Europe/London", rrule: "FREQ=DAILY;COUNT=10" }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: lasting, recurrence_id: "2028-11-09T09:00", summary: "Lasting, last" }, false]);
+  await as(ann, "fabrik_event_save", [{ uid: lasting, recurrence_id: "2028-11-14T09:00", summary: "Lasting, late" }, false]);
+  const lastingSaved = await as(ann, "fabrik_event_save", [{ uid: lasting, dtstart: "2028-11-07T09:00", rrule: "FREQ=DAILY;UNTIL=20281109T090000Z" }, false]);
+  const lastingDays = await shown(lasting, "2028-11-01", "2028-12-01");
+  check("a changed occurrence after the last time a moved series gives goes, and one on its last time stays",
+    counted(runSeen) === "0 1" && counted(runSaved) === "0 1" && runDays === "Run 2028-10-03 | Run 2028-10-04 | Run 2028-10-05"
+      && counted(lastingSaved) === "1 1" && lastingDays === "Lasting 2028-11-07 | Lasting 2028-11-08 | Lasting, last 2028-11-09",
+    { runSeen: counted(runSeen), runSaved: counted(runSaved), runDays, lastingSaved: counted(lastingSaved), lastingDays });
+  const second = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Second", dtstart: "2029-02-01T09:00", dtend: "2029-02-01T10:00", tzid: "Europe/London", rrule: "FREQ=YEARLY;BYMONTH=1,2;BYMONTHDAY=1;BYSETPOS=2" }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: second, recurrence_id: "2030-02-01T09:00", summary: "Second, own" }, false]);
+  const secondSaved = await as(ann, "fabrik_event_save", [{ uid: second, dtstart: "2029-02-01T11:00", dtend: "2029-02-01T12:00" }, false]);
+  const secondDays = await shown(second, "2030-01-01", "2030-12-31");
+  check("a changed occurrence of a yearly event that picks its day by position stays when the event moves",
+    counted(secondSaved) === "1 0" && secondDays === "Second, own 2030-02-01", { secondSaved: counted(secondSaved), secondDays });
+  const there = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "There", dtstart: "2029-09-03T09:00", dtend: "2029-09-03T10:00", tzid: "Europe/London", rdate: ["2029-09-10T09:00", "2029-09-17T09:00"] }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: there, recurrence_id: "2029-09-03T09:00", summary: "There, first" }, false]);
+  await as(ann, "fabrik_event_save", [{ uid: there, recurrence_id: "2029-09-10T09:00", summary: "There, second" }, false]);
+  const thereSaved = await as(ann, "fabrik_event_save", [{ uid: there, dtstart: "2029-09-10T09:00" }, false]);
+  await as(ann, "fabrik_event_save", [{ uid: there, recurrence_id: "2029-09-17T09:00", summary: "There, third" }, false]);
+  const backSeen = await as(ann, "fabrik_event_save", [{ uid: there, dtstart: "2029-09-03T09:00" }, true]);
+  const backSaved = await as(ann, "fabrik_event_save", [{ uid: there, dtstart: "2029-09-03T09:00" }, false]);
+  const backDays = await shown(there, "2029-09-01", "2029-10-01");
+  check("an event moved back keeps the changed occurrence whose earlier start a dropped one holds",
+    counted(thereSaved) === "1 1" && counted(backSeen) === "2 0" && counted(backSaved) === "2 0" && backDays === "There, second 2029-09-03 | There, third 2029-09-17",
+    { thereSaved: counted(thereSaved), backSeen: counted(backSeen), backSaved: counted(backSaved), backDays });
 
   const cat = crypto.randomUUID();
   await sql`insert into auth.users(id, email) values (${cat}, 'cat@bakery.example')`;
