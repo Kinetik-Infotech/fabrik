@@ -100,13 +100,20 @@ test("a poll that started before the last save is passed over, and one that find
   assert.match(card.reports.at(-1), /^Moves were taken back\. The board now, after 0 moves\./);
 });
 
-test("a move of the person's that never reached fabrik leaves the board, and the card asks for it again", async () => {
+test("a move of the person's that never reached fabrik leaves the board, and the card asks for it again; a move fabrik kept and has no more leaves the board with no such message", async () => {
+  const gone = () => ({ version_number: 3, count: 0, status: "playing", moves: [], claude_turn: null });
   const S = afterE4();
-  S.moves[0] = { ply: 1, uci: "e2e4", san: "e4", by: "person" };
+  S.moves[0] = { ply: 1, uci: "e2e4", san: "e4", by: "person", unsaved: true };
   const card = cardParts(S);
-  card.answer = () => ({ version_number: 3, count: 0, status: "playing", moves: [], claude_turn: null });
+  card.answer = gone;
   await card.resync();
   assert.deepEqual([card.S.moves.length, card.said], [0, ["Your move wasn't saved. Make it again."]]);
+  const kept = afterE4();
+  kept.moves[0] = { ply: 1, uci: "e2e4", san: "e4", by: "person", unsaved: false };
+  const other = cardParts(kept);
+  other.answer = gone;
+  await other.resync();
+  assert.deepEqual([other.S.moves.length, other.said], [0, []]);
 });
 
 test("in a training game, a marked move of the person's asks to take it back or play on, and Claude's answer waits", async () => {
@@ -654,27 +661,25 @@ test("on the real card a move is saved before the engine scores it, stays on the
   assert.match(answered.state, /^Claude played .*\. Your move\.$/);
 });
 
-test("on the real card the score of a move taken back while the engine was fetched is sent once as the score of a kept move, plays no move, and the card doesn't say the move wasn't saved", { skip: !BROWSER }, async () => {
+test("the real card asks again for a move whose save fabrik never took; the score of a move taken back while the card scored it is sent once as the score of a kept move, plays no move, and the card doesn't say the move wasn't saved", { skip: !BROWSER }, async () => {
   const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
-  const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [], training: false, draft: false, moves: [] };
-  const shell = `var heard = {}, reports = [], calls = [], refused = true, give = null, asked = 0, G = { moves: [], version: 3, sides: 0 };
-    var given = new Promise(function (done) { give = done; });
+  const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [], training: false, draft: false,
+    moves: [{ ply: 1, uci: "e2e4", san: "e4", by: "person", score_cp: 30, lines: [{ uci: ["e7e5"], score_cp: 30 }] }, { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [{ uci: ["g1f3"], score_cp: 20 }] }] };
+  const shell = `var heard = {}, reports = [], calls = [], lost = true, kept = 0, G = { moves: ${JSON.stringify(game.moves)}, version: 3, sides: 0 };
     function ok(x) { return Promise.resolve({ structuredContent: x }); }
     function no(text) { return Promise.resolve({ isError: true, content: [{ type: "text", text: text }] }); }
     window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
       call: function (tool, args) {
-        if (tool === "card_chess_engine") {
-          asked++;
-          if (refused) return no("The chess engine couldn't be fetched: it gave HTTP 503. Try again in a minute.");
-          return given.then(function () { return { structuredContent: { part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} } }; });
-        }
+        if (tool === "card_chess_engine") return ok({ part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} });
         if (tool === "card_chess_poll") return ok({ count: G.moves.length, version_number: G.version, side_lines: G.sides, status: "playing", now: Date.now(), claude_turn: null, moves: G.moves.slice(args.since_ply) });
         calls.push([tool, JSON.parse(JSON.stringify(args))]);
         if (tool === "card_chess_save") {
           var m = G.moves[args.move.ply - 1];
+          if (lost) return no("offline");
           if (args.kept && args.move.ply !== G.moves.length) return no("Ply " + args.move.ply + " isn't the last move any more, so its score isn't saved.");
           G.version++;
           if (m) Object.assign(m, args.move); else { m = Object.assign({ by: "person" }, args.move); G.moves.push(m); }
+          if (!args.move.lines) { kept = G.moves.length; setTimeout(function () { G.moves.pop(); G.sides = 1; G.version++; }, 50); }
           return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), last: m });
         }
         return new Promise(function () {}); } };`;
@@ -684,18 +689,18 @@ test("on the real card the score of a move taken back while the engine was fetch
     function scores() { return calls.filter(function (c) { return c[0] === "card_chess_save" && c[1].move.lines; }); }
     function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
     heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Casual", rating: 900 }], now: Date.now() } } });
-    when(function () { return text("cb-state") === "Your move." && document.querySelector('[data-sq="e2"]'); }, function () {
-      var before = asked;
-      refused = false;
-      press("e2", "pointerdown"); press("e4", "pointerup");
-      when(function () { return calls.length === 1 && asked > before; }, function () {
-        var kept = G.moves.length;
-        G.moves = []; G.sides = 1; G.version++;
-        give();
+    var yours = "Claude played pawn to e5. Your move.";
+    function knight() { return ["g1", "f3"].filter(function (sq) { return document.querySelector('[data-pc="' + sq + '"]'); }).join(","); }
+    when(function () { return text("cb-state") === yours && document.querySelector('[data-sq="g1"]'); }, function () {
+      press("g1", "pointerdown"); press("f3", "pointerup");
+      when(function () { return text("fk-said") === "Your move wasn't saved. Make it again." && text("cb-state") === yours; }, function () {
+        var unsaved = { knight: knight(), saves: calls.splice(0).map(function (c) { return [c[0], c[1].kept, c[1].move.uci]; }) };
+        lost = false;
+        press("g1", "pointerdown"); press("f3", "pointerup");
         when(function () { return scores().length; }, function () {
           setTimeout(function () {
             var p = document.createElement("p"); p.id = "out";
-            p.textContent = JSON.stringify({ kept: kept, state: text("cb-state"), said: text("fk-said"), moves: G.moves.length, tools: calls.map(function (c) { return c[0]; }),
+            p.textContent = JSON.stringify({ unsaved: unsaved, kept: kept, knight: knight(), state: text("cb-state"), said: text("fk-said"), moves: G.moves.length, tools: calls.map(function (c) { return c[0]; }),
               scores: scores().map(function (c) { return [c[1].kept, c[1].move.ply, c[1].move.uci, c[1].moved_ms_ago]; }) });
             document.body.appendChild(p);
           }, 3500);
@@ -703,5 +708,7 @@ test("on the real card the score of a move taken back while the engine was fetch
       });
     });`;
   const seen = await playedBy(shell, read);
-  assert.deepEqual(seen, { kept: 1, state: "Your move.", said: "", moves: 0, tools: ["card_chess_save", "card_chess_save"], scores: [[true, 1, "e2e4", null]] });
+  const save = ["card_chess_save", null, "g1f3"];
+  assert.deepEqual(seen.unsaved, { knight: "g1", saves: [save, save, save, save] });
+  assert.deepEqual({ ...seen, unsaved: null }, { unsaved: null, kept: 3, knight: "g1", state: "Claude played pawn to e5. Your move.", said: "", moves: 2, tools: ["card_chess_save", "card_chess_save"], scores: [[true, 3, "g1f3", null]] });
 });
