@@ -335,16 +335,16 @@ try {
   const repeats = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Repeat only", dtstart: "2029-04-02T09:00", dtend: "2029-04-02T10:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=8" }, false])).event.uid;
   await as(ann, "fabrik_event_save", [{ uid: repeats, recurrence_id: "2029-04-09T09:00", summary: "Repeat only, Monday" }, false]);
   await as(ann, "fabrik_event_save", [{ uid: repeats, recurrence_id: "2029-04-11T09:00", summary: "Repeat only, Wednesday" }, false]);
-  const kept = () => sql`select sequence, last_modified::text as at from fabrik.calendar_event where uid = ${repeats} and summary = 'Repeat only, Monday' and deleted_at is null`.then((r: any) => `${r[0]?.sequence} ${r[0]?.at}`);
-  const keptBefore = await kept();
+  const repeatKept = () => sql`select sequence, last_modified::text as at from fabrik.calendar_event where uid = ${repeats} and summary = 'Repeat only, Monday' and deleted_at is null`.then((r: any) => `${r[0]?.sequence} ${r[0]?.at}`);
+  const repeatKeptBefore = await repeatKept();
   const mondays = { uid: repeats, rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" };
   const mondaysSeen = await as(ann, "fabrik_event_save", [mondays, true]);
   const mondaysSaved = await as(ann, "fabrik_event_save", [mondays, false]);
   const mondayDays = (await week(ann, "2029-04-01", "2029-06-01", [rota])).occurrences.filter((o) => o.uid === repeats).map((o) => `${o.summary} ${o.start_local.slice(5, 10)}`).join(" | ");
   check("a change to the repeat alone drops an occurrence changed on its own that the new repeat no longer gives, and leaves the others as they were",
     mondaysSeen.changed_occurrences_moved === 0 && mondaysSeen.changed_occurrences_dropped === 1 && mondaysSaved.changed_occurrences_moved === 0 && mondaysSaved.changed_occurrences_dropped === 1
-      && mondayDays === "Repeat only 04-02 | Repeat only, Monday 04-09 | Repeat only 04-16 | Repeat only 04-23" && (await kept()) === keptBefore,
-    { seen: [mondaysSeen.changed_occurrences_moved, mondaysSeen.changed_occurrences_dropped], saved: [mondaysSaved.changed_occurrences_moved, mondaysSaved.changed_occurrences_dropped], mondayDays, keptBefore, keptAfter: await kept() });
+      && mondayDays === "Repeat only 04-02 | Repeat only, Monday 04-09 | Repeat only 04-16 | Repeat only 04-23" && (await repeatKept()) === repeatKeptBefore,
+    { seen: [mondaysSeen.changed_occurrences_moved, mondaysSeen.changed_occurrences_dropped], saved: [mondaysSaved.changed_occurrences_moved, mondaysSaved.changed_occurrences_dropped], mondayDays, repeatKeptBefore, keptAfter: await repeatKept() });
   const skipped = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Skipped", dtstart: "2027-03-21T01:30", dtend: "2027-03-21T02:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", exdate: ["2027-03-28T01:30"] }, false])).event.uid;
   const skippedDays = (await week(ann, "2027-03-20", "2027-04-10", [rota])).occurrences.filter((o) => o.uid === skipped).map((o) => o.start_local.slice(5, 16)).join(" | ");
   check("a start skipped in the hour the clocks skip stays skipped", skippedDays === "03-21T01:30 | 04-04T01:30", skippedDays);
