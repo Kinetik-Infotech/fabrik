@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { accountsFile, pagesProject, putUpSignInPage, wranglerHome } from "../cli/sign-in-page.mjs";
+import { dirname, join } from "node:path";
+import { accountsFile, pagesProject, putUpSignInPage, wranglerCommand, wranglerHome } from "../cli/sign-in-page.mjs";
 import { workerFolder } from "../cli/chat-domain.mjs";
 
 const REF = "abcdefghijklmnopqrst";
@@ -45,9 +45,9 @@ function stage(t, state, env = process.env) {
   mkdirSync(page);
   const said = [], asked = [];
   const answers = [];
-  const go = () => putUpSignInPage({ ref: REF, folder: page }, {
+  const go = (options = {}) => putUpSignInPage({ ref: REF, folder: page }, {
     say: line => said.push(line), ask: async prompt => { asked.push(prompt); return answers.shift() ?? ""; },
-    wrangler: [process.execPath, join(dir, "wrangler.mjs")], home: join(dir, "home"), env,
+    wrangler: [process.execPath, join(dir, "wrangler.mjs")], home: join(dir, "home"), env, ...options,
   });
   const log = () => readFileSync(join(dir, "wrangler.log"), "utf8").trim().split("\n").map(l => JSON.parse(l));
   const st = () => JSON.parse(readFileSync(join(dir, "wrangler-state.json"), "utf8"));
@@ -68,6 +68,45 @@ test("no one signed in: the browser sign-in runs, the project is made, the page 
   assert.ok(s.said.includes("A browser window opens for Cloudflare. Sign in, or make a free account, and allow Wrangler. Then come back here."), s.said.join("\n"));
   assert.ok(s.said.includes("Signed in to Cloudflare as olive@owner.example."), s.said.join("\n"));
   assert.deepEqual(s.asked, [CONFIRM]);
+});
+
+function windowsNode(dir) {
+  const execPath = join(dir, "nodejs", "node.exe");
+  const npx = join(dir, "nodejs", "node_modules", "npm", "bin", "npx-cli.js");
+  mkdirSync(dirname(npx), { recursive: true });
+  if (process.platform === "win32") copyFileSync(process.execPath, execPath);
+  else symlinkSync(process.execPath, execPath);
+  return { execPath, npx, wrangler: wranglerCommand({ platform: "win32", execPath }) };
+}
+
+const onlyNpxCmd = dir => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "npx.cmd"), "@exit /b 0\r\n");
+  return { ...process.env, PATH: bin, Path: bin };
+};
+
+test("on Windows, where PATH holds npx.cmd and no npx, npm's own npx runs under the Node in use and the page goes up", async t => {
+  const s = stage(t);
+  const node = windowsNode(s.dir);
+  writeFileSync(node.npx, `const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args[0] !== "--yes" || !/^wrangler@\\d+\\.\\d+\\.\\d+$/.test(args[1])) { console.error("unexpected: " + args.join(" ")); process.exit(9); }
+process.exit(spawnSync(process.execPath, [${JSON.stringify(join(s.dir, "wrangler.mjs"))}, ...args.slice(2)], { stdio: "inherit" }).status);
+`);
+  s.answers.push("yes");
+  assert.equal(await s.go({ wrangler: node.wrangler, env: onlyNpxCmd(s.dir) }), `https://${NAME}-3x7.pages.dev`);
+  assert.equal(s.st().deployed, s.page);
+});
+
+test("npx missing: the message names where it was looked for, on Windows and elsewhere", async t => {
+  const s = stage(t);
+  const node = windowsNode(s.dir);
+  const env = onlyNpxCmd(s.dir);
+  const again = "Install Node.js again from https://nodejs.org, open a new terminal, then run this command again.";
+  await assert.rejects(s.go({ wrangler: node.wrangler, env }), { message: `npx, which comes with Node.js, is not at ${node.npx}. ${again}` });
+  await assert.rejects(s.go({ wrangler: wranglerCommand({ platform: "linux" }), env }), { message: `npx, which comes with Node.js, is not on this terminal's PATH. ${again}` });
+  assert.ok(!existsSync(join(s.dir, "wrangler.log")), "Wrangler was never run");
 });
 
 test("signed in, with the project there: no sign-in, no second project, the page deployed again", async t => {
