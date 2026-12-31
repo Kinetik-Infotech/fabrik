@@ -125,7 +125,7 @@ export async function eventsIn(ctx: Ctx, a: { from?: string; to?: string; calend
   catch (err) { return refused((err as Error).message); }
   const { occurrences, problems } = occurrencesBetween(got.events, got.calendars, from, to);
   return answer({
-    from, to, events: occurrences.slice(0, MOST_EVENTS), event_count: occurrences.length,
+    from, to, events: occurrences.slice(0, MOST_EVENTS).map(({ held: _held, ...o }) => o), event_count: occurrences.length,
     ...(occurrences.length > MOST_EVENTS || got.truncated ? { truncated: `the first ${Math.min(MOST_EVENTS, occurrences.length)} events` } : {}),
     calendars: got.calendars.map((c) => ({ calendar_id: c.calendar_id, name: c.name, own: c.own, scope: c.scope_name, colour: c.colour, tzid: c.tzid, changes: c.changes, feed_on: c.feed_on })),
     ...(problems.length ? { problems } : {}), ...(imported ? { imported } : {}),

@@ -55,7 +55,7 @@ The agent calls `show_card` with `kind` `coming`. One card holds up to 5 events,
 
 The agent copies `items` from the hook's line exactly, with each event's `actions`. The hook picks the buttons, so the agent adds none. A press puts the request in the person's message box. It saves and sends nothing.
 
-After the card, the agent calls `fabrik_mark_events_shown` through `run_function`, with `p_events` exactly as the hook's line gives it. Each person is shown an event once, unless its start time changes. Then the agent answers the person's message.
+After the card, the agent calls `fabrik_mark_events_shown` through `run_function`, with `p_events` exactly as the hook's line gives it. Each person is shown an event once, unless its start time changes. Then it shows the new-items card, when the hook lists new items too, and answers the person's message.
 
 ## The question card
 

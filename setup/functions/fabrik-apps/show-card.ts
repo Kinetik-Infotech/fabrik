@@ -202,7 +202,7 @@ const showCard = tool({
     const thing = a.kind === "new" ? "item" : a.kind === "coming" ? "event" : "row";
     const count = (thing === "row" ? data.rows : data.items).length;
     return Promise.resolve({
-      content: [{ type: "text" as const, text: `The ${a.kind} card is shown, with ${count} ${thing}${count === 1 ? "" : "s"}. ${a.kind === "question" ? "Ask its question in the next-step box now." : a.kind === "coming" ? "Mark the events shown, then answer the person's message." : "End the turn here."}` }],
+      content: [{ type: "text" as const, text: `The ${a.kind} card is shown, with ${count} ${thing}${count === 1 ? "" : "s"}. ${a.kind === "question" ? "Ask its question in the next-step box now." : a.kind === "coming" ? "Mark the events shown, show any new items the changes hook gave, then answer the person's message." : "End the turn here."}` }],
       structuredContent: { card: "question", kind: a.kind, count, question: a.kind === "question" ? a.question : null },
       _meta: { card_data: data },
     });

@@ -2947,6 +2947,7 @@ try {
   const week = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12" });
   const weekEvents = (week?.structuredContent?.events ?? []) as { summary: string; calendars: string[]; start_local: string; all_day: boolean; location: string | null }[];
   const imported = week?.structuredContent?.imported;
+  check("calendar names each event's calendars once, with no list of the copies the changes hook marks", weekEvents.length > 0 && weekEvents.every((e) => !("held" in e)), weekEvents[0]);
   check("the first calendar read imports the person's connector copies into My calendar, not a feed's, and gives one list earliest first: an event both copies hold is one, a cancelled event and one outside the week are left out, and a row taken again gives its newer summary",
     ok(homeTaken) && ok(homeAgain) && ok(officeTaken) && ok(feedTaken) && imported?.into === "My calendar"
       && JSON.stringify([...(imported?.sources ?? [])].sort()) === JSON.stringify(["calendar_home", "calendar_office"]) && imported?.added >= 6

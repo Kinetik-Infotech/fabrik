@@ -268,6 +268,7 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
     for (const c of set) {
       const ms = msOf(c);
       if (ms < msOf(startCivil)) continue;
+      if (ms >= toMs + WIDEST_OFFSET_MS) break outer;
       if (ms < fromMs - WIDEST_OFFSET_MS) {
         emitted++;
         if (parts.count !== null && emitted > parts.count) break outer;
