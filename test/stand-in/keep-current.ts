@@ -562,12 +562,13 @@ try {
   const answer = async () => (await sql`select attendees->0->>'partstat' as p from fabrik.calendar_event where uid = ${invited.event.uid}`)[0].p ?? "NEEDS-ACTION";
   INBOX.messages.push({ ...message(20, "2026-12-01", "Declined: Tasting"), date: today, attachments: [answerFile("DECLINED", 60_000)] });
   INBOX.messages.push({ ...message(21, "2026-12-01", "Declined: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=none header.from=example.com"], attachments: [answerFile("DECLINED", 50_000)] });
+  INBOX.messages.push({ ...message(22, "2026-12-01", "Declined: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=pass header.from=elsewhere.test"], attachments: [answerFile("DECLINED", 45_000)] });
   await watch("mail");
   const unproven = await answer();
-  INBOX.messages.push({ ...message(22, "2026-12-01", "Accepted: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=pass header.from=example.com"], attachments: [answerFile("ACCEPTED", 40_000)] });
+  INBOX.messages.push({ ...message(23, "2026-12-01", "Accepted: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=pass header.from=example.com"], attachments: [answerFile("ACCEPTED", 40_000)] });
   await watch("mail");
   const provenAnswer = await answer();
-  check("a guest's answer is marked only from an email the mail server says passed DMARC: one with no result, or with none for DMARC, changes nothing",
+  check("a guest's answer is marked only from an email the mail server says passed DMARC: one with no result, with none for DMARC, or with a pass for another domain changes nothing",
     unproven === "NEEDS-ACTION" && provenAnswer === "ACCEPTED", { unproven, provenAnswer });
 } finally {
   await fake.close();

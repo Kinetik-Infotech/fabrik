@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { domainOf, headersOf, isSpam, lookAlike, suspectReasons, type MailFacts, senderProven } from "./suspect.ts";
+import { domainOf, headersOf, isSpam, lookAlike, suspectReasons, type MailFacts, provenDomain } from "./suspect.ts";
 
 const KNOWN = ["example.com", "example.co.uk"];
 const h = (key: string, value: string) => ({ key, value });
@@ -75,15 +75,21 @@ Deno.test("a punycode domain that decodes to no letter is kept as written, and t
   assertEquals(domainOf("pay@xn--mnchen-3ya.test"), "münchen.test");
 });
 
-Deno.test("a sender is proven only when the receiving server's own header gives DMARC a pass", () => {
+Deno.test("a sender's domain is proven only by one DMARC pass, with its domain, in the receiving server's own header", () => {
   const top = (value: string) => [{ key: "authentication-results", value }];
-  assertEquals(senderProven(top("mx.example.net; dkim=pass header.d=example.com; spf=pass; dmarc=pass header.from=example.com")), true);
-  assertEquals(senderProven([]), false);
-  assertEquals(senderProven(null), false);
-  assertEquals(senderProven(top("mx.example.net; dkim=pass header.d=other.test; spf=pass smtp.mailfrom=other.test")), false);
-  assertEquals(senderProven(top("mx.example.net; dkim=pass; spf=pass; dmarc=none")), false);
-  assertEquals(senderProven(top("mx.example.net; dmarc=fail header.from=example.com")), false);
-  assertEquals(senderProven(top("mx.example.net; dmarc=pass; dmarc=fail")), false);
-  assertEquals(senderProven(top("mx.example.net; spf=pass (dmarc=pass)")), false);
-  assertEquals(senderProven([...top("mx.example.net; spf=pass"), ...top("example.com; dmarc=pass")]), false);
+  assertEquals(provenDomain(top("mx.example.net; dkim=pass header.d=example.com; spf=pass; dmarc=pass (p=none) header.from=Example.com")), "example.com");
+  assertEquals(provenDomain([]), null);
+  assertEquals(provenDomain(null), null);
+  assertEquals(provenDomain(top("mx.example.net; dkim=pass header.d=other.test; spf=pass smtp.mailfrom=other.test")), null);
+  assertEquals(provenDomain(top("mx.example.net; dkim=pass; spf=pass; dmarc=none header.from=example.com")), null);
+  assertEquals(provenDomain(top("mx.example.net; dmarc=fail header.from=example.com")), null);
+  assertEquals(provenDomain(top("mx.example.net; dmarc=pass")), null);
+  assertEquals(provenDomain(top("mx.example.net; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com")), null);
+  assertEquals(provenDomain(top("mx.example.net; dmarc=pass header.from=example.com header.from=other.test")), null);
+  assertEquals(provenDomain(top("mx.example.net; spf=pass (dmarc=pass header.from=example.com)")), null);
+  assertEquals(provenDomain(top("mx.example.net; spf=pass (a (b) dmarc=pass header.from=example.com)")), null);
+  assertEquals(provenDomain(top("mx.example.net; spf=pass ( dmarc=pass header.from=example.com")), null);
+  assertEquals(provenDomain(top('mx.example.net; spf=pass reason="x; dmarc=pass header.from=example.com"')), null);
+  assertEquals(provenDomain(top("mx.example.net; spf=pass smtp.mailfrom=a dmarc=pass header.from=example.com")), null);
+  assertEquals(provenDomain([...top("mx.example.net; spf=pass"), ...top("example.com; dmarc=pass header.from=example.com")]), null);
 });

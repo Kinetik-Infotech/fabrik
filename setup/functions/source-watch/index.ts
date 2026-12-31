@@ -6,7 +6,7 @@ import {
   attachments, category, examine, type Folder, folderPath, htmlText, line, logFailure, type Mailbox, readPart, Refusal, text, unwrap, using,
 } from "../_shared/imap.ts";
 import { ATTACHMENT_BYTES, intake } from "../_shared/intake.ts";
-import { domainOf, headersOf, type SuspectReason, suspectReasons, senderProven } from "../_shared/suspect.ts";
+import { domainOf, headersOf, type SuspectReason, suspectReasons, provenDomain } from "../_shared/suspect.ts";
 import { httpsGet } from "../_shared/https.ts";
 import { eventRows, feedUrlProblem, MAX_FEED_BYTES, normaliseFeedUrl } from "../_shared/ical/feed.ts";
 import { importFromIcal, repliesOf } from "../_shared/ical/calendar.ts";
@@ -250,7 +250,7 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
   const rows: Record<string, unknown>[] = [];
   const parts = new Map<number, Map<string, string>>();
   const suspect = new Map<string, SuspectReason[]>();
-  const proven = new Set<string>();
+  const proven = new Map<string, string>();
   const wroteTo = new Set<string>();
   const asked = { uid: true, flags: true, envelope: true, internalDate: true, bodyStructure: true, source: { start: 0, maxLength: LIMITS.sourceBytes } };
   for await (const m of client.fetch(take, asked, { uid: true })) {
@@ -262,7 +262,8 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       body = clip(text(parsed.text?.trim() || htmlText(String(parsed.html || ""))), LIMITS.textBytes);
       if (folder === "inbox") {
         const headers = headersOf(parsed.headerLines);
-        if (senderProven(headers)) proven.add(key);
+        const passed = provenDomain(headers);
+        if (passed) proven.set(key, passed);
         const reasons = suspectReasons({
           headers, flags: m.flags, from: addressesOf(parsed.from)[0] ?? m.envelope?.from?.[0]?.address,
           replyTo: addressesOf(parsed.replyTo), html: typeof parsed.html === "string" ? parsed.html : null,
@@ -310,15 +311,15 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
 const REPLY_BYTES = 256 * 1024;
 
 async function takeReplies(sql: postgres.Sql, client: ImapFlow, rows: Record<string, unknown>[], parts: Map<number, Map<string, string>>,
-  suspect: Map<string, SuspectReason[]>, proven: Set<string>, mail: MailCtx): Promise<number> {
+  suspect: Map<string, SuspectReason[]>, proven: Map<string, string>, mail: MailCtx): Promise<number> {
   if (!mail.address) return 0;
   let changed = 0;
   for (const row of rows) {
-    if (suspect.has(String(row.key)) || !proven.has(String(row.key))) continue;
+    if (suspect.has(String(row.key))) continue;
     const fromText = String(row.from ?? "").toLowerCase();
     const bracketed = [...fromText.matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]);
     const from = bracketed.length ? bracketed : [...fromText.matchAll(/[^\s,<>"]+@[^\s,<>"]+/g)].map((m) => m[0]);
-    if (from.length !== 1) continue;
+    if (from.length !== 1 || domainOf(from[0]) !== proven.get(String(row.key))) continue;
     for (const att of (row.attachments as { part?: string; mime_type: string }[]) ?? []) {
       if (att.mime_type !== "text/calendar" || !att.part) continue;
       try {
