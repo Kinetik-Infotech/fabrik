@@ -413,10 +413,11 @@ function splitOptions(argv, named = []) {
 export async function listenCommand(argv, cwd = process.cwd(), home = homedir(), say = () => {}) {
   const { sign, words } = splitOptions(argv);
   const [kind, id, moves] = words;
-  const counted = moves === undefined || (kind === "chess" && /^\d{1,4}$/.test(moves));
+  const counted = moves === undefined || (kind === "chess" && /^\d{1,4}(-\d{1,3})?$/.test(moves));
   if (words.length < 2 || words.length > 3 || !counted || !["chess", "poker"].includes(kind) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error(LISTEN_USAGE);
   const { call, connector } = signedInTools(sign, LISTEN_USAGE, cwd, home);
-  return listen({ kind, id, call, connector, say, ...(moves === undefined ? {} : { known: Number(moves) }) });
+  const [known, sides] = (moves ?? "").split("-").map(Number);
+  return listen({ kind, id, call, connector, say, ...(moves === undefined ? {} : { known, sides }) });
 }
 
 export async function queryCommand(argv, cwd = process.cwd(), home = homedir()) {

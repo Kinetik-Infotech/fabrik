@@ -38,8 +38,9 @@ export type ChessState = {
   status: "playing" | "checkmate" | "stalemate" | "draw" | "resigned" | "time" | "waiting" | "answered";
   result?: "1-0" | "0-1" | "1/2-1/2"; draw_reason?: string; clock?: Clock; training?: boolean;
   moves: MoveEntry[]; side_lines: { from_ply: number; from_fen: string; taken_back_at: string; moves: MoveEntry[] }[]; hints: number[]; lesson?: Lesson;
-  claude_turn?: ClaudeTurn;
+  claude_turn?: ClaudeTurn; told?: Told;
 };
+export type Told = { moves: number; sides: number; status: string };
 export type Clock = { base_s: number; increment_s: number; white_ms: number; black_ms: number; turn_started_at: string | null; ply: number };
 type GameRecord = { record_id: string; version_id: string; version_number: number; title: string; payload: Record<string, any>; chess: ChessState };
 
@@ -98,6 +99,7 @@ const storedState = z.object({
   claude_turn: z.object({ ply: z.number().int().min(1).max(2000), advice_uci: z.string().regex(UCI), ready_at: z.string().max(40),
     think_ms: z.number().int().min(0).max(THINK_MOST_MS).optional() }).optional(),
   training: z.boolean().optional(),
+  told: z.object({ moves: z.number().int().min(0).max(2000), sides: z.number().int().min(0).max(500), status: z.string().max(20) }).optional(),
 });
 
 function replayed(board: any, moves: z.infer<typeof storedMove>[], firstPly: number): MoveEntry[] | null {
@@ -187,7 +189,8 @@ export function thinkMs(s: ChessState, now: number, chance = Math.random()): num
   return Math.round(Math.max(0, Math.min(whole, THINK_MOST_MS, claude / 6) - ANSWER_MS));
 }
 export const offerStands = (s: ChessState) => !!s.training && !!s.claude_turn && !!s.moves[s.moves.length - 1]?.mark;
-export const thinkLeft = (s: ChessState, now: number) => s.claude_turn ? Math.max(0, Date.parse(s.claude_turn.ready_at) + (s.claude_turn.think_ms ?? 0) - now) : 0;
+const dueAt = (s: ChessState) => s.claude_turn ? Date.parse(s.claude_turn.ready_at) + (s.claude_turn.think_ms ?? 0) : 0;
+export const thinkLeft = (s: ChessState, now: number) => Math.max(0, dueAt(s) - now);
 export function clockMoved(s: ChessState, now: number): Clock | null | undefined {
   const c = s.clock;
   if (!c) return undefined;
@@ -297,6 +300,16 @@ export function summaryOf(s: ChessState): string {
   return `Chess ${s.training ? "training " : ""}game against Claude at ${levelOf(s.rating)}, rated ${s.rating}. The person plays ${s.person_colour}. ${moves} move${moves === 1 ? "" : "s"}. ${end}`;
 }
 
+async function savedVersion(ctx: Ctx, rec: { record_id: string; version_id: string }, reason: string | undefined, fields: Record<string, unknown>): Promise<any | null> {
+  const change = await ctx.fabrik.rpc("fabrik_change_record", { p_record: rec.record_id, p_reason: reason, p_fields: fields, p_title: null, p_preview: true });
+  const saved = change.error || change.data?.refused === true ? change
+    : await ctx.fabrik.rpc("fabrik_save_version", { p_request: { ...change.data.request, expected_previous_version_id: rec.version_id }, p_authorisation_id: change.data.authorisation_id ?? null });
+  if (saved.error && ANOTHER_SAVE.test(saved.error.message)) { await afterAnotherSave(); return null; }
+  if (saved.error) throw new Error(saved.error.message);
+  if (saved.data?.refused === true) throw new Error(String(saved.data.problem ?? "fabrik refused the save."));
+  return saved.data ?? {};
+}
+
 async function saveGame(ctx: Ctx, id: string, reason: string, change: (g: GameRecord) => ChessState | string, props?: (g: GameRecord) => Record<string, unknown>): Promise<{ game: GameRecord } | string> {
   for (let attempt = 0; attempt < SAVE_TRIES; attempt++) {
     const g = await readGame(ctx, id);
@@ -304,18 +317,9 @@ async function saveGame(ctx: Ctx, id: string, reason: string, change: (g: GameRe
     const next = change(g);
     if (typeof next === "string") return next;
     const fields = { summary: summaryOf(next), properties: { ...(g.payload.properties ?? {}), ...(props?.(g) ?? {}), chess: next } };
-    let preview: any;
-    try { preview = await rpcOf(ctx, "fabrik_change_record", { p_record: g.record_id, p_reason: reason, p_fields: fields, p_title: null, p_preview: true }); }
-    catch (err) {
-      if (ANOTHER_SAVE.test((err as Error).message)) { await afterAnotherSave(); continue; }
-      return (err as Error).message;
-    }
-    const request = { ...preview.request, expected_previous_version_id: g.version_id };
-    const { data, error } = await ctx.fabrik.rpc("fabrik_save_version", { p_request: request, p_authorisation_id: preview.authorisation_id ?? null });
-    if (error && ANOTHER_SAVE.test(error.message)) { await afterAnotherSave(); continue; }
-    if (error) return error.message;
-    if (data?.refused === true) return String(data.problem ?? "fabrik refused the save.");
-    return { game: { ...g, version_id: data?.version_id ?? g.version_id, version_number: data?.version_number ?? g.version_number + 1, chess: next } };
+    let data: any;
+    try { data = await savedVersion(ctx, g, reason, fields); } catch (err) { return (err as Error).message; }
+    if (data) return { game: { ...g, version_id: data.version_id ?? g.version_id, version_number: data.version_number ?? g.version_number + 1, chess: next } };
   }
   return "The game kept changing while this move was saved. Try the move again.";
 }
@@ -418,12 +422,7 @@ async function progressOf(ctx: Ctx, reason?: string, change?: (p: Progress) => P
       });
       return next;
     }
-    const preview = await rpcOf(ctx, "fabrik_change_record", { p_record: rec.record_id, p_reason: reason, p_fields: fields, p_title: null, p_preview: true });
-    const { data, error } = await ctx.fabrik.rpc("fabrik_save_version", { p_request: { ...preview.request, expected_previous_version_id: rec.version_id }, p_authorisation_id: preview.authorisation_id ?? null });
-    if (error && ANOTHER_SAVE.test(error.message)) { await afterAnotherSave(); continue; }
-    if (error) throw new Error(error.message);
-    if (data?.refused === true) throw new Error(String(data.problem ?? "fabrik refused the save."));
-    return next;
+    if (await savedVersion(ctx, rec, reason, fields)) return next;
   }
   throw new Error("Your chess progress kept changing while it was saved. Try again.");
 }
@@ -473,12 +472,7 @@ async function notesOf(ctx: Ctx, reason?: string, change?: (p: Progress, n: Note
     const next = change(progress, notes);
     if (typeof next === "string") return next;
     const fields = { summary: progressSummary(next.progress), properties: { ...(rec.payload?.properties ?? {}), chess_progress: next.progress, chess_opponent: next.notes } };
-    const preview = await rpcOf(ctx, "fabrik_change_record", { p_record: rec.record_id, p_reason: reason, p_fields: fields, p_title: null, p_preview: true });
-    const { data, error } = await ctx.fabrik.rpc("fabrik_save_version", { p_request: { ...preview.request, expected_previous_version_id: rec.version_id }, p_authorisation_id: preview.authorisation_id ?? null });
-    if (error && ANOTHER_SAVE.test(error.message)) { await afterAnotherSave(); continue; }
-    if (error) return error.message;
-    if (data?.refused === true) return String(data.problem ?? "fabrik refused the save.");
-    return next;
+    if (await savedVersion(ctx, rec, reason, fields)) return next;
   }
   return "Your chess progress kept changing while it was saved. Try again.";
 }
@@ -554,7 +548,7 @@ const MATE_CP = 100_000;
 export function advantageOf(s: ChessState): { score: string | null; you_cp: number | null; who: "you" | "claude" | null; size: string; said: string } {
   if (s.status === "checkmate" && (s.result === "1-0" || s.result === "0-1")) {
     const won = (s.result === "1-0") === (s.person_colour === "white") ? "you" : "claude";
-    return { score: null, you_cp: null, who: won, size: "won", said: won === "you" ? "You won." : "Claude won." };
+    return { score: null, you_cp: null, who: won, size: "won", said: won === "you" ? "You won." : "I won." };
   }
   const scored = [...s.moves].reverse().find((m) => m.score_cp !== undefined || m.mate !== undefined);
   if (!scored) return { score: null, you_cp: null, who: null, size: "level", said: "The game is level." };
@@ -566,7 +560,7 @@ export function advantageOf(s: ChessState): { score: string | null; you_cp: numb
   const size = mate !== null || Math.abs(cp!) >= ADVANTAGE_CP[2] ? "winning" : who === null ? "level" : Math.abs(cp!) >= ADVANTAGE_CP[1] ? "ahead" : "slightly ahead";
   const pawns = cp === null ? 0 : Math.round(Math.abs(cp) / 10) / 10;
   const by = cp === null ? "" : `, by ${pawns.toFixed(1)} ${pawns > 1 ? "pawns" : pawns === 1 ? "pawn" : "of a pawn"}`;
-  const said = who === null ? "The game is level." : `${who === "you" ? "You're" : "Claude is"} ${size}${by}.`;
+  const said = who === null ? "The game is level." : `${who === "you" ? "You're" : "I'm"} ${size}${by}.`;
   return { score: mate !== null ? null : scoreText(scored), you_cp: cp, who, size, said };
 }
 
@@ -575,7 +569,7 @@ export function materialOf(board: any, colour: ChessState["person_colour"]): { y
   const sum = { w: 0, b: 0 };
   for (const rank of board.board() as ({ type: string; color: "w" | "b" } | null)[][]) for (const sq of rank) if (sq) sum[sq.color] += worth[sq.type];
   const you = colour === "white" ? sum.w : sum.b, claude = colour === "white" ? sum.b : sum.w, d = you - claude;
-  const said = d === 0 ? "Material is level." : `${d > 0 ? "You have" : "Claude has"} ${Math.abs(d)} ${Math.abs(d) === 1 ? "point" : "points"} more material.`;
+  const said = d === 0 ? "Material is level." : `${d > 0 ? "You have" : "I have"} ${Math.abs(d)} ${Math.abs(d) === 1 ? "point" : "points"} more material.`;
   return { you, claude, said };
 }
 
@@ -798,10 +792,10 @@ const OFFER_ACT = "It is a training game, and the person's last move was a serio
   "To take it back, call chess_move with take_back true. To play on, call chess_move with play_on true. They can also press Redo move or Play on on the card.";
 const CARD_CLOSED_SAY = "Open the chess board so I can move.";
 
-const WAIT_READ_MS = 1000, WAIT_MOST_S = 10, WAIT_USUAL_S = 5;
+const WAIT_READ_MS = 1000, WAIT_MOST_S = 10, WAIT_USUAL_S = 5, CLOSED_AFTER_MS = 4000;
 const QUIET_STOP_S = 120;
 async function movesAfter(ctx: Ctx, id: string, after: number, seconds: number, o: { offerTold?: boolean; unlessThinking?: boolean } = {}): Promise<{ g: GameRecord; waited_out: boolean; card_closed?: boolean } | string> {
-  const until = Date.now() + seconds * 1000, answerUntil = Date.now() + WAIT_MOST_S * 1000;
+  const began = Date.now(), until = began + seconds * 1000, answerUntil = began + WAIT_MOST_S * 1000;
   const scope = await privateScope(ctx);
   if (typeof scope === "string") return scope;
   let known: GameRecord | undefined;
@@ -815,7 +809,7 @@ async function movesAfter(ctx: Ctx, id: string, after: number, seconds: number, 
     if (finished(s) || s.moves.length < after || (s.moves.length > after && isClaudes(last)) || (offer && (!o.offerTold || s.moves.length > after))) return { g, waited_out: false };
     const stuck = turnOf(boardOf(s), s.person_colour) === "claude" && !offer && thinkLeft(s, Date.now()) === 0;
     if (o.unlessThinking && Date.now() + thinkLeft(s, Date.now()) > until) return { g, waited_out: true };
-    if (Date.now() + WAIT_READ_MS > (stuck ? Math.max(until, answerUntil) : until)) return { g, waited_out: true, ...(stuck ? { card_closed: true } : {}) };
+    if (Date.now() + WAIT_READ_MS > (stuck ? Math.max(until, answerUntil) : until)) return { g, waited_out: true, ...(stuck && Date.now() - Math.max(began, dueAt(s)) >= CLOSED_AFTER_MS ? { card_closed: true } : {}) };
     await new Promise((r) => setTimeout(r, WAIT_READ_MS));
   }
 }
@@ -910,7 +904,7 @@ const chessMove = tool({
   name: "chess_move",
   description: SKILL + "Play the person's move in their chess game or lesson as they said it, such as \"knight to f3\" given as Nf3: " +
     "it checks the move is legal and that it is the person's turn, and saves it. The card then scores it and plays your answer: " +
-    "in a game it waits up to 12 seconds for that and gives it in say, with the board, unless your thinking time lasts longer: chess_wait then gives it. " +
+    "in a game it waits up to 12 seconds for that and gives it in say, with the board, unless your thinking time lasts longer: chess_wait then gives it. When no answer comes, it gives card_closed true: ask the person to open the board. " +
     "take_back true takes back the person's last move and your answer after it, and keeps them as a side line. " +
     "play_on true keeps the person's marked move in a training game, and plays your answer. " +
     "resign true ends the game as the person's resignation. A move in a lesson is the person's answer, which the card judges.",
@@ -927,6 +921,7 @@ const chessMove = tool({
     try {
       let summary = "";
       const reason = a.move ? `Move ${a.move}, said by the person` : a.take_back ? "The person took a move back" : a.play_on ? "The person chose to play on in the training game" : "The person resigned";
+      const told = (s: ChessState): ChessState => ({ ...s, told: { moves: s.moves.length, sides: s.side_lines.length, status: s.status } });
       const saved = await saveGame(ctx, a.game_id, reason, (g) => {
         const s = g.chess;
         if (finished(s)) return `The ${s.kind} is over: ${s.status}${s.result ? `, ${s.result}` : ""}. Start a new game with show_chess.`;
@@ -935,37 +930,39 @@ const chessMove = tool({
           if (s.kind === "lesson") return "A lesson can't be resigned.";
           summary = "The person resigned.";
           const { claude_turn: _turn, ...rest } = s;
-          return { ...rest, status: "resigned", result: s.person_colour === "white" ? "0-1" : "1-0" };
+          return told({ ...rest, status: "resigned", result: s.person_colour === "white" ? "0-1" : "1-0" });
         }
         if (a.take_back) {
           const t = takenBack(s, Date.now());
           if (typeof t === "string") return t;
           summary = t.summary;
-          return t.state;
+          return told(t.state);
         }
-        if (a.play_on) { summary = "The person plays on."; return playedOn(s); }
+        if (a.play_on) { summary = "The person plays on."; const on = playedOn(s); return typeof on === "string" ? on : told(on); }
         if (turnOf(board, s.person_colour) !== "person") return "It is your turn, Claude's, not the person's, and the card plays your move by itself. Call chess_wait, which gives it.";
         if (s.kind === "lesson" && s.moves.length) return "The lesson is answered already.";
         const m = played(board, a.move!);
         if (typeof m === "string") return m;
         const clock = clockMoved(s, Date.now());
-        if (clock === null) { summary = `The person's time ran out before ${m.san}.`; return lostOnTime(s); }
+        if (clock === null) { summary = `The person's time ran out before ${m.san}.`; return told(lostOnTime(s)); }
         summary = `Played ${m.san}.`;
         const entry: MoveEntry = { ply: s.moves.length + 1, ...m, by: "claude_for_person" };
-        return { ...s, moves: [...s.moves, entry], ...(clock ? { clock } : {}), ...(s.kind === "lesson" ? {} : statusOf(board, s.kind)) };
+        const next: ChessState = { ...s, moves: [...s.moves, entry], ...(clock ? { clock } : {}), ...(s.kind === "lesson" ? {} : statusOf(board, s.kind)) };
+        return finished(next) ? told(next) : next;
       });
       if (typeof saved === "string") return refused(saved);
       const now = saved.game.chess, count = now.moves.length, after = a.play_on ? count - 1 : count;
       const got = a.move && now.kind === "game" && !finished(now) ? await movesAfter(ctx, saved.game.record_id, count, REPLY_WAIT_MS / 1000, { unlessThinking: true }) : null;
       const g = got && typeof got !== "string" ? got.g : saved.game, s = g.chess;
       const progress = s.kind === "game" && finished(s) ? await counted(ctx, g) : null;
-      const said = toldOf(s, after), again = `call chess_wait with game_id and after_ply ${s.moves.length}`;
-      return answer({ game_id: g.record_id, done: summary, ...said,
+      const said = toldOf(s, after), again = `call chess_wait with game_id and after_ply ${s.moves.length}`, closed = !!got && typeof got !== "string" && got.card_closed === true;
+      return answer({ game_id: g.record_id, done: summary, ...said, ...(closed ? { say: CARD_CLOSED_SAY, card_closed: true } : {}),
         ...(progress ? typeof progress === "string" ? { progress_problem: progress } : { progress: progressView(progress, 0), ...owedWords(progress) } : {}),
-        act: s.kind === "lesson" ? null : a.take_back && !finished(s) ? "Say what was taken back. It is the person's move." : said.act,
+        act: s.kind === "lesson" ? null : a.take_back && !finished(s) ? "Say what was taken back. It is the person's move." : closed ? "Say the words in say." : said.act,
         next: s.kind === "lesson" ? s.status === "waiting" ? "The card judges the answer. Read it with chess_game." : null
           : finished(s) ? null
           : s.moves.length < count ? `Moves were taken back since. Go by board, then ${again}.${LISTENING}`
+          : closed ? `Then ${again} once the person says the board is open, or when they speak.${LISTENING}`
           : s.moves.length === count && a.move && !offerStands(s) ? `Your answer isn't played yet: the card is still reading the position, or you are thinking. Say nothing about it, and ${again}, which gives it.${LISTENING}`
           : `Then ${again}, for the person's next move.${LISTENING}` });
     } catch (err) { return refused((err as Error).message); }

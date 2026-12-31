@@ -16,12 +16,12 @@ function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
-    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn"].map(take),
-    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
+    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "poll"].map(take),
+    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
   const sandbox = {
-    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, chosen: null, fresh: null,
+    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, chosen: null, fresh: null,
     board: { turn: () => (S.moves.length % 2 ? "b" : "w"), inCheck: () => false, fen: () => `fen after ${S.moves.length} moves`, move() {}, history: () => [{ color: "w", captured: "p" }, { color: "w", captured: "q" }, { color: "b" }], board: () => [[{ type: "k", color: "b", square: "e8" }], [{ type: "k", color: "w", square: "e1" }, { type: "p", color: "w", square: "e4" }]] },
     engineMove: (fen, rating) => { calls.push(["engineMove", fen, rating]); return Promise.resolve("e7e5"); },
     answer: () => ({ version_number: 4, count: 2, status: "playing", claude_turn: null, now: NOW, moves: [e5] }),
@@ -31,7 +31,7 @@ function cardParts(S) {
     analyse() { throw new Error("the position is scored already"); }, scoreAndSave() { throw new Error("the move is scored already"); },
   };
   sandbox.Date = class extends Date { static now() { return sandbox.clock; } };
-  vm.runInNewContext(`${code}\nObject.assign(this, { step, advance, tick, resync, stateLine, strayed, playOn, told });`, sandbox);
+  vm.runInNewContext(`${code}\nObject.assign(this, { step, advance, tick, resync, stateLine, strayed, playOn, told, poll });`, sandbox);
   sandbox.rebuild = () => {};
   return sandbox;
 }
@@ -78,6 +78,25 @@ test("a clash with another save is tried again by the card, and shows the person
   for (let i = 0; i < 5; i++) { card.tick(); await settled(); card.clock += 6000; }
   assert.equal(card.S.moves.length, 2);
   assert.deepEqual(card.said, []);
+});
+
+test("a poll that started before the last save is passed over, and one that finds moves taken back holds the board until the game is read again", async () => {
+  const late = cardParts(afterE4());
+  late.answer = () => ({ version_number: 2, count: 0, side_lines: 0, status: "playing", moves: [], claude_turn: null });
+  late.poll();
+  await settled();
+  assert.deepEqual([late.calls.length, late.S.moves.length, late.reports], [1, 1, []]);
+  const card = cardParts(afterE4());
+  let polls = 0;
+  card.answer = () => { if (++polls === 2) { assert.equal(card.busy, true, "no move can be made while the game is read again"); throw new Error("offline"); }
+    return { version_number: 5, count: 0, side_lines: 1, status: "playing", moves: [], claude_turn: null }; };
+  card.poll();
+  await settled();
+  assert.deepEqual([card.busy, polls, card.S.moves.length], [false, 2, 1]);
+  card.poll();
+  await settled();
+  assert.deepEqual([card.busy, card.S.moves.length], [false, 0]);
+  assert.match(card.reports.at(-1), /^Moves were taken back\. The board now, after 0 moves\./);
 });
 
 test("a move of the person's that never reached fabrik leaves the board, and the card asks for it again", async () => {
@@ -160,9 +179,24 @@ const board = fileURLToPath(new URL("../pages/board/", import.meta.url));
 const found = spawnSync("python3", ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(board)}); import page_check; print(page_check.browser() or "")`], { encoding: "utf-8" });
 const BROWSER = found.status === 0 && found.stdout.trim() ? found.stdout.trim() : null;
 
-test("the real card plays Claude's kept move once its time is up, through a clash the person never sees, and tells Claude the board", { skip: !BROWSER }, () => {
+function shownBy(shell, read) {
   const { kit, chess } = readCards(fileURLToPath(new URL("../cards/", import.meta.url)));
   const work = mkdtempSync(join(tmpdir(), "fabrik-chess-"));
+  const part = (page) => page.replaceAll("{{product}}", "fabrik").replace("<script>", "<script>/*own*/").split("<script>/*own*/");
+  const [kitHead, kitScript] = part(kit), [head, script] = part(chess);
+  writeFileSync(join(work, "page.html"), `<!doctype html><meta charset="utf-8">${kitHead}${head}<script>${shell}</script><script>(function () {\n${kitScript.replace("</script>", "")}\n${script.replace("</script>", "")}\n})();</script><script>${read}</script>`);
+  try {
+    const ran = spawnSync(BROWSER, ["--headless=new", "--mute-audio", "--disable-gpu", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${join(work, "profile")}`,
+      "--disable-features=MacAppCodeSignClone", "--virtual-time-budget=6000", "--dump-dom", `file://${join(work, "page.html")}`], { encoding: "utf-8", timeout: 60_000, maxBuffer: 1 << 26 });
+    const out = /<p id="out">(.*?)<\/p>/.exec(ran.stdout ?? "");
+    assert.ok(out, `Chrome wrote no result: status ${ran.status}, ${(ran.stderr ?? "").slice(-500)}`);
+    return JSON.parse(out[1]);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test("the real card plays Claude's kept move once its time is up, through a clash the person never sees, and tells Claude the board", { skip: !BROWSER }, () => {
   const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     moves: [{ ply: 1, uci: "e2e4", san: "e4", by: "person", score_cp: 30, lines: [{ uci: ["e7e5"], score_cp: 30 }] }] };
   const shell = `var heard = {}, reports = [], asked = 0; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
@@ -180,19 +214,35 @@ test("the real card plays Claude's kept move once its time is up, through a clas
       setTimeout(shown, 1500);
       setTimeout(function () { shown(); var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify([out, asked, reports[reports.length - 1]]); document.body.appendChild(p); }, 3500);
     }, 0);`;
-  const part = (page) => page.replaceAll("{{product}}", "fabrik").replace("<script>", "<script>/*own*/").split("<script>/*own*/");
-  const [kitHead, kitScript] = part(kit), [head, script] = part(chess);
-  writeFileSync(join(work, "page.html"), `<!doctype html><meta charset="utf-8">${kitHead}${head}<script>${shell}</script><script>(function () {\n${kitScript.replace("</script>", "")}\n${script.replace("</script>", "")}\n})();</script><script>${read}</script>`);
-  try {
-    const ran = spawnSync(BROWSER, ["--headless=new", "--disable-gpu", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${join(work, "profile")}`,
-      "--disable-features=MacAppCodeSignClone", "--virtual-time-budget=6000", "--dump-dom", `file://${join(work, "page.html")}`], { encoding: "utf-8", timeout: 60_000, maxBuffer: 1 << 26 });
-    const out = /<p id="out">(.*?)<\/p>/.exec(ran.stdout ?? "");
-    assert.ok(out, `Chrome wrote no result: status ${ran.status}, ${(ran.stderr ?? "").slice(-500)}`);
-    const [states, asked, told] = JSON.parse(out[1]);
-    assert.deepEqual(states, [["Claude is thinking…", false], ["Claude is thinking…", false], ["Claude played pawn to e5. Your move.", false]]);
-    assert.equal(asked, 2);
-    assert.match(told, /The person played pawn to e4\. Claude played pawn to e5\. The board now, after 2 moves\. White: .*pawn e4.* Black: .*pawn e5.*Taken from White: nothing\. Taken from Black: nothing\. It is the person's move\./);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
+  const [states, asked, told] = shownBy(shell, read);
+  assert.deepEqual(states, [["Claude is thinking…", false], ["Claude is thinking…", false], ["Claude played pawn to e5. Your move.", false]]);
+  assert.equal(asked, 2);
+  assert.match(told, /The person played pawn to e4\. Claude played pawn to e5\. The board now, after 2 moves\. White: .*pawn e4.* Black: .*pawn e5.*Taken from White: nothing\. Taken from Black: nothing\. It is the person's move\./);
+});
+
+test("the real card reads the whole game again when its moves were taken back and others played while it was hidden, and shows a lead no capture gave", { skip: !BROWSER }, () => {
+  const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+  const movesOf = (...ucis) => ucis.map(([uci, san], i) => ({ ply: i + 1, uci, san, by: i % 2 ? "claude" : "person", score_cp: 0, lines: [] }));
+  const before = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: START, side_lines: [], moves: movesOf(["e2e4", "e4"], ["e7e5", "e5"], ["g1f3", "Nf3"], ["b8c6", "Nc6"]) };
+  const now = movesOf(["e2e4", "e4"], ["e7e5", "e5"], ["d2d4", "d4"], ["e5d4", "exd4"], ["c2c3", "c3"], ["d4c3", "dxc3"]);
+  const queened = { ...before, start_fen: "4k3/P7/8/8/8/8/8/4K3 w - - 0 1", moves: movesOf(["a7a8q", "a8=Q+"], ["e8e7", "Ke7"]) };
+  const shell = `var heard = {}, reports = [], over = false; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+    call: function (tool, args) { if (tool !== "card_chess_poll" || args.game_id !== "g1") return new Promise(function () {});
+      return Promise.resolve({ structuredContent: { count: 6, version_number: over ? 10 : 9, side_lines: 1, status: over ? "resigned" : "playing", result: over ? "0-1" : undefined, now: Date.now(), claude_turn: null, moves: ${JSON.stringify(now)}.slice(args.since_ply) } }); } };`;
+  const showing = `var out = [];
+    function show(id, game, version) { heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: id, version_number: version, game: game, progress: { level: "Automatic", rating: 800 }, now: Date.now() } } }); }
+    function shown() { out.push([document.getElementById("cb-state").textContent, document.getElementById("cb-taken-you").textContent.trim(), document.getElementById("cb-taken-claude").textContent.trim(), document.getElementById("cb-taken-claude").getAttribute("aria-label"), reports[reports.length - 1]]); }
+    function finish() { shown(); var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p); }`;
+  const [replayed, ended] = shownBy(shell, `${showing}
+    setTimeout(function () {
+      show("g1", ${JSON.stringify(before)}, 3);
+      setTimeout(function () { shown(); over = true; }, 2500);
+      setTimeout(finish, 4500);
+    }, 0);`);
+  const [promoted] = shownBy(shell, `${showing} setTimeout(function () { show("g2", ${JSON.stringify(queened)}, 3); finish(); }, 0);`);
+  assert.deepEqual(replayed.slice(0, 4), ["Claude played pawn takes c3. Your move.", "", "+2", "Claude has taken pawn, pawn, and is ahead by 2 points"]);
+  assert.match(replayed[4], /Moves were taken back\. The board now, after 6 moves\./);
+  assert.equal(ended[0], "Game over. You resigned. Claude won.", "the rating from before the game ended is not shown as the new one");
+  assert.match(ended[4], /The game is over\.$/);
+  assert.equal(promoted[1], "+9");
 });

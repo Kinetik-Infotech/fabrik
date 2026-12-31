@@ -32,7 +32,7 @@ The person may ask about a move that wasn't played, such as "what if I play bish
   5. Says in one line what the card shows. In a game in play, it then listens for the person's moves, as section 4 says.
 - **Evidence:** the game's record, and `game_id` in the result.
 
-On a voice call, `show_chess` isn't among the agent's tools, so the agent can't open the board. It calls `chess_game` without `game_id` instead. When that gives a game with status `playing`, the agent carries on with it, as section 4 says. Otherwise it tells the person in one sentence to type "Let's play chess" in the chat to open the board, then carry on by voice. Claude's moves are played only while the card is open. When `chess_wait` gives `card_closed` true, the card isn't open, and the agent gives the same tip.
+On a voice call, `show_chess` isn't among the agent's tools, so the agent can't open the board. It calls `chess_game` without `game_id` instead. When that gives a game with status `playing`, the agent carries on with it, as section 4 says. Otherwise it tells the person in one sentence to type "Let's play chess" in the chat to open the board, then carry on by voice. Claude's moves are played only while the card is open. When `chess_wait` or `chess_move` gives `card_closed` true, the card isn't open, and the agent gives the same tip.
 
 ## 2. The chess clock
 
@@ -72,17 +72,17 @@ The person moves on the card by dragging a piece or by tapping it and then its s
   1. Calls `chess_move` with `game_id` and `move`, the move as the person said it, written in standard algebraic notation: `Nf3`, `exd5`, `O-O`.
   2. When `chess_move` refuses the move as illegal or ambiguous, says why in one line and asks again. It never picks another move for the person.
   3. Says `say`, which gives Claude's answer, such as "I played knight to f6." `chess_move` waits up to 12 seconds for the answer and gives `board` after it. It does what `act` says, then what `next` says.
-  4. When the answer isn't played yet, `next` says so. The card is still reading the position, or Claude is thinking. In Claude Code, with the listener running, the agent ends its turn, and the listener gives the answer. Elsewhere, it calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave.
+  4. When the result has `card_closed` true, no answer has come, since the board isn't open. The agent says `say`, which asks the person to open it, and does what `next` says. Otherwise, when the answer isn't played yet, `next` says so. The card is still reading the position, or Claude is thinking. In Claude Code, with the listener running, the agent ends its turn, and the listener gives the answer. Elsewhere, it calls `chess_wait` with `game_id` and `after_ply`, the `moves` count `chess_move` gave.
 - **Evidence:** the move in `chess_game`, with `by` `claude_for_person`.
 
 ### Listening in Claude Code
 
-In Claude Code, the agent doesn't call `chess_wait` over and over. It starts the listener once, right after `show_chess`, with the `Monitor` tool and `timeout_ms` 1800000. The command is the fabrik plugin's `listen`, with `chess`, the `game_id` and `moves`. `moves` is how many moves of the game the agent has already told the person about.
+In Claude Code, the agent doesn't call `chess_wait` over and over. It starts the listener once, right after `show_chess`, with the `Monitor` tool and `timeout_ms` 1800000. The command is the fabrik plugin's `listen`, with `chess`, the `game_id` and `moves`. `moves` is how many moves of the game the agent has already told the person about, such as `4`. A line that says to start the listener again gives its own count, such as `4-1`, which is 4 moves after 1 take-back.
 
   1. Ends its turn. The listener reads the game while the person plays, and each notice it prints starts the agent's next turn.
   2. A notice comes once Claude's answer is on the board. It gives both moves as said aloud, each side's pieces by square and the pieces taken. It gives the board row by row, who is ahead and the clock. In a training game it also gives `coaching`. The last lines say what to do. The agent does it, and ends its turn. It needs no other call to know the board.
-  3. While the listener runs, the agent never calls `chess_wait`.
-  4. On a line that says to start the listener again, starts it again with the count the line gives, and says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. The agent starts it again when the person next speaks.
+  3. While the listener runs, the agent never calls `chess_wait`. The listener doesn't repeat a take-back, a play-on, a resignation or an answer that `chess_move` has given the agent.
+  4. On a line that says to start the listener again, starts it again with the count exactly as the line gives it, and says nothing. The listener also stops when the game ends, or after 20 minutes with nothing played. The agent starts it again when the person next speaks.
   5. The listener reads one game. When the card says it shows another game, the agent stops the old game's listener with `TaskStop`, and starts one with the new `game_id`.
   6. When the session has no `Monitor` tool, or the listener didn't start, waits with `chess_wait` as below.
 

@@ -635,7 +635,7 @@ try {
   const matedRead = await game(v(await planted("chess_pat", fools, { status: "checkmate", result: "0-1" }))?.record_id);
   const pawnRead = await game(v(await planted("chess_pat", [scoredMove(1, "e2e4", "person", { score_cp: 98 })]))?.record_id);
   check("after a checkmate the score says who won, and a score that rounds to one pawn says pawn",
-    matedRead?.advantage?.said === "Claude won." && matedRead.advantage.who === "claude" && matedRead.advantage.score === null && matedRead.advantage.you_cp === null
+    matedRead?.advantage?.said === "I won." && matedRead.advantage.who === "claude" && matedRead.advantage.score === null && matedRead.advantage.you_cp === null
       && pawnRead?.advantage?.said === "You're slightly ahead, by 1.0 pawn.", { mated: matedRead?.advantage, pawn: pawnRead?.advantage });
   const { ADVANTAGE_CP } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const cardCp = /var ADVANTAGE_CP = \[([^\]]+)\]/.exec(Deno.readTextFileSync(new URL("../../plugins/fabrik/cards/chess.html", import.meta.url)))?.[1];
@@ -806,6 +806,46 @@ try {
   const afterTogether = await game(busyGame);
   check("the card's score and three pointings saved at the same moment are all kept, and none is refused as changed by another save",
     together.every((r) => !r.isError) && afterTogether?.moves?.[1]?.score_cp === 25, { said: together.map(textOf), move: afterTogether?.moves?.[1] });
+
+  const lone = v(await planted("chess_pat", []))?.record_id;
+  const almost = v(await planted("chess_pat", e4, { claude_turn: { ply: 2, advice_uci: "e7e5", ready_at: new Date(Date.now()).toISOString(), think_ms: 8000 } }))?.record_id;
+  const [closedMove, dueNow] = (await Promise.all([call("chess_move", { game_id: lone, move: "e4" }), call("chess_wait", { game_id: almost, after_ply: 1, seconds: 10 })])).map(v);
+  check("chess_move with the board closed asks the person to open it, and chess_wait doesn't when Claude's thinking time has only just passed",
+    closedMove?.card_closed === true && closedMove.say === "Open the chess board so I can move." && /once the person says the board is open/.test(closedMove.next ?? "")
+      && dueNow?.card_closed === undefined && dueNow?.say === "" && dueNow.waited_out === true, { closedMove, dueNow });
+
+  const e4e5Nf3 = [...e4e5, { ply: 3, uci: "g1f3", san: "x", fen_after: "x", by: "person" }, { ply: 4, uci: "b8c6", san: "x", fen_after: "x", by: "claude" }];
+  const saidGame = v(await planted("chess_pat", e4e5Nf3))?.record_id;
+  const onBack = listened("chess", saidGame, 5000, 4);
+  await new Promise((r) => setTimeout(r, 1500));
+  await call("chess_move", { game_id: saidGame, take_back: true });
+  const backHeard = await onBack, onEnd = listened("chess", saidGame, 5000, 2);
+  await new Promise((r) => setTimeout(r, 1500));
+  await call("chess_move", { game_id: saidGame, resign: true });
+  const endHeard = await onEnd;
+  const saidOnGame = v(await planted("chess_pat", [e4e5[0], { ...e4e5[1], score_cp: 0, lines: lines(["g1f3"]) }, { ply: 3, uci: "g2g4", san: "x", fen_after: "x", by: "person", mark: "blunder", score_cp: -300, lines: lines(["d7d5"]) }],
+    { training: true, claude_turn: { ply: 4, advice_uci: "d7d5", ready_at: new Date(Date.now()).toISOString(), think_ms: 0 } }))?.record_id;
+  await call("chess_move", { game_id: saidOnGame, play_on: true });
+  await card("card_chess_save", { game_id: saidOnGame, move: { ply: 4, uci: "d7d5", score_cp: -300, lines: lines(["a2a3"]) } });
+  const [onRecord] = await sql`select payload->'properties'->'chess'->'told' as told from fabrik.record_version where record_id = ${saidOnGame}::uuid order by change_no desc limit 1`;
+  check("the listener doesn't repeat a take-back or a resignation chess_move told Claude, and the game keeps that Claude was told of a play-on after the card scores the answer",
+    backHeard === null && endHeard === "This listener stopped. You have said how the chess game ended, so say nothing about it."
+      && JSON.stringify(onRecord?.told) === JSON.stringify({ moves: 4, sides: 0, status: "playing" }), { backHeard, endHeard, told: onRecord?.told });
+
+  const { CHESS_TOOLS } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  let previews = 0;
+  const clashing = { person: "x", fabrik: { rpc: (fn: string) => {
+    const data = fn === "fabrik_get_actor" ? { actor_id: "a" } : fn === "fabrik_get_scopes" ? { items: [{ scope_id: "s1", is_private: true, owner_actor_id: "a", code: "x" }] }
+      : fn === "fabrik_find_records" ? { items: [{ record_id: "r1" }] }
+      : fn === "fabrik_show_record" ? { record_id: "r1", version_id: "v1", scope_id: "s1", payload: { properties: { chess_progress: { version: 1, level: "Automatic", rating: 800, won: 0, lost: 0, drawn: 0, games: [] } } } } : { request: {} };
+    if (fn === "fabrik_change_record" && ++previews === 1) return Promise.resolve({ data: null, error: { message: "This record was changed by another save. Read it again, then save again." } });
+    return Promise.resolve({ data, error: null });
+  } } };
+  const clashed = await CHESS_TOOLS.find((t: { name: string }) => t.name === "chess_progress").run(clashing, { level: "Club" });
+  check("a level saved as another save changes the progress is saved again", !clashed.isError && previews === 2, { clashed, previews });
+
+  const behind = await game(v(await planted("chess_pat", [scoredMove(1, "e2e4", "person", { score_cp: 30 }), scoredMove(2, "d7d5", "claude", { score_cp: 40 }), scoredMove(3, "a2a3", "person", { score_cp: -120 }), scoredMove(4, "d5e4", "claude", { score_cp: -130 })]))?.record_id);
+  check("Claude's lead is said in the first person", behind?.advantage?.said === "I'm ahead, by 1.3 pawns." && behind.material?.said === "I have 1 point more material.", { a: behind?.advantage, m: behind?.material });
 
   const { levelOf } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const named = [400, 800, 1050, 1400, 1800, 2200, 3190].map(levelOf);
