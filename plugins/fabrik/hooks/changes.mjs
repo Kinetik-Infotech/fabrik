@@ -113,7 +113,8 @@ function placeOf(location) {
 }
 
 function eventActions(title, when, { moves, others }) {
-  const name = `${title.slice(0, 120).trim()} ${when}`;
+  const words = title.replace(/\S*@\S*/g, " ").replace(/["“”„«»`.!?;:]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80).trim();
+  const name = `“${words || "Untitled event"}” ${when}`;
   return [
     { label: "Prepare me", text: `Prepare me for ${name}.` },
     ...(moves ? [{ label: "Move it", text: `Move ${name} to another time.` }] : []),
@@ -121,7 +122,7 @@ function eventActions(title, when, { moves, others }) {
   ];
 }
 
-export function comingEvents(result, { occurrencesBetween, wallClock }) {
+export function comingEvents(result, { occurrencesBetween, wallClock }, deadline = undefined) {
   const now = Date.parse(result?.from), to = Date.parse(result?.to);
   if (!Array.isArray(result?.events) || !Number.isFinite(now) || !Number.isFinite(to)) return [];
   const calendars = Array.isArray(result.calendars) ? result.calendars : [];
@@ -131,7 +132,7 @@ export function comingEvents(result, { occurrencesBetween, wallClock }) {
   const movable = new Set(calendars.filter(c => c.changes).map(c => c.calendar_id));
   const isMine = p => mine.has(String(p?.email ?? "").toLowerCase());
   const today = wallClock(result.from, zone, true);
-  return occurrencesBetween(result.events, calendars, result.from, result.to).occurrences
+  return occurrencesBetween(result.events, calendars, result.from, result.to, undefined, deadline).occurrences
     .filter(o => !o.all_day && Date.parse(o.start) >= now && Date.parse(o.start) < to)
     .filter(o => !o.attendees.some(p => isMine(p) && String(p.partstat).toUpperCase() === "DECLINED"))
     .filter(o => !o.held.some(h => shown.has(eventKey({ ...h, starts_at: o.start }))))
@@ -147,7 +148,7 @@ export function comingEvents(result, { occurrencesBetween, wallClock }) {
           actions: eventActions(title, `${at.slice(0, 10) === today ? "today" : "tomorrow"} at ${at.slice(11, 16)}`,
             { moves: o.held.some(h => movable.has(h.calendar_id)), others: people.length > 0 }),
         },
-        held: o.held.map(h => ({ ...h, starts_at: o.start })),
+        held: o.held.map(h => ({ event_id: h.event_id, starts_at: o.start })),
       };
     });
 }
@@ -205,7 +206,7 @@ export async function run(input, { env = process.env, call = null, limitMs = LIM
     watchOn(env) ? inTime(() => caller("fabrik_queue_due_pulls", { p_limit: 20 }), left()) : null,
     inTime(async () => {
       const coming = await caller("fabrik_coming_events", {});
-      return coming?.events?.length ? comingEvents(coming, await import("../cli/lib/events.mjs")) : null;
+      return coming?.events?.length ? comingEvents(coming, await import("../cli/lib/events.mjs"), Date.now() + left() / 2) : null;
     }, left()),
   ]);
   return output(changed, waiting, pulls, events);

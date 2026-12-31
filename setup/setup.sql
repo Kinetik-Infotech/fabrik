@@ -16001,7 +16001,7 @@ revoke all on fabrik_private.event_notice from public, anon, authenticated;
 create index if not exists calendar_event_change_idx on fabrik.calendar_event(calendar_id,recurrence_id) where recurrence_id is not null;
 
 create or replace function fabrik.fabrik_coming_events() returns jsonb
-language plpgsql stable security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
+language plpgsql stable security definer set search_path=pg_catalog set enable_seqscan to off set enable_bitmapscan to off set "TimeZone" to 'UTC' as $$
 declare a fabrik.actor; lo timestamptz:=now(); hi timestamptz:=now()+interval '60 minutes'; cals uuid[]; changeable uuid[];
  singles jsonb; series jsonb; found_series integer; past text;
 begin
@@ -16051,13 +16051,13 @@ begin
  perform fabrik_private.lock_writes();
  a:=fabrik_private.current_actor();
  if jsonb_typeof(p_events) is distinct from 'array' or jsonb_array_length(p_events)>50 then
-  raise exception 'Give a list of up to 50 events, each with calendar_id, uid and starts_at' using errcode='22023';
+  raise exception 'Give a list of up to 50 events, each with event_id and starts_at' using errcode='22023';
  end if;
  insert into fabrik_private.event_notice(actor_id, calendar_id, uid, starts_at)
  select distinct a.actor_id, e.calendar_id, e.uid, x.starts_at
- from jsonb_to_recordset(p_events) x(calendar_id uuid, uid text, starts_at timestamptz)
- join fabrik.calendar_event e on e.calendar_id=x.calendar_id and e.uid=x.uid and e.recurrence_id is null and e.deleted_at is null
- where x.starts_at is not null and x.calendar_id in (select fabrik_private.readable_calendars())
+ from jsonb_to_recordset(p_events) x(event_id uuid, starts_at timestamptz)
+ join fabrik.calendar_event e on e.event_id=x.event_id and e.deleted_at is null
+ where x.starts_at is not null and e.calendar_id in (select fabrik_private.readable_calendars())
  on conflict do nothing;
  get diagnostics marked=row_count;
  delete from fabrik_private.event_notice n where n.actor_id=a.actor_id and n.starts_at in (

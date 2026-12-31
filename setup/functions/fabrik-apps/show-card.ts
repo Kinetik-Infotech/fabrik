@@ -104,6 +104,12 @@ function newItemsMissing(d: Loose): string[] {
 }
 
 export const EVENTS_MOST = 5;
+const EVENT_NAMED = String.raw`“[^“”"\r\n@.!?;:]{1,80}” (?:today|tomorrow) at \d{2}:\d{2}`;
+const EVENT_ASKS: Record<string, RegExp> = {
+  "Prepare me": new RegExp(`^Prepare me for ${EVENT_NAMED}\\.$`),
+  "Move it": new RegExp(`^Move ${EVENT_NAMED} to another time\\.$`),
+  "Draft a message": new RegExp(`^Draft a message to the other people in ${EVENT_NAMED}\\.$`),
+};
 
 function comingMissing(d: Loose): string[] {
   const missing: string[] = [];
@@ -118,7 +124,11 @@ function comingMissing(d: Loose): string[] {
     if (item.place !== undefined && item.place !== null && !filled(item.place)) missing.push(`${at}.place, text, or null`);
     if (!Array.isArray(item.people) || item.people.length > 3 || item.people.some((p: unknown) => !filled(p))) missing.push(`${at}.people, a list of up to 3 names, empty where there is none`);
     if (item.more_people !== undefined && (!Number.isInteger(item.more_people) || item.more_people < 0)) missing.push(`${at}.more_people, a count, or no more_people`);
-    missing.push(...actionsMissing(item, at));
+    const wrong = actionsMissing(item, at);
+    missing.push(...wrong);
+    if (!wrong.length) list(item.actions).forEach((a: Loose, k: number) => {
+      if (!Object.hasOwn(EVENT_ASKS, a.label) || !EVENT_ASKS[a.label].test(a.text)) missing.push(`${at}.actions[${k}], a button exactly as the hook gives it`);
+    });
   });
   return missing;
 }

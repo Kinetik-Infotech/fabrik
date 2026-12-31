@@ -31,7 +31,10 @@ export interface RRuleParseResult {
 
 const UNSUPPORTED = ["BYHOUR", "BYMINUTE", "BYSECOND", "BYWEEKNO", "BYYEARDAY"];
 
+const RULE_MOST = 2_000;
+
 export function parseRRule(value: string): RRuleParseResult {
+  if (value.length > RULE_MOST) return { parts: null, problem: `rule is longer than ${RULE_MOST} characters` };
   const raw: Record<string, string> = {};
   for (const piece of value.split(";")) {
     const eq = piece.indexOf("=");
@@ -67,7 +70,9 @@ export function parseRRule(value: string): RRuleParseResult {
     for (const token of raw.BYDAY.split(",").map((t) => t.trim()).filter((t) => t.length > 0)) {
       const m = token.toUpperCase().match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);
       if (!m) return { parts: null, problem: `rule has BYDAY=${token}, which is not a weekday` };
-      byday.push([m[1] ? Number.parseInt(m[1], 10) : 0, WEEKDAYS.indexOf(m[2] as (typeof WEEKDAYS)[number])]);
+      const nth = m[1] ? Number.parseInt(m[1], 10) : 0, weekday = WEEKDAYS.indexOf(m[2] as (typeof WEEKDAYS)[number]);
+      if (Math.abs(nth) > 53) return { parts: null, problem: `rule has BYDAY=${token}, which is not a week of the year` };
+      if (!byday.some(([n, w]) => n === nth && w === weekday)) byday.push([nth, weekday]);
     }
   }
 
@@ -77,7 +82,7 @@ export function parseRRule(value: string): RRuleParseResult {
     for (const token of raw[key].split(",").map((t) => t.trim()).filter((t) => t.length > 0)) {
       const n = Number.parseInt(token, 10);
       if (!Number.isFinite(n) || n === 0 || Math.abs(n) < lo || Math.abs(n) > hi) return null;
-      out.push(n);
+      if (!out.includes(n)) out.push(n);
     }
     return out;
   };
@@ -161,6 +166,7 @@ export interface ExpandOptions {
   to: string;
   zone: string | null;
   cap?: number;
+  deadline?: number;
 }
 
 export interface Occurrence {
@@ -242,6 +248,7 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   let period = 0;
 
   outer: while (period < MAX_PERIODS) {
+    if (opts.deadline !== undefined && Date.now() >= opts.deadline) return { occurrences: [], capped: false, problem: "working it out took too long" };
     const set = periodSet(parts, startCivil, period, dateOnly);
     period++;
 

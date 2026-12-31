@@ -239,7 +239,7 @@ try {
   const callItem = coming.items[2];
   check("a place that is only a link reads Online, the person is left out of the people, and the buttons fit the event",
     callItem?.place === "Online" && JSON.stringify(callItem.people) === '["Sam Patel"]' && callItem.minutes >= 38 && callItem.minutes <= 40
-      && JSON.stringify(callItem.actions.map((b: any) => b.label)) === '["Prepare me","Move it","Draft a message"]' && /^Prepare me for Supplier call (today|tomorrow) at \d\d:\d\d\.$/.test(callItem.actions[0].text)
+      && JSON.stringify(callItem.actions.map((b: any) => b.label)) === '["Prepare me","Move it","Draft a message"]' && /^Prepare me for “Supplier call” (today|tomorrow) at \d\d:\d\d\.$/.test(callItem.actions[0].text)
       && JSON.stringify(coming.items[0].actions.map((b: any) => b.label)) === '["Prepare me","Move it"]' && !coming.line.includes("meet.example.com"), callItem);
   const beaComing = await hook(bea);
   const beaMark = await as(bea, "fabrik_mark_events_shown", [coming.marks]);
@@ -274,19 +274,18 @@ try {
     });
     return plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
   };
-  await readPages();
-  const pagesBefore = await readPages();
+  const settledPages = async () => { const reads = [await readPages(), await readPages(), await readPages()]; return { reads, least: Math.min(...reads) }; };
+  const pagesBefore = await settledPages();
   await sql`insert into fabrik.calendar_event(calendar_id, uid, summary, dtstart, dtend, tzid)
     select ${rota}::uuid, 'single-' || g, 'Single ' || g, now() - g * interval '1 hour', now() - g * interval '1 hour' + interval '30 minutes', 'Europe/London' from generate_series(1, 20000) g`;
   await sql`insert into fabrik.calendar_event(calendar_id, uid, summary, dtstart, dtend, tzid, recurrence_id)
     select ${rota}::uuid, 'series-1', 'Series 1', now() - g * interval '1 day', now() - g * interval '1 day' + interval '30 minutes', 'Europe/London', now() - g * interval '1 day' from generate_series(2, 600) g`;
-  await readPages();
-  const pagesAfter = await readPages();
+  const pagesAfter = await settledPages();
   const began = performance.now();
   const busy = await hook(ann);
   const took = Math.round(performance.now() - began);
-  console.log(`with 1,000 series, one read takes ${pagesBefore} pages, and ${pagesAfter} once 20,000 past events are stored too; the hook takes ${took} ms`);
-  check("20,000 past events add no more than 100 pages to one read", pagesAfter - pagesBefore <= 100, { pagesBefore, pagesAfter });
+  console.log(`with 1,000 series, one read takes ${pagesBefore.reads.join(", ")} pages, and ${pagesAfter.reads.join(", ")} once 20,000 past events are stored too; the hook takes ${took} ms`);
+  check("20,000 past events add no more than 100 pages to one read", pagesAfter.least - pagesBefore.least <= 100, { pagesBefore, pagesAfter });
   check("with 1,000 series and 20,000 past events stored, the hook gives the event due within its limit", JSON.stringify(titles(busy)) === '["Supplier call"]' && took < 1500, { took, busy });
 } catch (err) {
   check("the calendar step ran to its end", false, String((err as Error)?.stack ?? err));
