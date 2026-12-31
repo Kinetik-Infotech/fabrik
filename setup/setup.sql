@@ -13405,6 +13405,7 @@ begin
    end if;
   end if;
  end if;
+ if rid is null and n.rrule is null and cardinality(n.rdate)=0 then n.exdate:='{}'; end if;
  if p_preview then
   if moving then
    begin

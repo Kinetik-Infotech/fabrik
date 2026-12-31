@@ -402,6 +402,9 @@ try {
     { dtstart: "2029-05-08T09:00", dtend: "2029-05-08T10:00", exdate: ["2029-05-15T09:00"] });
   check("a move drops an occurrence changed on its own that lands on a start the event now skips",
     repeatOntoSkip === "seen 0/1 saved 0/1; 05-15T09:00 gone s1 v2; 05-08T09:00 05-22T09:00 05-29T09:00 06-05T09:00 06-12T09:00", repeatOntoSkip);
+  const repeatSkipsGo = await repeatOnly("Stops with a skip", { ...repeatTwice, exdate: ["2029-04-04T09:00"] }, ["2029-04-09T09:00"], [], { rrule: "" });
+  const [{ skipsLeft }] = await sql`select cardinality(exdate)::int as "skipsLeft" from fabrik.calendar_event where summary = 'Stops with a skip' and recurrence_id is null`;
+  check("an event that no longer repeats keeps no skipped start", repeatSkipsGo.startsWith("seen 0/1 saved 0/1;") && repeatSkipsGo.endsWith("; 04-02T09:00") && skipsLeft === 0, { repeatSkipsGo, skipsLeft });
   {
     const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
     const make = async (e: Record<string, unknown>) => (await as(ann, "fabrik_event_save", [{ calendar: rota, tzid: "Europe/London", ...e }, false])).event.uid;
