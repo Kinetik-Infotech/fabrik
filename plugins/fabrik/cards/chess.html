@@ -6,7 +6,7 @@
 .cb-left { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px; max-width: 526px; }
 .cb-left.noscore { grid-template-columns: minmax(0, 1fr); max-width: 492px; }
 .cb-left.noscore .cb-gauge { display: none; }
-.cb-gauge { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 0; }
+.cb-gauge { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 42px 0; }
 .cb-gauge .cb-eval { flex: 1; width: 14px; margin: 0; }
 .cb-eval { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #2A2A2E; }
 .cb-eval i { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #FFFDF8; transition: height 600ms cubic-bezier(.2, .8, .3, 1); }
@@ -21,10 +21,12 @@
   background: transparent; color: var(--fk-accent-text, var(--fg)); cursor: pointer; }
 .cb-why:hover { background: var(--soft); }
 .cb-why.off { visibility: hidden; }
-.cb-board {
+.cb-board, .cb-taken {
   --cb-light: color-mix(in srgb, var(--fk-cream) 92%, var(--fk-blue));
   --cb-dark: color-mix(in srgb, var(--fk-blue) 62%, var(--fk-cream));
   --cb-w: #FFFDF8; --cb-k: var(--fk-navy);
+}
+.cb-board {
   --cb-move: light-dark(#E3A82B, #F0BE4C); --cb-pick: var(--fk-doing-ink);
   display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: 100%; aspect-ratio: 1; border: 1px solid var(--line);
   border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -58,7 +60,13 @@
 @keyframes cb-snap { 0% { opacity: 0; box-shadow: inset 0 0 0 14px var(--cb-move); } 60% { opacity: 1; } 100% { opacity: 1; box-shadow: inset 0 0 0 3px var(--cb-move); } }
 @media (prefers-reduced-motion: reduce) { .cb-sq.last.from::before, .cb-sq.fresh.from::before, .cb-sq.fresh.to::before, .cb-sq.target::after, .cb-sq.point::after, .cb-arrows g { animation: none; } }
 .cb-sq.check { box-shadow: inset 0 0 0 3px var(--danger, #c0392b); }
-.cb-frame { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; grid-template-rows: 16px auto 16px; grid-template-areas: ". t ." "l b r" ". f ."; min-width: 0; }
+.cb-frame { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; grid-template-rows: 26px 16px auto 16px 26px; grid-template-areas: ". c ." ". t ." "l b r" ". f ." ". y ."; min-width: 0; }
+.cb-taken { display: flex; align-items: center; min-width: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cb-taken.claude { grid-area: c; } .cb-taken.you { grid-area: y; }
+.cb-taken .cb-pc { flex: none; width: 24px; height: 24px; margin-left: -9px; cursor: default; }
+.cb-tray { display: flex; align-items: center; height: 24px; padding: 0 5px; border-radius: 6px; background: var(--cb-dark); }
+.cb-taken .cb-pc.first { margin-left: 0; }
+.cb-taken b { margin-left: 6px; font-weight: 600; }
 .cb-frame > .cb-board { grid-area: b; }
 .cb-files, .cb-ranks { display: grid; font: 600 11px/1 var(--fk-body-font); color: var(--muted); user-select: none; -webkit-user-select: none; }
 .cb-files { grid-template-columns: repeat(8, minmax(0, 1fr)); }
@@ -143,11 +151,13 @@
           <button type="button" class="cb-why" id="cb-why" title="Explain the score" aria-label="Explain the score"></button>
         </div>
         <div class="cb-frame">
+          <div class="cb-taken claude" id="cb-taken-claude" role="img"></div>
           <div class="cb-files top" id="cb-files-top" aria-hidden="true"></div>
           <div class="cb-ranks left" id="cb-ranks-left" aria-hidden="true"></div>
           <div class="cb-board" id="cb-board" role="grid" aria-label="Chess board"></div>
           <div class="cb-ranks right" id="cb-ranks-right" aria-hidden="true"></div>
           <div class="cb-files bottom" id="cb-files-bottom" aria-hidden="true"></div>
+          <div class="cb-taken you" id="cb-taken-you" role="img"></div>
         </div>
       </div>
       <div class="cb-side">
@@ -181,22 +191,16 @@ var BLUNDER_CP = 300, MISSED_CP = 200, GOOD_CP = 50;
 var MATE_CP = 100000;
 
 var PROGRESS = null, LEVELS = [];
-var GAME = null, S = null, PASS = "", VERSION = 0, board = null, busy = false, startLines = null, chosen = null, drag = null;
+var GAME = null, S = null, PASS = "", VERSION = 0, TAKE_BACKS = 0, board = null, busy = false, startLines = null, chosen = null, drag = null;
 var engine = null, engineReady = null, engineQueue = Promise.resolve(), listeners = [];
 
 function piecesOf(colour) { return colour === "white" ? "w" : "b"; }
 function personToMove() { return S && board.turn() === piecesOf(S.person_colour); }
 function over() { return S && ["playing", "waiting"].indexOf(S.status) < 0; }
 function isClaudes(m) { return !!m && (m.by === "claude" || m.by === "engine"); }
-var TURN_UNCLAIMED_MS = 15000, TURN_CLAIMED_MS = 60000;
 function turnNow() { var t = S && S.claude_turn; return t && t.ply === S.moves.length + 1 && !over() ? t : null; }
-function turnWaits() {
-  var t = turnNow();
-  if (!t || choosing()) return false;
-  var now = Date.now() + SKEW;
-  return t.claimed_at ? now - Date.parse(t.claimed_at) >= TURN_CLAIMED_MS : now - Date.parse(t.ready_at) - (t.think_ms || 0) >= TURN_UNCLAIMED_MS;
-}
-function choosing() { var t = turnNow(), last = S && S.moves[S.moves.length - 1]; return !!(t && S.training && !t.play_on && last && last.mark && !isClaudes(last)); }
+function replyDue() { var t = turnNow(); return !!t && !choosing() && Date.now() + SKEW >= Date.parse(t.ready_at) + (t.think_ms || 0); }
+function choosing() { var t = turnNow(), last = S && S.moves[S.moves.length - 1]; return !!(t && S.training && last && last.mark && !isClaudes(last)); }
 function rebuild() {
   board = new Chess(S.start_fen);
   S.moves.forEach(function (m) { board.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] }); });
@@ -222,8 +226,6 @@ function clockNow() {
 }
 function clockText(ms) { var t = Math.ceil(ms / 1000); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }
 function drawClocks() {
-  var turn = $("cb-turn");
-  if (turn && turn.hidden === turnWaits()) { turn.hidden = !turn.hidden; $("cb-first").classList.toggle("main", turn.hidden); $("cb-state").textContent = stateLine(); }
   var at = S && S.kind === "game" ? clockNow() : null;
   $("cb-clocks").hidden = !at;
   if (!at) return;
@@ -239,8 +241,8 @@ function drawClocks() {
     flagged = true;
     save({ flag: true }).then(function (r) {
       S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason; draw();
-      reported("card_chess_save", true, "Time ran out on the chess clock.", { game_id: GAME });
-    }, function () { flagged = false; return resync(); });
+      notify("card_chess_save", true, "Time ran out on the chess clock.");
+    }, function () { flagged = false; return resync().catch(function () {}); });
   }
 }
 
@@ -412,14 +414,30 @@ function entry(ply, uci, scored, mark) {
   if (mark) m.mark = mark;
   return m;
 }
+function unscored(m) { return !!m && !m.lines && m.score_cp === undefined && m.mate === undefined; }
+var SAVE_TRIES = 4;
+function saveMove(args, ply, uci, movedAt) {
+  var tries = 0, asked = GAME;
+  function go() {
+    if (movedAt) args.moved_ms_ago = Math.min(5000, Math.max(0, Date.now() - movedAt));
+    return save(args).catch(function (e) {
+      if (++tries >= SAVE_TRIES || GAME !== asked) throw e;
+      return pause(400 * tries).then(function () { return read("card_chess_poll", { game_id: GAME, since_ply: 0, pass: PASS }); }).then(function (r) {
+        var there = r.moves[ply - 1];
+        if (r.count === ply - 1 || (r.count === ply && there.uci === uci && unscored(there))) return go();
+        throw e;
+      }, function () { return go(); });
+    });
+  }
+  return go();
+}
 function scoreAndSave(ply, uci, colour, isPerson, movedAt) {
   return analyse(board.fen()).then(function (after) {
     var args = {}, before = linesBefore(ply);
-    if (movedAt) args.moved_ms_ago = Math.min(5000, Math.max(0, Date.now() - movedAt));
     var mark = isPerson && S.kind === "game" ? markOf(before, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
-    return save(args).then(function (r) {
+    return saveMove(args, ply, uci, movedAt).then(function (r) {
       if (r.count < ply) return resync();
       S.moves[ply - 1] = Object.assign({}, S.moves[ply - 1] || {}, r.last || {});
       S.status = r.status; S.result = r.result; if (r.lesson) S.lesson = r.lesson;
@@ -427,32 +445,100 @@ function scoreAndSave(ply, uci, colour, isPerson, movedAt) {
     });
   });
 }
+var MISSES_SHOWN = 5;
+var misses = { game: 0, poll: 0 }, restUntil = 0;
+function missed(kind, e) {
+  misses[kind]++;
+  if (misses[kind] >= MISSES_SHOWN) tell(String(e && e.message || e), true);
+}
+function landed(kind) {
+  if (misses[kind] >= MISSES_SHOWN) tell("");
+  misses[kind] = 0;
+}
 function advance() {
   if (busy || !S) return Promise.resolve();
   busy = true;
-  return step().then(function () { busy = false; draw(); }, function (e) { busy = false; draw(); tell(String(e && e.message || e), true); return resync(); });
+  return step().then(function () { landed("game"); }, function (e) {
+    missed("game", e);
+    restUntil = Date.now() + 1000 * Math.min(5, misses.game);
+    return resync().catch(function () {});
+  }).then(function () { busy = false; draw(); });
 }
+function owes() {
+  if (unscored(S.moves[S.moves.length - 1])) return true;
+  return S.kind === "game" && !over() && !personToMove() && !choosing() && (!turnNow() || replyDue());
+}
+function tick() {
+  drawClocks();
+  if (S && !busy && Date.now() >= restUntil && owes()) advance();
+}
+var PIECE_NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
+function lostBy(colour) {
+  return board.history({ verbose: true }).filter(function (m) { return m.captured && m.color !== colour; }).map(function (m) { return m.captured; })
+    .sort(function (a, b) { return "qrbnp".indexOf(a) - "qrbnp".indexOf(b); });
+}
+function named(pieces) { return pieces.map(function (t) { return PIECE_NAMES[t]; }).join(", ") || "nothing"; }
+function drawTaken() {
+  var mine = piecesOf(S.person_colour), theirs = mine === "w" ? "b" : "w", ahead = material(board).diff;
+  [["cb-taken-claude", mine, -ahead, "Claude has taken "], ["cb-taken-you", theirs, ahead, "You have taken "]].forEach(function (x) {
+    var lost = lostBy(x[1]);
+    $(x[0]).innerHTML = (!lost.length ? "" : '<span class="cb-tray">' + lost.map(function (t, i) { return '<span class="cb-pc' + (t === lost[i - 1] ? "" : " first") + '">' + (PIECES[x[1] + t.toUpperCase()] || "") + "</span>"; }).join("") + "</span>") + (x[2] > 0 ? "<b>+" + x[2] + "</b>" : "");
+    $(x[0]).setAttribute("aria-label", x[3] + named(lost) + (x[2] > 0 ? ", and is ahead by " + counted(x[2], "point") : ""));
+  });
+}
+function lastSaid() {
+  var last = S.moves.length - 1, from = last > 0 && isClaudes(S.moves[last]) && !isClaudes(S.moves[last - 1]) ? last - 1 : last;
+  return S.moves.slice(Math.max(0, from)).map(function (m) { return (isClaudes(m) ? "Claude" : "The person") + " played " + spoken(m.san) + "."; }).join(" ");
+}
+function told() {
+  var side = { w: [], b: [] };
+  board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) side[p.color].push(PIECE_NAMES[p.type] + " " + p.square); }); });
+  return ["The board now, after " + counted(S.moves.length, "move") + ". White: " + side.w.join(", ") + ". Black: " + side.b.join(", ") + ". Taken from White: " + named(lostBy("w")) + ". Taken from Black: " + named(lostBy("b")) + ".",
+    over() ? "The game is over." : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next."].join(" ");
+}
+function notify(action, done, said, ids) { return reported(action, done, said + (S.kind === "game" ? " " + told() : ""), Object.assign({ game_id: GAME }, ids)); }
+function shareBoard(said) { if (S.kind === "game") reported("a move", true, [said || lastSaid(), told()].filter(Boolean).join(" "), { game_id: GAME }); }
 function step() {
   var last = S.moves[S.moves.length - 1];
   if (!startLines && !over() && (!S.moves.length || (S.moves.length === 1 && !last.lines))) {
     tell("Claude is reading the position…", false, true);
     return analyse(S.start_fen).then(function (a) { startLines = a.lines; tell(""); return step(); });
   }
-  if (last && !last.lines && last.score_cp === undefined && last.mate === undefined) {
+  if (unscored(last)) {
     var colour = isClaudes(last) ? (S.person_colour === "white" ? "b" : "w") : piecesOf(S.person_colour);
     return scoreAndSave(last.ply, last.uci, colour, !isClaudes(last)).then(step);
   }
-  if (S.kind === "game" && !over() && !personToMove() && !turnNow()) {
-    var ply = S.moves.length + 1, asked = GAME;
-    return engineMove(board.fen(), S.rating).then(function (uci) {
-      if (!uci || uci === "(none)" || GAME !== asked || S.moves.length + 1 !== ply) return;
-      return read("card_chess_advice", { game_id: GAME, ply: ply, uci: uci, pass: PASS }).then(function (r) {
-        if (GAME !== asked) return;
-        VERSION = r.version_number; S.claude_turn = r.claude_turn || undefined; tookClock(r);
+  if (S.kind === "game" && !over() && !personToMove() && !choosing()) {
+    var ply = S.moves.length + 1, asked = GAME, kept = !!turnNow();
+    if (kept && !replyDue()) return Promise.resolve();
+    return (kept ? Promise.resolve() : engineMove(board.fen(), S.rating)).then(function (uci) {
+      if (GAME !== asked || S.moves.length + 1 !== ply || (!kept && (!uci || uci === "(none)"))) return;
+      return read("card_chess_reply", Object.assign({ game_id: GAME, ply: ply, pass: PASS }, kept ? {} : { uci: uci })).then(function (r) {
+        return GAME === asked ? replied(r) : undefined;
       });
     });
   }
   return Promise.resolve();
+}
+function rewound(r) { return r.count < S.moves.length || (r.side_lines !== undefined && r.side_lines !== TAKE_BACKS); }
+function arrived(r) {
+  var uci = null, ended = !over();
+  r.moves.forEach(function (m) { if (m.ply === S.moves.length + 1) { S.moves.push(m); board.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] }); uci = m.uci; } });
+  VERSION = r.version_number; S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason;
+  if (r.rating) S.rating = r.rating;
+  if (r.lesson) S.lesson = r.lesson;
+  ended = ended && over();
+  if (r.progress || ended) PROGRESS = r.progress || null;
+  S.claude_turn = r.claude_turn || undefined;
+  tookClock(r);
+  if (uci) { VIEW = null; note(""); chosen = null; }
+  fresh = uci; draw();
+  if (uci || ended || choosing()) shareBoard();
+  return uci ? slide(uci) : Promise.resolve();
+}
+function replied(r) {
+  if (rewound(r)) return resync();
+  return arrived(r).then(function () { return r.moves.length ? step() : undefined; });
 }
 function tryMove(from, to) {
   if (busy || over() || !personToMove() || (S.kind === "lesson" && S.moves.length)) return false;
@@ -460,26 +546,31 @@ function tryMove(from, to) {
   try { m = board.move({ from: from, to: to, promotion: "q" }); } catch (e) { m = null; }
   if (!m) return false;
   var uci = m.from + m.to + (m.promotion || ""), colour = m.color;
-  S.moves.push({ ply: S.moves.length + 1, uci: uci, san: m.san, by: "person", fen_after: board.fen() });
+  var ply = S.moves.length + 1;
+  S.moves.push({ ply: ply, uci: uci, san: m.san, by: "person", fen_after: board.fen() });
   chosen = null; busy = true; fresh = uci; tell(""); hinted = null;
   VIEW = null; note("");
   var movedAt = movedLocal = Date.now();
   $("cb-board").style.setProperty("--cb-slide", "0ms");
   draw();
   $("cb-state").textContent = "Claude is looking at your move…";
-  pause(FRAME_MS).then(function () { return scoreAndSave(S.moves.length, uci, colour, true, movedAt); }).then(function () { busy = false; return advance(); }, function (e) {
-    busy = false; tell(String(e && e.message || e), true); return resync();
+  pause(FRAME_MS).then(function () { return scoreAndSave(ply, uci, colour, true, movedAt); }).then(function () { shareBoard(); busy = false; return advance(); }, function () {
+    return resync().catch(function () {}).then(function () { busy = false; draw(); return advance(); });
   });
   return true;
 }
 function resync() {
-  var asked = GAME;
+  var asked = GAME, held = S.moves[S.moves.length - 1];
+  if (held && (held.by !== "person" || !unscored(held))) held = null;
   return read("card_chess_poll", { game_id: GAME, since_ply: 0, pass: PASS }).then(function (r) {
     if (r.pass) PASS = r.pass;
     if (GAME !== asked) return;
-    S.moves = r.moves; S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason; if (r.lesson) S.lesson = r.lesson; if (r.rating) S.rating = r.rating; VERSION = r.version_number;
+    var there = held && r.moves[held.ply - 1], playing = !over();
+    S.moves = r.moves; S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason; if (r.lesson) S.lesson = r.lesson; if (r.rating) S.rating = r.rating; VERSION = r.version_number; TAKE_BACKS = r.side_lines || 0;
+    if (playing && over()) PROGRESS = null;
     S.claude_turn = r.claude_turn || undefined;
     tookClock(r); rebuild(); draw();
+    if (held && !over() && (!there || there.uci !== held.uci)) tell("Your move wasn't saved. Make it again.");
   });
 }
 var POINTED = null, pointedId = null, pointTimer = null, POINT_MS = 60000;
@@ -506,24 +597,18 @@ function poll() {
   if (busy || !GAME || document.visibilityState !== "visible") return;
   var asked = GAME;
   read("card_chess_poll", { game_id: GAME, since_ply: S.moves.length, pass: PASS }).then(function (r) {
+    landed("poll");
     if (r.pass) PASS = r.pass;
-    if (busy || GAME !== asked) return;
+    if (busy || GAME !== asked || r.version_number < VERSION) return;
     tookClock(r);
-    if (r.count < S.moves.length || r.version_number < VERSION) return resync().then(advance);
-    if (r.version_number === VERSION && r.count === S.moves.length) { if (pointAt(r.pointed)) drawBoard(); return; }
-    VERSION = r.version_number;
-    if (r.rating) S.rating = r.rating;
-    var arrived = null;
-    r.moves.forEach(function (m) { if (m.ply > S.moves.length) { S.moves.push(m); board.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] }); arrived = m.uci; } });
-    var before = S.status;
-    S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason; if (r.lesson) S.lesson = r.lesson;
-    S.claude_turn = r.claude_turn || undefined;
-    pointAt(r.pointed);
-    if (arrived) { VIEW = null; note(""); }
-    fresh = arrived; draw();
-    var settled = arrived ? slide(arrived) : Promise.resolve();
-    if (before !== S.status || r.moves.length) { busy = true; settled.then(function () { busy = false; advance(); }); }
-  }, function (e) { tell(String(e && e.message || e), true); });
+    if (!rewound(r) && r.version_number === VERSION && r.count === S.moves.length) { if (pointAt(r.pointed)) drawBoard(); return; }
+    busy = true;
+    return Promise.resolve(r).then(function () {
+      if (rewound(r)) return resync().then(function () { shareBoard("Moves were taken back."); });
+      pointAt(r.pointed);
+      return arrived(r);
+    }).then(function () { busy = false; return advance(); }, function (e) { busy = false; throw e; });
+  }).catch(function (e) { missed("poll", e); });
 }
 
 
@@ -659,10 +744,8 @@ function stateLine() {
   }
   var last = S.moves[S.moves.length - 1], played = isClaudes(last) && last.san ? "Claude played " + spoken(last.san) + ". " : "";
   if (personToMove()) return (busy && !played ? "Claude is looking at your move…" : played + "Your move.") + (board.inCheck() ? " You are in check." : "");
-  var t = turnNow();
   if (choosing()) return MARKS[last.mark] + ". Redo the move, or play on?";
-  if (turnWaits()) return "Claude isn't answering. Press Claude's turn to tell Claude it's its move.";
-  return t && (t.claimed_at || t.think_ms) ? "Claude is thinking…" : "Claude's move.";
+  return "Claude is thinking…";
 }
 function draw() {
   if (!S) return;
@@ -670,7 +753,7 @@ function draw() {
   drawSub();
   $("cb-question").hidden = S.kind !== "lesson";
   if (S.lesson) $("cb-question").textContent = S.lesson.question;
-  drawBoard(); drawMoves(); drawClocks(); drawScore();
+  drawBoard(); drawTaken(); drawMoves(); drawClocks(); drawScore();
   if (buttonsOver !== null && (buttonsOver !== over() || buttonsChoosing !== choosing())) buttons();
   $("cb-state").textContent = stateLine();
 }
@@ -754,7 +837,7 @@ function explainScore() {
   var text = parts.join(" ");
   VIEW = null; drawBoard();
   note("The score", "<p>" + esc(text) + "</p>");
-  reported("Explain the score", true, text, { game_id: GAME });
+  notify("Explain the score", true, text);
 }
 function cost(whose, best, after, colour) {
   var a = cpFor(best, colour), b = cpFor(after, colour), d = Math.max(0, a - b);
@@ -777,7 +860,7 @@ function explainMove(ply) {
   VIEW = { board: b, arrows: arrows };
   drawBoard();
   note("Move " + Math.ceil(ply / 2), "<p>" + esc(text) + "</p>" + (arrows.length > 1 ? "<p>The green arrow is the best move; the grey arrow, the move played.</p>" : ""));
-  reported("Explain a move", true, text, { game_id: GAME, ply: ply });
+  notify("Explain a move", true, text, { ply: ply });
 }
 function review() {
   if (!S || S.kind !== "game") return;
@@ -826,7 +909,7 @@ function reviewed() {
     b.addEventListener("click", function () { explainMove(Number(b.getAttribute("data-show"))); });
   });
   $("fk-acts").hidden = !over();
-  reported("Review the game", true, head + (rows.length ? " The card lists " + rows.map(function (x) { return x.said.toLowerCase() + " at move " + Math.ceil(x.m.ply / 2) + ", " + x.m.san; }).join("; ") + "." : "") +
+  notify("Review the game", true, head + (rows.length ? " The card lists " + rows.map(function (x) { return x.said.toLowerCase() + " at move " + Math.ceil(x.m.ply / 2) + ", " + x.m.san; }).join("; ") + "." : "") +
     (own.length ? " Where Claude played its own way: " + own.map(function (x) { return x.said; }).join(" ") : ""), { game_id: GAME });
 }
 var hinted = null;
@@ -843,20 +926,20 @@ function hint() {
   var text = drawn ? "The best move here: " + uciSaid(board, best) + "." : "Look at your " + name + " on " + from + ". Press Hint again to see the best move.";
   tell(text);
   hinted = ply;
-  if (drawn) { reported("Hint", true, "The card drew the hint's move, " + uciSaid(board, best) + ".", { game_id: GAME }); return; }
+  if (drawn) { notify("Hint", true, "The card drew the hint's move, " + uciSaid(board, best) + "."); return; }
   read("card_chess_hint", { game_id: GAME, ply: ply, pass: PASS }).then(function () {
-    reported("Hint", true, "The person asked for a hint. The card lit up their " + name + " on " + from + ".", { game_id: GAME });
+    notify("Hint", true, "The person asked for a hint. The card lit up their " + name + " on " + from + ".");
   }, function (e) { tell(String(e && e.message || e), true); });
 }
 function took(r) {
   if (r.pass) PASS = r.pass;
   S.moves = r.moves; S.status = r.status; S.result = r.result; S.draw_reason = r.draw_reason; if (r.lesson) S.lesson = r.lesson; if (r.rating) S.rating = r.rating;
   S.claude_turn = r.claude_turn || undefined;
-  VERSION = r.version_number; tookClock(r); rebuild(); draw();
+  VERSION = r.version_number; TAKE_BACKS = r.side_lines || 0; tookClock(r); rebuild(); draw();
 }
 function takeBack(b) {
   if (!S || over() || S.kind !== "game") return;
-  if (busy || (!personToMove() && !choosing())) { tell("Wait for my move first, then take yours back."); return; }
+  if (busy) { tell("Wait a moment, then take your move back."); return; }
   var at = S.moves.length;
   while (at > 0 && isClaudes(S.moves[at - 1])) at--;
   if (!at) { tell("You have no move to take back."); return; }
@@ -866,13 +949,13 @@ function takeBack(b) {
     VIEW = null; note(""); POINTED = null; hinted = null;
     if (r.progress) PROGRESS = r.progress;
     took(r);
-    if (over()) { tell("Taking the moves back used up your time."); reported("Redo move", true, r.done + " The game ended on time, " + S.result + ".", { game_id: GAME }); return; }
+    if (over()) { tell("Taking the moves back used up your time."); notify("Redo move", true, r.done + " The game ended on time, " + S.result + "."); return; }
     tell("I took back your " + spoken(gone[0].san) + (gone[1] ? " and my " + spoken(gone[1].san) : "") + ". Your move.");
-    reported("Redo move", true, "The person took back their " + spoken(gone[0].san) + (gone[1] ? " and Claude's " + spoken(gone[1].san) : "") + ". It is their move.", { game_id: GAME });
+    notify("Redo move", true, "The person took back their " + spoken(gone[0].san) + (gone[1] ? " and Claude's " + spoken(gone[1].san) : "") + ". It is their move.");
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; b.disabled = false; draw(); });
 }
 function begin(data) {
-  GAME = data.game_id; S = data.game; VERSION = data.version_number || 0;
+  GAME = data.game_id; S = data.game; VERSION = data.version_number || 0; TAKE_BACKS = (S.side_lines || []).length;
   PROGRESS = data.progress || PROGRESS; LEVELS = data.levels || LEVELS;
   if (typeof data.now === "number") SKEW = data.now - Date.now();
   startLines = null; POINTED = null; VIEW = null; hinted = null; flagged = false; resignAsked = false; chosen = null;
@@ -887,16 +970,15 @@ function switchGame(b, name, args, said) {
     begin(r);
     $("fk-acts").hidden = true;
     tell(said(r));
-    reported(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" : "opened the game in play") + ", game_id " + r.game_id +
-      ": the person plays " + S.person_colour + ", " + counted(S.moves.length, "move") + " played.", { game_id: GAME });
+    notify(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" : "opened the game in play") + ", game_id " + r.game_id +
+      ": the person plays " + S.person_colour + ", " + counted(S.moves.length, "move") + " played.");
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; b.disabled = false; advance(); });
 }
 function playOn(b) {
   if (busy || !choosing()) return;
   busy = true; b.disabled = true;
   read("card_chess_play_on", { game_id: GAME, pass: PASS }).then(function (r) {
-    VERSION = r.version_number; S.claude_turn = r.claude_turn || undefined; tookClock(r);
-    reported("Play on", true, "The person keeps their move and plays on. It is Claude's move.", { game_id: GAME });
+    return replied(r);
   }, function (e) { tell(String(e && e.message || e), true); return resync().catch(function () {}); }).then(function () { busy = false; b.disabled = false; draw(); return advance(); });
 }
 var trainAsked = false;
@@ -929,7 +1011,7 @@ function resign(b) {
   b.disabled = true;
   save({ resign: true }).then(function (r) {
     S.status = r.status; S.result = r.result; draw();
-    reported("card_chess_save", true, "The person resigned the game.", { game_id: GAME });
+    notify("card_chess_save", true, "The person resigned the game.");
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { b.disabled = false; });
 }
 var buttonsOver = null, buttonsChoosing = false;
@@ -949,13 +1031,11 @@ function buttons() {
     { label: "Redo move", icon: "undo", press: takeBack },
     { label: "Resign", king: true, press: resign },
   ];
-  if (play.length) Object.assign(play[0], { id: "cb-first", main: !turnWaits() });
-  if (S.kind === "game" && !buttonsOver) play.unshift({ label: "Claude's turn", icon: "refresh", ask: "It's your move", id: "cb-turn", main: true, hidden: true });
+  if (play.length) Object.assign(play[0], { main: true });
   play.forEach(function (a) {
     var b = actButton(a);
     b.title = a.label;
     if (a.king) b.insertAdjacentHTML("afterbegin", '<span class="cb-fallen" aria-hidden="true">' + (PIECES.wK || "") + "</span>");
-    if (a.hidden) b.hidden = true;
     row.appendChild(b);
   });
   if (!buttonsOver) {
@@ -983,7 +1063,7 @@ onResult(function (given, meta) {
   PASS = (meta && meta.pass) || "";
   if (!data.game) { failed($("fk-body"), new Error("{{product}} gave the card no game. Ask Claude to show the chess card again.")); return; }
   begin(data);
-  setInterval(drawClocks, 250);
+  setInterval(tick, 250);
   startEngine().then(advance, function (e) { tell(String(e && e.message || e), true); });
   setInterval(poll, 1000);
 });

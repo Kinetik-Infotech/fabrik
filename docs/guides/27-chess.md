@@ -4,7 +4,7 @@
 
 <!-- Also called: chess; play chess; chess lessons; chess coach; chess engine; chess training; practice game; what Claude noted about my chess -->
 
-Claude plays chess with you on the chess card, and coaches you as you play. A chess engine advises Claude on each move and scores every position. Claude chooses its own moves, at your level, the way a person at that level would play. Claude explains your moves and sets you lessons.
+Claude plays chess with you on the chess card, and coaches you as you play. Claude uses a chess engine, set to your level, to find its moves and to score every position. Claude says each move, explains yours and sets you lessons.
 
 The engine runs on your own device, inside the card. It is a free chess engine, under the GPL. No fabrik server plays chess. fabrik fetches the engine from npm, the public store of JavaScript packages. It checks that the copy is the exact one it expects before the card gets it.
 
@@ -32,7 +32,7 @@ Claude coaches you as you play. It says what each of your moves does, and what i
 
 Claude plays at one of six levels: Beginner, Casual, Club, Strong, Expert and Master. The card shows the level after "You play white against Claude at". Press it to choose another, or tell Claude, such as "play me at Club".
 
-Each level is a kind of player. A Beginner misses captures and chases pieces with no plan. A Club player develops, castles and takes the odd risk that doesn't always work. A Master plays sound, deep chess. Claude plays as that player, so it sometimes plays a weaker or bolder move than the engine advised, as a person would.
+Each level sets how strongly Claude plays. At Beginner, Claude makes the mistakes a new player makes. At Master, it gives very little away.
 
 The level starts at Automatic. Claude then plays you at your own rating, which starts at 800 and moves after each game you finish. It goes up when you win and down when you lose, so Claude gets stronger as you do.
 
@@ -42,19 +42,19 @@ Each game is a record in your private scope, so only you can read it. Asking for
 
 ## 3. Moving
 
-Drag a piece to its square, or tap the piece and then the square. The card shows "Claude is thinking…" while Claude chooses its answer, and the board shows Claude's move as soon as Claude plays it.
+Drag a piece to its square, or tap the piece and then the square. The card shows "Claude is thinking…", and then Claude's answer appears on the board. You don't need to tell Claude you have moved.
 
 You can also say your move on a voice call with Claude, such as "knight to f3" or "castle kingside". Claude plays it, and the board shows it within a second or two. When the move isn't legal, Claude says why and asks again.
 
-When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer.
+When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer. Claude is told the whole board after every move, so ask about any piece at any time.
 
-In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and answers each move by itself. It stops after 20 minutes with no move, and when you press New game or Training on the card. To start it listening again, say something to Claude, or make your move and press **Claude's turn**. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
-
-When Claude isn't listening, a **Claude's turn** button appears 15 seconds after Claude's thinking time ends. Press it to send "It's your move", and Claude plays. The desktop app asks you to allow the message first. In claude.ai and on your phone, press Enter to send it.
+In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and speaks after each move by itself. It stops after 20 minutes with no move, and when you press New game or Training on the card. The board still answers your moves. To start Claude listening again, say something to it. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
 
 A pawn that reaches the last rank becomes a queen. To make it another piece, say so, such as "e8, make it a knight".
 
 ## 4. Marks and explanations
+
+The pieces Claude has taken from you are above the board, and the pieces you have taken are below it. A number such as +3 beside them says how many points of pieces that side is ahead.
 
 The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the line beside the clocks says it in words, such as "You're slightly ahead +0.7". The number is in pawns, from your side. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, press More, then Hide the score.
 
@@ -62,7 +62,7 @@ When Claude talks about squares or moves, the card lights those squares up in gr
 
 The engine scores every move you make. The card marks a move that loses a lot as a blunder, and one that misses a win as a missed chance. Press Explain beside a marked move. The board shows the position before it, with the best move there as a green arrow and the move played as a grey one. The card says what the move cost. Press Back to the game, or the board, to see the game again.
 
-Claude judges your moves only from the engine's scores and lines, which the card saves with each move. While you play, Claude keeps its own reasons to itself, except in a training game. It never tells you what the engine advised it to play.
+Claude judges your moves only from the engine's scores and lines, which the card saves with each move.
 
 ## 5. Hints and take-backs
 
@@ -76,15 +76,13 @@ Press Resign to end the game. The card asks you to press it again within five se
 
 Press Review the game. The card lists the move where the game turned and each move it marked. Show beside each one shows its position with the best move. Ask Claude how you played, and Claude goes through the same moves and gives you one thing to practise.
 
-The review also shows Where I played my own way. It lists each move where Claude chose other than the engine and it cost Claude something, or where Claude played against one of your habits. Each one gives the engine's move, Claude's reason, what it cost, and whether you punished it.
-
 Press New game to start another game at your level, with the same colour and clock, or Training for a training game. After a training game, New game starts a game that counts, with 15 minutes each. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
 
 ## 7. Claude's notes on you
 
-Claude keeps notes on how you play, such as "Brings the queen out early as white", and uses them in later games. After each game it reviews, except a training game, it saves what it noticed beside your progress, and tells you in one line. It keeps at most 12 habits, each with a few moves from your games that showed it. The notes are in your private scope, so only you can read them.
+Claude keeps notes on how you play, such as "Brings the queen out early as white", and uses them to coach you and choose your lessons. After each game it reviews, except a training game, it saves what it noticed beside your progress, and tells you in one line. It keeps at most 12 habits, each with a few moves from your games that showed it. The notes are in your private scope, so only you can read them.
 
-Claude uses its notes more the stronger the level. A Beginner barely uses them, and a Master plays straight at a weakness they show. Ask Claude "What have you noticed about my play?" to hear them. Say "forget that" about one, or "forget your notes on me", and Claude deletes them.
+Ask Claude "What have you noticed about my play?" to hear them. Say "forget that" about one, or "forget your notes on me", and Claude deletes them.
 
 ## 8. Lessons
 

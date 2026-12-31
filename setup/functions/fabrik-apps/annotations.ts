@@ -93,7 +93,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   card_chess_engine: { title: "Give the chess card its engine", effect: "read" },
   card_chess_poll: { title: "Read the chess card's new moves", effect: "read" },
   card_chess_save: { title: "Save a move from the chess card", effect: "save" },
-  card_chess_advice: { title: "Save the engine's advice on Claude's turn from the chess card", effect: "save" },
+  card_chess_reply: { title: "Play Claude's move from the chess card", effect: "save" },
   card_chess_level: { title: "Set the chess level from the chess card", effect: "save" },
   card_chess_take_back: { title: "Take back a move from the chess card", effect: "save" },
   card_chess_play_on: { title: "Play on in a training game from the chess card", effect: "save" },

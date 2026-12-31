@@ -129,11 +129,11 @@ try {
   const patToken = await tokenOf(pat), leeToken = await tokenOf(lee);
   const call = (name: string, args: Record<string, unknown>) => tool(patToken, name, args);
   const { listen } = await import(new URL("../../plugins/fabrik/cli/listen.mjs", import.meta.url).href);
-  const listened = (kind: string, game: string, within = 6000) => new Promise<string | null>((resolve) => {
+  const listened = (kind: string, game: string, within = 6000, known?: number) => new Promise<string | null>((resolve) => {
     let over = false;
     const end = (line: string | null) => { over = true; resolve(line); };
     setTimeout(() => end(null), within);
-    listen({ kind, id: game, say: end,
+    listen({ kind, id: game, known, say: end,
       call: async (fn: string, args: Record<string, unknown>) => {
         const res = await fetch(`http://127.0.0.1:${api.addr.port}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(args),
           headers: { Authorization: `Bearer ${patToken}`, "Content-Profile": "fabrik", "Content-Type": "application/json" } });
@@ -146,19 +146,19 @@ try {
   let pass = "", skipped = 0;
   const realNow = Date.now;
   Date.now = () => realNow() + skipped;
-  const card = async (name: string, args: Record<string, unknown>, asIs = false) => {
+  const card = async (name: string, args: Record<string, unknown>) => {
     const r = await call("card_call", { card: "chess", name, arguments: { ...args, pass } });
     if (v(r)?.pass) pass = v(r).pass;
-    if (name === "card_chess_advice" && !asIs) skipped += v(r)?.claude_turn?.think_ms ?? 0;
     return r;
   };
   const game = async (id: string, hint = false) => v(await call("chess_game", { game_id: id, ...(hint ? { hint } : {}) }));
   const lines = (...ucis: string[][]) => ucis.map((uci, i) => ({ uci, score_cp: 30 - i * 10 }));
-  const claudePlays = async (gid: string, ply: number, uci: string, o: { advice?: string; score?: Record<string, unknown>; why?: Record<string, unknown> } = {}) => {
-    const advice = await card("card_chess_advice", { game_id: gid, ply, uci: o.advice ?? uci });
-    const played = await call("chess_move", { game_id: gid, move: uci, mine: true, reason: "It fits my plan.", ...(o.why ?? {}) });
-    const saved = await card("card_chess_save", { game_id: gid, move: { ply, uci, ...(o.score ?? { score_cp: 0, lines: lines(["a2a3"]) }) }, moved_ms_ago: 0 });
-    return { advice, played, saved };
+  const claudePlays = async (gid: string, ply: number, uci: string, score: Record<string, unknown> = { score_cp: 0, lines: lines(["a2a3"]) }) => {
+    let reply = await card("card_chess_reply", { game_id: gid, ply, uci });
+    const think = v(reply)?.count < ply ? v(reply)?.claude_turn?.think_ms ?? 0 : 0;
+    if (think) { skipped += think; reply = await card("card_chess_reply", { game_id: gid, ply }); }
+    const saved = await card("card_chess_save", { game_id: gid, move: { ply, uci, ...score }, moved_ms_ago: 0 });
+    return { reply, think, saved };
   };
 
   const shown = await call("show_chess", { rating: 800 });
@@ -168,6 +168,8 @@ try {
   check("show_chess starts a game at rating 800 in Pat's private scope, and gives the card the game and a pass",
     !shown.isError && record?.code === "chess_pat" && shown._meta?.card_data?.game?.rating === 800
       && shown._meta?.card_data?.game?.moves?.length === 0 && pass.length > 0, { shown, record });
+  check("show_chess tells Claude every piece on the board, and how to hear each move", /The board now: white has king e1, queen d1, .*; black has king e8, .*pawn h7\./.test(textOf(shown))
+    && /start the listener.*when it can't start, call chess_wait/.test(textOf(shown)), textOf(shown));
   const firstProgress = await sql`select distinct r.record_id from fabrik.record r join fabrik.scope s on s.scope_id = r.scope_id
     join fabrik.record_version rv on rv.record_id = r.record_id where s.code = 'chess_pat' and rv.title = 'Chess progress'`;
   check("show_chess makes Pat's one Chess progress record with the first game", firstProgress.length === 1, firstProgress);
@@ -204,13 +206,12 @@ try {
   let g = await game(id);
   for (let i = 0; i < 40 && g.moves.length < 1; i++) { await new Promise((r) => setTimeout(r, 100)); g = await game(id); }
   const early = await call("chess_move", { game_id: id, move: "d4" });
-  const earlyMine = await call("chess_move", { game_id: id, move: "e5", mine: true, reason: "The centre." });
+  const noMine = await call("chess_move", { game_id: id, move: "e5", mine: true, reason: "The centre." });
   g = await game(id);
-  check("chess_move refuses Ke3, plays e4 for Pat, refuses d4 on Claude's turn, and refuses Claude's own e5 before the card has saved its advice",
-    illegal.isError === true && early.isError === true && /It is your turn, Claude's, not the person's/.test(textOf(early))
-      && earlyMine.isError === true && /hasn't saved the engine's advice/.test(textOf(earlyMine))
-      && g.moves.length === 1 && g.moves[0].move === "e4" && g.moves[0].by === "claude_for_person" && g.moves[0].scored === false && g.turn === "claude",
-    { illegal, early, earlyMine, g });
+  check("chess_move refuses Ke3, plays e4 for Pat, refuses d4 on Claude's turn, and takes no mine: Claude enters no move of its own",
+    illegal.isError === true && early.isError === true && /It is your turn, Claude's, not the person's, and the card plays your move by itself/.test(textOf(early))
+      && noMine.isError === true && g.moves.length === 1 && g.moves[0].move === "e4" && g.moves[0].by === "claude_for_person" && g.moves[0].scored === false && g.turn === "claude",
+    { illegal, early, noMine, g });
 
   const earlyHint = await game(id, true);
   check("chess_game with hint on Claude's turn gives no lines, records no hint and says why",
@@ -218,46 +219,27 @@ try {
 
   const scored = await card("card_chess_save", { game_id: id, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"], ["e7e6"]) } });
   const engineSave = await card("card_chess_save", { game_id: id, move: { ply: 2, uci: "e7e5", score_cp: 25 } });
-  const badAdvice = await card("card_chess_advice", { game_id: id, ply: 2, uci: "e2e5" });
-  const wrongPlyAdvice = await card("card_chess_advice", { game_id: id, ply: 3, uci: "e7e5" });
-  const advised = v(await card("card_chess_advice", { game_id: id, ply: 2, uci: "e7e5" }));
-  check("the card can't save Claude's move, refuses the illegal advice e2e5 and advice at ply 3, and saves e5 as advice at ply 2, giving back Claude's turn without it",
-    !scored.isError && engineSave.isError === true && /card saves only the engine's advice/.test(textOf(engineSave))
-      && badAdvice.isError === true && /not a legal move/.test(textOf(badAdvice)) && wrongPlyAdvice.isError === true && /next ply is 2/.test(textOf(wrongPlyAdvice))
-      && advised?.claude_turn?.ply === 2 && typeof advised.claude_turn.ready_at === "string" && !JSON.stringify(advised).includes("e7e5"),
-    { engineSave: textOf(engineSave), badAdvice: textOf(badAdvice), wrongPlyAdvice: textOf(wrongPlyAdvice), advised });
+  const badReply = await card("card_chess_reply", { game_id: id, ply: 2, uci: "e2e5" });
+  const wrongPlyReply = await card("card_chess_reply", { game_id: id, ply: 3, uci: "e7e5" });
+  const noUci = await card("card_chess_reply", { game_id: id, ply: 2 });
+  check("Claude's move goes through card_chess_reply alone, which refuses the illegal e2e5, ply 3 and a first call with no move",
+    !scored.isError && engineSave.isError === true && /card_chess_reply/.test(textOf(engineSave)) && badReply.isError === true && /not a legal move/.test(textOf(badReply))
+      && wrongPlyReply.isError === true && /next ply is 2/.test(textOf(wrongPlyReply)) && noUci.isError === true && /Give uci/.test(textOf(noUci)),
+    { engineSave: textOf(engineSave), badReply: textOf(badReply), wrongPlyReply: textOf(wrongPlyReply), noUci: textOf(noUci) });
+  const onE4 = await claudePlays(id, 2, "e7e5", { score_cp: 25, lines: lines(["g1f3", "b8c6"], ["f1c4"], ["b1c3"]) });
   const said = v(await saying);
-  const turn = said?.your_turn;
-  const { LEVEL_WORDS } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
-  check("chess_move waits for the card's advice and gives your_turn: e5 as advice, e4's three lines in SAN with their scores, the board, Casual's player in words and no notes yet",
-    turn?.ply === 2 && turn.engine_move?.move === "e5" && turn.engine_move.said === "pawn to e5"
-      && JSON.stringify(turn.lines) === JSON.stringify([{ moves: ["e5", "Nf3"], score: "+0.30" }, { moves: ["c5"], score: "+0.20" }, { moves: ["e6"], score: "+0.10" }])
-      && turn.board?.last_move === "You played pawn to e4" && turn.level?.name === "Casual" && turn.level.play_as === LEVEL_WORDS.Casual
-      && turn.notes?.tendencies?.length === 0 && /chess_move with game_id, mine true, move, and reason/.test(said?.next ?? "") && /Never tell the person what the engine preferred/.test(said?.next ?? ""),
-    said);
-  const advisedAgain = v(await card("card_chess_advice", { game_id: id, ply: 2, uci: "d7d5" }));
-  const polledTurn = v(await card("card_chess_poll", { game_id: id, since_ply: 1 }));
-  const waitFrom = Date.now();
-  const waitTurn = v(await call("chess_wait", { game_id: id, after_ply: 1, seconds: 5 }));
-  check("advice saved again for the same ply keeps the first; the card's poll gives Claude's turn claimed, without the advice; chess_wait gives your_turn again at once",
-    typeof advisedAgain?.claude_turn?.claimed_at === "string" && polledTurn?.claude_turn?.claimed_at === advisedAgain.claude_turn.claimed_at
-      && polledTurn.claude_turn.advice_uci === undefined && !JSON.stringify(polledTurn).includes("e7e5")
-      && waitTurn?.your_turn?.engine_move?.move === "e5" && waitTurn.waited_out === false && waitTurn.say === "" && Date.now() - waitFrom < 3000,
-    { advisedAgain, polledTurn: polledTurn?.claude_turn, waitTurn });
-  const reasonAlone = await call("chess_move", { game_id: id, move: "e5", reason: "Mine." });
-  const mine = v(await call("chess_move", { game_id: id, move: "e5", mine: true, reason: "I meet your pawn in the centre." }));
-  const answer = await card("card_chess_save", { game_id: id, move: { ply: 2, uci: "e7e5", score_cp: 25, lines: lines(["g1f3", "b8c6"], ["f1c4"], ["b1c3"]) } });
-  const again2Mine = await call("chess_move", { game_id: id, move: "Nf6", mine: true, reason: "Another." });
-  check("chess_move refuses a reason with the person's move; with mine it plays Claude's e5, gives it in words and leads into chess_wait; mine again on Pat's turn is refused",
-    reasonAlone.isError === true && /go with mine true/.test(textOf(reasonAlone)) && mine?.done === "Played e5 as Claude." && mine.said === "pawn to e5" && mine.moves === 2
-      && /chess_wait with game_id and after_ply 2/.test(mine.next ?? "") && !answer.isError && v(answer)?.last?.by === "claude" && v(answer).last.advice === undefined
-      && v(answer).last.reason === undefined && again2Mine.isError === true && /person's turn, not yours/.test(textOf(again2Mine)),
-    { reasonAlone: textOf(reasonAlone), mine, answer: v(answer)?.last, again2Mine: textOf(again2Mine) });
+  check("the card plays the engine's e5 as Claude's, and chess_move gives it to say aloud with the board after it",
+    v(onE4.reply)?.count === 2 && v(onE4.reply)?.moves?.[0]?.by === "claude" && v(onE4.reply)?.claude_turn === null
+      && said?.say === "I played pawn to e5." && said.moves === 2 && said.turn === "person" && said.board?.last_move === "Claude played pawn to e5"
+      && said.board.black?.includes("pawn e5") && said.board.white?.includes("pawn e4") && said.board.rows?.[3] === "5: . . . . p . . ." && /after_ply 2/.test(said.next ?? ""),
+    { reply: v(onE4.reply), said });
+  const replyAgain = await card("card_chess_reply", { game_id: id, ply: 2, uci: "d7d5" });
+  check("a second card's reply at the same ply plays nothing and gives the move played", !replyAgain.isError && v(replyAgain)?.count === 2 && v(replyAgain).moves?.[0]?.uci === "e7e5", replyAgain);
   const chessTools = (await listTools(patToken)).filter((t: any) => /^(show_chess|chess_)/.test(t.name));
-  check("every chess tool's description says to name a move or what is on the board only from chess_game, chess_wait or chess_move, to read the board again when the person says theirs differs, and that the engine advises Claude, who chooses its own move",
+  check("every chess tool's description says to name a move or what is on the board only from chess_game, chess_wait or chess_move, to read the board again when the person says theirs differs, and that the moves are Claude's own, said in the first person with no word of an engine",
     chessTools.length >= 8 && chessTools.every((t: any) => String(t.description).includes("Name a move, or say what is on the board, only from what chess_game, chess_wait or chess_move returned, never from memory.")
       && String(t.description).includes("When the person says their board shows something else, read chess_game again.")
-      && String(t.description).includes("The engine runs on the card and advises you") && String(t.description).includes("never tell the person what the engine preferred")),
+      && String(t.description).includes("Claude's moves on the board are your own") && String(t.description).includes("Never mention an engine") && String(t.description).includes("so you can always see the board")),
     chessTools.map((t: any) => t.name));
   const inWords = (await game(id)).board;
   check("chess_game gives the board in words after e4 e5: Claude's last move said aloud, each side's pieces by square, and the board row by row",
@@ -267,6 +249,8 @@ try {
       && inWords?.rows?.[7] === "1: R N B Q K B N R" && inWords?.files === "a b c d e f g h", inWords);
   const { boardWords, boardOf, START_FEN } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const spoken = [{ ply: 1, uci: "e2e4", san: "e4", fen_after: "", by: "claude_for_person" }, { ply: 2, uci: "c7c5", san: "c5", fen_after: "", by: "person" }];
+  const traded = boardWords(boardOf({ start_fen: START_FEN, moves: ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "d5g2", "f1g2"].map((uci) => ({ uci })) }));
+  check("the board gives the pieces taken from each side, the queen first", JSON.stringify([traded.taken_from_white, traded.taken_from_black]) === JSON.stringify([["pawn", "pawn"], ["queen", "pawn"]]), traded);
   const saidFor = boardWords(boardOf({ start_fen: START_FEN, moves: spoken.slice(0, 1) }), spoken[0]);
   const asBlack = boardWords(boardOf({ start_fen: START_FEN, moves: spoken }), spoken[1]);
   check("board says a move the person said, which Claude entered for them, as \"You played\", and lists black's pieces by square, king first",
@@ -286,10 +270,10 @@ try {
   check("a move in words: knight to f3, pawn takes d5, castles queenside with check, promotion with mate, rook takes a1",
     JSON.stringify(words) === JSON.stringify(["knight to f3", "pawn takes d5", "castles queenside, check", "pawn to e8, promoting to a queen, checkmate", "rook takes a1"]), words);
   g = await game(id);
-  check("while the game is in play, chess_game gives e4's score but not its lines, where Claude was to move, and gives Claude's e5 without its advice or reason, and without the lines of Pat's next position",
+  check("while the game is in play, chess_game gives e4's score but not its lines, where Claude was to move, and gives Claude's e5 without the lines of Pat's next position",
     g.moves[0].score_cp === 30 && g.moves[0].lines === undefined && g.moves[1].by === "claude" && g.moves[1].lines === undefined
-      && g.moves[1].engine_move === undefined && g.moves[1].reason === undefined && g.turn === "person" && g.opening?.name !== undefined
-      && !JSON.stringify(g).includes("Nf3") && !JSON.stringify(g).includes("centre"),
+      && g.moves[1].engine_move === undefined && g.turn === "person" && g.opening?.name !== undefined
+      && !JSON.stringify(g).includes("Nf3"),
     g);
 
   const hinted = await game(id, true);
@@ -347,13 +331,11 @@ try {
   const waiting = call("chess_wait", { game_id: id, after_ply: 2, seconds: 2 });
   await card("card_chess_save", { game_id: id, move: { ply: 3, uci: "g1f3", score_cp: -300, mark: "blunder", lines: lines(["b8c6"]) } });
   await new Promise((r) => setTimeout(r, 2500));
-  await card("card_chess_advice", { game_id: id, ply: 4, uci: "b8c6" });
+  await claudePlays(id, 4, "b8c6", { score_cp: -290, lines: lines(["f1b5"]) });
   const heard = v(await waiting);
-  check("chess_wait given 2 seconds keeps waiting on Claude's turn, returns once the card has saved its advice after 2.5, says Pat's Nf3 aloud, and gives your_turn",
-    heard?.waited_out === false && heard?.say === "You played knight to f3." && heard?.next_after_ply === 3 && heard?.quiet_s === 0
-      && heard?.played?.map((m: { by: string }) => m.by).join(" ") === "person" && heard?.your_turn?.engine_move?.move === "Nc6" && /mine true/.test(heard?.next ?? ""), heard);
-  await call("chess_move", { game_id: id, move: "Nc6", mine: true, reason: "My knight guards e5." });
-  await card("card_chess_save", { game_id: id, move: { ply: 4, uci: "b8c6", score_cp: -290, lines: lines(["f1b5"]) } });
+  check("chess_wait given 2 seconds keeps waiting on Claude's turn, and once Claude's Nc6 is played gives both moves aloud with the board after them",
+    heard?.waited_out === false && heard?.say === "You played knight to f3. I played knight to c6." && heard?.next_after_ply === 4 && heard?.quiet_s === 0
+      && heard?.played?.map((m: { by: string }) => m.by).join(" ") === "person claude" && heard.board?.black?.includes("knight c6") && heard.board?.white?.includes("knight f3") && heard.turn === "person", heard);
   const seenAfter = v(await card("card_chess_poll", { game_id: id, since_ply: 4 }));
   check("after Nf3 and Nc6, the card's poll no longer gives the e4 Claude pointed at 2 moves", seenAfter?.count === 4 && seenAfter?.pointed === undefined, seenAfter);
   g = await game(id);
@@ -364,7 +346,7 @@ try {
     /chess_wait with game_id and after_ply 2\b/.test(v(back)?.next ?? ""), v(back));
   const afterBack = v(await call("chess_wait", { game_id: id, after_ply: 4, seconds: 10 }));
   check("after a take-back, chess_wait returns at once and says to read the game again from 2 moves, and in Claude Code to end the turn",
-    afterBack?.waited_out === false && afterBack?.next_after_ply === 2 && /taken back.*In Claude Code, with the listener running, end your turn instead/.test(afterBack?.next ?? ""), afterBack);
+    afterBack?.waited_out === false && afterBack?.next_after_ply === 2 && /taken back/.test(afterBack?.act ?? "") && /In Claude Code, with the listener running, end your turn instead/.test(afterBack?.next ?? ""), afterBack);
   const polled = v(await card("card_chess_poll", { game_id: id, since_ply: 4 }));
   check("Nf3 is marked; a take-back removes Nf3 and Nc6 and keeps them as a side line; the poll then gives the game whole",
     marked && !back.isError && g.moves.length === 2 && g.side_lines.length === 1 && g.side_lines[0].from_ply === 3
@@ -462,7 +444,7 @@ try {
   const overSaid = v(await call("chess_wait", { game_id: cid, after_ply: 6, seconds: 10 }));
   check("chess_wait after the mate says it and the win at once, gives the rating, and says to stop waiting",
     overSaid?.say === "You played queen takes f7, checkmate. You won." && overSaid?.status === "checkmate" && overSaid?.progress?.rating === 813
-      && /stop calling chess_wait/.test(overSaid?.next ?? ""), overSaid);
+      && /Stop calling chess_wait/.test(overSaid?.next ?? ""), overSaid);
   check("Claude's mate at Club counts one win, though the card's score saves the game again, and moves the rating from 784 to 813",
     v(club) && club._meta?.card_data?.game?.rating === 1200 && mate?.status === "checkmate" && mate?.progress?.rating === 813
       && mated?.status === "checkmate" && mated?.progress?.rating === 813
@@ -472,55 +454,50 @@ try {
   const sid = v(strayShown)?.game_id as string;
   pass = strayShown._meta?.pass ?? pass;
   await card("card_chess_save", { game_id: sid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"], ["e7e6"]) } });
-  const noAdvice = listened("chess", sid, 4000);
+  const alone = listened("chess", sid, 4000);
   const closedFrom = Date.now();
   const closedWait = v(await call("chess_wait", { game_id: sid, after_ply: 0, seconds: 2 }));
   const closedMs = Date.now() - closedFrom;
-  check("on Claude's turn with no advice, chess_wait waits 10 seconds, then gives card_closed and asks the person to open the board",
-    closedWait?.card_closed === true && closedWait.waited_out === true && closedWait.your_turn === undefined && closedMs >= 9000 && closedMs < 13000
-      && closedWait.say === "You played pawn to e4. Open the chess board so I can move: the engine I read runs on it.", { closedWait, closedMs });
-  const habit = "Grabs material without looking at the king.";
-  const beforeAdvice = await noAdvice;
-  await card("card_chess_advice", { game_id: sid, ply: 2, uci: "e7e5" });
-  const onAdvice = await listened("chess", sid);
-  check("the listener says nothing until the card has saved the engine's advice, then tells Claude to call chess_wait",
-    beforeAdvice === null && /^It's your turn in the chess game\. Call chess_wait with game_id/.test(onAdvice ?? ""), { beforeAdvice, onAdvice });
-  const unnoted = await call("chess_move", { game_id: sid, move: "f7f6", mine: true, reason: "A loose pawn to tempt you.", against: habit, against_id: "grabs-material" });
-  check("chess_move with mine refuses an against_id that names no habit in Claude's notes, and plays nothing",
-    unnoted.isError === true && /My notes hold no habit grabs-material/.test(textOf(unnoted)) && (await game(sid))?.moves?.length === 1, { unnoted: textOf(unnoted) });
-  const strayed = await claudePlays(sid, 2, "f7f6", { advice: "e7e5", score: { score_cp: 120, lines: lines(["d2d4"]) },
-    why: { reason: "A loose pawn to tempt you.", against: habit } });
-  const strayCard = v(await card("card_chess_poll", { game_id: sid, since_ply: 0 }));
-  const strayRead = await game(sid);
-  const strayHint = await game(sid, true);
-  check("while the game is in play, Claude's f6 over the advice e5 shows no advice, reason or habit to the card or in chess_game, and a hint gives last_move_cost, 0.9 pawns, with the habit",
-    !v(strayed.played)?.isError && v(strayed.played)?.said === "pawn to f6" && strayCard?.moves?.[1]?.by === "claude"
-      && strayCard.moves[1].advice === undefined && !/tempt|Grabs/.test(JSON.stringify(strayCard)) && !/tempt|Grabs/.test(JSON.stringify(strayRead))
-      && strayRead.moves[1].engine_move === undefined && strayRead.claude_play === undefined
-      && strayHint?.last_move_cost?.cost === "0.9 pawns" && strayHint.last_move_cost.against === habit,
-    { played: v(strayed.played), card: strayCard?.moves, read: strayRead?.moves, hint: strayHint?.last_move_cost });
-  await card("card_chess_save", { game_id: sid, move: { ply: 3, uci: "d2d4", score_cp: 130, lines: lines(["e7e6"]) } });
-  const habit2 = "Pushes the centre pawns before developing.";
-  const freePlay = await claudePlays(sid, 4, "e7e6", { advice: "b8c6", score: { score_cp: 30, lines: lines(["g1f3"]) },
-    why: { reason: "It fits my plan.", against: habit2 } });
-  const freeHint = await game(sid, true);
-  check("a hint after Claude's e6, played against a habit at no cost, gives no last_move_cost",
-    freeHint?.hint_problem === undefined && freeHint?.moves?.length === 4 && freeHint.last_move_cost === undefined, { hint: freeHint?.last_move_cost, problem: freeHint?.hint_problem, play: freePlay });
-  const strayOver = v(await card("card_chess_save", { game_id: sid, resign: true }));
-  const strayDone = await game(sid);
-  const strayCardOver = v(await card("card_chess_poll", { game_id: sid, since_ply: 0 }));
-  check("once the game is over, chess_game gives f6's engine move and reason, and claude_play lists it with its cost, its habit, and that Pat punished it, and e6 with its habit; the card gets the advice with its SAN",
+  check("on Claude's turn with no answer from the card, chess_wait waits 10 seconds, then gives card_closed and asks the person to open the board",
+    closedWait?.card_closed === true && closedWait.waited_out === true && closedMs >= 9000 && closedMs < 13000
+      && closedWait.say === "You played pawn to e4. Open the chess board so I can move.", { closedWait, closedMs });
+  const beforeReply = await alone;
+  const live = listened("chess", sid);
+  await new Promise((r) => setTimeout(r, 1200));
+  await claudePlays(sid, 2, "e7e5", { score_cp: 25, lines: lines(["g1f3"]) });
+  const onReply = await live;
+  const late = await listened("chess", sid, 6000, 0), nothingNew = await listened("chess", sid, 3000, 2);
+  check("the listener says nothing until Claude's move is played, then gives it with the board, and nothing Claude already knows",
+    beforeReply === null && /^Chess: I played pawn to e5\.\nWhite: king e1, .*pawn e4.*\nBlack: king e8, .*pawn e5.*\nTaken from White: nothing\. Taken from Black: nothing\.\n8: r n b q k b n r\n/.test(onReply ?? "") && /5: \. \. \. \. p/.test(onReply ?? "")
+      && /Say the moves aloud, yours in the first person\./.test(onReply ?? "") && /This listener is still running\.$/.test(onReply ?? "") && /^Chess: You played pawn to e4\. I played pawn to e5\.\n/.test(late ?? "") && nothingNew === null,
+    { beforeReply, onReply, late, nothingNew });
+  const habit = "Grabs material without looking at the king.", habit2 = "Pushes the centre pawns before developing.";
+  const oldGame = v(await planted("chess_pat", [
+    { ply: 1, uci: "e2e4", san: "x", fen_after: "x", by: "person", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"], ["e7e6"]) },
+    { ply: 2, uci: "f7f6", san: "x", fen_after: "x", by: "claude", advice: { uci: "e7e5", san: "e5" }, reason: "A loose pawn to tempt you.", against: habit, score_cp: 120, lines: lines(["d2d4"]) },
+    { ply: 3, uci: "d2d4", san: "x", fen_after: "x", by: "person", score_cp: 130, lines: lines(["e7e6"]) },
+    { ply: 4, uci: "e7e6", san: "x", fen_after: "x", by: "claude", advice: { uci: "b8c6", san: "Nc6" }, reason: "It fits my plan.", against: habit2, score_cp: 30, lines: lines(["g1f3"]) },
+  ], { claude_turn: { ply: 9, advice_uci: "a7a6", ready_at: "x", claimed_at: "x", play_on: true } }))?.record_id;
+  const strayCard = v(await card("card_chess_poll", { game_id: oldGame, since_ply: 0 })), strayRead = await game(oldGame);
+  check("a game from before, where Claude chose its moves, shows no advice, reason or habit to the card or in chess_game while it is in play",
+    strayCard?.moves?.[1]?.by === "claude" && strayCard.moves[1].advice === undefined && !/tempt|Grabs/.test(JSON.stringify(strayCard)) && !/tempt|Grabs/.test(JSON.stringify(strayRead))
+      && strayRead.moves[1].engine_move === undefined && strayRead.claude_play === undefined, { card: strayCard?.moves, read: strayRead?.moves });
+  await card("card_chess_save", { game_id: oldGame, resign: true });
+  const strayDone = await game(oldGame), strayCardOver = v(await card("card_chess_poll", { game_id: oldGame, since_ply: 0 }));
+  check("once that game is over, chess_game gives f6's engine move and reason, and claude_play lists it with its cost, its habit, and that Pat punished it, and e6 with its habit; the card gets the advice with its SAN",
     JSON.stringify(strayDone?.claude_play) === JSON.stringify([{ ply: 2, move: "f6", engine_move: "e5", reason: "A loose pawn to tempt you.", against: habit, cost_cp: 90, cost: "0.9 pawns", punished: true },
       { ply: 4, move: "e6", engine_move: "Nc6", reason: "It fits my plan.", against: habit2, cost_cp: 0, cost: "0.0 pawns", punished: null }])
       && strayDone.moves[1].engine_move === "e5" && strayDone.moves[1].reason === "A loose pawn to tempt you."
-      && JSON.stringify(strayCardOver?.moves?.[1]?.advice) === JSON.stringify({ uci: "e7e5", san: "e5" }) && JSON.stringify(strayCardOver?.moves?.[3]?.advice) === JSON.stringify({ uci: "b8c6", san: "Nc6" }),
-    { claude_play: strayDone?.claude_play, move: strayDone?.moves?.[1], card: strayCardOver?.moves?.[1] });
+      && JSON.stringify(strayCardOver?.moves?.[1]?.advice) === JSON.stringify({ uci: "e7e5", san: "e5" }), { claude_play: strayDone?.claude_play, card: strayCardOver?.moves?.[1] });
+  await card("card_chess_save", { game_id: sid, move: { ply: 3, uci: "d2d4", score_cp: 130, lines: lines(["e7e6"]) } });
+  await claudePlays(sid, 4, "e7e6");
+  const strayOver = v(await card("card_chess_save", { game_id: sid, resign: true }));
 
   const owedRead = v(await call("chess_progress", {}));
   const owedGame = await game(sid);
   check("each finished game waits in review_owed, oldest first, which chess_progress, chess_game and the resign's progress give with what to do",
-    JSON.stringify(owedRead?.review_owed?.games) === JSON.stringify([id, cid, sid]) && /chess_progress, notes and game_id/.test(owedRead.review_owed.next)
-      && JSON.stringify(owedGame?.review_owed?.games) === JSON.stringify([id, cid, sid]) && strayOver?.progress !== undefined && owedRead.notes?.tendencies?.length === 0,
+    JSON.stringify(owedRead?.review_owed?.games) === JSON.stringify([id, cid, oldGame, sid]) && /chess_progress, notes and game_id/.test(owedRead.review_owed.next)
+      && JSON.stringify(owedGame?.review_owed?.games) === JSON.stringify([id, cid, oldGame, sid]) && strayOver?.progress !== undefined && owedRead.notes?.tendencies?.length === 0,
     { owed: owedRead?.review_owed, notes: owedRead?.notes, game: owedGame?.review_owed });
   const tendency = { id: "grabs-material", said: habit, seen: 2, last_game_id: sid, evidence: [{ game_id: sid, ply: 3 }, { game_id: cid, ply: 7 }] };
   const notGame = await call("chess_progress", { notes: [{ ...tendency, evidence: [{ game_id: crypto.randomUUID(), ply: 3 }] }], game_id: sid });
@@ -530,23 +507,11 @@ try {
   check("notes are refused with evidence from no finished game, without game_id, and with one id twice; saved, they replace the list, take the game off review_owed, and say to tell the person",
     notGame.isError === true && /not a finished game/.test(textOf(notGame)) && noId.isError === true && twice2.isError === true && /Two habits/.test(textOf(twice2))
       && noted?.notes?.tendencies?.[0]?.id === "grabs-material" && noted.notes.tendencies[0].seen === 2 && typeof noted.notes.updated_at === "string"
-      && JSON.stringify(noted.review_owed?.games) === JSON.stringify([id, cid]) && /one line/.test(noted.saved ?? ""),
+      && JSON.stringify(noted.review_owed?.games) === JSON.stringify([id, cid, oldGame]) && /one line/.test(noted.saved ?? ""),
     { notGame: textOf(notGame), noId: textOf(noId), twice2: textOf(twice2), noted });
   const notesShown = await call("show_chess", { new_game: true });
-  const nnid = v(notesShown)?.game_id as string;
   pass = notesShown._meta?.pass ?? pass;
-  await card("card_chess_save", { game_id: nnid, move: { ply: 1, uci: "d2d4", score_cp: 20, lines: lines(["d7d5"]) } });
-  await card("card_chess_advice", { game_id: nnid, ply: 2, uci: "d7d5" });
-  const notesTurn = v(await call("chess_wait", { game_id: nnid, after_ply: 0 }));
-  check("show_chess says a review is owed, and your_turn gives Claude's notes and the Club player in words",
-    /You owe a review of 2 finished games/.test(textOf(notesShown)) && v(notesShown)?.review_owed?.games?.length === 2
-      && notesTurn?.your_turn?.notes?.tendencies?.[0]?.said === habit && notesTurn.your_turn.level?.name === "Club" && notesTurn.your_turn.level.play_as === LEVEL_WORDS.Club,
-    { text: textOf(notesShown), turn: notesTurn?.your_turn?.notes, level: notesTurn?.your_turn?.level });
-  const unknownId = await call("chess_move", { game_id: nnid, move: "d7d5", mine: true, reason: "Matching you in the centre.", against: habit, against_id: "no-such-habit" });
-  const knownId = v(await call("chess_move", { game_id: nnid, move: "d7d5", mine: true, reason: "Matching you in the centre.", against: habit, against_id: "grabs-material" }));
-  check("chess_move with mine refuses an against_id the notes don't hold, and plays d5 against grabs-material, which they do",
-    unknownId.isError === true && /My notes hold no habit no-such-habit/.test(textOf(unknownId)) && knownId?.said === "pawn to d5" && knownId.moves === 2,
-    { unknownId: textOf(unknownId), knownId });
+  check("show_chess says a review is owed", /You owe a review of 3 finished games/.test(textOf(notesShown)) && v(notesShown)?.review_owed?.games?.length === 3, textOf(notesShown));
   const forgetNone = await call("chess_progress", { forget: "no-such-habit" });
   const forgot = v(await call("chess_progress", { forget: "grabs-material" }));
   check("forget refuses a habit not in the notes, and forgets one by its id",
@@ -570,8 +535,8 @@ try {
       && atStart?.clock?.you === "15:00" && atStart.clock.claude === "15:00" && atStart.clock.running === null, { card: fourthGame?.clock, text: textOf(fourth), clock: atStart?.clock });
   const opened = v(await card("card_chess_save", { game_id: fid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) }, moved_ms_ago: 0 }));
   await new Promise((r) => setTimeout(r, 1500));
-  const answering = await claudePlays(fid, 2, "e7e5", { score: { score_cp: 25, lines: lines(["g1f3"]) } });
-  const answeredAt = v(answering.saved), thought = v(answering.advice)?.claude_turn?.think_ms;
+  const answering = await claudePlays(fid, 2, "e7e5", { score_cp: 25, lines: lines(["g1f3"]) });
+  const answeredAt = v(answering.saved), thought = answering.think;
   await new Promise((r) => setTimeout(r, 1200));
   const ticking = await game(fid);
   const clockPoll = v(await card("card_chess_poll", { game_id: fid, since_ply: 2 }));
@@ -670,7 +635,7 @@ try {
   const matedRead = await game(v(await planted("chess_pat", fools, { status: "checkmate", result: "0-1" }))?.record_id);
   const pawnRead = await game(v(await planted("chess_pat", [scoredMove(1, "e2e4", "person", { score_cp: 98 })]))?.record_id);
   check("after a checkmate the score says who won, and a score that rounds to one pawn says pawn",
-    matedRead?.advantage?.said === "Claude won." && matedRead.advantage.who === "claude" && matedRead.advantage.score === null && matedRead.advantage.you_cp === null
+    matedRead?.advantage?.said === "I won." && matedRead.advantage.who === "claude" && matedRead.advantage.score === null && matedRead.advantage.you_cp === null
       && pawnRead?.advantage?.said === "You're slightly ahead, by 1.0 pawn.", { mated: matedRead?.advantage, pawn: pawnRead?.advantage });
   const { ADVANTAGE_CP } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const cardCp = /var ADVANTAGE_CP = \[([^\]]+)\]/.exec(Deno.readTextFileSync(new URL("../../plugins/fabrik/cards/chess.html", import.meta.url)))?.[1];
@@ -730,24 +695,25 @@ try {
     untimed: at(1600, { more: { clock: undefined } }), training: at(1600, { more: { training: true } }) };
   check("Claude's thinking time grows with the level and with its lead on the clock, is shorter in the opening and with one clear move, longer between close moves, small when its time is short, and none without a clock",
     byLevel.every((ms: number, i: number) => i === 0 || ms > byLevel[i - 1]) && byLevel[5] <= THINK_MOST_MS && pace.opening < pace.clear && pace.clear < pace.open && pace.open < pace.near
-      && pace.lead >= pace.open + 45_000 - 20_000 && pace.short === 0 && pace.untimed === 0 && pace.training === 0, { byLevel, pace });
+      && pace.lead >= pace.open + 45_000 - 20_000 && pace.short <= 5000 && pace.untimed === 0 && pace.training === 0, { byLevel, pace });
 
   const slow = await call("show_chess", { new_game: true, minutes: 180, rating: 2500 });
   const slowId = v(slow)?.game_id as string;
   pass = slow._meta?.pass ?? pass;
   await card("card_chess_save", { game_id: slowId, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
-  const slowTurn = v(await card("card_chess_advice", { game_id: slowId, ply: 2, uci: "e7e5" }, true))?.claude_turn;
+  const slowTurn = v(await card("card_chess_reply", { game_id: slowId, ply: 2, uci: "e7e5" }));
   const slowHeard = listened("chess", slowId, 4000);
   const stillThinking = v(await call("chess_wait", { game_id: slowId, after_ply: 0, seconds: 1 }));
-  const unclaimed = v(await card("card_chess_poll", { game_id: slowId, since_ply: 0 }))?.claude_turn;
+  const tooSoon = v(await card("card_chess_reply", { game_id: slowId, ply: 2 }));
   const slowSilent = await slowHeard;
-  skipped += slowTurn?.think_ms ?? 0;
+  skipped += slowTurn?.claude_turn?.think_ms ?? 0;
+  const inTime = v(await card("card_chess_reply", { game_id: slowId, ply: 2 }));
   const slowReady = v(await call("chess_wait", { game_id: slowId, after_ply: 1, seconds: 1 }));
   const slowClock = await game(slowId);
-  check("with a Master's 180-minute clock, chess_wait says Pat's move and that Claude is thinking, gives no your_turn, claims nothing and the listener is silent; once the time has passed it gives your_turn, and Claude's clock has used it",
-    slowTurn?.think_ms === 52_000 && stillThinking?.say === "You played pawn to e4." && stillThinking.thinking_s > 45 && stillThinking.your_turn === undefined && stillThinking.card_closed === undefined
-      && /still thinking/.test(stillThinking.next) && unclaimed?.claimed_at === undefined && slowSilent === null && slowReady?.your_turn?.ply === 2
-      && slowClock?.clock?.claude_s <= 10_800 - 52 && slowClock.clock.claude_s >= 10_800 - 82, { slowTurn, stillThinking, unclaimed, slowSilent, slowReady: slowReady?.next, clock: slowClock?.clock });
+  check("with a Master's 180-minute clock, Claude's move waits out its thinking time: chess_wait says Pat's move and that Claude is thinking, a reply before then plays nothing and the listener is silent; after it the card plays the move it kept, and Claude's clock has used the time",
+    slowTurn?.claude_turn?.think_ms === 58_000 && slowTurn.count === 1 && stillThinking?.say === "You played pawn to e4." && stillThinking.thinking_s > 45 && stillThinking.card_closed === undefined
+      && /You are thinking/.test(stillThinking.next) && tooSoon?.count === 1 && slowSilent === null && inTime?.count === 2 && inTime.moves?.[0]?.uci === "e7e5" && slowReady?.say === "I played pawn to e5."
+      && slowClock?.clock?.claude_s <= 10_810 - 58 && slowClock.clock.claude_s >= 10_810 - 82, { slowTurn, stillThinking, tooSoon, slowSilent, inTime, slowReady, clock: slowClock?.clock });
 
   const ratedBefore = v(await call("chess_progress", {}));
   const withClock = await call("show_chess", { training: true, minutes: 5 });
@@ -759,34 +725,33 @@ try {
     withClock.isError === true && /no clock/.test(textOf(withClock)) && tid !== slowId && trainAgain?.game_id === tid && train._meta?.card_data?.game?.training === true
       && train._meta.card_data.game.clock === undefined && /training game: you coach/.test(textOf(train)), { withClock: textOf(withClock), text: textOf(train), trainAgain });
   await card("card_chess_save", { game_id: tid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
-  const trainPlay = v(await card("card_chess_advice", { game_id: tid, ply: 2, uci: "e7e5" }));
+  const trainPlay = await claudePlays(tid, 2, "e7e5", { score_cp: 25, lines: lines(["g1f3", "b8c6"]) });
   const coach1 = v(await call("chess_wait", { game_id: tid, after_ply: 0 }));
-  await call("chess_move", { game_id: tid, move: "e5", mine: true, reason: "I take my share of the centre." });
-  await card("card_chess_save", { game_id: tid, move: { ply: 2, uci: "e7e5", score_cp: 25, lines: lines(["g1f3", "b8c6"]) } });
   const trainRead = await game(tid);
-  check("Claude thinks for no time in a training game, coaches a sound move and plays, and chess_game gives Claude's reason but not the best move for Pat's turn",
-    trainPlay?.claude_turn?.think_ms === 0 && coach1?.your_turn?.coaching?.move === "pawn to e4" && coach1.your_turn.coaching.offer_take_back === false && /coach first/.test(coach1.next)
-      && trainRead?.training === true && trainRead.moves[1].reason === "I take my share of the centre." && !JSON.stringify(trainRead).includes("Nf3"), { trainPlay, coach1, trainRead });
-  await card("card_chess_save", { game_id: tid, move: { ply: 3, uci: "g2g4", score_cp: -330, mark: "blunder", lines: lines(["d7d5"]) } });
-  await card("card_chess_advice", { game_id: tid, ply: 4, uci: "d7d5" });
+  check("in a training game Claude's move is played at once, and chess_wait gives both moves, the board, and what to say about Pat's, but never the best move for Pat's turn",
+    trainPlay.think === 0 && v(trainPlay.reply)?.count === 2 && coach1?.say === "You played pawn to e4. I played pawn to e5." && coach1.coaching?.move === "pawn to e4" && coach1.coaching.offer_take_back === false
+      && /so coach/.test(coach1.act) && trainRead?.training === true && !JSON.stringify(trainRead).includes("Nf3") && !/Nf3|f3/.test(JSON.stringify(coach1.coaching)), { trainPlay, coach1, trainRead });
+  const blunder = { ply: 3, uci: "g2g4", score_cp: -330, mark: "blunder", lines: lines(["d7d5"]) };
+  await card("card_chess_save", { game_id: tid, move: blunder });
+  const waits = v(await card("card_chess_reply", { game_id: tid, ply: 4, uci: "d7d5" }));
   const offered = v(await call("chess_wait", { game_id: tid, after_ply: 2 }));
   const held = v(await call("chess_wait", { game_id: tid, after_ply: 3, seconds: 1, quiet_s: 0 }));
   const redone = v(await card("card_chess_take_back", { game_id: tid }));
-  check("a marked move makes Claude offer the take-back before it answers, chess_wait then waits for the choice, and Redo move takes back Pat's move alone",
-    offered?.your_turn?.coaching?.offer_take_back === true && offered.your_turn.coaching.mark === "blunder" && offered.your_turn.coaching.better_move === "knight to f3" && offered.your_turn.coaching.cost === "3.6 pawns"
-      && /Don't move yet/.test(offered.next) && held?.your_turn === undefined && held.waited_out === true && held.card_closed === undefined && /yet to choose/.test(held.next) && redone?.count === 2, { offered, held, redone });
-  await card("card_chess_save", { game_id: tid, move: { ply: 3, uci: "g2g4", score_cp: -330, mark: "blunder", lines: lines(["d7d5"]) } });
-  await card("card_chess_advice", { game_id: tid, ply: 4, uci: "d7d5" });
-  await call("chess_wait", { game_id: tid, after_ply: 2 });
-  const onHeard = listened("chess", tid);
+  check("a marked move holds Claude's answer and makes Claude offer the take-back first, chess_wait then waits for the choice, and Redo move takes back Pat's move alone",
+    waits?.count === 3 && waits.claude_turn?.ply === 4 && offered?.coaching?.offer_take_back === true && offered.coaching.mark === "blunder" && offered.coaching.better_move === "knight to f3" && offered.coaching.cost === "3.6 pawns"
+      && offered.coaching.lets_me?.[0]?.moves?.[0] === "d5" && /your answer waits/.test(offered.act) && held?.coaching !== undefined && held.waited_out === true && held.card_closed === undefined && /yet to choose/.test(held.act) && redone?.count === 2, { waits, offered, held, redone });
+  const offerHeard = listened("chess", tid, 9000);
   await new Promise((r) => setTimeout(r, 1200));
+  await card("card_chess_save", { game_id: tid, move: blunder });
+  await card("card_chess_reply", { game_id: tid, ply: 4, uci: "d7d5" });
+  const offerLine = await offerHeard;
+  const onHeard = listened("chess", tid, 6000, 3);
   const onCardPlay = v(await card("card_chess_play_on", { game_id: tid }));
   const onLine = await onHeard;
   const onAgain = await card("card_chess_play_on", { game_id: tid });
-  const goesOn = v(await call("chess_wait", { game_id: tid, after_ply: 3 }));
-  check("Play on wakes the listener, and chess_wait then gives your_turn with no offer; a second Play on is refused",
-    onCardPlay?.claude_turn?.play_on === true && onCardPlay.claude_turn.claimed_at === undefined && /^It's your turn/.test(onLine ?? "") && onAgain.isError === true
-      && goesOn?.your_turn?.coaching?.offer_take_back === false && goesOn.your_turn.coaching.mark === "blunder" && /coach first/.test(goesOn.next), { onCardPlay, onLine, onAgain: textOf(onAgain), goesOn });
+  check("the listener gives the offer with the board; Play on plays Claude's kept d5 at once, and the listener gives it; a second Play on is refused",
+    /^Chess: You played pawn to g4\.\n/.test(offerLine ?? "") && /your answer waits/.test(offerLine ?? "") && onCardPlay?.count === 4 && onCardPlay.moves?.[0]?.uci === "d7d5" && onCardPlay.claude_turn === null
+      && /Chess: .*I played pawn to d5\./.test(onLine ?? "") && onAgain.isError === true, { offerLine, onCardPlay, onLine, onAgain: textOf(onAgain) });
   const trainOver = v(await card("card_chess_save", { game_id: tid, resign: true }));
   const ratedAfter = v(await call("chess_progress", {}));
   check("a finished training game changes no rating, count, game list or review owed",
@@ -805,52 +770,23 @@ try {
   check("asked for a training game, show_chess opens the one in play though a rated game was started after it",
     typeof newerRated?.game_id === "string" && newerRated.game_id !== cid2 && v(trainingAgain)?.game_id === cid2, { cid2, newerRated: newerRated?.game_id, opened: v(trainingAgain)?.game_id });
   await card("card_chess_save", { game_id: cid2, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
-  await card("card_chess_advice", { game_id: cid2, ply: 2, uci: "e7e5" });
-  await call("chess_wait", { game_id: cid2, after_ply: 0 });
-  const explained = v(await call("chess_move", { game_id: cid2, move: "e5", mine: true, reason: "I take my share of the centre." }));
-  check("after Claude's move in a training game, chess_move says to explain it, not to add a few words if it suits",
-    /explain in plain words what it does and what it threatens/.test(explained?.next ?? "") && !/suits the moment/.test(explained?.next ?? ""), explained?.next);
-  await card("card_chess_save", { game_id: cid2, move: { ply: 2, uci: "e7e5", score_cp: 25, lines: lines(["g1f3", "b8c6"]) } });
-  await card("card_chess_save", { game_id: cid2, move: { ply: 3, uci: "g1f3", score_cp: 25, lines: lines(["b8c6"]) } });
-  await card("card_chess_advice", { game_id: cid2, ply: 4, uci: "b8c6" });
-  await call("chess_wait", { game_id: cid2, after_ply: 2 });
-  await call("chess_move", { game_id: cid2, move: "Nc6", mine: true, reason: "My knight guards the pawn." });
-  await card("card_chess_save", { game_id: cid2, move: { ply: 4, uci: "b8c6", score_cp: 25, lines: lines(["f1b5"]) } });
-  await card("card_chess_take_back", { game_id: cid2 });
-  await card("card_chess_save", { game_id: cid2, move: { ply: 3, uci: "g2g4", score_cp: -330, mark: "blunder", lines: lines(["d7d5"]) } });
-  await card("card_chess_advice", { game_id: cid2, ply: 4, uci: "d7d5" });
-  const unoffered = await call("chess_move", { game_id: cid2, move: "d5", mine: true, reason: "I open the centre." });
-  const redoneBad = v(await call("chess_wait", { game_id: cid2, after_ply: 4 }));
-  check("Claude can't answer a marked move before chess_wait has given it the offer to make",
-    unoffered.isError === true && /Call chess_wait/.test(textOf(unoffered)), textOf(unoffered));
-  check("after Redo move and a new move that is a mistake, chess_wait gives the offer to take it back in the same answer",
-    redoneBad?.your_turn?.coaching?.offer_take_back === true && /taken back/.test(redoneBad.next) && /Don't move yet/.test(redoneBad.next), redoneBad);
+  await claudePlays(cid2, 2, "e7e5", { score_cp: 25, lines: lines(["g1f3", "b8c6"]) });
+  await card("card_chess_save", { game_id: cid2, move: { ...blunder, uci: "g2g4" } });
+  await card("card_chess_reply", { game_id: cid2, ply: 4, uci: "d7d5" });
   const choosingFirst = v(await call("chess_wait", { game_id: cid2, after_ply: 3, seconds: 1 }));
-  const choosingAgain = v(await call("chess_wait", { game_id: cid2, after_ply: 3, seconds: 1, quiet_s: 1 }));
-  check("while Pat chooses, chess_wait without quiet_s gives your_turn, for a conversation that never had it, and says how to act on a spoken choice; with quiet_s it leaves your_turn out",
-    choosingFirst?.your_turn?.coaching?.offer_take_back === true && /yet to choose/.test(choosingFirst.next) && /mine true/.test(choosingFirst.next) && /take_back true/.test(choosingFirst.next)
-      && choosingAgain?.your_turn === undefined && /yet to choose/.test(choosingAgain?.next ?? ""), { choosingFirst, choosingAgain });
-  const saidOn = await call("chess_move", { game_id: cid2, move: "d5", mine: true, reason: "I open the centre." });
-  check("once the offer is made, Claude plays on with chess_move when Pat says so", !saidOn.isError && v(saidOn)?.moves === 4, saidOn);
+  const saidOn = v(await call("chess_move", { game_id: cid2, play_on: true }));
+  const onTwice = await call("chess_move", { game_id: cid2, play_on: true });
+  check("while Pat chooses, chess_wait gives the offer to a conversation that never had it; chess_move with play_on plays Claude's answer and gives it to say, and refuses a second",
+    choosingFirst?.coaching?.offer_take_back === true && /play_on true/.test(choosingFirst.act) && /take_back true/.test(choosingFirst.act)
+      && saidOn?.say === "I played pawn to d5." && saidOn.moves === 4 && saidOn.board?.last_move === "Claude played pawn to d5" && /so coach/.test(saidOn.act) && onTwice.isError === true, { choosingFirst, saidOn, onTwice: textOf(onTwice) });
 
   const asBlackTraining = await call("show_chess", { training: true, new_game: true, colour: "black" });
   const bid = v(asBlackTraining)?.game_id as string;
   pass = asBlackTraining._meta?.pass ?? pass;
-  await card("card_chess_advice", { game_id: bid, ply: 1, uci: "e2e4" });
+  await claudePlays(bid, 1, "e2e4");
   const opens = v(await call("chess_wait", { game_id: bid, after_ply: 0 }));
   check("when Claude opens a training game, chess_wait asks for no words on a move Pat hasn't made",
-    opens?.your_turn?.ply === 1 && opens.your_turn.coaching === undefined && !/coaching|the person's last move/.test(opens.next) && /explain in plain words/.test(opens.next), opens);
-
-  const hasty = await call("show_chess", { new_game: true, minutes: 180, rating: 2500 });
-  const hastyId = v(hasty)?.game_id as string;
-  pass = hasty._meta?.pass ?? pass;
-  await card("card_chess_save", { game_id: hastyId, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
-  const hastyThink = v(await card("card_chess_advice", { game_id: hastyId, ply: 2, uci: "e7e5" }, true))?.claude_turn?.think_ms ?? 0;
-  const tooSoon = await call("chess_move", { game_id: hastyId, move: "e5", mine: true, reason: "The centre." });
-  skipped += hastyThink;
-  const inTime = await call("chess_move", { game_id: hastyId, move: "e5", mine: true, reason: "The centre." });
-  check("chess_move refuses Claude's own move until its thinking time has passed, then plays it",
-    hastyThink === 52_000 && tooSoon.isError === true && /still thinking/.test(textOf(tooSoon)) && !inTime.isError, { hastyThink, tooSoon: textOf(tooSoon), inTime: textOf(inTime) });
+    opens?.say === "I played pawn to e4." && opens.coaching === undefined && !/coaching|the person's last move/.test(opens.act) && /explain in plain words/.test(opens.act), opens);
 
   const { coachingOf } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const mateCost = (best: number, after: number, colour = "white") => coachingOf({ training: true, person_colour: colour, start_fen: startFen, moves: [
@@ -859,8 +795,57 @@ try {
   check("a move that keeps a forced mate but makes it slower, or brings Claude's nearer, is said so and not as pawns",
     mateCost(3, 6) === "a slower forced mate" && mateCost(-6, -2) === "a quicker forced mate against them", [mateCost(3, 6), mateCost(-6, -2)]);
   const described = Object.fromEntries((await listTools(patToken)).map((t) => [t.name, t.description]));
-  check("the descriptions of chess_wait and chess_move tell of Claude's thinking time, and chess_game's of a training game's reasons",
-    /thinking_s/.test(described.chess_wait) && /thinking/.test(described.chess_move) && /training game gives your reasons/.test(described.chess_game), described.chess_wait);
+  check("the descriptions of chess_wait and chess_move tell of Claude's thinking time, and chess_wait's that it gives the board",
+    /thinking_s/.test(described.chess_wait) && /thinking/.test(described.chess_move) && /with the board after them/.test(described.chess_wait), described.chess_wait);
+
+  const busyGame = v(await planted("chess_pat", [scoredMove(1, "e2e4", "person", { score_cp: 30, lines: lines(["e7e5"]) }), { ply: 2, uci: "e7e5", san: "x", fen_after: "x", by: "claude" }]))?.record_id;
+  const together = await Promise.all([
+    card("card_chess_save", { game_id: busyGame, move: { ply: 2, uci: "e7e5", score_cp: 25, lines: lines(["g1f3"]) } }),
+    ...["e5", "d4", "f3"].map((square) => call("chess_point", { game_id: busyGame, squares: [square] })),
+  ]);
+  const afterTogether = await game(busyGame);
+  check("the card's score and three pointings saved at the same moment are all kept, and none is refused as changed by another save",
+    together.every((r) => !r.isError) && afterTogether?.moves?.[1]?.score_cp === 25, { said: together.map(textOf), move: afterTogether?.moves?.[1] });
+
+  const lone = v(await planted("chess_pat", []))?.record_id;
+  const almost = v(await planted("chess_pat", e4, { claude_turn: { ply: 2, advice_uci: "e7e5", ready_at: new Date(Date.now()).toISOString(), think_ms: 8000 } }))?.record_id;
+  const [closedMove, dueNow] = (await Promise.all([call("chess_move", { game_id: lone, move: "e4" }), call("chess_wait", { game_id: almost, after_ply: 1, seconds: 10 })])).map(v);
+  check("chess_move with the board closed asks the person to open it, and chess_wait doesn't when Claude's thinking time has only just passed",
+    closedMove?.card_closed === true && closedMove.say === "Open the chess board so I can move." && /once the person says the board is open/.test(closedMove.next ?? "")
+      && dueNow?.card_closed === undefined && dueNow?.say === "" && dueNow.waited_out === true, { closedMove, dueNow });
+
+  const e4e5Nf3 = [...e4e5, { ply: 3, uci: "g1f3", san: "x", fen_after: "x", by: "person" }, { ply: 4, uci: "b8c6", san: "x", fen_after: "x", by: "claude" }];
+  const saidGame = v(await planted("chess_pat", e4e5Nf3))?.record_id;
+  const onBack = listened("chess", saidGame, 5000, 4);
+  await new Promise((r) => setTimeout(r, 1500));
+  await call("chess_move", { game_id: saidGame, take_back: true });
+  const backHeard = await onBack, onEnd = listened("chess", saidGame, 5000, 2);
+  await new Promise((r) => setTimeout(r, 1500));
+  await call("chess_move", { game_id: saidGame, resign: true });
+  const endHeard = await onEnd;
+  const saidOnGame = v(await planted("chess_pat", [e4e5[0], { ...e4e5[1], score_cp: 0, lines: lines(["g1f3"]) }, { ply: 3, uci: "g2g4", san: "x", fen_after: "x", by: "person", mark: "blunder", score_cp: -300, lines: lines(["d7d5"]) }],
+    { training: true, claude_turn: { ply: 4, advice_uci: "d7d5", ready_at: new Date(Date.now()).toISOString(), think_ms: 0 } }))?.record_id;
+  await call("chess_move", { game_id: saidOnGame, play_on: true });
+  await card("card_chess_save", { game_id: saidOnGame, move: { ply: 4, uci: "d7d5", score_cp: -300, lines: lines(["a2a3"]) } });
+  const [onRecord] = await sql`select payload->'properties'->'chess'->'told' as told from fabrik.record_version where record_id = ${saidOnGame}::uuid order by change_no desc limit 1`;
+  check("the listener doesn't repeat a take-back or a resignation chess_move told Claude, and the game keeps that Claude was told of a play-on after the card scores the answer",
+    backHeard === null && endHeard === "This listener stopped. You have said how the chess game ended, so say nothing about it."
+      && JSON.stringify(onRecord?.told) === JSON.stringify({ moves: 4, sides: 0, status: "playing" }), { backHeard, endHeard, told: onRecord?.told });
+
+  const { CHESS_TOOLS } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  let previews = 0;
+  const clashing = { person: "x", fabrik: { rpc: (fn: string) => {
+    const data = fn === "fabrik_get_actor" ? { actor_id: "a" } : fn === "fabrik_get_scopes" ? { items: [{ scope_id: "s1", is_private: true, owner_actor_id: "a", code: "x" }] }
+      : fn === "fabrik_find_records" ? { items: [{ record_id: "r1" }] }
+      : fn === "fabrik_show_record" ? { record_id: "r1", version_id: "v1", scope_id: "s1", payload: { properties: { chess_progress: { version: 1, level: "Automatic", rating: 800, won: 0, lost: 0, drawn: 0, games: [] } } } } : { request: {} };
+    if (fn === "fabrik_change_record" && ++previews === 1) return Promise.resolve({ data: null, error: { message: "This record was changed by another save. Read it again, then save again." } });
+    return Promise.resolve({ data, error: null });
+  } } };
+  const clashed = await CHESS_TOOLS.find((t: { name: string }) => t.name === "chess_progress").run(clashing, { level: "Club" });
+  check("a level saved as another save changes the progress is saved again", !clashed.isError && previews === 2, { clashed, previews });
+
+  const behind = await game(v(await planted("chess_pat", [scoredMove(1, "e2e4", "person", { score_cp: 30 }), scoredMove(2, "d7d5", "claude", { score_cp: 40 }), scoredMove(3, "a2a3", "person", { score_cp: -120 }), scoredMove(4, "d5e4", "claude", { score_cp: -130 })]))?.record_id);
+  check("Claude's lead is said in the first person", behind?.advantage?.said === "I'm ahead, by 1.3 pawns." && behind.material?.said === "I have 1 point more material.", { a: behind?.advantage, m: behind?.material });
 
   const { levelOf } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const named = [400, 800, 1050, 1400, 1800, 2200, 3190].map(levelOf);

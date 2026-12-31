@@ -1,8 +1,10 @@
-export const LISTEN_USAGE = `Usage: node fabrik.mjs listen chess|poker <game_id> [--project <ref> --email <email>]
+export const LISTEN_USAGE = `Usage: node fabrik.mjs listen chess|poker <game_id> [<moves>] [--project <ref> --email <email>]
 
-listen watches one chess or poker game, signed in as you, and prints one line each time Claude has something to do in it,
-such as its move once you have played yours on the board. Claude runs it in the background while you play, so it answers
-without being told. It only reads the game. It stops when the game ends, after 20 minutes with nothing played, or after
+listen watches one chess or poker game, signed in as you, and speaks each time Claude has something to say or do in it.
+In chess that is each time you have played and Claude's answer is on the board: it prints both moves and the board. moves
+is how many moves of the chess game Claude has already told you about, such as 4, or the count the listener's last line
+gave, such as 4-1: 4 moves, after 1 take-back. Claude runs it in the background while you play, so
+it answers without being told. It only reads the game. It stops when the game ends, after 20 minutes with nothing played, or after
 29 minutes, when Claude starts it again.`;
 
 export const READ_MS = 1000;
@@ -16,14 +18,36 @@ export const UNREAD_MS = 60 * 1000;
 const sentence = err => `${(err instanceof Error ? err.message : String(err)).replace(/[.\s]+$/, "")}.`;
 const last = list => list[list.length - 1];
 
-export function chessWaits(game) {
-  const turn = game.claude_turn;
-  return turn && !turn.claimed_at && turn.ply === game.moves.length + 1 ? `turn ${turn.ply}${turn.play_on ? " on" : ""}` : null;
+const playedByClaude = move => ["claude", "engine"].includes(move?.by);
+
+export function chessNews(game) {
+  const played = last(game.moves), at = `${game.moves.length} ${played?.uci ?? ""} ${(game.side_lines ?? []).length}`;
+  if (!played) return game.side_lines?.length ? `played ${at}` : null;
+  if (playedByClaude(played)) return `played ${at}`;
+  return game.training && game.claude_turn && played.mark ? `choice ${at}` : null;
 }
 
-export function chessThinks(game, startedAt) {
-  const { think_ms = 0, ready_at } = game.claude_turn ?? {};
-  return startedAt === null ? think_ms : Math.min(think_ms, Math.max(0, Date.parse(ready_at) + think_ms - startedAt));
+export function chessKnown(game, known, sides) {
+  return (game.side_lines ?? []).slice(sides).reduce((least, line) => Math.min(least, line.from_ply - 1), known);
+}
+
+export function toldAlready(game) {
+  const { told } = game;
+  return !!told && told.moves === game.moves.length && told.sides === (game.side_lines ?? []).length && told.status === game.status;
+}
+
+export function saidByVoice(game) {
+  const { moves } = game, at = playedByClaude(last(moves)) ? moves.length - 1 : moves.length;
+  return moves[at - 1]?.by === "claude_for_person" ? `${at} ${(game.side_lines ?? []).length}` : null;
+}
+
+const took = pieces => pieces?.join(", ") || "nothing";
+
+export function chessSaid(got, back = false) {
+  const { board, clock, coaching } = got;
+  return [`Chess: ${[back ? "Moves were taken back." : "", got.say].filter(Boolean).join(" ") || `${board.last_move ?? "No move is played yet"}.`}`, `White: ${board.white.join(", ")}.`, `Black: ${board.black.join(", ")}.`,
+    `Taken from White: ${took(board.taken_from_white)}. Taken from Black: ${took(board.taken_from_black)}.`, ...board.rows, `   ${board.files}`,
+    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(got.act ? [got.act] : [])].join("\n");
 }
 
 export function pokerWaits(game, seen) {
@@ -36,8 +60,7 @@ export function pokerWaits(game, seen) {
   return hand.street === "done" || toAct === "person" ? `news ${at}` : null;
 }
 
-const GAMES = {
-  chess: { read: async (game, _connector, _id, startedAt) => ({ waits: chessWaits(game), thinks: game.claude_turn ? chessThinks(game, startedAt) : 0, settled: SETTLED_MS, again: false }), wait: "chess_wait", from: "after_ply", missed: "" },
+const WAITS = {
   poker: {
     read: async (game, connector, id) => {
       const hand = last(game.hands ?? []), played = last(hand?.actions ?? []);
@@ -59,8 +82,59 @@ function within(ms, work) {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-export async function listen({ kind, id, call, connector, say, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)), limit = READ_LIMIT_MS }) {
-  const { read, wait, from, missed } = GAMES[kind];
+const LISTENING_STILL = "Then end your turn. This listener is still running.";
+export const CHESS_SETTLED_MS = 1000;
+export const VOICE_ANSWERED_MS = 9000;
+export const VOICE_UNSURE_MS = 14 * 1000;
+const UNSURE = "You may have said this already, after chess_move. If so, say nothing.\n";
+
+async function listenChess({ id, known: given, sides: givenSides, call, connector, say, now, sleep, limit }) {
+  const began = now();
+  let version = null, playedAt = began, failedAt = null, news = null, since = 0, said = null, known = given ?? null, sides = givenSides ?? 0, game = null, voice = null, unsure = "", lines = Infinity;
+  const count = () => `${known ?? 0}-${sides}`;
+  const tell = async (more) => {
+    const got = await within(limit, connector("chess_wait", { game_id: id, after_ply: chessKnown(game, known, sides), seconds: 1 }));
+    say(`${chessSaid(got, (game.side_lines ?? []).length > sides)}\n${more}`);
+    known = got.next_after_ply; sides = (game.side_lines ?? []).length;
+  };
+  for (;;) {
+    if (now() - began >= RUN_MS) return say(`Start this listener on the chess game again, with ${count()} as its moves: it runs for 29 minutes at a time. Say nothing about it.`);
+    if (now() - playedAt >= QUIET_MS) return say(`Nothing was played for 20 minutes, so this listener stopped. Say nothing about it. Start it again, with ${count()} as its moves, when the person next speaks.`);
+    try {
+      const record = await within(limit, call("fabrik_show_record", { p_record: id }));
+      game = record?.payload?.properties?.chess;
+      if (!game || game.kind !== "game") return say(`${id} is not a chess game, so this listener stopped.`);
+      const first = version === null;
+      if (first) { if (givenSides === undefined) sides = (game.side_lines ?? []).length; known ??= game.moves.length; }
+      const spoken = saidByVoice(game);
+      if (spoken !== null && voice?.move !== spoken) voice = { move: spoken, at: (game.side_lines ?? []).length > lines && playedByClaude(last(game.moves)) ? -Infinity : now() };
+      lines = (game.side_lines ?? []).length;
+      const answered = spoken !== null && now() - voice.at < VOICE_ANSWERED_MS;
+      if (!first && game.status !== "playing" && (toldAlready(game) || (answered && !["resigned", "time"].includes(game.status)))) {
+        return say("This listener stopped. You have said how the chess game ended, so say nothing about it.");
+      }
+      if (game.status !== "playing") { await tell("This listener stopped."); return; }
+      if (record.version_id !== version) {
+        const next = chessNews(game);
+        if (first && known === game.moves.length && sides === (game.side_lines ?? []).length) said = next?.startsWith("played") ? next : null;
+        if (next !== news) { news = next; since = now(); unsure = !first && spoken !== null && now() - voice.at < VOICE_UNSURE_MS ? UNSURE : ""; }
+        if (!first && next && (answered || toldAlready(game))) { said = next; known = game.moves.length; sides = (game.side_lines ?? []).length; }
+        if (!first) playedAt = now();
+        version = record.version_id;
+      }
+      if (news && news !== said && now() - since >= CHESS_SETTLED_MS) { await tell(unsure + LISTENING_STILL); said = news; }
+      failedAt = null;
+    } catch (err) {
+      failedAt ??= now();
+      if (now() - failedAt >= UNREAD_MS) return say(`This listener stopped, since the chess game couldn't be read: ${sentence(err)} Wait with chess_wait instead.`);
+    }
+    await sleep(READ_MS);
+  }
+}
+
+export async function listen({ kind, id, call, connector, say, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)), limit = READ_LIMIT_MS, known, sides }) {
+  if (kind === "chess") return listenChess({ id, known, sides, call, connector, say, now, sleep, limit });
+  const { read, wait, from, missed } = WAITS[kind];
   const began = now();
   let version = null, playedAt = began, failedAt = null, waiting = null, since = 0, said = null, settled = SETTLED_MS, again = false;
   for (;;) {
@@ -73,8 +147,8 @@ export async function listen({ kind, id, call, connector, say, now = Date.now, s
       const changed = record.version_id !== version;
       if (changed && game.status !== "playing") return say(`The ${kind} game is over, so this listener stopped. If you haven't said how it ended, call ${wait} with game_id ${id} and the last ${from} you had.`);
       if (changed || again) {
-        const next = await within(limit, read(game, connector, id, version === null ? now() : null));
-        if (next.waits !== waiting) { said = version === null && next.waits?.startsWith("news") ? next.waits : null; waiting = next.waits; since = now() + (next.thinks ?? 0); }
+        const next = await within(limit, read(game, connector, id));
+        if (next.waits !== waiting) { said = version === null && next.waits?.startsWith("news") ? next.waits : null; waiting = next.waits; since = now(); }
         if (changed && version !== null) playedAt = now();
         ({ settled, again } = next);
         version = record.version_id;
