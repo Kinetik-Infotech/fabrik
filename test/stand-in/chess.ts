@@ -414,6 +414,20 @@ try {
       && g.side_lines[0].moves.map((m: { move: string }) => m.move).join(" ") === "Nf3 Nc6" && polled?.count === 2 && polled?.game?.moves?.length === 2,
     { back, g, polled });
 
+  const goneId = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, scored late", reason: "Chess stand-in",
+    fields: { summary: "A game whose move is taken back before its score", standing: "observed", type: "Chess game", properties: { chess: {
+      version: 1, kind: "game", rating: 1200, person_colour: "white", start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", status: "playing", moves: [], side_lines: [], hints: [] } } } }))?.record_id;
+  const goneKept = v(await card("card_chess_save", { game_id: goneId, move: { ply: 1, uci: "e2e4" }, moved_ms_ago: 0 }));
+  const goneBack = await call("chess_move", { game_id: goneId, take_back: true });
+  const goneScore = await card("card_chess_save", { game_id: goneId, kept: true, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5"]) } });
+  const goneGame = await game(goneId);
+  const keptScore = v(await card("card_chess_save", { game_id: goneId, move: { ply: 1, uci: "d2d4" } }))?.count === 1
+    ? v(await card("card_chess_save", { game_id: goneId, kept: true, move: { ply: 1, uci: "d2d4", score_cp: 25, lines: lines(["d7d5"]) } })) : null;
+  check("the score of a move taken back since the card kept it is refused and plays no move, and the score of a kept move that is still the last one is saved",
+    goneKept?.count === 1 && !goneBack.isError && goneScore.isError === true && /Ply 1 isn't the last move/.test(textOf(goneScore))
+      && goneGame?.moves?.length === 0 && goneGame.side_lines?.length === 1 && goneGame.turn === "person" && keptScore?.count === 1 && keptScore.last?.score_cp === 25,
+    { goneKept, goneBack: textOf(goneBack), goneScore: textOf(goneScore), moves: goneGame?.moves?.length, sides: goneGame?.side_lines?.length, keptScore });
+
   for (const [ply, uci] of [[3, "g1f3"], [4, "b8c6"], [5, "f1c4"], [6, "g8f6"]] as const) {
     if (ply % 2) await card("card_chess_save", { game_id: id, move: { ply, uci, score_cp: 20, lines: lines(["a2a3"]) } });
     else await claudePlays(id, ply, uci);

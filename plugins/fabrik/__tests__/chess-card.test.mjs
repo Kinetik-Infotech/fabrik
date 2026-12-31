@@ -653,3 +653,55 @@ test("on the real card a move is saved before the engine scores it, stays on the
   assert.deepEqual([reply[0], reply[1].ply, answered.kept.length, answered.kept[1].by], ["card_chess_reply", 2, 2, "claude"]);
   assert.match(answered.state, /^Claude played .*\. Your move\.$/);
 });
+
+test("on the real card the score of a move taken back while the engine was fetched is sent once as the score of a kept move, plays no move, and the card doesn't say the move wasn't saved", { skip: !BROWSER }, async () => {
+  const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
+  const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [], training: false, draft: false, moves: [] };
+  const shell = `var heard = {}, reports = [], calls = [], refused = true, give = null, asked = 0, G = { moves: [], version: 3, sides: 0 };
+    var given = new Promise(function (done) { give = done; });
+    function ok(x) { return Promise.resolve({ structuredContent: x }); }
+    function no(text) { return Promise.resolve({ isError: true, content: [{ type: "text", text: text }] }); }
+    window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+      call: function (tool, args) {
+        if (tool === "card_chess_engine") {
+          asked++;
+          if (refused) return no("The chess engine couldn't be fetched: it gave HTTP 503. Try again in a minute.");
+          return given.then(function () { return { structuredContent: { part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} } }; });
+        }
+        if (tool === "card_chess_poll") return ok({ count: G.moves.length, version_number: G.version, side_lines: G.sides, status: "playing", now: Date.now(), claude_turn: null, moves: G.moves.slice(args.since_ply) });
+        calls.push([tool, JSON.parse(JSON.stringify(args))]);
+        if (tool === "card_chess_save") {
+          var m = G.moves[args.move.ply - 1];
+          if (args.kept && args.move.ply !== G.moves.length) return no("Ply " + args.move.ply + " isn't the last move any more, so its score isn't saved.");
+          G.version++;
+          if (m) Object.assign(m, args.move); else { m = Object.assign({ by: "person" }, args.move); G.moves.push(m); }
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), last: m });
+        }
+        return new Promise(function () {}); } };`;
+  const read = `function text(id) { var el = document.getElementById(id); return el && !el.hidden ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+    function press(sq, type) { var r = document.querySelector('[data-sq="' + sq + '"]').getBoundingClientRect(), p = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, bubbles: true };
+      document.elementFromPoint(p.clientX, p.clientY).dispatchEvent(new PointerEvent(type, p)); }
+    function scores() { return calls.filter(function (c) { return c[0] === "card_chess_save" && c[1].move.lines; }); }
+    function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Casual", rating: 900 }], now: Date.now() } } });
+    when(function () { return text("cb-state") === "Your move." && document.querySelector('[data-sq="e2"]'); }, function () {
+      var before = asked;
+      refused = false;
+      press("e2", "pointerdown"); press("e4", "pointerup");
+      when(function () { return calls.length === 1 && asked > before; }, function () {
+        var kept = G.moves.length;
+        G.moves = []; G.sides = 1; G.version++;
+        give();
+        when(function () { return scores().length; }, function () {
+          setTimeout(function () {
+            var p = document.createElement("p"); p.id = "out";
+            p.textContent = JSON.stringify({ kept: kept, state: text("cb-state"), said: text("fk-said"), moves: G.moves.length, tools: calls.map(function (c) { return c[0]; }),
+              scores: scores().map(function (c) { return [c[1].kept, c[1].move.ply, c[1].move.uci, c[1].moved_ms_ago]; }) });
+            document.body.appendChild(p);
+          }, 3500);
+        });
+      });
+    });`;
+  const seen = await playedBy(shell, read);
+  assert.deepEqual(seen, { kept: 1, state: "Your move.", said: "", moves: 0, tools: ["card_chess_save", "card_chess_save"], scores: [[true, 1, "e2e4", null]] });
+});

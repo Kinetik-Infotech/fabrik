@@ -1461,12 +1461,13 @@ const MOVED_MOST_MS = 5000;
 const NOT_DRAFTED = "Draft mode is on, and this isn't the drafted move, so it isn't played. Draft the move, then confirm it.";
 const cardSave = appTool([CARD], {
   name: "card_chess_save",
-  description: "Save a move from the chess card, with the engine's score and lines for the position after it: the person's move, " +
-    "or the score of a move Claude played. In draft mode it saves the person's move only when it is the drafted move. In a lesson it saves the person's answer as the card judged it. resign ends the game.",
+  description: "Save a move from the chess card: the person's move, with or without the engine's score and lines for the position after it, " +
+    "or the score of a move saved already, with kept true. In draft mode it saves the person's move only when it is the drafted move. In a lesson it saves the person's answer as the card judged it. resign ends the game.",
   input: z.object({
     game_id: gameIdArg, move: cardMove.optional(), answer: z.object({ judged: z.enum(["best", "good", "wrong"]) }).optional(),
     resign: z.boolean().optional(),
-    moved_ms_ago: z.number().int().min(0).max(MOVED_MOST_MS).optional().describe("How long before this save the move was made on the card, while it scored the move: the clock stops then."),
+    moved_ms_ago: z.number().int().min(0).max(MOVED_MOST_MS).optional().describe("How long before this save the move was made on the card: the clock stops then."),
+    kept: z.boolean().optional().describe("True when the move is saved already and this save gives its score: it plays no move, and is refused once the move is no longer the last one."),
     flag: z.boolean().optional().describe("True when the card's clock shows the side to move has no time left: fabrik checks it by its own clock and ends the game."),
     pass: passArg,
   }),
@@ -1484,6 +1485,7 @@ const cardSave = appTool([CARD], {
         if (finished(g.chess) || g.chess.kind === "lesson") return "This game can't be resigned.";
         return { ...g.chess, status: "resigned", result: g.chess.person_colour === "white" ? "0-1" : "1-0" };
       }
+      if (a.kept && a.move!.ply !== g.chess.moves.length) return `Ply ${a.move!.ply} isn't the last move any more, so its score isn't saved.`;
       if (drafting(g.chess) && a.move!.ply === g.chess.moves.length + 1 && turnOf(boardOf(g.chess), g.chess.person_colour) === "person" && draftOf(g.payload, g.chess)?.uci !== a.move!.uci) return NOT_DRAFTED;
       return withCardMove(g.chess, a.move!, a.answer, Date.now() - (a.moved_ms_ago ?? 0));
     });

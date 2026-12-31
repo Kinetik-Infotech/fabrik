@@ -484,7 +484,7 @@ function saveMove(args, ply, uci, movedAt) {
       if (++tries >= SAVE_TRIES || GAME !== asked) throw e;
       return pause(400 * tries).then(function () { return read("card_chess_poll", { game_id: GAME, since_ply: 0, pass: PASS }); }).then(function (r) {
         var there = r.moves[ply - 1];
-        if (r.count === ply - 1 || (r.count === ply && there.uci === uci && unscored(there))) return go();
+        if ((r.count === ply - 1 && !args.kept) || (r.count === ply && there.uci === uci && unscored(there))) return go();
         throw e;
       }, function () { return go(); });
     });
@@ -494,7 +494,7 @@ function saveMove(args, ply, uci, movedAt) {
 function keepMove(ply, uci, movedAt) { return saveMove({ move: { ply: ply, uci: uci } }, ply, uci, movedAt).then(moveSaved(ply)); }
 function scoreAndSave(ply, uci, colour, isPerson) {
   return analyse(board.fen()).then(function (after) {
-    var args = {}, before = linesBefore(ply);
+    var args = { kept: true }, before = linesBefore(ply);
     var mark = isPerson && S.kind === "game" ? markOf(before, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
@@ -504,7 +504,7 @@ function scoreAndSave(ply, uci, colour, isPerson) {
 function moveSaved(ply) {
   return function (r) {
     if (r.count < ply) return resync();
-    S.moves[ply - 1] = Object.assign({}, S.moves[ply - 1] || {}, r.last || {});
+    S.moves[ply - 1] = Object.assign({}, S.moves[ply - 1] || {}, r.last || {}, { unsaved: false });
     S.status = r.status; S.result = r.result; if (r.lesson) S.lesson = r.lesson;
     draw();
   };
@@ -623,7 +623,7 @@ function tryMove(from, to) {
   if (!m) return false;
   var uci = m.from + m.to + (m.promotion || "");
   var ply = S.moves.length + 1;
-  S.moves.push({ ply: ply, uci: uci, san: m.san, by: "person", fen_after: board.fen() });
+  S.moves.push({ ply: ply, uci: uci, san: m.san, by: "person", fen_after: board.fen(), unsaved: true });
   chosen = null; busy = true; fresh = uci; tell(""); hinted = null;
   VIEW = null; note("");
   var movedAt = movedLocal = Date.now();
@@ -729,7 +729,7 @@ function confirmDraft() {
     var movedAt = movedLocal = Date.now();
     DRAFT = null; POINTED = null;
     board.move({ from: d.uci.slice(0, 2), to: d.uci.slice(2, 4), promotion: d.uci[4] });
-    S.moves.push({ ply: d.ply, uci: d.uci, san: d.san, by: "person", fen_after: board.fen() });
+    S.moves.push({ ply: d.ply, uci: d.uci, san: d.san, by: "person", fen_after: board.fen(), unsaved: true });
     draw();
     $("cb-state").textContent = "Claude is looking at your move…";
     return (d.graded ? saveMove({ move: entry(d.ply, d.uci, d.after, d.graded.mark) }, d.ply, d.uci, movedAt).then(moveSaved(d.ply)) : keepMove(d.ply, d.uci, movedAt)).then(function () { return true; });
@@ -765,7 +765,7 @@ function draftMode(b) {
 }
 function resync() {
   var asked = GAME, held = S.moves[S.moves.length - 1];
-  if (held && (held.by !== "person" || !unscored(held))) held = null;
+  if (held && !held.unsaved) held = null;
   return read("card_chess_poll", { game_id: GAME, since_ply: 0, pass: PASS }).then(function (r) {
     if (r.pass) PASS = r.pass;
     if (GAME !== asked) return;
