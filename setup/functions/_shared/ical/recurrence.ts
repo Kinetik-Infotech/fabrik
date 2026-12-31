@@ -251,12 +251,12 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   let period = first;
   let worked = 0;
   const months = parts.freq === "YEARLY" ? Math.max(1, parts.bymonth.length) : parts.freq === "MONTHLY" ? 1 : 0;
-  const periodCost = Math.max(1, months * Math.max(4, parts.byday.length));
+  const periodCost = Math.max(1, months * Math.max(4, parts.byday.length + parts.bymonthday.length));
 
   outer: while (period - first < MAX_PERIODS) {
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return { occurrences: [], capped: false, problem: "working it out took too long" };
-    const set = periodSet(parts, startCivil, period, dateOnly);
-    worked += Math.max(set.length, periodCost);
+    const { set, made } = periodSet(parts, startCivil, period, dateOnly);
+    worked += Math.max(made, set.length, periodCost);
     if (worked > MAX_CANDIDATES) return { occurrences: [], capped: false, problem: TOO_MUCH };
     period++;
 
@@ -348,7 +348,7 @@ function periodBefore(parts: RRuleParts, start: Civil, ms: number): number {
   return Math.max(0, Math.floor(units / parts.interval) - 1);
 }
 
-function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean): Civil[] {
+function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean): { set: Civil[]; made: number } {
   const step = parts.interval * n;
   let candidates: Civil[] = [];
 
@@ -369,6 +369,8 @@ function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean
       candidates.push(...monthCandidates(parts, { ...start, y: anchorYear, mo, d: 1 }, start));
     }
   }
+
+  const made = candidates.length;
 
   if (parts.bymonth.length > 0 && parts.freq !== "YEARLY") {
     candidates = candidates.filter((c) => parts.bymonth.includes(c.mo));
@@ -392,7 +394,7 @@ function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean
   }
 
   void dateOnly;
-  return candidates;
+  return { set: candidates, made };
 }
 
 function monthCandidates(parts: RRuleParts, monthAnchor: Civil, start: Civil): Civil[] {

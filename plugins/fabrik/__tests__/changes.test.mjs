@@ -272,6 +272,15 @@ test("an invitation's own words reach a button only as a quoted title, and its u
   assert.equal(coming([stored({ summary: "?!" })])[0].item.actions[0].text, "Prepare me for “Untitled event” today at 14:00.");
 });
 
+test("a rule is charged for each date it makes, before BYSETPOS leaves some out", () => {
+  const monthDays = Array.from({ length: 31 }, (_, n) => [n + 1, -n - 1]).flat().join(",");
+  const everyDay = `BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYMONTHDAY=${monthDays};BYSETPOS=1`;
+  const from = (rrule, year) => bundle.occurrencesBetween([stored({ rrule, dtstart: `${year}-01-01T14:10:00Z`, dtstart_local: `${year}0101T141000`, dtend: `${year}-01-01T14:30:00Z`, dtend_local: `${year}0101T143000` })], [], NOW, "2026-12-04T14:20:00.000Z");
+  assert.match(from(`FREQ=YEARLY;COUNT=900000;${everyDay}`, 1826).problems[0] ?? "", /more dates to work through/);
+  assert.match(from(`FREQ=WEEKLY;COUNT=900000;BYDAY=${Array.from({ length: 53 }, (_, n) => `${n + 1}FR`).join(",")};BYSETPOS=1`, 1826).problems[0] ?? "", /more dates to work through/);
+  assert.deepEqual(from(`FREQ=YEARLY;COUNT=900;${everyDay}`, 2010).problems, []);
+});
+
 test("rules made to take long are worked out or refused inside the hook's limit, and the events beside it still show", async () => {
   const days = Array.from({ length: 53 }, (_, n) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].map(d => `${n + 1}${d}`)).flat();
   const rrule = `FREQ=YEARLY;COUNT=900000;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=${days.join(",")}`;
