@@ -241,7 +241,7 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   if (untilCivil) {
     const resolved = parts.until!.endsWith("Z")
       ? normaliseInstant(`${isoFromCivil(untilCivil)}Z`, "UTC")
-      : toInstant(untilCivil);
+      : toInstant(parts.until!.includes("T") || dateOnly ? untilCivil : { ...untilCivil, hh: 23, mm: 59, ss: 59 });
     const parsed = resolved === null ? Number.NaN : Date.parse(resolved);
     if (!Number.isFinite(parsed)) {
       return { occurrences: [], capped: false, problem: `rule has UNTIL=${parts.until}, which could not be read as an instant` };
@@ -415,15 +415,16 @@ function monthCandidates(parts: RRuleParts, monthAnchor: Civil, start: Civil): C
   }
 
   if (parts.byday.length > 0) {
+    const named = parts.bymonthday.length > 0 ? new Set(out.splice(0).map((c) => c.d)) : null;
     const firstWeekday = weekdayOf({ ...start, y, mo, d: 1 });
     for (const [ordinal, wd] of parts.byday) {
       const matching: number[] = [];
       for (let d = 1 + (wd - firstWeekday + 7) % 7; d <= last; d += 7) matching.push(d);
       if (ordinal === 0) {
-        for (const d of matching) out.push({ ...start, y, mo, d });
+        for (const d of matching) if (named === null || named.has(d)) out.push({ ...start, y, mo, d });
       } else {
         const d = ordinal > 0 ? matching[ordinal - 1] : matching[matching.length + ordinal];
-        if (d !== undefined) out.push({ ...start, y, mo, d });
+        if (d !== undefined && (named === null || named.has(d))) out.push({ ...start, y, mo, d });
       }
     }
   }

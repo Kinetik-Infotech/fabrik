@@ -172,16 +172,18 @@ begin
  if by_day is null and by_date is null then got:=array[a+least(extract(day from s)::integer,last)-1];
  else
   numbers:=array(select m[1]::integer from regexp_matches(coalesce(by_date,''),'([+-]?\d{1,2})','g') m);
-  got:=array(select a+i-1 from generate_series(1,last) i where i=any(numbers) or i-last-1=any(numbers)
-   or exists(select 1 from regexp_matches(coalesce(by_day,''),'([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)','g') m where m[2]=names[extract(isodow from a+i-1)::integer]
-    and (m[1] is null or m[1]::integer in ((i-1)/7+1,-((last-i)/7+1)))) order by 1);
+  got:=array(select a+i-1 from generate_series(1,last) i where (by_date is null or i=any(numbers) or i-last-1=any(numbers))
+   and (by_day is null or exists(select 1 from regexp_matches(by_day,'([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)','g') m where m[2]=names[extract(isodow from a+i-1)::integer]
+    and (m[1] is null or m[1]::integer in ((i-1)/7+1,-((last-i)/7+1))))) order by 1);
  end if;
- if by_pos is not null then
-  got:=array(select distinct got[k] from (select case when m[1]::integer>0 then m[1]::integer else cardinality(got)+m[1]::integer+1 end as k
-   from regexp_matches(by_pos,'([+-]?\d{1,3})','g') m) x where k between 1 and cardinality(got) order by 1);
- end if;
- return got;
+ return fabrik_private.rule_picks(got,by_pos);
 end $$;
+
+create or replace function fabrik_private.rule_picks(p_dates date[], p_pos text) returns date[]
+language sql immutable set search_path=pg_catalog as $$
+ select case when p_pos is null then p_dates else array(select distinct p_dates[x.k] from (select case when m[1]::integer>0 then m[1]::integer else cardinality(p_dates)+m[1]::integer+1 end as k
+  from regexp_matches(p_pos,'([+-]?\d{1,3})','g') m) x where x.k between 1 and cardinality(p_dates) order by 1) end
+$$;
 
 create or replace function fabrik_private.moved_day(p date, was fabrik.calendar_event, now fabrik.calendar_event) returns date
 language plpgsql stable set search_path=pg_catalog as $$
@@ -217,7 +219,9 @@ create or replace function fabrik_private.moved_start(p timestamptz, was fabrik.
 language sql stable set search_path=pg_catalog as $$
  select (case when (now).all_day then date_trunc('day',c.v) else c.v end) at time zone (now).tzid
  from (select l.at+make_interval(days=>fabrik_private.moved_day(l.at::date,was,now)-l.at::date)
-  +(((now).dtstart at time zone (now).tzid)::time-((was).dtstart at time zone (was).tzid)::time) as v from (select p at time zone (was).tzid as at) l) c
+  +(((now).dtstart at time zone (now).tzid)::time-g.own) as v
+  from (select p at time zone (was).tzid as at, ((was).dtstart at time zone (was).tzid)::time as own) g,
+   lateral (select case when (g.at::date+g.own) at time zone (was).tzid=p then g.at::date+g.own else g.at end as at) l) c
 $$;
 
 create or replace function fabrik_private.moved_until(p_rule text, was fabrik.calendar_event, now fabrik.calendar_event) returns text
@@ -226,8 +230,8 @@ declare u text:=substring(p_rule from '(?:^|;)UNTIL=([^;]+)'); f text:=substring
  a date:=was.dtstart at time zone was.tzid; at date; last date; every integer; apart integer;
 begin
  if u is null or u !~ '^[0-9]{8}(T[0-9]{6}Z?)?$' then return p_rule; end if;
- if u ~ 'T' or not was.all_day then
-  l:=to_date(left(u,8),'YYYYMMDD')+coalesce(to_timestamp(substring(u from 'T([0-9]{6})'),'HH24MISS')::time,time '00:00');
+ if u ~ 'T' then
+  l:=to_date(left(u,8),'YYYYMMDD')+to_timestamp(substring(u from 'T([0-9]{6})'),'HH24MISS')::time;
   if u ~ 'Z$' then l:=(l at time zone 'UTC') at time zone was.tzid; end if;
   d:=l::date-case when l::time<(was.dtstart at time zone was.tzid)::time then 1 else 0 end;
  else d:=to_date(u,'YYYYMMDD'); end if;
@@ -283,20 +287,33 @@ $$;
 create or replace function fabrik_private.rule_gives(e fabrik.calendar_event, p date) returns boolean
 language plpgsql stable set search_path=pg_catalog as $$
 declare f text:=substring(e.rrule from '(?:^|;)FREQ=([A-Z]+)'); s date:=e.dtstart at time zone e.tzid; by_day text:=substring(e.rrule from '(?:^|;)BYDAY=([^;]+)');
- every integer:=greatest(1,coalesce(substring(e.rrule from '(?:^|;)INTERVAL=([0-9]{1,4})')::integer,1));
+ by_date text:=substring(e.rrule from '(?:^|;)BYMONTHDAY=([^;]+)'); by_month text:=substring(e.rrule from '(?:^|;)BYMONTH=([^;]+)'); by_pos text:=substring(e.rrule from '(?:^|;)BYSETPOS=([^;]+)');
+ every integer:=greatest(1,coalesce(substring(e.rrule from '(?:^|;)INTERVAL=([0-9]{1,4})')::integer,1)); months integer[]; got date[]; plain fabrik.calendar_event:=e;
+ dom integer:=extract(day from p)::integer; last integer:=extract(day from date_trunc('month',p::timestamp)+interval '1 month'-interval '1 day')::integer;
 begin
- if e.rrule is null then return false; end if;
- if p<s then return false; end if;
+ if e.rrule is null or p<s then return false; end if;
  if f is null or f not in ('DAILY','WEEKLY','MONTHLY','YEARLY') or e.rrule ~ '(^|;)BY(HOUR|MINUTE|SECOND|YEARDAY|WEEKNO)=' then return null; end if;
- if f in ('DAILY','WEEKLY') and e.rrule ~ '(^|;)BY(MONTH|MONTHDAY|SETPOS)=' then return null; end if;
- if f='YEARLY' and (e.rrule ~ '(^|;)BYSETPOS=' or (by_day is not null and e.rrule !~ '(^|;)BYMONTH=')) then return null; end if;
+ months:=case when by_month is not null then array(select distinct m[1]::integer from regexp_matches(by_month,'(\d{1,2})','g') m) end;
  if f='DAILY' then
-  return mod(p-s,every)=0 and (by_day is null or strpos(by_day,(array['MO','TU','WE','TH','FR','SA','SU'])[extract(isodow from p)::integer])>0);
+  return mod(p-s,every)=0 and (months is null or extract(month from p)::integer=any(months))
+   and (by_day is null or strpos(by_day,(array['MO','TU','WE','TH','FR','SA','SU'])[extract(isodow from p)::integer])>0)
+   and (by_date is null or exists(select 1 from regexp_matches(by_date,'([+-]?\d{1,2})','g') m where m[1]::integer in (dom,dom-last-1)))
+   and (by_pos is null or exists(select 1 from regexp_matches(by_pos,'([+-]?\d{1,3})','g') m where m[1]::integer in (1,-1)));
  end if;
- if not p=any(fabrik_private.rule_dates(e,p)) then return false; end if;
- if f='WEEKLY' then return mod((fabrik_private.week_of(e.rrule,p)-fabrik_private.week_of(e.rrule,s))/7,every)=0; end if;
- if f='YEARLY' then return mod((extract(year from p)-extract(year from s))::integer,every)=0; end if;
- return mod(((extract(year from p)-extract(year from s))*12+extract(month from p)-extract(month from s))::integer,every)=0;
+ if f='WEEKLY' then
+  if mod((fabrik_private.week_of(e.rrule,p)-fabrik_private.week_of(e.rrule,s))/7,every)<>0 then return false; end if;
+  got:=array(select x from unnest(fabrik_private.rule_dates(e,p)) x where months is null or extract(month from x)::integer=any(months) order by 1);
+  return p=any(fabrik_private.rule_picks(got,by_pos));
+ end if;
+ if f='MONTHLY' then
+  return mod(((extract(year from p)-extract(year from s))*12+extract(month from p)-extract(month from s))::integer,every)=0 and p=any(fabrik_private.rule_dates(e,p));
+ end if;
+ if mod((extract(year from p)-extract(year from s))::integer,every)<>0 then return false; end if;
+ if by_pos is null then return p=any(fabrik_private.rule_dates(e,p)); end if;
+ plain.rrule:=regexp_replace(e.rrule,'(^|;)BYSETPOS=[^;]*','');
+ got:=array(select distinct x from unnest(coalesce(months,array[extract(month from s)::integer])) m
+  cross join lateral unnest(fabrik_private.rule_dates(plain,make_date(extract(year from p)::integer,m,1))) x order by 1);
+ return p=any(fabrik_private.rule_picks(got,by_pos));
 end $$;
 
 create or replace function fabrik_private.rule_ends(e fabrik.calendar_event) returns timestamptz
@@ -305,7 +322,7 @@ declare u text:=substring(e.rrule from '(?:^|;)UNTIL=([^;]+)'); left_over intege
  d date:=e.dtstart at time zone e.tzid; given boolean;
 begin
  if u ~ '^[0-9]{8}(T[0-9]{6}Z?)?$' then
-  return (to_date(left(u,8),'YYYYMMDD')+coalesce(to_timestamp(substring(u from 'T([0-9]{6})'),'HH24MISS')::time,time '00:00'))
+  return (to_date(left(u,8),'YYYYMMDD')+coalesce(to_timestamp(substring(u from 'T([0-9]{6})'),'HH24MISS')::time,case when e.all_day then time '00:00' else time '23:59:59' end))
    at time zone case when u ~ 'Z$' then 'UTC' else e.tzid end;
  end if;
  if left_over is null or left_over<1 then return null; end if;
@@ -422,11 +439,11 @@ begin
   'refused',refused,'preview',p_preview)||case when p_by is not null then jsonb_build_object('held',to_jsonb(held)) else '{}'::jsonb end;
 end $$;
 reset role;
-revoke all on function fabrik_private.week_of(text,date), fabrik_private.rule_dates(fabrik.calendar_event,date), fabrik_private.rule_gives(fabrik.calendar_event,date), fabrik_private.rule_ends(fabrik.calendar_event), fabrik_private.moved_day(date,fabrik.calendar_event,fabrik.calendar_event),
+revoke all on function fabrik_private.week_of(text,date), fabrik_private.rule_dates(fabrik.calendar_event,date), fabrik_private.rule_picks(date[],text), fabrik_private.rule_gives(fabrik.calendar_event,date), fabrik_private.rule_ends(fabrik.calendar_event), fabrik_private.moved_day(date,fabrik.calendar_event,fabrik.calendar_event),
  fabrik_private.moved_start(timestamptz,fabrik.calendar_event,fabrik.calendar_event), fabrik_private.moved_until(text,fabrik.calendar_event,fabrik.calendar_event), fabrik_private.ends_after(timestamptz,text,fabrik.calendar_event),
  fabrik_private.moved_occurrence(fabrik.calendar_event,fabrik.calendar_event,fabrik.calendar_event), fabrik_private.move_occurrences(fabrik.calendar_event,fabrik.calendar_event,uuid,text,text),
  fabrik_private.person_changed(uuid) from public, anon, authenticated;
-grant execute on function fabrik_private.week_of(text,date), fabrik_private.rule_dates(fabrik.calendar_event,date), fabrik_private.rule_gives(fabrik.calendar_event,date), fabrik_private.rule_ends(fabrik.calendar_event), fabrik_private.moved_day(date,fabrik.calendar_event,fabrik.calendar_event),
+grant execute on function fabrik_private.week_of(text,date), fabrik_private.rule_dates(fabrik.calendar_event,date), fabrik_private.rule_picks(date[],text), fabrik_private.rule_gives(fabrik.calendar_event,date), fabrik_private.rule_ends(fabrik.calendar_event), fabrik_private.moved_day(date,fabrik.calendar_event,fabrik.calendar_event),
  fabrik_private.moved_start(timestamptz,fabrik.calendar_event,fabrik.calendar_event), fabrik_private.moved_until(text,fabrik.calendar_event,fabrik.calendar_event), fabrik_private.ends_after(timestamptz,text,fabrik.calendar_event),
  fabrik_private.moved_occurrence(fabrik.calendar_event,fabrik.calendar_event,fabrik.calendar_event), fabrik_private.move_occurrences(fabrik.calendar_event,fabrik.calendar_event,uuid,text,text) to fabrik_writer;
 
