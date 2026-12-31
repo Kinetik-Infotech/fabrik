@@ -44,6 +44,8 @@ Each game is a record in your private scope, so only you can read it. Asking for
 
 Drag a piece to its square, or tap the piece and then the square. The card shows "Claude is thinking…", and then Claude's answer appears on the board. You don't need to tell Claude you have moved.
 
+Claude ends each reply in a game with one line that gives every piece's square and whose move it is.
+
 You can also say your move on a voice call with Claude, such as "knight to f3" or "castle kingside". Claude plays it, and the board shows it within a second or two. When the move isn't legal, Claude says why and asks again.
 
 When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer. Claude is told the whole board after every move, so ask about any piece at any time.
@@ -70,13 +72,15 @@ Ask Claude for a hint, or press Hint. The first press lights up the piece to mov
 
 Say "take that back", or press Redo move. Your last move and Claude's answer leave the board at once. The game keeps them as a side line, and Claude can show you what would have happened.
 
-Press Resign to end the game. The card asks you to press it again within five seconds.
+Press Resign to end the game. The button turns red, and a second press within five seconds ends the game.
 
 ## 6. After a game
 
 Press Review the game. The card lists the move where the game turned and each move it marked. Show beside each one shows its position with the best move. Ask Claude how you played, and Claude goes through the same moves and gives you one thing to practise.
 
-Press New game to start another game at your level, with the same colour and clock, or Training for a training game. After a training game, New game starts a game that counts, with 15 minutes each. While a game is in play, the card asks you to press it again. In a lesson, Back to my game opens the game you have in play, or a new one.
+Press New game to start another game at your level, with the same colour and clock, or Training for a training game. After a training game, New game starts a game that counts, with 15 minutes each. The card sets up the new board at once, and sends nothing to the chat. In a lesson, Back to my game opens the game you have in play, or a new one.
+
+Press Dashboard to see your rating, your results and your last five games on the card. Press Help to see how to play.
 
 ## 7. Claude's notes on you
 

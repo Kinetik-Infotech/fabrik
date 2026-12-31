@@ -7,6 +7,9 @@ const DB = Deno.env.get("STAND_IN_DB")!;
 const FUNCTION = new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url);
 
 let failed = 0;
+function endsWithLine(got: { act?: string | null; board?: { line?: string } } | null | undefined) {
+  return typeof got?.board?.line === "string" && (got.act ?? "").endsWith(` End your reply with this position line, copied exactly, on a line of its own: ${got.board.line}`);
+}
 function check(what: string, ok: boolean, seen: unknown) {
   console.log(`${ok ? "ok" : "FAIL"} - ${what}${ok ? "" : `: ${JSON.stringify(seen).slice(0, 2000)}`}`);
   if (!ok) failed++;
@@ -247,7 +250,26 @@ try {
       && inWords?.black?.includes("pawn e5") && inWords?.white?.length === 16 && inWords?.black?.length === 16
       && inWords?.rows?.[0] === "8: r n b q k b n r" && inWords?.rows?.[3] === "5: . . . . p . . ." && inWords?.rows?.[4] === "4: . . . . P . . ."
       && inWords?.rows?.[7] === "1: R N B Q K B N R" && inWords?.files === "a b c d e f g h", inWords);
-  const { boardWords, boardOf, START_FEN } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  const LINE_E4_E5 = "Position after 2 moves. White (you): Ke1 Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1, pawns a2 b2 c2 d2 e4 f2 g2 h2. Black (me): Ke8 Qd8 Ra8 Rh8 Bc8 Bf8 Nb8 Ng8, pawns a7 b7 c7 d7 e5 f7 g7 h7. White to move.";
+  check("chess_game gives the position line after e4 e5: each side's pieces and pawns by square, whose side is whose, and whose move it is", inWords?.line === LINE_E4_E5, inWords?.line);
+  const { boardWords, boardOf, positionLine, START_FEN } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  const cardHtml = Deno.readTextFileSync(new URL("../../plugins/fabrik/cards/chess.html", import.meta.url));
+  const cardLine = new Function("board", "S", "counted", [/\nfunction over\([^\n]*\n/, /\nfunction positionLine\(\) \{[\s\S]*?\n}\n/].map((part) => part.exec(cardHtml)![0]).join("") + "return positionLine();");
+  const placed = (kind: string, person_colour: string, status: string, start_fen: string, moves: string[]) => {
+    const s = { kind, person_colour, status, start_fen, moves: moves.map((uci) => ({ uci })) }, board = boardOf(s);
+    return { fromFunction: positionLine(board, s), fromCard: cardLine(board, s, (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`) };
+  };
+  const BACK_RANK = "Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1", BACK_RANK_8 = "Ra8 Rh8 Bc8 Bf8 Nb8 Ng8";
+  const placedLines = [
+    [placed("game", "black", "playing", START_FEN, ["e2e4"]), `Position after 1 move. White (me): Ke1 ${BACK_RANK}, pawns a2 b2 c2 d2 e4 f2 g2 h2. Black (you): Ke8 Qd8 ${BACK_RANK_8}, pawns a7 b7 c7 d7 e7 f7 g7 h7. Black to move.`],
+    [placed("game", "white", "playing", "8/P3k2P/8/8/8/8/p7/4K3 w - - 0 1", ["a7a8q", "a2a1n", "h7h8r"]), "Position after 3 moves. White (you): Ke1 Qa8 Rh8. Black (me): Ke7 Na1. Black to move."],
+    [placed("game", "white", "playing", "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", []), "Position after 0 moves. White (you): Ke1, pawn e2. Black (me): Ke8. White to move."],
+    [placed("game", "black", "playing", "q3k2q/1q6/8/2BB4/8/N1N2N2/R7/R3K2R b - - 0 1", []), "Position after 0 moves. White (me): Ke1 Ra1 Ra2 Rh1 Bc5 Bd5 Na3 Nc3 Nf3. Black (you): Ke8 Qa8 Qb7 Qh8. Black to move."],
+    [placed("game", "white", "checkmate", START_FEN, ["f2f3", "e7e5", "g2g4", "d8h4"]),
+      `Position after 4 moves. White (you): Ke1 ${BACK_RANK}, pawns a2 b2 c2 d2 e2 f3 g4 h2. Black (me): Ke8 Qh4 ${BACK_RANK_8}, pawns a7 b7 c7 d7 e5 f7 g7 h7. The game is over.`],
+  ] as const;
+  check("the function and the card give the same position line: the person as black, promoted pieces, a side with no pawns, one pawn, several of a piece, and a game that is over",
+    placedLines.every(([got, line]) => got.fromFunction === line && got.fromCard === line), placedLines);
   const spoken = [{ ply: 1, uci: "e2e4", san: "e4", fen_after: "", by: "claude_for_person" }, { ply: 2, uci: "c7c5", san: "c5", fen_after: "", by: "person" }];
   const traded = boardWords(boardOf({ start_fen: START_FEN, moves: ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "d5g2", "f1g2"].map((uci) => ({ uci })) }));
   check("the board gives the pieces taken from each side, the queen first", JSON.stringify([traded.taken_from_white, traded.taken_from_black]) === JSON.stringify([["pawn", "pawn"], ["queen", "pawn"]]), traded);
@@ -344,9 +366,11 @@ try {
   g = await game(id);
   check("after a take-back said to Claude, chess_move leads back into chess_wait from 2 moves",
     /chess_wait with game_id and after_ply 2\b/.test(v(back)?.next ?? ""), v(back));
+  check("after a take-back, chess_move's act ends with the position line of the board as it now is",
+    /^Say what was taken back\. It is the person's move\. End your reply /.test(v(back)?.act ?? "") && /^Position after 2 moves\. /.test(v(back)?.board?.line ?? "") && endsWithLine(v(back)), v(back));
   const afterBack = v(await call("chess_wait", { game_id: id, after_ply: 4, seconds: 10 }));
   check("after a take-back, chess_wait returns at once and says to read the game again from 2 moves, and in Claude Code to end the turn",
-    afterBack?.waited_out === false && afterBack?.next_after_ply === 2 && /taken back/.test(afterBack?.act ?? "") && /In Claude Code, with the listener running, end your turn instead/.test(afterBack?.next ?? ""), afterBack);
+    afterBack?.waited_out === false && afterBack?.next_after_ply === 2 && /taken back/.test(afterBack?.act ?? "") && endsWithLine(afterBack) && /In Claude Code, with the listener running, end your turn instead/.test(afterBack?.next ?? ""), afterBack);
   const polled = v(await card("card_chess_poll", { game_id: id, since_ply: 4 }));
   check("Nf3 is marked; a take-back removes Nf3 and Nc6 and keeps them as a side line; the poll then gives the game whole",
     marked && !back.isError && g.moves.length === 2 && g.side_lines.length === 1 && g.side_lines[0].from_ply === 3
@@ -397,6 +421,8 @@ try {
   check("chess_lesson sets the lesson, and the card's answer reads back as judged best",
     !lesson.isError && !onCard.isError && l.kind === "lesson" && l.status === "answered" && l.lesson?.answer?.judged === "best" && l.lesson?.topic === "Forks",
     { lesson, onCard, l });
+  check("an answered lesson's position line names no side as the person's, and gives the side to move",
+    l.board?.line === "Position after 1 move. White: Ke1 Nc7. Black: Ke8 Ra8. Black to move.", l.board?.line);
   const secondAnswer = await call("chess_move", { game_id: lid, move: "Kd2" });
   check("a lesson takes one answer", secondAnswer.isError === true, secondAnswer);
 
@@ -415,6 +441,12 @@ try {
   check("resigning on the card counts a loss once, in one Chess progress record in Pat's private scope, and moves the rating from 800 to 784",
     resigned?.progress?.rating === 784 && again2.isError === true && kept.length === 1 && afterLoss?.lost === 1 && afterLoss?.rating === 784
       && afterLoss?.games?.[0]?.game_id === id && afterLoss.games[0].opponent === 800 && afterLoss.games[0].rating_after === 784, { resigned, again2, kept, afterLoss });
+
+  const dashboard = v(await card("card_chess_progress", {}))?.progress;
+  const dashboardNoPass = await call("card_call", { card: "chess", name: "card_chess_progress", arguments: { pass: "wrong" } });
+  check("the card's Dashboard reads Pat's rating, results and last games, and only with the card's pass",
+    dashboard?.rating === 784 && dashboard.lost === 1 && dashboard.won === 0 && dashboard.plays_at === "Casual" && dashboard.games?.length === 1 && dashboard.games[0].result === "lost"
+      && dashboardNoPass.isError === true, { dashboard, dashboardNoPass });
 
   const next = await call("show_chess", { new_game: true });
   const nid = v(next)?.game_id as string;
@@ -452,6 +484,9 @@ try {
 
   const strayShown = await call("show_chess", { new_game: true });
   const sid = v(strayShown)?.game_id as string;
+  check("show_chess tells Claude to end each reply with the position line, and gives the line of the new game",
+    /end each reply with the position line from the latest board, copied exactly, on a line of its own\. It is now: Position after 0 moves\. White \((you|me)\): Ke1 Qd1 Ra1 Rh1 Bc1 Bf1 Nb1 Ng1, pawns a2 b2 c2 d2 e2 f2 g2 h2\. Black \((you|me)\): Ke8 .* White to move\./.test(JSON.stringify(strayShown.content)),
+    strayShown.content);
   pass = strayShown._meta?.pass ?? pass;
   await card("card_chess_save", { game_id: sid, move: { ply: 1, uci: "e2e4", score_cp: 30, lines: lines(["e7e5", "g1f3"], ["c7c5"], ["e7e6"]) } });
   const alone = listened("chess", sid, 4000);
@@ -460,7 +495,7 @@ try {
   const closedMs = Date.now() - closedFrom;
   check("on Claude's turn with no answer from the card, chess_wait waits 10 seconds, then gives card_closed and asks the person to open the board",
     closedWait?.card_closed === true && closedWait.waited_out === true && closedMs >= 9000 && closedMs < 13000
-      && closedWait.say === "You played pawn to e4. Open the chess board so I can move.", { closedWait, closedMs });
+      && closedWait.say === "You played pawn to e4. Open the chess board so I can move." && endsWithLine(closedWait), { closedWait, closedMs });
   const beforeReply = await alone;
   const live = listened("chess", sid);
   await new Promise((r) => setTimeout(r, 1200));
@@ -469,7 +504,9 @@ try {
   const late = await listened("chess", sid, 6000, 0), nothingNew = await listened("chess", sid, 3000, 2);
   check("the listener says nothing until Claude's move is played, then gives it with the board, and nothing Claude already knows",
     beforeReply === null && /^Chess: I played pawn to e5\.\nWhite: king e1, .*pawn e4.*\nBlack: king e8, .*pawn e5.*\nTaken from White: nothing\. Taken from Black: nothing\.\n8: r n b q k b n r\n/.test(onReply ?? "") && /5: \. \. \. \. p/.test(onReply ?? "")
-      && /Say the moves aloud, yours in the first person\./.test(onReply ?? "") && /This listener is still running\.$/.test(onReply ?? "") && /^Chess: You played pawn to e4\. I played pawn to e5\.\n/.test(late ?? "") && nothingNew === null,
+      && (onReply ?? "").includes(`\nSay the moves aloud, yours in the first person. End your reply with this position line, copied exactly, on a line of its own: ${LINE_E4_E5}\n`)
+      && (onReply ?? "").split(LINE_E4_E5).length === 2
+      && /This listener is still running\.$/.test(onReply ?? "") && /^Chess: You played pawn to e4\. I played pawn to e5\.\n/.test(late ?? "") && nothingNew === null,
     { beforeReply, onReply, late, nothingNew });
   const habit = "Grabs material without looking at the king.", habit2 = "Pushes the centre pawns before developing.";
   const oldGame = v(await planted("chess_pat", [
@@ -739,7 +776,7 @@ try {
   const redone = v(await card("card_chess_take_back", { game_id: tid }));
   check("a marked move holds Claude's answer and makes Claude offer the take-back first, chess_wait then waits for the choice, and Redo move takes back Pat's move alone",
     waits?.count === 3 && waits.claude_turn?.ply === 4 && offered?.coaching?.offer_take_back === true && offered.coaching.mark === "blunder" && offered.coaching.better_move === "knight to f3" && offered.coaching.cost === "3.6 pawns"
-      && offered.coaching.lets_me?.[0]?.moves?.[0] === "d5" && /your answer waits/.test(offered.act) && held?.coaching !== undefined && held.waited_out === true && held.card_closed === undefined && /yet to choose/.test(held.act) && redone?.count === 2, { waits, offered, held, redone });
+      && offered.coaching.lets_me?.[0]?.moves?.[0] === "d5" && /your answer waits/.test(offered.act) && held?.coaching !== undefined && held.waited_out === true && held.card_closed === undefined && /yet to choose/.test(held.act) && endsWithLine(offered) && endsWithLine(held) && redone?.count === 2, { waits, offered, held, redone });
   const offerHeard = listened("chess", tid, 9000);
   await new Promise((r) => setTimeout(r, 1200));
   await card("card_chess_save", { game_id: tid, move: blunder });
@@ -811,7 +848,7 @@ try {
   const almost = v(await planted("chess_pat", e4, { claude_turn: { ply: 2, advice_uci: "e7e5", ready_at: new Date(Date.now()).toISOString(), think_ms: 8000 } }))?.record_id;
   const [closedMove, dueNow] = (await Promise.all([call("chess_move", { game_id: lone, move: "e4" }), call("chess_wait", { game_id: almost, after_ply: 1, seconds: 10 })])).map(v);
   check("chess_move with the board closed asks the person to open it, and chess_wait doesn't when Claude's thinking time has only just passed",
-    closedMove?.card_closed === true && closedMove.say === "Open the chess board so I can move." && /once the person says the board is open/.test(closedMove.next ?? "")
+    closedMove?.card_closed === true && closedMove.say === "Open the chess board so I can move." && endsWithLine(closedMove) && /once the person says the board is open/.test(closedMove.next ?? "")
       && dueNow?.card_closed === undefined && dueNow?.say === "" && dueNow.waited_out === true, { closedMove, dueNow });
 
   const e4e5Nf3 = [...e4e5, { ply: 3, uci: "g1f3", san: "x", fen_after: "x", by: "person" }, { ply: 4, uci: "b8c6", san: "x", fen_after: "x", by: "claude" }];

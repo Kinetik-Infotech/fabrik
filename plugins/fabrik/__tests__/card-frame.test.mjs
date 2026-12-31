@@ -30,7 +30,7 @@ test("the kit holds the frame: the panel, the grid of buttons, the filled button
   assert.match(style, /\n\.fk-btn\.main \{/, "the main button is filled");
   assert.match(style, /\n\.fk-acts \{[^}]*grid-template-columns: repeat\(2,/, "the buttons are a grid of two columns");
   for (const name of ["fk-list", "fk-h", "fk-said"]) assert.match(style, new RegExp(`\\n\\.${name}[ ,{]`), `the kit styles .${name}`);
-  for (const helper of ["actions", "sends", "footer"]) assert.match(KIT, new RegExp(`\\nfunction ${helper}\\(`), `the kit has ${helper}`);
+  for (const helper of ["actions", "sends", "footer", "working"]) assert.match(KIT, new RegExp(`\\nfunction ${helper}\\(`), `the kit has ${helper}`);
 });
 
 test("every card's root is the kit's panel", () => {
