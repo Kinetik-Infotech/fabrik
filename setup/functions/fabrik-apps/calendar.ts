@@ -231,7 +231,7 @@ async function saveEvent(ctx: Ctx, event: Record<string, unknown>, a: Fields & {
   const counts = shown.structuredContent as { changed_occurrences_moved?: number; changed_occurrences_dropped?: number };
   const moves = Number(counts.changed_occurrences_moved ?? 0), drops = Number(counts.changed_occurrences_dropped ?? 0);
   if (moves) notes.push(moves === 1 ? "The occurrence changed or cancelled on its own moves with it." : `The ${moves} occurrences changed or cancelled on their own move with it.`);
-  if (drops) notes.push(drops === 1 ? "The occurrence changed on its own before the new start goes." : `The ${drops} occurrences changed on their own before the new start go.`);
+  if (drops) notes.push(drops === 1 ? "The occurrence changed on its own that the event no longer gives goes." : `The ${drops} occurrences changed on their own that the event no longer gives go.`);
   if (Object.keys(a).some((k) => OWN_DETAILS.includes(k) && a[k as keyof Fields] !== undefined)) {
     const held = await rpc(ctx, "fabrik_calendar_event", { p_uid: a.uid, p_calendar: a.calendar ?? null });
     const apart = ((held?.events ?? []) as StoredEvent[]).filter((e) => e.recurrence_id !== null && e.status !== "cancelled").length - drops;
