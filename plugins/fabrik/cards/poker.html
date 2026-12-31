@@ -555,7 +555,7 @@ function act(t, action, to, label) {
 function deal(b) {
   if (busy) return;
   busy = true; b.disabled = true;
-  read("card_poker_deal", { game_id: GAME, pass: PASS }).then(function (r) {
+  return read("card_poker_deal", { game_id: GAME, pass: PASS }).then(function (r) {
     busy = false; tell(""); took(r);
     reported("Next hand", true, r.said || "The next hand is dealt.", { game_id: GAME });
   }, function (e) {
@@ -568,7 +568,7 @@ function newGame(b) {
   if (busy) return;
   busy = true; b.disabled = true;
   tell("Setting up a new game…", false, true);
-  read("card_poker_new", { pass: PASS }).then(function (r) {
+  return read("card_poker_new", { pass: PASS }).then(function (r) {
     busy = false; tell(""); PAGE = "table"; BEHIND = null; took(r);
     reported("New game", true, "The card started a new heads-up game against Claude at " + (S.level || "the person's level") + ", game_id " + GAME + ".", { game_id: GAME });
   }, function (e) {
@@ -610,7 +610,7 @@ function lessonOnCard(b) {
   busy = true; if (b) b.disabled = true;
   tell("Dealing a lesson…", false, true);
   var was = S && S.kind === "game" && S.status === "playing" ? GAME : BEHIND;
-  read("card_poker_lesson", { pass: PASS }).then(function (r) {
+  return read("card_poker_lesson", { pass: PASS }).then(function (r) {
     BEHIND = was;
     busy = false; tell(""); PAGE = "table"; took(r);
     var L = S.lesson || {};
@@ -665,7 +665,7 @@ function backToTable() {
 function backToGame(b) {
   if (busy) return;
   busy = true; b.disabled = true;
-  read("card_poker_poll", { game_id: BEHIND, pass: PASS }).then(function (r) {
+  return read("card_poker_poll", { game_id: BEHIND, pass: PASS }).then(function (r) {
     busy = false; BEHIND = null; PAGE = "table"; took(r);
     reported("Back to the game", true, "The card shows the game in play again, game_id " + GAME + ".", { game_id: GAME });
   }, function (e) {

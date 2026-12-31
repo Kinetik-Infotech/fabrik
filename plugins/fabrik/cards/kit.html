@@ -80,6 +80,10 @@ body:has(.fk-wait) .fk-head > .fk-logo { animation: fk-mark-in .45s ease backwar
 .fk-btn.small { min-height: 32px; padding: 0 12px; font-size: 13.5px; }
 .fk-btn:disabled { opacity: .55; cursor: default; }
 .fk-btn.is-asked { opacity: 1; background: var(--soft); }
+.fk-btn.is-busy { opacity: 1; }
+.fk-btn.is-busy > svg, .fk-btn.is-busy > [aria-hidden="true"] { display: none; }
+.fk-btn.is-busy::before { content: ""; flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: fk-spin .7s linear infinite; }
+@keyframes fk-spin { to { rotate: 360deg; } }
 .fk-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .fk-acts > :nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])) { grid-column: 1 / -1; }
 @media (max-width: 420px) {
@@ -90,7 +94,7 @@ body:has(.fk-wait) .fk-head > .fk-logo { animation: fk-mark-in .45s ease backwar
 }
 .fk-said { min-height: 22px; margin: 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
 .fk-said.fk-refused { color: var(--danger); }
-@media (prefers-reduced-motion: reduce) { .fk-btn { transition: none; } .fk-btn:active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .fk-btn { transition: none; } .fk-btn:active { transform: none; } .fk-btn.is-busy::before { animation: none; border-right-color: currentColor; border-style: dotted; } }
 .fk-switch { display: inline-flex; justify-self: start; align-items: center; gap: 10px; padding: 2px 0; border: 0; background: transparent; color: var(--fg); font: inherit; cursor: pointer; text-align: left; }
 .fk-switch:disabled { opacity: .5; cursor: default; }
 .fk-switch-track { position: relative; flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--line); transition: background .15s; }
@@ -316,13 +320,22 @@ function sends(button, ask) {
   if (!card.ask) return Promise.resolve(typed());
   return card.ask(ask).then(function () { tell("Press Allow if Claude asks, or Enter if it's in your message box."); return true; }, typed);
 }
+function working(button, work) {
+  if (!button || !work || typeof work.then !== "function") return work;
+  button.classList.add("is-busy");
+  button.setAttribute("aria-busy", "true");
+  button.disabled = true;
+  var rest = function () { button.classList.remove("is-busy"); button.removeAttribute("aria-busy"); button.disabled = false; };
+  work.then(rest, rest);
+  return work;
+}
 function actButton(a) {
   var b = document.createElement("button");
   b.type = "button";
   b.className = "fk-btn" + (a.main ? " main" : "");
   if (a.id) b.id = a.id;
   b.innerHTML = (a.icon ? icon(a.icon, true) : "") + "<span>" + esc(a.label) + "</span>";
-  b.addEventListener("click", function () { if (a.ask) sends(b, a.ask); else if (a.press) a.press(b); });
+  b.addEventListener("click", function () { if (a.ask) sends(b, a.ask); else if (a.press) working(b, a.press(b)); });
   return b;
 }
 function actions(list) {

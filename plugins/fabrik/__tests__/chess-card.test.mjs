@@ -246,3 +246,52 @@ test("the real card reads the whole game again when its moves were taken back an
   assert.match(ended[4], /The game is over\.$/);
   assert.equal(promoted[1], "+9");
 });
+
+const inPlay = () => ({ kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", side_lines: [],
+  moves: [{ ply: 1, uci: "e2e4", san: "e4", by: "person", score_cp: 30, lines: [{ uci: ["e7e5"], score_cp: 30 }] }, { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [{ uci: ["g1f3"], score_cp: 20 }] }] });
+function pressed(steps) {
+  const game = inPlay(), progress = { level: "Automatic", rating: 784, plays_at: "Casual", won: 1, lost: 2, drawn: 0, games: [{ game_id: "x", date: "2026-12-30", result: "won", opponent: 900, rating_after: 800 }] };
+  const later = (ms, answer) => `new Promise(function (done) { setTimeout(function () { done({ structuredContent: ${JSON.stringify(answer)} }); }, ${ms}); })`;
+  const shell = `var heard = {}, reports = [], calls = [], asks = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; },
+    ask: function (text) { asks.push(text); return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+    call: function (tool, args) {
+      if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: { count: 2, version_number: 3, status: "playing", now: Date.now(), claude_turn: null, moves: ${JSON.stringify(game.moves)}.slice(args.since_ply) } });
+      if (tool !== "card_chess_engine") calls.push(tool);
+      if (tool === "card_chess_new") return ${later(800, { game_id: "g2", version_number: 1, game: { ...game, moves: [] }, now: 0 })};
+      if (tool === "card_chess_progress") return ${later(400, { progress })};
+      if (tool === "card_chess_save") return Promise.resolve({ structuredContent: { version_number: 4, count: 2, status: "resigned", result: "0-1", progress: ${JSON.stringify({ ...progress, rating: 772, lost: 3 })} } });
+      return new Promise(function () {}); } };`;
+  const read = `var out = [], at = 300;
+    function button(label) { return [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === label; })[0]; }
+    function seen(label) { var b = button(label); return { busy: !!b && b.disabled && b.classList.contains("is-busy"), armed: !!b && b.classList.contains("is-armed"), state: document.getElementById("cb-state").textContent,
+      note: document.getElementById("cb-note").innerText.replace(/\\s+/g, " ").trim().slice(0, 60), calls: calls.slice(), asks: asks.slice(), told: (reports[reports.length - 1] || "").slice(0, 120) }; }
+    setTimeout(function () {
+      heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, progress: ${JSON.stringify(progress)}, now: Date.now() } } });
+      ${JSON.stringify(steps)}.forEach(function (step) {
+        setTimeout(function () { button(step[0]).click(); }, at);
+        at += step[1];
+        setTimeout(function () { out.push(seen(step[2] || step[0])); }, at);
+        at += 50;
+      });
+      setTimeout(function () { var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p); }, at + 100);
+    }, 0);`;
+  return shownBy(shell, read);
+}
+
+test("New game on the real card starts a game at its first press with one in play, shows the button busy meanwhile, and sends nothing to the chat", { skip: !BROWSER }, () => {
+  const [waiting, started] = pressed([["New game", 50], ["New game", 1000, "Hint"]]);
+  assert.deepEqual([waiting.busy, waiting.calls, waiting.asks], [true, ["card_chess_new"], []]);
+  assert.deepEqual([started.calls, started.asks], [["card_chess_new"], []], "a second press while it starts asks for nothing more");
+  assert.match(started.told, /^On the chess card, New game was done: The card started a new game, game_id g2/);
+});
+
+test("Dashboard and Help draw on the real card, Resign turns red and ends the game at its second press, and none of them sends to the chat", { skip: !BROWSER }, () => {
+  const [reading, progress, help, armed, resigned] = pressed([["Dashboard", 50], ["Dashboard", 600], ["Help", 50], ["Resign", 50], ["Resign", 100, "Review the game"]]);
+  assert.deepEqual([reading.busy, reading.note, reading.calls], [true, "Your progress Close Reading your progress…", ["card_chess_progress"]]);
+  assert.deepEqual([progress.busy, progress.note], [false, "Your progress Close Rating 784 Automatic: your next game is "]);
+  assert.match(progress.told, /^On the chess card, Dashboard was done: The card shows the person's chess progress: rating 784/);
+  assert.match(help.note, /^How to play Close Drag a piece to its square/);
+  assert.deepEqual([armed.armed, armed.calls, armed.state], [true, ["card_chess_progress"], "Claude played pawn to e5. Your move."]);
+  assert.deepEqual([resigned.calls, resigned.state], [["card_chess_progress", "card_chess_save"], "Game over. You resigned. Claude won. Your rating is 772."]);
+  assert.deepEqual(resigned.asks, []);
+});

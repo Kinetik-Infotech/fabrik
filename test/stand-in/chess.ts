@@ -416,6 +416,12 @@ try {
     resigned?.progress?.rating === 784 && again2.isError === true && kept.length === 1 && afterLoss?.lost === 1 && afterLoss?.rating === 784
       && afterLoss?.games?.[0]?.game_id === id && afterLoss.games[0].opponent === 800 && afterLoss.games[0].rating_after === 784, { resigned, again2, kept, afterLoss });
 
+  const dashboard = v(await card("card_chess_progress", {}))?.progress;
+  const dashboardNoPass = await call("card_call", { card: "chess", name: "card_chess_progress", arguments: { pass: "wrong" } });
+  check("the card's Dashboard reads Pat's rating, results and last games, and only with the card's pass",
+    dashboard?.rating === 784 && dashboard.lost === 1 && dashboard.won === 0 && dashboard.plays_at === "Casual" && dashboard.games?.length === 1 && dashboard.games[0].result === "lost"
+      && dashboardNoPass.isError === true, { dashboard, dashboardNoPass });
+
   const next = await call("show_chess", { new_game: true });
   const nid = v(next)?.game_id as string;
   pass = next._meta?.pass ?? pass;
