@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,12 +16,13 @@ function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
-    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "poll"].map(take),
-    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
+    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "draftSync", "poll"].map(take),
+    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound", "drafting"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
   const sandbox = {
-    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, noteStays: false, chosen: null, fresh: null,
+    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, noteStays: false, chosen: null, fresh: null, DRAFT: null, drafts: [], ranksOf() {}, buttons() {},
+    draftMove: (from, to, promotion, theirs) => { sandbox.drafts.push([from + to, theirs.id]); sandbox.DRAFT = { id: theirs.id, uci: from + to }; },
     board: { turn: () => (S.moves.length % 2 ? "b" : "w"), inCheck: () => false, fen: () => `fen after ${S.moves.length} moves`, move() {}, history: () => [{ color: "w", captured: "p" }, { color: "w", captured: "q" }, { color: "b" }], board: () => [[{ type: "k", color: "b", square: "e8" }], [{ type: "k", color: "w", square: "e1" }, { type: "p", color: "w", square: "e4" }]] },
     engineMove: (fen, rating) => { calls.push(["engineMove", fen, rating]); return Promise.resolve("e7e5"); },
     answer: () => ({ version_number: 4, count: 2, status: "playing", claude_turn: null, now: NOW, moves: [e5] }),
@@ -31,7 +32,7 @@ function cardParts(S) {
     analyse() { throw new Error("the position is scored already"); }, scoreAndSave() { throw new Error("the move is scored already"); },
   };
   sandbox.Date = class extends Date { static now() { return sandbox.clock; } };
-  vm.runInNewContext(`${code}\nObject.assign(this, { step, advance, tick, resync, stateLine, strayed, playOn, told, poll });`, sandbox);
+  vm.runInNewContext(`${code}\nObject.assign(this, { step, advance, tick, resync, stateLine, strayed, playOn, told, poll, choosing });`, sandbox);
   sandbox.rebuild = () => {};
   return sandbox;
 }
@@ -123,6 +124,27 @@ test("in a training game, a marked move of the person's asks to take it back or 
   assert.equal(card.stateLine(), "Claude is thinking…", "a rated game never asks");
 });
 
+test("in draft mode a marked move never asks, and a poll brings draft mode and a move drafted elsewhere to the card", async () => {
+  const S = afterE4();
+  Object.assign(S, { training: true, draft: true, claude_turn: { ply: 2, ready_at: new Date(NOW).toISOString(), think_ms: 0 } });
+  S.moves[0].mark = "blunder";
+  const asks = cardParts(S);
+  assert.equal(asks.choosing(), false);
+  const twoMoves = afterE4();
+  twoMoves.training = true;
+  twoMoves.moves.push({ ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] });
+  const card = cardParts(twoMoves), polled = (more) => ({ version_number: 3, count: 2, status: "playing", moves: [], claude_turn: null, ...more });
+  const after = async (more) => { card.answer = () => polled(more); card.poll(); await settled(); return [card.S.draft, card.DRAFT?.id ?? null, card.stateLine()]; };
+  assert.deepEqual(await after({}), [undefined, null, "Claude played e5. Your move."]);
+  assert.deepEqual(await after({ draft_mode: true, draft: null }), [true, null, "Claude played e5. Draft a move."]);
+  assert.deepEqual(await after({ draft_mode: true, draft: { id: "d1", uci: "g1f3", graded: false } }), [true, "d1", "Ranking your move…"]);
+  assert.deepEqual(card.drafts, [["g1f3", "d1"]]);
+  assert.deepEqual(await after({ draft_mode: true, draft: { id: "d1", uci: "g1f3", graded: false } }), [true, "d1", "Ranking your move…"]);
+  assert.deepEqual(card.drafts.length, 1, "a draft the card already shows is not drafted again");
+  assert.deepEqual(await after({ draft_mode: true, draft: null }), [true, null, "Claude played e5. Draft a move."]);
+  assert.deepEqual(await after({ draft_mode: false, draft: null }), [false, null, "Claude played e5. Your move."]);
+});
+
 test("Play on plays Claude's answer, and leaves the card free when neither it nor the read after it goes through", async () => {
   for (const [readFails, resyncFails] of [[true, true], [true, false], [false, false]]) {
     const S = afterE4();
@@ -181,12 +203,54 @@ const board = fileURLToPath(new URL("../pages/board/", import.meta.url));
 const found = spawnSync("python3", ["-c", `import sys; sys.path.insert(0, ${JSON.stringify(board)}); import page_check; print(page_check.browser() or "")`], { encoding: "utf-8" });
 const BROWSER = found.status === 0 && found.stdout.trim() ? found.stdout.trim() : null;
 
-function shownBy(shell, read) {
+function pageOf(shell, read) {
   const { kit, chess } = readCards(fileURLToPath(new URL("../cards/", import.meta.url)));
-  const work = mkdtempSync(join(tmpdir(), "fabrik-chess-"));
   const part = (page) => page.replaceAll("{{product}}", "fabrik").replace("<script>", "<script>/*own*/").split("<script>/*own*/");
   const [kitHead, kitScript] = part(kit), [head, script] = part(chess);
-  writeFileSync(join(work, "page.html"), `<!doctype html><meta charset="utf-8">${kitHead}${head}<script>${shell}</script><script>(function () {\n${kitScript.replace("</script>", "")}\n${script.replace("</script>", "")}\n})();</script><script>${read}</script>`);
+  return `<!doctype html><meta charset="utf-8">${kitHead}${head}<script>${shell}</script><script>(function () {\n${kitScript.replace("</script>", "")}\n${script.replace("</script>", "")}\n})();</script><script>${read}</script>`;
+}
+
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function playedBy(shell, read, within = 90_000) {
+  const work = mkdtempSync(join(tmpdir(), "fabrik-chess-")), profile = join(work, "profile");
+  writeFileSync(join(work, "page.html"), pageOf(shell, read));
+  const chrome = spawn(BROWSER, ["--headless=new", "--mute-audio", "--disable-gpu", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${profile}`, "--allow-file-access-from-files",
+    "--disable-features=MacAppCodeSignClone", "--remote-debugging-port=0", "--window-size=900,1300", "--hide-scrollbars", `file://${join(work, "page.html")}`], { stdio: "ignore" });
+  try {
+    const until = Date.now() + within;
+    let socket = null;
+    while (!socket && Date.now() < until) {
+      await pause(100);
+      try {
+        const [port] = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n");
+        const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page" && t.url.endsWith("page.html"));
+        if (target) socket = new WebSocket(target.webSocketDebuggerUrl);
+      } catch { socket = null; }
+    }
+    assert.ok(socket, "Chrome opened no page");
+    await new Promise((done, failed) => { socket.addEventListener("open", done); socket.addEventListener("error", failed); });
+    const waiting = new Map();
+    let asked = 0, out = null;
+    socket.addEventListener("message", (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m.result); waiting.delete(m.id); });
+    const value = (expression) => new Promise((done) => {
+      waiting.set(++asked, (r) => done(r?.result?.value ?? null));
+      socket.send(JSON.stringify({ id: asked, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+    });
+    while (out === null && Date.now() < until) { await pause(200); out = await value('document.getElementById("out") ? document.getElementById("out").textContent : null'); }
+    socket.close();
+    assert.ok(out, "the card wrote no result in time");
+    return JSON.parse(out);
+  } finally {
+    chrome.kill();
+    if (chrome.exitCode === null) await new Promise((done) => chrome.once("exit", done));
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+function shownBy(shell, read) {
+  const work = mkdtempSync(join(tmpdir(), "fabrik-chess-"));
+  writeFileSync(join(work, "page.html"), pageOf(shell, read));
   try {
     const ran = spawnSync(BROWSER, ["--headless=new", "--mute-audio", "--disable-gpu", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${join(work, "profile")}`,
       "--disable-features=MacAppCodeSignClone", "--virtual-time-budget=6000", "--dump-dom", `file://${join(work, "page.html")}`], { encoding: "utf-8", timeout: 60_000, maxBuffer: 1 << 26 });
@@ -326,4 +390,82 @@ test("on a real card that has no game, Dashboard and Help each send their reques
   const [, dashboard, help] = pressed([["Dashboard", 20], ["Dashboard", 1500], ["Help", 100]], { game: null });
   assert.deepEqual(dashboard.asks, ["Dashboard"], "a second press within the rest sends nothing more");
   assert.deepEqual([help.asks, help.calls], [["Dashboard", "Help"], []]);
+});
+
+const ENGINE = new URL("../../../setup/functions/_shared/vendor/stockfish-19.0.2/", import.meta.url);
+
+test("on the real card a drafted move is ranked by the engine and not played, a blunder is marked with Claude's answer to it, and Confirm plays the draft with its score", { skip: !BROWSER }, async () => {
+  const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
+  const game = { kind: "game", status: "playing", person_colour: "white", rating: 2500, start_fen: "r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3", side_lines: [], training: true, draft: true, moves: [] };
+  const shell = `var heard = {}, reports = [], calls = [], G = { moves: [], mode: true, draft: null, version: 3 };
+    function ok(x) { return Promise.resolve({ structuredContent: x }); }
+    function seen() { return G.draft ? { id: G.draft.id, uci: G.draft.uci, graded: true } : null; }
+    window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+      call: function (tool, args) {
+        if (tool === "card_chess_engine") return ok({ part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} });
+        if (tool === "card_chess_poll") return ok({ count: G.moves.length, version_number: G.version, status: "playing", now: Date.now(), claude_turn: null, moves: G.moves.slice(args.since_ply), draft_mode: G.mode, draft: seen() });
+        calls.push([tool, JSON.parse(JSON.stringify(args))]);
+        G.version++;
+        if (tool === "card_chess_draft") {
+          if (args.clear) G.draft = null;
+          if (args.draft) G.draft = { id: "d" + G.version, uci: args.draft.uci };
+          return ok({ version_number: G.version, draft_mode: G.mode, draft: seen() });
+        }
+        if (tool === "card_chess_save") {
+          var m = G.moves[args.move.ply - 1];
+          if (m) Object.assign(m, args.move); else { m = Object.assign({ by: "person" }, args.move); G.moves.push(m); G.draft = null; }
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), last: m });
+        }
+        if (tool === "card_chess_reply") {
+          var r = { ply: args.ply, uci: args.uci, san: args.uci, by: "claude" };
+          G.moves.push(r);
+          return ok({ version_number: G.version, count: G.moves.length, status: "playing", now: Date.now(), claude_turn: null, moves: [r] });
+        }
+        return new Promise(function () {}); } };`;
+  const read = `var out = [];
+    function text(id) { var el = document.getElementById(id); return el && !el.hidden ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+    function press(sq, type) { var r = document.querySelector('[data-sq="' + sq + '"]').getBoundingClientRect(), p = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, bubbles: true };
+      document.elementFromPoint(p.clientX, p.clientY).dispatchEvent(new PointerEvent(type, p)); }
+    function click(label) { [].slice.call(document.querySelectorAll("#cb-acts button")).filter(function (b) { return b.textContent.trim() === label; })[0].click(); }
+    function snap() { out.push({ state: text("cb-state"), draft: text("cb-draft"), buttons: [].slice.call(document.querySelectorAll("#cb-acts button")).map(function (b) { return b.textContent.trim(); }).join("|"),
+      marked: [].slice.call(document.querySelectorAll(".cb-sq.draft")).map(function (e) { return e.getAttribute("data-sq") + (e.classList.contains("bad") ? "!" : ""); }).sort().join(","),
+      arrows: [].slice.call(document.querySelectorAll(".cb-arrows g")).map(function (g) { return g.getAttribute("class"); }).join(","),
+      calls: calls.splice(0), played: G.moves.length, reports: reports.splice(0) }); }
+    function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
+    function graded() { return /Blunder|Mistake|Inaccuracy|Good|Best/.test(text("cb-draft") || "") && calls.some(function (c) { return c[1].draft; }) && reports.length > 0; }
+    function drag(from, to) { press(from, "pointerdown"); press(to, "pointerup"); }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Expert", rating: 2500 }], now: Date.now() } } });
+    when(function () { return text("cb-state") === "Draft a move." && !text("fk-said") && document.querySelector('[data-sq="h5"]'); }, function () {
+      drag("h5", "f7");
+      when(graded, function () {
+        snap(); click("Change");
+        when(function () { return !text("cb-draft") && calls.length; }, function () {
+          snap(); drag("f1", "c4");
+          when(graded, function () {
+            snap(); click("Confirm");
+            when(function () { return G.moves.length === 2 && /Draft a move\\.$/.test(text("cb-state")) && reports.length > 0; }, function () {
+              snap(); var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p);
+            });
+          });
+        });
+      });
+    });`;
+  const [blunder, changed, fine, confirmed] = await playedBy(shell, read);
+  const drafted = (snap) => snap.calls.filter(([tool, args]) => tool === "card_chess_draft" && args.draft).at(-1)?.[1].draft;
+  const lost = drafted(blunder), kept = drafted(fine);
+  assert.match(blunder.draft, /^Draft: queen takes f7, check Blunder Costs \d+\.\d pawns · \d+(st|nd|rd|th) of 39 Claude's answers king takes f7 −\d+\.\d$/);
+  assert.deepEqual([blunder.state, blunder.buttons, blunder.marked, blunder.arrows, blunder.played], ["Confirm it, or try another move.", "Confirm|Change|More", "f7!,h5!", "reply bad", 0]);
+  assert.deepEqual([lost.ply, lost.uci, lost.grade, lost.mark, lost.of, lost.lines[0].uci[0]], [1, "h5f7", "blunder", "blunder", 39, "e8f7"]);
+  assert.ok(lost.cost_cp >= 300 && lost.rank > 1 && lost.rank <= 39 && lost.score_cp < -300, JSON.stringify(lost));
+  assert.match(blunder.reports.at(-1), /^On the chess card, a draft was done: The person drafted queen takes f7, check and hasn't played it\. The card grades it blunder: costs \d+\.\d pawns, \d+(st|nd|rd|th) of 39 legal moves\. Claude's answers to it: king takes f7, −\d+\.\d\. The board now, after 0 moves\. .* Position line: Position after 0 moves\. .* White to move\.$/);
+  assert.deepEqual([changed.state, changed.draft, changed.buttons, changed.marked, changed.arrows, changed.played, changed.calls.map(([tool, args]) => [tool, args.clear])],
+    ["Draft a move.", null, "Hint|Redo move|Resign|More", "", "", 0, [["card_chess_draft", true]]]);
+  assert.match(fine.draft, /^Draft: bishop to c4 (Best 1st|Good \d+(st|nd|rd|th)) of 39 Claude's answers /);
+  assert.deepEqual([fine.marked, fine.played, kept.mark, /^reply(,reply){0,2}$/.test(fine.arrows), ["best", "good"].includes(kept.grade)], ["c4,f1", 0, undefined, true, true]);
+  const [[firstTool, first], ...rest] = confirmed.calls;
+  assert.deepEqual([firstTool, first.move.ply, first.move.uci, first.move.mark, first.move.score_cp, first.move.lines], ["card_chess_save", 1, "f1c4", undefined, kept.score_cp, kept.lines]);
+  assert.equal(rest[0][0], "card_chess_reply");
+  assert.equal(confirmed.calls.some(([tool]) => tool === "card_chess_draft"), false);
+  assert.deepEqual([confirmed.played, confirmed.draft, confirmed.buttons, /^Claude played .+\. Draft a move\.$/.test(confirmed.state)], [2, null, "Hint|Redo move|Resign|More", true]);
+  assert.match(confirmed.reports.at(-1), /a move was done: The person played bishop to c4\. Claude played .* White: .*bishop c4.* Position line: Position after 2 moves\. /);
 });
