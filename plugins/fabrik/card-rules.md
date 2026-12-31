@@ -47,6 +47,16 @@ A `suspect` item is an email that looks like phishing. The card shows it in its 
 
 After the card, the agent calls `fabrik_mark_notified` with the ids of the items it showed.
 
+## The coming-up card
+
+The coming-up card shows the events that start within the hour, when the changes hook's line lists them. Each event is a row. It gives the event's time and title, the minutes until it starts, its place, its people and its calendar. It comes before the new-items card.
+
+The agent calls `show_card` with `kind` `coming`. One card holds up to 5 events, and any others come with the next message. The arguments are `person` and `drawn_at`, as the list card's are, and `title`, which is Coming up. It takes no `question`.
+
+The agent copies `items` from the hook's line exactly, with each event's `actions`. The hook picks the buttons, so the agent adds none. A press puts the request in the person's message box. It saves and sends nothing.
+
+After the card, the agent calls `fabrik_mark_events_shown` through `run_function`, with `p_events` exactly as the hook's line gives it. Each person is shown an event once, unless its start time changes. Then it shows the new-items card, when the hook lists new items too, and answers the person's message.
+
 ## The question card
 
 The question card shows the rows a question is about. A row is a record in fabrik, such as the scope a note goes in. It can be a row the person is adding, with its proposed values. It can also be a choice in a list, such as the person's scopes.

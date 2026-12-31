@@ -3,6 +3,7 @@ import { occurrencesBetween, repliesOf, type StoredEvent } from "../../setup/fun
 import { parseIcal } from "../../setup/functions/_shared/ical/parse.ts";
 import { answerFeed } from "../../setup/functions/calendar-feed/index.ts";
 import { writeCalendar } from "../../setup/functions/_shared/ical/write.ts";
+import { run as changesHook } from "../../plugins/fabrik/hooks/changes.mjs";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 let failed = 0;
@@ -201,6 +202,99 @@ try {
     wrongBox === 0 && accepted === 1 && afterAccept === "ACCEPTED" && stale === 0 && (await partstat()) === "ACCEPTED"
       && (await sql`select count(*)::int as n from fabrik_private.calendar_event_version where uid=${iuid} and change='replied' and by_whom='cleo@customer.example'`)[0].n === 1,
     { wrongBox, accepted, afterAccept, stale });
+
+  const at = (minutes: number) => new Date(Math.floor(Date.now() / 60_000) * 60_000 + minutes * 60_000).toISOString();
+  const lands = (minutes: number, weeks = 0) => { const d = new Date(at(minutes)); d.setUTCDate(d.getUTCDate() - weeks * 7); return d.toISOString(); };
+  const mine = annCals[0].calendar_id;
+  const event = (uid: string, summary: string, minutes: number, more: Record<string, unknown> = {}) =>
+    ({ uid: `${uid}@bakery.example`, summary, dtstart: at(minutes), dtend: at(minutes + 30), sequence: 1, ...more });
+  const put = async (calendar: string, events: unknown[]) => await as(ann, "fabrik_events_import", [calendar, events, false, false]);
+  const asked: string[] = [];
+  const hook = async (user: string) => {
+    const out = await changesHook({}, { env: { CLAUDE_PLUGIN_OPTION_WATCH: "off" }, limitMs: 1500,
+      call: async (fn: string, args: Record<string, unknown>) => { asked.push(fn); return await as(user, fn, Object.values(args)); } });
+    const line = out?.hookSpecificOutput?.additionalContext ?? "";
+    const given = (name: string) => JSON.parse(new RegExp(`^${name}: (.*)$`, "m").exec(line)?.[1] ?? "[]");
+    return { line, items: given("Events") as any[], marks: given("p_events") as any[] };
+  };
+  const sam = { email: "sam@customer.example", name: "Sam Patel" }, self = { email: "ann@bakery.example", name: "Ann Baker" };
+  const both = event("tasting-panel", "Tasting panel", 50);
+  const inMine = await put(mine, [
+    event("supplier-call", "Supplier call", 40, { location: "https://meet.example.com/abc-defg", organizer: self, attendees: [self, sam] }),
+    event("started", "Started already", -5), event("later", "Later today", 90), event("called-off", "Called off", 30, { status: "cancelled" }),
+    event("declined", "Declined one", 30, { organizer: sam, attendees: [{ ...self, partstat: "DECLINED" }, sam] }),
+    { uid: "all-day@bakery.example", summary: "All day", dtstart: at(0).slice(0, 10), dtend: at(24 * 60).slice(0, 10), all_day: true, sequence: 1 }, both]);
+  const inRota = await put(rota, [both,
+    { ...event("weekly", "Weekly count", 0), dtstart: lands(20, 3), dtend: lands(50, 3), rrule: "FREQ=WEEKLY" },
+    { ...event("moved-in", "Moved in", 0), dtstart: lands(24 * 60, 2), dtend: lands(24 * 60 + 30, 2), rrule: "FREQ=WEEKLY" },
+    { ...event("moved-in", "Moved in", 30), recurrence_id: lands(24 * 60) },
+    { ...event("moved-out", "Moved out", 0), dtstart: lands(25, 2), dtend: lands(55, 2), rrule: "FREQ=WEEKLY" },
+    { ...event("moved-out", "Moved out", 300), recurrence_id: lands(25) }]);
+  const coming = await hook(ann);
+  if (Deno.env.get("OBSERVE")) console.log(JSON.stringify({ inMine, inRota, coming }, null, 1));
+  const titles = (h: { items: any[] }) => h.items.map((i) => i.title);
+  check("the hook gives the events that start within the hour, earliest first: a weekly one's date, a date moved in and one event for two calendars' copies, and no started, later, cancelled, declined, all-day or moved-out one",
+    JSON.stringify(titles(coming)) === JSON.stringify(["Weekly count", "Moved in", "Supplier call", "Tasting panel"])
+      && coming.items[3].calendar.split(", ").sort().join() === "My calendar,Shop rota", { inMine, inRota, coming });
+  const callItem = coming.items[2];
+  check("a place that is only a link reads Online, the person is left out of the people, and the buttons fit the event",
+    callItem?.place === "Online" && JSON.stringify(callItem.people) === '["Sam Patel"]' && callItem.minutes >= 38 && callItem.minutes <= 40
+      && JSON.stringify(callItem.actions.map((b: any) => b.label)) === '["Prepare me","Move it","Draft a message"]' && /^Prepare me for “Supplier call” (today|tomorrow) at \d\d:\d\d\.$/.test(callItem.actions[0].text)
+      && JSON.stringify(coming.items[0].actions.map((b: any) => b.label)) === '["Prepare me","Move it"]' && !coming.line.includes("meet.example.com"), callItem);
+  const beaComing = await hook(bea);
+  const beaMark = await as(bea, "fabrik_mark_events_shown", [coming.marks]);
+  check("a person who can't read the calendars is given none of their events, and marks none", beaComing.line === "" && beaMark.marked === 0, { beaComing, beaMark });
+  const marked = await as(ann, "fabrik_mark_events_shown", [coming.marks]);
+  const again = await hook(ann);
+  check("once marked, every copy of each event is gone from the hook's answer", marked.marked === 5 && coming.marks.length === 5 && again.line === "", { marked, marks: coming.marks, again });
+  await put(mine, [event("supplier-call", "Supplier call", 45, { sequence: 2, attendees: [self, sam] })]);
+  const rescheduled = await hook(ann);
+  check("an event whose start changed is given again", JSON.stringify(titles(rescheduled)) === '["Supplier call"]', rescheduled);
+  let tooMany = "", noTable = "";
+  try { await as(ann, "fabrik_mark_events_shown", [Array(51).fill(coming.marks[0])]); } catch (err) { tooMany = (err as Error).message; }
+  try {
+    await sql.begin(async (tx) => { await tx`set local role authenticated`; await tx`select * from fabrik_private.event_notice`; });
+  } catch (err) { noTable = (err as Error).message; }
+  check("more than 50 events at once are refused, and no signed-in role reads the notices", tooMany.includes("up to 50") && noTable.includes("permission denied"), { tooMany, noTable });
+  await sql`insert into fabrik_private.event_notice(actor_id, calendar_id, uid, starts_at)
+    select ${a}::uuid, ${mine}::uuid, 'old-' || g, now() - interval '8 days' - g * interval '1 minute' from generate_series(1, 120) g`;
+  await as(ann, "fabrik_mark_events_shown", [[]]);
+  const left = (await sql`select count(*)::int as n from fabrik_private.event_notice where uid like 'old-%'`)[0].n;
+  check("a marking deletes up to 100 of the person's notices over 7 days past", left === 20, left);
+
+  await sql`insert into fabrik.calendar_event(calendar_id, uid, summary, dtstart, dtend, tzid, rrule)
+    select ${rota}::uuid, 'series-' || g, 'Series ' || g, date_trunc('minute', now()) - interval '700 days' + interval '5 hours' + g * interval '1 second',
+     date_trunc('minute', now()) - interval '700 days' + interval '6 hours', 'Europe/London', 'FREQ=DAILY' from generate_series(1, 990) g`;
+  const readPages = async () => {
+    await sql`analyze fabrik.calendar_event`;
+    const plan = await sql.begin(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: ann, role: "authenticated", aal: "aal1" })}, true)`;
+      await tx`set local role authenticated`;
+      return (await tx`explain (analyze, buffers, format json) select fabrik.fabrik_coming_events()`)[0]["QUERY PLAN"][0].Plan;
+    });
+    return plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+  };
+  const settledPages = async () => { const reads = [await readPages(), await readPages(), await readPages()]; return { reads, least: Math.min(...reads) }; };
+  const pagesBefore = await settledPages();
+  await sql`insert into fabrik.calendar_event(calendar_id, uid, summary, dtstart, dtend, tzid)
+    select ${rota}::uuid, 'single-' || g, 'Single ' || g, now() - g * interval '1 hour', now() - g * interval '1 hour' + interval '30 minutes', 'Europe/London' from generate_series(1, 20000) g`;
+  await sql`insert into fabrik.calendar_event(calendar_id, uid, summary, dtstart, dtend, tzid, recurrence_id)
+    select ${rota}::uuid, 'series-1', 'Series 1', now() - g * interval '1 day', now() - g * interval '1 day' + interval '30 minutes', 'Europe/London', now() - g * interval '1 day' from generate_series(2, 600) g`;
+  const pagesAfter = await settledPages();
+  const byOrder = async (other: string) => {
+    await sql.begin(async (tx) => {
+      await tx`set constraints all deferred`;
+      await tx`insert into fabrik.calendar(calendar_id, scope_id, name, tzid) select ${other}::uuid, scope_id, 'Order ' || ${other.slice(0, 1)}, tzid from fabrik.calendar where calendar_id = ${rota}::uuid`;
+    });
+    return await settledPages();
+  };
+  const pagesFirst = await byOrder("00000000-0000-4000-8000-000000000001"), pagesLast = await byOrder("ffffffff-ffff-4fff-bfff-ffffffffffff");
+  const began = performance.now();
+  const busy = await hook(ann);
+  const took = Math.round(performance.now() - began);
+  console.log(`with 1,000 series, one read takes ${pagesBefore.reads.join(", ")} pages, and ${pagesAfter.reads.join(", ")} once 20,000 past events are stored too; the hook takes ${took} ms`);
+  check("20,000 past events add no more than 100 pages to one read, whichever calendar comes first", [pagesAfter, pagesFirst, pagesLast].every((p) => p.least - pagesBefore.least <= 100), { pagesBefore, pagesAfter, pagesFirst, pagesLast });
+  check("with 1,000 series and 20,000 past events stored, the hook gives the event due within its limit", JSON.stringify(titles(busy)) === '["Supplier call"]' && took < 1500, { took, busy });
 } catch (err) {
   check("the calendar step ran to its end", false, String((err as Error)?.stack ?? err));
 } finally {

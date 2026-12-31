@@ -103,11 +103,46 @@ function newItemsMissing(d: Loose): string[] {
   return missing;
 }
 
+export const EVENTS_MOST = 5;
+const EVENT_NAMED = String.raw`“[^“”"\r\n@.!?;:]{1,80}” (?:today|tomorrow) at \d{2}:\d{2}`;
+const EVENT_ASKS: Record<string, RegExp> = {
+  "Prepare me": new RegExp(`^Prepare me for ${EVENT_NAMED}\\.$`),
+  "Move it": new RegExp(`^Move ${EVENT_NAMED} to another time\\.$`),
+  "Draft a message": new RegExp(`^Draft a message to the other people in ${EVENT_NAMED}\\.$`),
+};
+
+function comingMissing(d: Loose): string[] {
+  const missing: string[] = [];
+  if (d.question !== undefined) missing.push("no question, which a coming-up card holds none of");
+  if (d.lead !== undefined && !filled(d.lead)) missing.push("lead, one sentence, or no lead");
+  if (!Array.isArray(d.items) || !d.items.length || d.items.length > EVENTS_MOST) return [...missing, `items, a list of 1 to ${EVENTS_MOST} events`];
+  d.items.forEach((it: unknown, i: number) => {
+    const at = `items[${i}]`, item: Loose = it && typeof it === "object" ? it : {};
+    for (const k of ["title", "calendar"]) if (!filled(item[k])) missing.push(`${at}.${k}`);
+    if (!/^\d{2}:\d{2}$/.test(String(item.starts ?? ""))) missing.push(`${at}.starts, a time such as 14:00`);
+    if (!Number.isInteger(item.minutes) || item.minutes < 1 || item.minutes > 60) missing.push(`${at}.minutes, 1 to 60`);
+    if (item.place !== undefined && item.place !== null && !filled(item.place)) missing.push(`${at}.place, text, or null`);
+    if (!Array.isArray(item.people) || item.people.length > 3 || item.people.some((p: unknown) => !filled(p))) missing.push(`${at}.people, a list of up to 3 names, empty where there is none`);
+    if (item.more_people !== undefined && (!Number.isInteger(item.more_people) || item.more_people < 0)) missing.push(`${at}.more_people, a count, or no more_people`);
+    const wrong = actionsMissing(item, at);
+    missing.push(...wrong);
+    if (!wrong.length) list(item.actions).forEach((a: Loose, k: number) => {
+      if (!Object.hasOwn(EVENT_ASKS, a.label) || !EVENT_ASKS[a.label].test(a.text)) missing.push(`${at}.actions[${k}], a button exactly as the hook gives it`);
+    });
+  });
+  return missing;
+}
+
+const shownEvent = (item: Loose): Loose => ({
+  ...item, title: noWebAddresses(item.title), calendar: noWebAddresses(item.calendar), place: noWebAddresses(item.place), people: list(item.people).map(noWebAddresses),
+});
+
 export function cardMissing(d: Loose): string[] {
   const kind = d.kind;
   const missing: string[] = [];
   for (const k of ["person", "drawn_at", "title"]) if (!filled(d[k])) missing.push(k);
   if (kind === "new") return [...missing, ...newItemsMissing(d)];
+  if (kind === "coming") return [...missing, ...comingMissing(d)];
   if (kind === "list" && d.question !== undefined) missing.push("no question, which a list card holds none of");
   if (kind === "question" && (typeof d.question !== "string" || !d.question.trim() || d.question.length > 100 || /[\r\n]/.test(d.question))) missing.push("question, one line of 100 characters at most");
   if (d.lead !== undefined && !filled(d.lead)) missing.push("lead, one sentence, or no lead");
@@ -127,9 +162,9 @@ export function cardMissing(d: Loose): string[] {
 
 const showCard = tool({
   name: "show_card",
-  description: "Show the question card, the list card or the new-items card, as the card rules describe. kind is question, a card that shows the rows " +
+  description: "Show the question card, the list card, the new-items card or the coming-up card, as the card rules describe. kind is question, a card that shows the rows " +
     "or records a question is about, up to 20, or list, a card that shows rows the person asked to see that are not records, such as scopes, up to 50, " +
-    "with no question, or new, the new items the changes hook gives. A card has no answer buttons: the agent asks its question in the desktop app's " +
+    "with no question, or new, the new items the changes hook gives, or coming, the events the changes hook says start within the hour. A card has no answer buttons: the agent asks its question in the desktop app's " +
     "next-step box, with wrap_up. Every kind takes person, drawn_at and title, and lead, one sentence above the rows, where it has one. " +
     "A question or list card takes rows, each with name, and code and fields (a list of { label, value }) where it has them. A row may hold new, true " +
     "for a row being added, whose empty values show as To be given, why, one line of at most 120 characters on why the row is there, and icon, one of " +
@@ -142,11 +177,12 @@ const showCard = tool({
     "the request a press puts in the person's message box, one line of 200 characters at most with no web address, naming the item in full, such as " +
     "Add the U9 fixture on Sat 12 Dec 2026 at 10:00, Elm Lane Primary, to my calendar. A press saves and sends nothing: the agent does the " +
     "request as any other, with the person's approval. A suspect item takes no actions, and the card gives it its own Delete email. A suspect item, an email that looks like phishing, needs why or reasons. It is shown in its own group at the " +
-    "top by its sender's address alone, with every web address taken out. Data that lacks a field is refused, naming each one, and nothing is drawn. " +
-    "Returns question, to ask in the next-step box word for word, or null for a list or new items. " +
+    "top by its sender's address alone, with every web address taken out. A coming-up card takes items, 1 to 5 events, exactly as the hook gives them, each with title, starts, minutes, " +
+    "calendar, place, people, more_people and actions. Data that lacks a field is refused, naming each one, and nothing is drawn. " +
+    "Returns question, to ask in the next-step box word for word, or null for a list, new items or events. " +
     "The card makes no call to fabrik and no web request, and keeps fabrik's own look.",
   input: z.object({
-    kind: z.enum(["question", "list", "new"]).describe("The card's kind."),
+    kind: z.enum(["question", "list", "new", "coming"]).describe("The card's kind."),
     person: z.string().optional().describe("Who the card is read for."),
     drawn_at: z.string().optional().describe("When the data was read from fabrik."),
     title: z.string().optional(),
@@ -154,7 +190,7 @@ const showCard = tool({
     question: z.string().optional().describe("A question card's question, one line of 100 characters at most."),
     rows: z.array(z.record(z.string(), z.unknown())).optional().describe("A question or list card's rows."),
     noise: z.number().optional().describe("A new-items card's count of noise items."),
-    items: z.array(z.record(z.string(), z.unknown())).optional().describe("A new-items card's items."),
+    items: z.array(z.record(z.string(), z.unknown())).optional().describe("A new-items card's items, or a coming-up card's events."),
   }),
   meta: { ui: { resourceUri: cardUri("question") } },
   run: (_ctx, a) => {
@@ -162,9 +198,11 @@ const showCard = tool({
     const missing = cardMissing(data);
     if (missing.length) return Promise.resolve(refused(`The ${a.kind} card lacks ${missing.join(", ")}. Nothing was drawn.`));
     if (a.kind === "new") data.items = (data.items as Loose[]).map(shownItem);
-    const count = (a.kind === "new" ? data.items : data.rows).length;
+    if (a.kind === "coming") data.items = (data.items as Loose[]).map(shownEvent);
+    const thing = a.kind === "new" ? "item" : a.kind === "coming" ? "event" : "row";
+    const count = (thing === "row" ? data.rows : data.items).length;
     return Promise.resolve({
-      content: [{ type: "text" as const, text: `The ${a.kind} card is shown, with ${count} ${a.kind === "new" ? "item" : "row"}${count === 1 ? "" : "s"}. ${a.kind === "question" ? "Ask its question in the next-step box now." : "End the turn here."}` }],
+      content: [{ type: "text" as const, text: `The ${a.kind} card is shown, with ${count} ${thing}${count === 1 ? "" : "s"}. ${a.kind === "question" ? "Ask its question in the next-step box now." : a.kind === "coming" ? "Mark the events shown, show any new items the changes hook gave, then answer the person's message." : "End the turn here."}` }],
       structuredContent: { card: "question", kind: a.kind, count, question: a.kind === "question" ? a.question : null },
       _meta: { card_data: data },
     });

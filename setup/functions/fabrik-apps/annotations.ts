@@ -39,7 +39,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   show_help: { title: "Show the help card", effect: "read" },
   home_state: { title: "Read the home card's tasks", effect: "read" },
   home_task: { title: "Read a task for the home card", effect: "read" },
-  show_card: { title: "Show a question, list or new-items card", effect: "read" },
+  show_card: { title: "Show a question, list, new-items or coming-up card", effect: "read" },
   show_records: { title: "Show records", effect: "read" },
   show_board: { title: "Show a board", effect: "read" },
   show_graph: { title: "Show a graph", effect: "read" },

@@ -31,7 +31,10 @@ export interface RRuleParseResult {
 
 const UNSUPPORTED = ["BYHOUR", "BYMINUTE", "BYSECOND", "BYWEEKNO", "BYYEARDAY"];
 
+const RULE_MOST = 2_000;
+
 export function parseRRule(value: string): RRuleParseResult {
+  if (value.length > RULE_MOST) return { parts: null, problem: `rule is longer than ${RULE_MOST} characters` };
   const raw: Record<string, string> = {};
   for (const piece of value.split(";")) {
     const eq = piece.indexOf("=");
@@ -67,7 +70,9 @@ export function parseRRule(value: string): RRuleParseResult {
     for (const token of raw.BYDAY.split(",").map((t) => t.trim()).filter((t) => t.length > 0)) {
       const m = token.toUpperCase().match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);
       if (!m) return { parts: null, problem: `rule has BYDAY=${token}, which is not a weekday` };
-      byday.push([m[1] ? Number.parseInt(m[1], 10) : 0, WEEKDAYS.indexOf(m[2] as (typeof WEEKDAYS)[number])]);
+      const nth = m[1] ? Number.parseInt(m[1], 10) : 0, weekday = WEEKDAYS.indexOf(m[2] as (typeof WEEKDAYS)[number]);
+      if (Math.abs(nth) > 53) return { parts: null, problem: `rule has BYDAY=${token}, which is not a week of the year` };
+      if (!byday.some(([n, w]) => n === nth && w === weekday)) byday.push([nth, weekday]);
     }
   }
 
@@ -77,7 +82,7 @@ export function parseRRule(value: string): RRuleParseResult {
     for (const token of raw[key].split(",").map((t) => t.trim()).filter((t) => t.length > 0)) {
       const n = Number.parseInt(token, 10);
       if (!Number.isFinite(n) || n === 0 || Math.abs(n) < lo || Math.abs(n) > hi) return null;
-      out.push(n);
+      if (!out.includes(n)) out.push(n);
     }
     return out;
   };
@@ -161,6 +166,7 @@ export interface ExpandOptions {
   to: string;
   zone: string | null;
   cap?: number;
+  deadline?: number;
 }
 
 export interface Occurrence {
@@ -175,6 +181,9 @@ export interface ExpandResult {
 }
 
 const MAX_PERIODS = 20_000;
+const MAX_CANDIDATES = 20_000;
+const TOO_MUCH = "it has more dates to work through than this reader allows";
+const WIDEST_OFFSET_MS = 2 * 86_400_000;
 
 export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResult {
   const cap = opts.cap ?? 750;
@@ -238,10 +247,17 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   const kept: Civil[] = [];
   let emitted = 0;
   let capped = false;
-  let period = 0;
+  const first = parts.count === null ? periodBefore(parts, startCivil, fromMs - WIDEST_OFFSET_MS) : 0;
+  let period = first;
+  let worked = 0;
+  const months = parts.freq === "YEARLY" ? Math.max(1, parts.bymonth.length) : parts.freq === "MONTHLY" ? 1 : 0;
+  const periodCost = Math.max(1, months * Math.max(4, parts.byday.length + parts.bymonthday.length));
 
-  outer: while (period < MAX_PERIODS) {
-    const set = periodSet(parts, startCivil, period, dateOnly);
+  outer: while (period - first < MAX_PERIODS) {
+    if (opts.deadline !== undefined && Date.now() >= opts.deadline) return { occurrences: [], capped: false, problem: "working it out took too long" };
+    const { set, made } = periodSet(parts, startCivil, period, dateOnly);
+    worked += Math.max(made, set.length, periodCost);
+    if (worked > MAX_CANDIDATES) return { occurrences: [], capped: false, problem: TOO_MUCH };
     period++;
 
     if (set.length === 0) {
@@ -252,6 +268,12 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
     for (const c of set) {
       const ms = msOf(c);
       if (ms < msOf(startCivil)) continue;
+      if (ms >= toMs + WIDEST_OFFSET_MS) break outer;
+      if (ms < fromMs - WIDEST_OFFSET_MS) {
+        emitted++;
+        if (parts.count !== null && emitted > parts.count) break outer;
+        continue;
+      }
 
       const instant = toInstant(c);
       if (instant === null) continue;
@@ -272,10 +294,8 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
         }
       }
 
-      if (instantMs >= toMs && parts.count === null) break outer;
+      if (instantMs >= toMs) break outer;
     }
-
-    if (parts.count === null && periodStart(parts, startCivil, period) > toMs) break;
   }
 
   const withRdates = [...kept, ...extras.filter(included)];
@@ -320,7 +340,15 @@ function periodStart(parts: RRuleParts, start: Civil, n: number): number {
   return msOf(addMonths(start, step * 12));
 }
 
-function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean): Civil[] {
+function periodBefore(parts: RRuleParts, start: Civil, ms: number): number {
+  const target = civilOf(ms, start);
+  const months = (target.y - start.y) * 12 + target.mo - start.mo;
+  const days = Math.floor((ms - msOf(start)) / 86_400_000);
+  const units = parts.freq === "DAILY" ? days : parts.freq === "WEEKLY" ? days / 7 : parts.freq === "MONTHLY" ? months : target.y - start.y;
+  return Math.max(0, Math.floor(units / parts.interval) - 1);
+}
+
+function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean): { set: Civil[]; made: number } {
   const step = parts.interval * n;
   let candidates: Civil[] = [];
 
@@ -341,6 +369,8 @@ function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean
       candidates.push(...monthCandidates(parts, { ...start, y: anchorYear, mo, d: 1 }, start));
     }
   }
+
+  const made = candidates.length;
 
   if (parts.bymonth.length > 0 && parts.freq !== "YEARLY") {
     candidates = candidates.filter((c) => parts.bymonth.includes(c.mo));
@@ -364,7 +394,7 @@ function periodSet(parts: RRuleParts, start: Civil, n: number, dateOnly: boolean
   }
 
   void dateOnly;
-  return candidates;
+  return { set: candidates, made };
 }
 
 function monthCandidates(parts: RRuleParts, monthAnchor: Civil, start: Civil): Civil[] {
@@ -380,11 +410,10 @@ function monthCandidates(parts: RRuleParts, monthAnchor: Civil, start: Civil): C
   }
 
   if (parts.byday.length > 0) {
+    const firstWeekday = weekdayOf({ ...start, y, mo, d: 1 });
     for (const [ordinal, wd] of parts.byday) {
       const matching: number[] = [];
-      for (let d = 1; d <= last; d++) {
-        if (weekdayOf({ ...start, y, mo, d }) === wd) matching.push(d);
-      }
+      for (let d = 1 + (wd - firstWeekday + 7) % 7; d <= last; d += 7) matching.push(d);
       if (ordinal === 0) {
         for (const d of matching) out.push({ ...start, y, mo, d });
       } else {

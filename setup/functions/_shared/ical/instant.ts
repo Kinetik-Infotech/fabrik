@@ -1,5 +1,8 @@
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
 export function validateTimezone(tz: string): void {
   if (!tz || tz.trim().length === 0) throw new Error("Timezone is required but was empty");
+  if (clocks.has(tz)) return;
   try {
     new Intl.DateTimeFormat("en-GB", { timeZone: tz });
   } catch {
@@ -10,9 +13,13 @@ export function validateTimezone(tz: string): void {
 const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2})$/;
 
 function partsAt(ms: number, zone: string): Record<string, string> {
-  const dtf = new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  });
+  let dtf = clocks.get(zone);
+  if (!dtf) {
+    dtf = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    clocks.set(zone, dtf);
+  }
   return Object.fromEntries(dtf.formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
 }
 

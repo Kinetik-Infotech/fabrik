@@ -16,7 +16,7 @@ export type StoredEvent = {
 export type StoredCalendar = { calendar_id: string; name: string; colour: string | null; tzid: string; own: boolean; scope_name: string | null; changes: boolean; feed_on: boolean };
 
 export type Occurrence = {
-  uid: string; recurrence_id: string | null; repeats: boolean; calendar_id: string; calendars: string[];
+  uid: string; recurrence_id: string | null; repeats: boolean; calendar_id: string; calendars: string[]; held: { event_id: string; calendar_id: string; uid: string }[];
   start: string; end: string; start_local: string; end_local: string; tzid: string; all_day: boolean;
   summary: string; location: string | null; description: string | null; url: string | null; status: string; transp: string;
   organizer: EventPerson | null; attendees: EventPerson[]; changed: boolean;
@@ -95,7 +95,7 @@ export function wallClock(iso: string, zone: string, day: boolean): string {
 }
 
 export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_id: string; name: string }[], from: string, to: string,
-  cap = 2000): { occurrences: Occurrence[]; problems: string[] } {
+  cap = 2000, deadline?: number): { occurrences: Occurrence[]; problems: string[] } {
   const named = new Map(calendars.map((c) => [c.calendar_id, c.name]));
   const lo = Date.parse(from), hi = Date.parse(to);
   const problems: string[] = [];
@@ -111,6 +111,7 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
     if (s >= hi || (end <= lo && !(span === 0 && s >= lo))) return;
     out.push({
       uid: e.uid, recurrence_id: recurrence, repeats, calendar_id: e.calendar_id, calendars: [named.get(e.calendar_id) ?? e.calendar_id],
+      held: [{ event_id: e.event_id, calendar_id: e.calendar_id, uid: e.uid }],
       start: new Date(s).toISOString(), end: new Date(end).toISOString(), start_local: wallClock(startIso, e.tzid, e.all_day),
       end_local: wallClock(new Date(e.all_day ? end - DAY_MS : end).toISOString(), e.tzid, e.all_day), tzid: e.tzid, all_day: e.all_day,
       summary: e.summary, location: e.location, description: e.description, url: e.url, status: e.status, transp: e.transp,
@@ -128,8 +129,8 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
     }
     if (master.status === "cancelled") continue;
     const moved = new Set(overrides.map((o) => o.recurrence_local));
-    const got = expandSeries(toIcal(master), { from: new Date(lo - spanOf(master)).toISOString(), to, zone: master.tzid, cap });
-    if (got.problem) { problems.push(`"${master.summary || master.uid}" repeats by a rule fabrik can't expand: ${got.problem}`); emit(master, master.dtstart, null, true, false); continue; }
+    const got = expandSeries(toIcal(master), { from: new Date(lo - spanOf(master)).toISOString(), to, zone: master.tzid, cap, deadline });
+    if (got.problem) { problems.push(`"${master.summary || master.uid}" repeats by a rule fabrik can't expand: ${got.problem}`); emit(master, master.dtstart, null, true, false); }
     if (got.capped) problems.push(`"${master.summary || master.uid}" repeats more often than one answer gives: the first ${got.occurrences.length} are given`);
     for (const o of got.occurrences) if (!moved.has(o.civil)) emit(master, o.start, isoLocal(o.civil), true, false);
     for (const o of overrides) if (o.status !== "cancelled") emit(o, o.dtstart, isoLocal(o.recurrence_local!), true, true);
@@ -142,6 +143,7 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
     const had = seen.get(k);
     if (had && (had.calendar_id !== o.calendar_id || had.uid !== o.uid)) {
       for (const c of o.calendars) if (!had.calendars.includes(c)) had.calendars.push(c);
+      had.held.push(...o.held);
       if (!had.location && o.location) had.location = o.location;
       for (const p of o.attendees) if (!had.attendees.some((x) => x.email === p.email)) had.attendees.push(p);
       continue;
