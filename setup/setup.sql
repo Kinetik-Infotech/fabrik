@@ -12640,10 +12640,10 @@ begin
  union all
  select c.calendar_id from fabrik.calendar c join fabrik.scope s on s.scope_id=c.scope_id and s.enabled
  where (a.authority_class='administrator' and not s.is_private)
-  or exists(select 1 from fabrik.authorisation z where z.executor_actor_id=a.actor_id and z.scope_id=s.scope_id
+  or (exists(select 1 from fabrik.authorisation z where z.executor_actor_id=a.actor_id and z.scope_id=s.scope_id
    and z.mode='standing_permission' and z.revoked_at is null and z.record_id is null and not z.own_records
-   and 'read'=any(z.allowed_actions) and z.allowed_actions && array['create','edit']
-   and fabrik_private.authority_live(z.authorisation_id));
+   and z.allowed_actions && array['create','edit'] and fabrik_private.authority_live(z.authorisation_id))
+   and s.scope_id in (select g.scope_id from fabrik_private.read_grants() g where g.record_id is null and not g.own_records));
 end $$;
 
 create or replace function fabrik_private.changes_calendars_in(p_scope uuid) returns boolean
@@ -12653,10 +12653,10 @@ begin
  a:=fabrik_private.current_actor();
  return exists(select 1 from fabrik.scope s where s.scope_id=p_scope and s.enabled and (
   (a.authority_class='administrator' and not s.is_private)
-  or exists(select 1 from fabrik.authorisation z where z.executor_actor_id=a.actor_id and z.scope_id=s.scope_id
+  or (exists(select 1 from fabrik.authorisation z where z.executor_actor_id=a.actor_id and z.scope_id=s.scope_id
    and z.mode='standing_permission' and z.revoked_at is null and z.record_id is null and not z.own_records
-   and 'read'=any(z.allowed_actions) and z.allowed_actions && array['create','edit']
-   and fabrik_private.authority_live(z.authorisation_id))));
+   and z.allowed_actions && array['create','edit'] and fabrik_private.authority_live(z.authorisation_id))
+   and s.scope_id in (select g.scope_id from fabrik_private.read_grants() g where g.record_id is null and not g.own_records))));
 end $$;
 
 
@@ -12956,12 +12956,12 @@ begin
    day:=coalesce((x->>'all_day')::boolean,false);
    rid:=fabrik_private.event_instant(x->>'recurrence_id',tz,day,'recurrence_id');
    select * into o from fabrik.calendar_event e where e.calendar_id=cal.calendar_id and e.uid=btrim(x->>'uid') and e.recurrence_id is not distinct from rid;
-   if o.event_id is not null and not (coalesce((x->>'sequence')::integer,0)>o.sequence
+   if o.event_id is not null and o.deleted_at is null and not (coalesce((x->>'sequence')::integer,0)>o.sequence
      or (coalesce((x->>'sequence')::integer,0)=o.sequence and nullif(x->>'last_modified','')::timestamptz>o.last_modified)) then
     kept:=kept+1;
    else
     n:=fabrik_private.event_from((x-'event_id'-'calendar_id')||jsonb_build_object('tzid',tz),cal,case when o.event_id is not null then o end,true);
-    n.uid:=btrim(x->>'uid'); n.recurrence_id:=rid;
+    n.uid:=btrim(x->>'uid'); n.recurrence_id:=rid; n.deleted_at:=null;
     if rid is not null then n.rrule:=null; n.rdate:='{}'; end if;
     if o.event_id is null then added:=added+1; else replaced:=replaced+1; end if;
     if not p_preview then perform fabrik_private.store_event(n,'imported',o,p_actor,p_by,null); end if;
@@ -13057,12 +13057,14 @@ begin
   order by e.dtstart limit 5000) e;
  select coalesce(jsonb_agg(fabrik_private.event_json(e) order by e.dtstart,e.recurrence_id nulls first),'[]'::jsonb) into series from (
   select e.* from fabrik.calendar_event e where e.calendar_id=any(cals) and e.deleted_at is null and e.recurrence_id is null
-   and (e.rrule is not null or cardinality(e.rdate)>0) and e.dtstart<p_to
+   and (e.rrule is not null or cardinality(e.rdate)>0) and (e.dtstart<p_to or exists(select 1 from fabrik.calendar_event m where m.calendar_id=e.calendar_id
+    and m.uid=e.uid and m.recurrence_id is not null and m.deleted_at is null and m.dtstart<p_to))
    and not exists(select 1 from unnest(words) w where strpos(lower(concat_ws(' ',e.summary,e.location,e.description,e.attendees::text,e.organizer::text)),w)=0)
   union all
   select o.* from fabrik.calendar_event o where o.calendar_id=any(cals) and o.deleted_at is null and o.recurrence_id is not null
    and exists(select 1 from fabrik.calendar_event s where s.calendar_id=o.calendar_id and s.uid=o.uid and s.recurrence_id is null and s.deleted_at is null
-    and (s.rrule is not null or cardinality(s.rdate)>0) and s.dtstart<p_to
+    and (s.rrule is not null or cardinality(s.rdate)>0) and (s.dtstart<p_to or exists(select 1 from fabrik.calendar_event m where m.calendar_id=s.calendar_id
+    and m.uid=s.uid and m.recurrence_id is not null and m.deleted_at is null and m.dtstart<p_to))
     and not exists(select 1 from unnest(words) w where strpos(lower(concat_ws(' ',s.summary,s.location,s.description,s.attendees::text,s.organizer::text)),w)=0))
   limit 5000) e;
  return jsonb_build_object('from',p_from,'to',p_to,
@@ -13287,10 +13289,10 @@ language sql stable security definer set search_path=pg_catalog as $$
    else exists(select 1 from fabrik.scope s join fabrik.actor b on b.actor_id=c.feed_by and b.enabled
     where s.scope_id=c.scope_id and s.enabled
      and ((b.authority_class='administrator' and not s.is_private)
-      or exists(select 1 from fabrik.authorisation z where z.executor_actor_id=b.actor_id and z.scope_id=s.scope_id
+      or (exists(select 1 from fabrik.authorisation z where z.executor_actor_id=b.actor_id and z.scope_id=s.scope_id
        and z.mode='standing_permission' and z.revoked_at is null and z.record_id is null and not z.own_records
-       and 'read'=any(z.allowed_actions) and z.allowed_actions && array['create','edit']
-       and fabrik_private.authority_live(z.authorisation_id)))) end
+       and z.allowed_actions && array['create','edit'] and fabrik_private.authority_live(z.authorisation_id))
+       and s.scope_id in (select g.scope_id from fabrik_private.read_grants(b.actor_id) g where g.record_id is null and not g.own_records)))) end
 $$;
 
 create or replace function fabrik_private.calendar_feed_import(p_source text, p_scope text, p_name text, p_events jsonb, p_keep text[] default null)
@@ -16025,7 +16027,12 @@ begin
    and (coalesce(substring(upper(e.rrule) from 'UNTIL=([0-9]{8})')>=past,true) or cardinality(e.rdate)>0
     or exists(select 1 from changed o where o.calendar_id=e.calendar_id and o.uid=e.uid and o.dtstart>=lo and o.dtstart<hi))
   order by e.dtstart desc, e.event_id limit 1001),
- kept as (select r.* from repeating r order by r.dtstart desc, r.event_id limit 1000),
+ early as (
+  select e.* from fabrik.calendar_event e join (select distinct o.calendar_id,o.uid from changed o where o.dtstart>=lo and o.dtstart<hi) o
+   on e.calendar_id=o.calendar_id and e.uid=o.uid
+  where e.recurrence_id is null and e.deleted_at is null and (e.rrule is not null or cardinality(e.rdate)>0)
+   and not e.all_day and e.status<>'cancelled' and e.dtstart>=hi),
+ kept as ((select r.* from repeating r order by r.dtstart desc, r.event_id limit 1000) union all select y.* from early y),
  dates as (
   select k.* from kept k
   union all
@@ -16068,5 +16075,5 @@ revoke all on function fabrik.fabrik_coming_events(), fabrik.fabrik_mark_events_
 grant execute on function fabrik.fabrik_coming_events(), fabrik.fabrik_mark_events_shown(jsonb) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes');
 

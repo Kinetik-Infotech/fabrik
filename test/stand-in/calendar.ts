@@ -172,6 +172,42 @@ try {
   check("a feed turned off, and an address no feed has, answer 404 and nothing of the calendar",
     off.status === 404 && madeUp.status === 404 && !(await off.text()).includes("Stock") && !(await madeUp.text()).includes("Stock"), { off: off.status, madeUp: madeUp.status });
 
+  const freezer = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Freezer count", dtstart: "2027-03-08T09:00", dtend: "2027-03-08T09:30", tzid: "Europe/London", rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: freezer, recurrence_id: "2027-03-08T09:00", dtstart: "2027-03-05T09:00" }, false]);
+  const early = (await week(ann, "2027-03-04", "2027-03-07", [rota])).occurrences.map((o) => `${o.summary} ${o.start_local}`);
+  const earlyWords = (await as(ann, "fabrik_calendar_events", ["2027-03-04", "2027-03-07", [rota], "freezer"])).events.length;
+  check("a first occurrence moved to before its series starts is read on its new day, by its days and by its words",
+    JSON.stringify(early) === '["Freezer count 2027-03-05T09:00:00"]' && earlyWords === 2, { early, earlyWords });
+
+  const cat = crypto.randomUUID();
+  await sql`insert into auth.users(id, email) values (${cat}, 'cat@bakery.example')`;
+  const [{ two }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${cat}::uuid, 'Cat Baker', 'human', null, 'restricted', false) as two`;
+  await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('cal_split', 'Two grants', 'Stand-in scope', ${h}::uuid), ('cal_blind', 'No reading', 'Stand-in scope', ${h}::uuid)`;
+  const grant = (code: string, actions: string[]) => sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${two}::uuid, (select scope_id from fabrik.scope where code=${code}),
+    array['activity','decision','evidence','model'], null::uuid, ${actions}::text[], null::timestamptz, 'Calendar stand-in')`;
+  const tried = async (fn: string, args: unknown[]) => { try { const r = await as(cat, fn, args); return r.refused ? `refused: ${r.problem}` : "saved"; } catch (err) { return `refused: ${(err as Error).message}`; } };
+  await grant("cal_split", ["read"]);
+  const readsOnly = await tried("fabrik_calendar_save", [{ scope: "cal_split", name: "Too soon" }, false]);
+  await grant("cal_split", ["create", "edit"]);
+  await grant("cal_blind", ["create", "edit"]);
+  const splitMade = await tried("fabrik_calendar_save", [{ scope: "cal_split", name: "Split" }, false]);
+  const splitEvent = await tried("fabrik_event_save", [{ calendar: "Split", summary: "Added", dtstart: "2027-01-04T10:00", dtend: "2027-01-04T11:00" }, false]);
+  const blind = await tried("fabrik_calendar_save", [{ scope: "cal_blind", name: "Unseen" }, false]);
+  check("a person who reads a scope by one grant and edits it by another makes a calendar there and changes it, and one who may not read the scope makes none",
+    readsOnly !== "saved" && splitMade === "saved" && splitEvent === "saved" && blind !== "saved", { readsOnly, splitMade, splitEvent, blind });
+  const splitId = (await as(cat, "fabrik_calendars", [])).calendars.find((c: any) => c.name === "Split")?.calendar_id ?? null;
+  const splitFeed = splitId ? await as(cat, "fabrik_calendar_feed", [splitId, true]) : null;
+  const splitAt = async () => { const r = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${splitFeed?.token}`), read); return { status: r.status, added: (await r.text()).includes("SUMMARY:Added") }; };
+  const splitOn = await splitAt();
+  const [reading] = await sql`select authorisation_id as id from fabrik.authorisation where executor_actor_id = ${two}::uuid and revoked_at is null and allowed_actions = array['read'] and scope_id = (select scope_id from fabrik.scope where code='cal_split')`;
+  await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: admin, role: "authenticated" })}, true)`;
+    await tx`select fabrik_private.revoke_authorisation(${reading.id}::uuid, 'Calendar stand-in')`;
+  });
+  const splitUnread = await splitAt();
+  check("a calendar's feed answers while the person who turned it on reads the scope by one grant and edits it by another, and stops once they read it no more",
+    splitOn.status === 200 && splitOn.added && splitUnread.status === 404 && !splitUnread.added, { splitFeed: splitFeed?.feed_on, splitOn, splitUnread });
+
   const one = (await as(ann, "fabrik_calendar_events", ["2026-12-01", "2027-02-01", [rota], null])).events.find((e: StoredEvent) => e.uid === suid && !e.recurrence_id);
   const forged = writeCalendar([{ ...one, uid: "x\r\nATTENDEE:mailto:intruder@elsewhere.example", rrule: "FREQ=WEEKLY\nORGANIZER:mailto:intruder@elsewhere.example" }], { name: "Shop rota" });
   const forgedBack = parseIcal(forged);
@@ -250,6 +286,11 @@ try {
   await put(mine, [event("supplier-call", "Supplier call", 45, { sequence: 2, attendees: [self, sam] })]);
   const rescheduled = await hook(ann);
   check("an event whose start changed is given again", JSON.stringify(titles(rescheduled)) === '["Supplier call"]', rescheduled);
+  await put(rota, [{ ...event("brought-forward", "Brought forward", 0), dtstart: at(3 * 24 * 60), dtend: at(3 * 24 * 60 + 30), rrule: "FREQ=WEEKLY" },
+    { ...event("brought-forward", "Brought forward", 35), recurrence_id: at(3 * 24 * 60) }]);
+  const forward = await hook(ann);
+  check("a first occurrence moved to within the hour, before its series starts, is given", titles(forward).includes("Brought forward"), forward);
+  await as(ann, "fabrik_event_cancel", ["brought-forward@bakery.example", null, false, null, null]);
   let tooMany = "", noTable = "";
   try { await as(ann, "fabrik_mark_events_shown", [Array(51).fill(coming.marks[0])]); } catch (err) { tooMany = (err as Error).message; }
   try {

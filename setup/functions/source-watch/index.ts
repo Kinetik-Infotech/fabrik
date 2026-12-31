@@ -423,15 +423,19 @@ async function bodyOf(res: Response): Promise<Uint8Array> {
 }
 
 async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: string) {
-  const { events, name } = importFromIcal(text, f.source);
+  const read = importFromIcal(text, f.source);
+  const series = new Set(read.events.filter((e) => !e.recurrence_id).map((e) => e.uid));
+  const events = read.events.map(({ recurrence_id, ...e }) => !recurrence_id ? e : series.has(e.uid) ? { ...e, recurrence_id } : { ...e, uid: `${e.uid}#${recurrence_id}` });
   const keep = [...new Set(events.map((e) => e.uid))];
   const counts = { added: 0, replaced: 0, kept: 0, refused: 0, removed: 0 };
-  for (let at = 0; at === 0 || at < events.length; at += 2000) {
-    const last = at + 2000 >= events.length;
-    const [{ got }] = await sql`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${name ?? f.label}, ${sql.json(events.slice(at, at + 2000) as never)},
-      ${last ? keep : null}::text[]) as got`;
-    counts.added += got.added; counts.replaced += got.replaced; counts.kept += got.kept; counts.refused += (got.refused ?? []).length; counts.removed += got.removed ?? 0;
-  }
+  await sql.begin(async (tx) => {
+    for (let at = 0; at === 0 || at < events.length; at += 2000) {
+      const last = at + 2000 >= events.length;
+      const [{ got }] = await tx`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${read.name ?? f.label}, ${tx.json(events.slice(at, at + 2000) as never)},
+        ${last ? keep : null}::text[]) as got`;
+      counts.added += got.added; counts.replaced += got.replaced; counts.kept += got.kept; counts.refused += (got.refused ?? []).length; counts.removed += got.removed ?? 0;
+    }
+  });
   return counts;
 }
 

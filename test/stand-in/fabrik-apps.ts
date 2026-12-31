@@ -2971,6 +2971,25 @@ try {
     feedIn?.structuredContent?.added === 1 && eventPreview?.structuredContent?.preview === true && ok(eventMade)
       && JSON.stringify((withEvent?.structuredContent?.events ?? []).map((e: { summary: string }) => e.summary)) === JSON.stringify(["Weekly review", "Feed meeting", "Planning", "Stand-up", "Dentist, moved", "Holiday"]),
     { feedIn: feedIn?.structuredContent ?? feedIn, eventPreview: eventPreview?.structuredContent ?? eventPreview, eventMade, withEvent: withEvent?.structuredContent });
+  await tool(ownerToken, "calendar_save", { calendar: "My calendar", tzid: "Europe/London" });
+  const toldOf = (r: any) => (r?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ");
+  const vans = await tool(ownerToken, "event_create", { summary: "Van check", start: "2027-10-04T10:00", end: "2027-10-04T10:30", tzid: "Europe/London", repeat: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" });
+  const vanUid = vans?.structuredContent?.event?.uid;
+  const plainNote = await tool(ownerToken, "event_update", { uid: vanUid, summary: "Vehicle check", preview: true });
+  await tool(ownerToken, "event_update", { uid: vanUid, recurrence_id: "2027-10-11T10:00", summary: "Van check and wash" });
+  await tool(ownerToken, "event_cancel", { uid: vanUid, recurrence_id: "2027-10-18T10:00" });
+  const retitled = await tool(ownerToken, "event_update", { uid: vanUid, summary: "Vehicle check", preview: true });
+  check("a repeating event's preview says how many occurrences, changed on their own, keep their own details, and says nothing when there are none",
+    ok(vans) && plainNote?.structuredContent?.preview === true && plainNote.structuredContent.note === undefined
+      && retitled?.structuredContent?.note === "The occurrence changed on its own keeps its own details.", { plainNote: plainNote?.structuredContent, retitled: retitled?.structuredContent ?? retitled });
+  const catchUp = (more: Record<string, unknown>) => tool(ownerToken, "event_create", { summary: "Team catch-up", tzid: "Europe/London", duration: "PT30M", repeat: "FREQ=WEEKLY;BYDAY=MO", preview: true, ...more });
+  const wrongDay = await catchUp({ start: "2027-11-03T09:00", preview: false }), wrongMove = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-05T10:00" });
+  const wrongDaySaved = (await sql`select count(*)::int as n from fabrik.calendar_event where summary = 'Team catch-up'`)[0].n;
+  const rightMove = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-05T10:00", repeat: "FREQ=WEEKLY;BYDAY=TU;COUNT=4", preview: true });
+  const skipsFirst = await catchUp({ start: "2027-11-01T09:00", skip: ["2027-11-01T09:00"] }), endOfMonth = await catchUp({ start: "2027-01-31T09:00", repeat: "FREQ=MONTHLY" });
+  check("a repeating event whose start is on a day its repeat never gives is refused and not saved, and one that skips its first day, or starts on a 31st, is not refused",
+    [wrongDay, wrongMove].every((r) => r?.isError === true && toldOf(r).includes("does not repeat on")) && wrongDaySaved === 0 && [rightMove, skipsFirst, endOfMonth].every((r) => r?.structuredContent?.preview === true),
+    { wrongDay, wrongMove, wrongDaySaved, rightMove, skipsFirst, endOfMonth });
   const ownCalendar = (week?.structuredContent?.calendars ?? [])[0]?.calendar_id;
   const feedNoPass = await tool(ownerToken, "card_call", { card: "calendar", name: "calendar_feed", arguments: { calendar: ownCalendar, on: true } });
   const feedStillOff = (await sql`select feed_token_hash is null as off from fabrik.calendar where calendar_id = ${ownCalendar}`)[0]?.off;
@@ -3001,6 +3020,11 @@ try {
   check("calendar and the card's day read a date in the zone of the person's own calendar, not UTC",
     ok(nzZone) && nzMade.every(ok) && JSON.stringify(nzNames(nzDay)) === JSON.stringify(["Harbour tasting"]) && JSON.stringify(nzNames(nzCard)) === JSON.stringify(["Harbour tasting"]),
     { nzZone, nzDay: nzDay?.structuredContent ?? nzDay, nzCard: nzCard?.structuredContent ?? nzCard });
+  const [byClock, byOffset, noSuch] = await Promise.all([{ from: "2026-12-15T13:30", to: "2026-12-15T15:30" }, { from: "2026-12-15T00:30:00Z", to: "2026-12-15T02:30:00Z" }, { from: "2026-12-15T99:00", to: "2026-12-16" }]
+    .map((a) => tool(secondToken, "calendar", a)));
+  check("a time given with no offset is read in the zone of the person's own calendar, and one that is no time is refused",
+    byClock?.structuredContent?.from === "2026-12-15T00:30:00.000Z" && [byClock, byOffset].every((r) => JSON.stringify(nzNames(r)) === JSON.stringify(["Harbour tasting"]))
+      && noSuch?.isError === true && toldOf(noSuch).includes("Give from and to as a date"), { byClock: byClock?.structuredContent ?? byClock, byOffset: byOffset?.structuredContent ?? byOffset, noSuch });
   const calTools = (((await mcp(ownerToken, "tools/list")).body?.result?.tools ?? []) as any[]);
   const calDescribed = String(calTools.find((t) => t.name === "calendar")?.description ?? "");
   check("a calendar question goes to calendar, never a calendar connector: its description and the instructions say so",

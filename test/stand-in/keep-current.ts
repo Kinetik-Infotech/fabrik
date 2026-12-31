@@ -2,6 +2,7 @@ import postgres from "npm:postgres@3.4.9";
 import { createHash, createHmac } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { Document, Packer, Paragraph } from "npm:docx@9.7.2";
+import { occurrencesBetween } from "../../setup/functions/_shared/ical/calendar.ts";
 import { startFakeImap, type Folder } from "./fake-imap.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
@@ -387,6 +388,38 @@ try {
   const [feedRow] = await sql`select etag, sha256 is not null as hashed, events, last_error from fabrik_private.calendar_feed where label = 'work'`;
   check("the feed keeps its ETag, its SHA-256 and how many events it holds", feedRow?.etag === '"v2"' && feedRow.hashed && feedRow.events === 3 && feedRow.last_error === null, feedRow);
   check("no reply holds the feed's address", !JSON.stringify([copied, notModified, sameBody, fewer]).includes(FEED));
+  const withEvents = (events: string[][]) => ICS(false).replace("END:VCALENDAR", [...events.flatMap((e) => ["BEGIN:VEVENT", "DTSTAMP:20261101T000000Z", ...e, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n"));
+  const inFeed = async () => (await sql`select count(*)::int as n from fabrik.calendar_event e join fabrik.calendar c using (calendar_id) where c.imported_from = 'calendar_work' and e.deleted_at is null`)[0].n;
+  const many = (last: string) => withEvents(Array.from({ length: 2100 }, (_, i) => [`UID:tasting-${i}@example.test`, "DTSTART:20300107T090000Z", "DTEND:20300107T093000Z", `SUMMARY:${i === 2099 ? last : "Open tasting"}`]));
+  const beforeMany = await inFeed();
+  await sql.unsafe(`set role fabrik_owner; create function fabrik_private.stops_import() returns trigger language plpgsql as $$ begin raise exception 'stopped part way'; end $$;
+    create trigger stops_import before insert on fabrik.calendar_event for each row when (new.summary = 'Stops here') execute function fabrik_private.stops_import(); reset role`);
+  body = many("Stops here"); etag = '"m1"';
+  const stopped = await watch("calendar"), afterStop = await inFeed();
+  await sql.unsafe("set role fabrik_owner; drop trigger stops_import on fabrik.calendar_event; drop function fabrik_private.stops_import(); reset role");
+  body = many("Open tasting"); etag = '"m2"';
+  const resumed = await watch("calendar"), afterMany = await inFeed();
+  check("a feed that stops part way through leaves the shared calendar as it was, and the next run reads it whole",
+    stopped.calendars?.[0]?.ok === false && afterStop === beforeMany && resumed.calendars?.[0]?.ok === true && afterMany === beforeMany + 2100, { stopped, resumed, beforeMany, afterStop, afterMany });
+
+  const market = ["UID:market@example.test", "DTSTART:20270201T090000Z", "DTEND:20270201T100000Z", "RRULE:FREQ=WEEKLY;COUNT=3", "SUMMARY:Market day"];
+  const marketMoved = ["UID:market@example.test", "RECURRENCE-ID:20270208T090000Z", "DTSTART:20270209T090000Z", "DTEND:20270209T100000Z", "SUMMARY:Market day, moved"];
+  const marketDays = async () => {
+    const got = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_calendar_events('2027-01-30', '2027-03-01', null, 'market') as r`).then((r: any) => r[0].r);
+    return JSON.stringify(occurrencesBetween(got.events, got.calendars, "2027-01-30T00:00:00Z", "2027-03-01T00:00:00Z").occurrences.map((o) => `${o.summary} ${o.start.slice(0, 10)}`));
+  };
+  const market3 = JSON.stringify(["Market day 2027-02-01", "Market day, moved 2027-02-09", "Market day 2027-02-15"]);
+  body = withEvents([market, marketMoved]); etag = '"s1"';
+  await watch("calendar");
+  const whole = await marketDays();
+  body = withEvents([marketMoved]); etag = '"s2"';
+  const single = await watch("calendar"), alone = await marketDays();
+  body = withEvents([market, marketMoved]); etag = '"s3"';
+  await watch("calendar");
+  const returned = await marketDays();
+  check("a series a feed no longer gives goes, though the feed still gives one of its occurrences, and comes back when the feed gives it again",
+    whole === market3 && alone === JSON.stringify(["Market day, moved 2027-02-09"]) && returned === market3, { whole, alone, returned, single: single.calendars?.[0] });
+
   body = ICS(true).split("END:VCALENDAR")[0].slice(0, -40); etag = '"v3"';
   calendarUploads = uploads.length;
   const removedBefore = removed.length;
