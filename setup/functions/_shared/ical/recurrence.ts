@@ -205,7 +205,12 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
 
   const excluded = new Set(event.exdates.map((d) => civilOfDate(d, event, opts.zone)));
   const extras = event.rdates.flatMap((d) => civilIn(d, event, opts.zone) ?? []);
-  const included = (c: Civil) => !excluded.has(icalFromCivil(c, dateOnly));
+  const at = (c: Civil | null): number => {
+    const instant = c ? toInstant(c) : null;
+    return instant === null ? NaN : Date.parse(instant);
+  };
+  const excludedAt = new Set(dateOnly ? [] : event.exdates.map((d) => at(civilIn(d, event, opts.zone))));
+  const included = (c: Civil) => !excluded.has(icalFromCivil(c, dateOnly)) && !(excludedAt.size && excludedAt.has(at(c)));
   const fromMs = Date.parse(opts.from);
   const toMs = Date.parse(opts.to);
 
