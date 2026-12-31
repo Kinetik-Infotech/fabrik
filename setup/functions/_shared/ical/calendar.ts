@@ -16,7 +16,7 @@ export type StoredEvent = {
 export type StoredCalendar = { calendar_id: string; name: string; colour: string | null; tzid: string; own: boolean; scope_name: string | null; changes: boolean; feed_on: boolean };
 
 export type Occurrence = {
-  uid: string; recurrence_id: string | null; repeats: boolean; calendar_id: string; calendars: string[];
+  uid: string; recurrence_id: string | null; repeats: boolean; calendar_id: string; calendars: string[]; held: { calendar_id: string; uid: string }[];
   start: string; end: string; start_local: string; end_local: string; tzid: string; all_day: boolean;
   summary: string; location: string | null; description: string | null; url: string | null; status: string; transp: string;
   organizer: EventPerson | null; attendees: EventPerson[]; changed: boolean;
@@ -111,6 +111,7 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
     if (s >= hi || (end <= lo && !(span === 0 && s >= lo))) return;
     out.push({
       uid: e.uid, recurrence_id: recurrence, repeats, calendar_id: e.calendar_id, calendars: [named.get(e.calendar_id) ?? e.calendar_id],
+      held: [{ calendar_id: e.calendar_id, uid: e.uid }],
       start: new Date(s).toISOString(), end: new Date(end).toISOString(), start_local: wallClock(startIso, e.tzid, e.all_day),
       end_local: wallClock(new Date(e.all_day ? end - DAY_MS : end).toISOString(), e.tzid, e.all_day), tzid: e.tzid, all_day: e.all_day,
       summary: e.summary, location: e.location, description: e.description, url: e.url, status: e.status, transp: e.transp,
@@ -142,6 +143,7 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
     const had = seen.get(k);
     if (had && (had.calendar_id !== o.calendar_id || had.uid !== o.uid)) {
       for (const c of o.calendars) if (!had.calendars.includes(c)) had.calendars.push(c);
+      had.held.push(...o.held);
       if (!had.location && o.location) had.location = o.location;
       for (const p of o.attendees) if (!had.attendees.some((x) => x.email === p.email)) had.attendees.push(p);
       continue;

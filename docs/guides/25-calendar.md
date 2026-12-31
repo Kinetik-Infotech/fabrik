@@ -2,7 +2,7 @@
 
 # Calendar
 
-<!-- Also called: calendar; my calendar; events; meetings; diary; shared calendar; calendar feed; subscribe to a calendar; ics -->
+<!-- Also called: calendar; my calendar; events; meetings; diary; shared calendar; calendar feed; subscribe to a calendar; ics; coming up; upcoming events; event reminders; next meeting -->
 
 fabrik stores your calendar. Ask Claude what's on today, when you're free this week, or to add, move or cancel an event. The fabrik app in Slack answers from the same calendar.
 
@@ -55,3 +55,17 @@ Anyone who has the address can see the calendar, so keep it private. Press Turn 
 To bring in a calendar copied through a connector, ask Claude, such as "Import my work calendar". To bring in a file ending .ics, which most calendars export, add it to the chat and ask Claude to import it. Claude says how many events it would add and replace, and imports them once you approve.
 
 An event imported again replaces the earlier copy only when it is newer. A calendar feed your administrator adds, as [Connected systems](22-connected-systems.md) explains, comes into a shared calendar of its own, and stays current on its own.
+
+## 7. Events coming up
+
+In Claude Code, fabrik shows you an event in the hour before it starts. Send Claude any message, and a card named Coming up appears before the answer. It gives the event's time, place and people.
+
+Each event has buttons. A button puts a request in your message box, and nothing happens until you send it.
+
+- **Prepare me** asks for a short brief on the event and the people coming.
+- **Move it** asks Claude to change the time. It shows on events you can change.
+- **Draft a message** asks for a message to the other people in the event.
+
+You see each event once, or again if its start time changes. The card leaves out all-day events, cancelled events and events you declined.
+
+The card needs a message from you. If you send none in that hour, the event passes without a card. An event copied from another calendar is only as current as its last copy, so check the time there if it may have moved.

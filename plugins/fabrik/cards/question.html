@@ -123,6 +123,14 @@ function itemHtml(it) {
     (subs.length ? '<ul class="qc-subs">' + subs.join("") + "</ul>" : "") + actionsHtml(it) + "</div>";
 }
 
+function eventHtml(it) {
+  var people = (it.people || []).join(", ") + (it.more_people > 0 ? " and " + it.more_people + " more" : "");
+  var where = [it.place, people ? "with " + people : "", it.calendar].filter(Boolean).join(" \u00b7 ");
+  return '<div class="fk-part">' + icon("calendar") +
+    '<div class="fk-part-name"><b>' + esc(it.starts) + " " + esc(it.title) + '</b><span class="fk-code">in ' + esc(it.minutes) + (it.minutes === 1 ? " minute" : " minutes") + "</span></div>" +
+    '<span class="fk-why">' + esc(where) + "</span>" + actionsHtml(it) + "</div>";
+}
+
 function phishingHtml(items) {
   if (!items.length) return "";
   return '<div class="qc-phish"><h3 class="qc-phish-head">Looks like phishing</h3><p class="fk-sub">Don\u2019t open links or attachments from ' +
@@ -137,6 +145,7 @@ function drawData(data) {
       '<div class="fk-parts">' + data.items.filter(function (it) { return it["class"] !== "suspect"; }).map(itemHtml).join("") + "</div>" +
       (data.noise > 0 ? '<p class="fk-sub qc-noise">' + esc(data.noise) + (data.noise === 1 ? " item was" : " items were") + " noise, counted and not listed.</p>" : "") + foot;
   }
+  if (data.kind === "coming") return '<div class="fk-parts">' + data.items.map(eventHtml).join("") + "</div>" + foot;
   var list = data.kind === "list";
   return (!list && data.question ? '<p class="fk-band qc-q"><span class="qc-qmark" aria-hidden="true">?</span>' + esc(data.question) + "</p>" : "") +
     '<div class="fk-parts">' + data.rows.map(list ? lineHtml : rowHtml).join("") + "</div>" + foot;

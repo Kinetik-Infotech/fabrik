@@ -237,7 +237,7 @@ test("the changes hook adds nothing with watch off, nothing changed, a failure o
   const on = { CLAUDE_PLUGIN_OPTION_WATCH: "on" };
   const rows = [{ source: "github", changed_at: "2026-12-03T14:05:09Z" }, { source: "linear", changed_at: "2026-12-03T14:07:00Z" }];
   let asked = 0;
-  const answering = value => async fn => { if (fn === "fabrik_waiting_items") return { items: [], noise: 0, untriaged: 0 }; asked++; assert.equal(fn, "fabrik_changed_sources"); return value; };
+  const answering = value => async fn => { if (fn === "fabrik_waiting_items") return { items: [], noise: 0, untriaged: 0 }; if (fn === "fabrik_coming_events") return { events: [] }; asked++; assert.equal(fn, "fabrik_changed_sources"); return value; };
   assert.equal(await changesHook({}, { env: {}, call: answering(rows) }), null);
   assert.equal(await changesHook({}, { env: { CLAUDE_PLUGIN_OPTION_WATCH: "off" }, call: answering(rows) }), null);
   assert.equal(asked, 0, "with watch off, fabrik isn't asked for changed sources");

@@ -175,6 +175,7 @@ export interface ExpandResult {
 }
 
 const MAX_PERIODS = 20_000;
+const WIDEST_OFFSET_MS = 2 * 86_400_000;
 
 export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResult {
   const cap = opts.cap ?? 750;
@@ -252,6 +253,11 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
     for (const c of set) {
       const ms = msOf(c);
       if (ms < msOf(startCivil)) continue;
+      if (ms < fromMs - WIDEST_OFFSET_MS) {
+        emitted++;
+        if (parts.count !== null && emitted > parts.count) break outer;
+        continue;
+      }
 
       const instant = toInstant(c);
       if (instant === null) continue;
@@ -272,10 +278,8 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
         }
       }
 
-      if (instantMs >= toMs && parts.count === null) break outer;
+      if (instantMs >= toMs) break outer;
     }
-
-    if (parts.count === null && periodStart(parts, startCivil, period) > toMs) break;
   }
 
   const withRdates = [...kept, ...extras.filter(included)];
