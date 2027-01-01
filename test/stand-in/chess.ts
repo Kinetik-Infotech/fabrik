@@ -803,12 +803,29 @@ try {
   check("New game with the settings chosen on the card starts a game at that level, in training and draft mode, and keeps the level; the next one, with both off, counts and has a clock",
     chosenGame?.progress?.level === chosenLevel && chosenGame.game?.training === true && chosenGame.game.draft === true && chosenGame.game.clock === undefined && chosenGame.game.rating === chosenGame.progress.next_game_rating
       && countedGame?.progress?.level === levelNow && countedGame.game?.training === undefined && countedGame.game.draft === undefined && countedGame.game.clock?.base_s === 900, { chosenGame, countedGame });
-  const reviewShown = await call("show_chess", { game_id: lowId, review: [2, 1, 2] });
+  const reviewShown = await call("show_chess", { game_id: lowId, review: [{ ply: 2, words: "My pawn meets yours." }, 1, { ply: 2, words: "Again." }] });
   const reviewsRefused = [await call("show_chess", { review: [1] }), await call("show_chess", { game_id: lowId, review: [3] }), await call("show_chess", { game_id: countedGame?.game_id, review: [1] })];
-  check("show_chess with review opens a finished game with the plies to show, once each in the order given; with no game, a ply past the end or a game in play it is refused",
-    JSON.stringify(reviewShown._meta?.card_data?.review) === "[2,1]" && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
+  check("show_chess with review opens a finished game with the plies to show and the words about each, once each in the order given; with no game, a ply past the end or a game in play it is refused",
+    JSON.stringify(reviewShown._meta?.card_data?.review) === '[{"ply":2,"words":"My pawn meets yours."},{"ply":1}]' && /Don't repeat those words in your reply\. Explain each move you gave no words for/.test(textOf(reviewShown)) && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
       && reviewsRefused.every((r) => r.isError === true) && /Give game_id with review/.test(textOf(reviewsRefused[0])) && /has 2 moves, so it has no ply 3/.test(textOf(reviewsRefused[1])) && /Only a finished game's review/.test(textOf(reviewsRefused[2])),
     { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
+  const narrated = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, narrated", reason: "Chess stand-in", fields: { summary: "A planted game", standing: "observed", type: "Chess game",
+    properties: { chess: { version: 1, kind: "game", rating: 1200, person_colour: "black", start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", status: "resigned", result: "1-0", side_lines: [], hints: [], moves: [
+      { ply: 1, uci: "e2e4", san: "e4", by: "claude", score_cp: 30, lines: [{ uci: ["e7e5", "g1f3", "b8c6"], score_cp: 30 }] }, { ply: 2, uci: "a7a6", san: "a6", by: "person", score_cp: 60, lines: [{ uci: ["d2d4"], score_cp: 60 }] }] } } } }))?.record_id;
+  const stepsOf = (...moves: string[]) => call("show_chess", { game_id: narrated, review: [{ ply: 2, words: "Your pawn gave me the centre.", steps: moves.map((move) => ({ move, words: `About ${move}.` })) }] });
+  const stepped = await stepsOf("e5", "Nf3"), stepsRefused = [await stepsOf("e5", "Nc3"), await stepsOf("e5", "Nf3", "Nc6", "Bb5"), await call("show_chess", { game_id: narrated, review: [{ ply: 1, words: "I opened.", steps: [{ move: "e4", words: "My pawn." }] }] })];
+  check("show_chess gives the card the sentence for each step of a move's best line, and refuses steps that leave that line, run past it, or narrate a move with no saved line",
+    JSON.stringify(stepped._meta?.card_data?.review) === '[{"ply":2,"words":"Your pawn gave me the centre.","steps":["About e5.","About Nf3."]}]'
+      && stepsRefused.every((r) => r.isError === true) && stepsRefused.slice(0, 2).every((r) => /At ply 2 the best line is e5 Nf3 Nc6\./.test(textOf(r))) && textOf(stepsRefused[2]) === "Ply 1 has no saved best line: leave out its steps." && !/gave no words for/.test(textOf(stepped)),
+    { narrated, review: stepped._meta?.card_data?.review, text: textOf(stepped), refused: stepsRefused.map(textOf) });
+  const matedGame = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, mated", reason: "Chess stand-in", fields: { summary: "A planted game", standing: "observed", type: "Chess game",
+    properties: { chess: { version: 1, kind: "game", rating: 1200, person_colour: "white", start_fen: "7k/5ppp/8/8/8/8/5PPP/RR4K1 b - - 0 1", status: "checkmate", result: "1-0", side_lines: [], hints: [], moves: [
+      { ply: 1, uci: "h8g8", san: "Kg8", by: "claude", mate: 1, lines: [{ uci: ["b1b8"], mate: 1 }] }, { ply: 2, uci: "a1a8", san: "Ra8#", by: "person", score_cp: 100000, lines: [] }] } } } }))?.record_id;
+  const mateStep = (move: string) => call("show_chess", { game_id: matedGame, review: [{ ply: 2, words: "You mated me.", steps: [{ move, words: "The rook mates." }] }] });
+  const mateShown = await mateStep("Ra8"), mateOffLine = await mateStep("Rb8#"), mateLines = v(await call("chess_game", { game_id: matedGame }));
+  check("a move that gave checkmate is its own best line, though chess_game's first line before it is another mate",
+    JSON.stringify(mateShown._meta?.card_data?.review?.[0]?.steps) === '["The rook mates."]' && mateOffLine.isError === true && /At ply 2 the best line is Ra8#\./.test(textOf(mateOffLine)) && mateLines?.moves?.[0]?.lines?.[0]?.moves?.[0] === "Rb8#",
+    { matedGame, shown: textOf(mateShown), refused: textOf(mateOffLine), lines: mateLines?.moves?.[0] });
   const endedTold = v(await call("chess_wait", { game_id: lowId, after_ply: 0, seconds: 1 }));
   const { reviewPlies } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const costedMove = (ply: number, score_cp: number, best: number, mark?: string) => ({ ply, uci: "a2a3", san: "a3", by: ply % 2 ? "person" : "claude", score_cp, lines: [{ uci: ["a7a6"], score_cp: best }], ...(mark ? { mark } : {}) });
