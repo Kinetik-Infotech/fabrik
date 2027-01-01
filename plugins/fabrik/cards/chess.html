@@ -125,8 +125,34 @@
 .cb > .cb-menu[hidden] { display: none; }
 .cb-menu .fk-btn, .cb-menu .fk-btn.main { justify-content: flex-start; gap: 12px; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--fg); font-size: 15px; font-weight: 500; }
 .cb-menu .fk-btn:hover, .cb-menu .fk-btn:focus-visible { background: var(--soft); opacity: 1; }
-.cb.reviewing .cb-play { display: block; }
-.cb.reviewing .cb-left, .cb.reviewing .cb-side > :not(#cb-note), .cb.reviewing .cb-play:has(#cb-note[hidden]) { display: none; }
+.cb.reviewing { padding: 12px 14px; gap: 0; }
+.cb.reviewing > :not(#fk-body), .cb.reviewing #fk-body > :not(#cb-review) { display: none; }
+.cb-pick { display: flex; gap: 4px; min-width: 0; }
+.cb-tabs { flex: 1 1 0; display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cb-pick .fk-btn, .cb-turn .fk-btn { flex: none; min-height: 28px; padding: 0 8px; border-width: 1px; font-size: 13px; white-space: nowrap; }
+.cb-tabs .fk-btn { border-color: transparent; color: var(--muted); }
+.cb-tabs .fk-btn[aria-selected="true"] { border-color: var(--line); background: var(--soft); color: var(--fg); }
+.cb-turn { display: grid; grid-template: "pick" auto "shot" auto "told" auto / minmax(0, 1fr); gap: 8px; }
+.cb-turn .cb-pick { grid-area: pick; } .cb-turn .cb-shot { grid-area: shot; width: 100%; max-width: 300px; justify-self: center; } .cb-turn .cb-told { grid-area: told; }
+.cb-told { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 6px; min-height: 0; font-size: 14px; line-height: 1.4; }
+.cb-told .cb-cost { display: flex; align-items: center; gap: 8px; min-height: 20px; font-weight: 600; }
+.cb-told .cb-mark { margin-left: 0; }
+.cb-told .cb-key { flex-wrap: wrap; gap: 0 14px; }
+.cb-told .cb-said, .stepping .cb-told .cb-key { display: none; }
+.stepping .cb-told .cb-said { display: block; }
+.cb-told .cb-words { overflow-y: auto; overflow-wrap: anywhere; }
+.cb-told .cb-steps { grid-template-columns: repeat(3, 1fr) 34px; }
+.cb-told .cb-sound { padding: 0; }
+.cb-sound svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cb-sound[aria-pressed="true"] .off, .cb-sound[aria-pressed="false"] .on { display: none; }
+@container (min-width: 480px) {
+  .cb-turn { grid-template: "shot pick" auto "shot told" minmax(0, 1fr) / 242px minmax(0, 1fr); gap: 8px 16px; height: 242px; }
+  .cb-turn .cb-shot { grid-template-rows: auto 16px; }
+}
+@container (min-width: 480px) and (max-width: 599px) {
+  .cb-turn { column-gap: 12px; } .cb-told { gap: 4px; font-size: 13px; line-height: 1.3; } .cb-told .cb-key { font-size: 13px; }
+  .cb-told .cb-steps { grid-template-columns: repeat(3, auto) 30px; gap: 4px; } .cb-told .cb-steps .fk-btn:not(.cb-sound) { padding: 0 4px; }
+}
 .cb-new { box-sizing: border-box; width: min(340px, calc(100% - 32px)); margin: 72px auto auto; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
 .cb-new::backdrop { background: rgba(0, 0, 0, .35); }
 .cb-new h3 { margin: 0 0 8px; font: 600 17px/1.3 var(--fk-heading-font); }
@@ -1309,7 +1335,7 @@ function momentOf(m, label, said) {
     missedMate = a >= MATE_CP / 2 && c < MATE_CP / 2;
     cost = mates ? "" : sameMate(a, c) && a > 0 ? a > cpFromBefore(m, colour) ? "a slower mate" : "" : missedMate ? best.mate ? "mate in " + Math.abs(best.mate) : "a forced mate" : c <= -MATE_CP / 2 ? a <= -MATE_CP / 2 ? "" : "allowed a forced mate" : a - c < 10 ? "" : pawns + (pawns === "1.0" ? " pawn" : " pawns") + " lost";
   }
-  return { ply: m.ply, fen: b.fen(), line: mates ? [m.uci] : best ? best.uci : [], best: same || mates ? "" : best ? best.uci[0] : "", played: m.uci, step: 0, mark: m.mark, label: label || "",
+  return { ply: m.ply, fen: b.fen(), line: mates ? [m.uci] : best ? best.uci : [], best: same || mates ? "" : best ? best.uci[0] : "", played: m.uci, step: 0, mark: m.mark, label: label || "", cost: cost, same: !!same, mates: mates, yours: yours, moves: [bare(m.uci), best && !same && !mates ? bare(best.uci[0]) : ""],
     title: "Move " + Math.ceil(m.ply / 2) + (cost ? ", " + cost : ""), lines: said ? [said] : [(yours ? "You played: " : "I played: ") + bare(m.uci)].concat(mates ? ["It was checkmate."] : same ? ["It was the best move."] : best ? [(missedMate && yours ? "You missed: " : "Best: ") + bare(best.uci[0])] : []) };
 }
 function drawMoment(li, x) {
@@ -1320,9 +1346,11 @@ function drawMoment(li, x) {
   }
   li.querySelector(".cb-shot").innerHTML = x.step ? miniBoard(b, [], x.line[x.step - 1]) : miniBoard(b, (x.best ? [{ uci: x.best }] : []).concat({ uci: x.played, cls: "played" }));
   li.querySelector(".cb-said").textContent = said;
-  var acts = li.querySelectorAll(".cb-steps button");
-  if (!acts.length) return;
-  acts[0].disabled = acts[2].disabled = !x.step; acts[1].disabled = x.step >= x.line.length;
+  li.classList.toggle("stepping", x.step > 0);
+  li.querySelectorAll(".cb-steps button").forEach(function (b) {
+    if (/^(Back|Start again)$/.test(b.textContent)) b.disabled = !x.step;
+    if (b.textContent === "Next move") b.disabled = x.step >= x.line.length;
+  });
 }
 function drawReview(head, rows, own) {
   var el = $("cb-review"), all = rows.concat(own), list = function (items, from) {
@@ -1344,12 +1372,92 @@ function drawReview(head, rows, own) {
     acts[2].addEventListener("click", to(function () { return 0; }));
   });
 }
-function closeReview() { $("cb-review").hidden = true; $("cb-review").innerHTML = ""; $("cb").classList.remove("reviewing"); }
-function reviewOf(plies) {
-  var rows = plies.map(function (ply) { return S.moves[ply - 1]; }).filter(Boolean).map(function (m) { return momentOf(m, m.mark ? MARKS[m.mark] : ""); });
+function closeReview() { stopReplay(); $("cb-review").hidden = true; $("cb-review").innerHTML = ""; $("cb").classList.remove("reviewing"); }
+function reviewOf(given) {
+  var rows = given.filter(function (g) { return S.moves[g.ply - 1]; }).map(function (g) { var m = S.moves[g.ply - 1]; return Object.assign(momentOf(m, m.mark ? MARKS[m.mark] : ""), { words: g.words || "", steps: g.steps || [] }); });
   if (!rows.length) return;
-  drawReview("", rows, []);
+  drawTurn(rows, 0);
   $("cb").classList.add("reviewing");
+}
+var SOUND = true, PLAYING = null, SPOKEN = null, REPLAY_SLIDE_MS = 700;
+var NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Eddy|Flo|Fred|Good News|Grandma|Grandpa|Jester|Junior|Kathy|Organ|Ralph|Reed|Rocko|Sandy|Shelley|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/;
+function voiceOf() {
+  var score = function (v) { return (/premium|enhanced|natural/i.test(v.name) ? 4 : 0) + (v.default ? 2 : 0) + (/^en[-_]GB/i.test(v.lang) ? 1 : 0); };
+  return speechSynthesis.getVoices().filter(function (v) { return v.localService && /^en/i.test(v.lang) && !NOVELTY.test(v.name); }).sort(function (a, b) { return score(b) - score(a); })[0] || null;
+}
+function hush() { var u = SPOKEN; SPOKEN = null; if (window.speechSynthesis) speechSynthesis.cancel(); if (u) u.hushed(); }
+function say(text) {
+  var ms = Math.max(2200, 900 + text.length * 62), voice = SOUND && window.speechSynthesis && window.SpeechSynthesisUtterance ? voiceOf() : null;
+  return new Promise(function (done) {
+    if (!voice) { setTimeout(done, ms); return; }
+    var u = SPOKEN = new SpeechSynthesisUtterance(text), started = false;
+    u.lang = voice.lang; u.voice = voice;
+    u.hushed = function () { setTimeout(done, ms); };
+    u.onstart = function () { started = true; };
+    u.onend = function () { setTimeout(done, started && SPOKEN === u ? 400 : ms); };
+    u.onerror = function () { setTimeout(done, ms); };
+    setTimeout(function () { if (!started && SPOKEN === u) { hush(); setTimeout(done, ms - 2000); } }, 2000);
+    setTimeout(done, ms * 3);
+    speechSynthesis.speak(u);
+  });
+}
+function captionOf(x) { return x.step ? x.steps[x.step - 1] || "" : x.words; }
+function drawStep(root, x, step) {
+  var on = step === x.step + 1;
+  x.step = step; drawMoment(root, x);
+  root.querySelector(".cb-words").textContent = captionOf(x);
+  root.querySelector(".cb-words").scrollTop = 0;
+  var from = root.querySelector(".cb-mini i.from"), pc = root.querySelector(".cb-mini i.to .cb-pc");
+  if (!on || !from || !pc || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var a = from.getBoundingClientRect(), b = pc.parentNode.getBoundingClientRect();
+  pc.style.zIndex = 3;
+  pc.animate([{ transform: "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px)" }, { transform: "none" }], { duration: REPLAY_SLIDE_MS, easing: "ease-in-out" });
+}
+function stopReplay() {
+  if (!PLAYING) return;
+  PLAYING = null; hush();
+  var b = $("cb-review").querySelector(".cb-replay");
+  if (b) b.textContent = "Replay";
+}
+function replay(root, x) {
+  var mine = PLAYING = {}, last = Math.min(x.steps.length || 6, x.line.length);
+  root.querySelector(".cb-replay").textContent = "Stop";
+  var next = function (step) {
+    if (PLAYING !== mine) return;
+    if (step > last) { stopReplay(); return; }
+    drawStep(root, x, step);
+    var text = captionOf(x) || (step ? root.querySelector(".cb-said").textContent.replace(/^You: /, "You play ").replace(/^Me: /, "I play ") : x.moves[1] ? "The best move was " + x.moves[1] : (x.yours ? "You" : "I") + " played " + x.moves[0]) + ".";
+    root.querySelector(".cb-words").textContent = text;
+    say(text).then(function () { next(step + 1); });
+  };
+  next(0);
+}
+document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") stopReplay(); });
+window.addEventListener("pagehide", stopReplay);
+function drawTurn(rows, at) {
+  stopReplay();
+  var el = $("cb-review"), x = rows[at], cost = x.cost ? x.cost.charAt(0).toUpperCase() + x.cost.slice(1) : x.mates ? "Checkmate" : x.same ? "The best move" : "";
+  el.innerHTML = '<div class="cb-turn"><div class="cb-pick"><div class="cb-tabs" role="tablist" aria-label="Moves reviewed">' + rows.map(function (y, i) {
+    return '<button type="button" class="fk-btn small" role="tab" aria-selected="' + (i === at) + '">Move ' + Math.ceil(y.ply / 2) + (y.yours ? "" : ", mine") + "</button>";
+  }).join("") + '</div><button type="button" class="fk-btn small" id="cb-review-close">Open game</button></div><div class="cb-shot"></div><div class="cb-told">' +
+    '<div class="cb-cost">' + (x.label ? '<b class="cb-mark ' + esc(x.mark) + '">' + esc(x.label) + "</b>" : "") + "<span>" + esc(cost) + "</span></div>" +
+    '<div><div class="cb-key"><span class="played">' + esc(x.moves[0]) + "</span>" + (x.moves[1] ? "<span>" + esc(x.moves[1]) + "</span>" : "") + '</div><p class="cb-said" aria-live="polite"></p></div>' +
+    '<p class="cb-words" tabindex="0">' + esc(x.words) + "</p>" +
+    (x.line.length ? '<div class="cb-steps"><button type="button" class="fk-btn small main cb-replay">Replay</button><button type="button" class="fk-btn small">Back</button><button type="button" class="fk-btn small">Next move</button>' +
+      '<button type="button" class="fk-btn small cb-sound" aria-label="Sound" title="Sound" aria-pressed="' + SOUND + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="off" d="M17 9.5l5 5M22 9.5l-5 5"/></svg></button></div>' : "") + "</div></div>";
+  el.hidden = false;
+  $("cb-review-close").addEventListener("click", closeReview);
+  [].slice.call(el.querySelectorAll(".cb-tabs button")).forEach(function (b, i) { b.addEventListener("click", function () { drawTurn(rows, i); $("cb-review").querySelectorAll(".cb-tabs button")[i].focus({ preventScroll: true }); }); });
+  var acts = el.querySelectorAll(".cb-steps button"), root = el.querySelector(".cb-turn");
+  var tabs = el.querySelector(".cb-tabs"), tab = tabs.children[at].getBoundingClientRect(), row = tabs.getBoundingClientRect();
+  tabs.scrollLeft += tab.left - row.left - (row.width - tab.width) / 2;
+  x.step = 0; drawMoment(root, x);
+  if (!acts.length) return;
+  if (window.speechSynthesis) speechSynthesis.getVoices();
+  acts[0].addEventListener("click", function () { if (PLAYING) stopReplay(); else replay(root, x); });
+  acts[1].addEventListener("click", function () { stopReplay(); drawStep(root, x, x.step - 1); });
+  acts[2].addEventListener("click", function () { stopReplay(); drawStep(root, x, x.step + 1); });
+  acts[3].addEventListener("click", function () { SOUND = !SOUND; this.setAttribute("aria-pressed", SOUND); if (!SOUND) hush(); });
 }
 function reviewed() {
   var you = S.person_colour === "white" ? "w" : "b", worst = null, rows = [];

@@ -154,9 +154,13 @@ The card's Redo move and Resign buttons do the same on the card, and tell the ag
 
 When a game ends, the agent reviews it at once, without being asked or offering first. It reviews each game once, and a game that ended with no move played has no review. It reviews one again only when the person asks how they played.
 
-The agent reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the `ply` of each move it will talk about, in that order, at most 12. `act` gives the plies that cost the person most. The card shows the board before each move, with arrows for the move played and the best one. The person can step through the best line.
+The agent reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the review itself: each move it talks about, in order, at most 12. Each gives the move's `ply` and the agent's `words` about it, two or three sentences, at most 240 characters. `act` gives the plies that cost the person most.
 
-The agent writes the review below the card, naming each move by its number on the card. It gives three things.
+`steps` narrates the replay: the moves of the best line in order, from its first. Each has one sentence, at most 160 characters, that names the move and says what it does. The agent gives 2 to 6 steps, and ends where the gain is plain. The best line is the first of the `lines` that `chess_game` gives for the move before. For a move that gave checkmate, it is that move alone. The game's first move has no best line, so the agent gives it no `steps`.
+
+The card shows the board before one move at a time, with the agent's words beside it. Arrows show the move played and the best one, and the person picks a move at the top. Replay plays the best line on the board, with each step's sentence as a subtitle. The computer's own voice reads each subtitle aloud, and the Sound button turns it off. Back and Next move step through the line by hand, with the same sentences. Open game shows the game's own card.
+
+In its reply, the agent says how the game ended and gives the one thing to practise. It doesn't repeat the words on the card, and never describes a position the card doesn't show. On a voice call it says the words aloud too. The review gives three things, the first two on the card.
 
 1. The marked moves: each blunder and missed chance, what the engine's best line was, and what it would have won or saved.
 2. The turning point: the move after which the score moved most for good, read from the saved scores.
