@@ -74,7 +74,7 @@ The bar beside the board shows who is ahead, from the engine's score of each pos
 
 When Claude talks about squares or moves, the card lights those squares up in green, and draws each move as an arrow. The light goes when the next move is played, or after a minute.
 
-The engine scores every move you make. The card marks a move that loses a lot as a blunder, and one that misses a win as a missed chance. Press Explain beside a marked move. The board shows the position before it, with the best move there as a green arrow and the move played as a grey one. The card says what the move cost. Press Back to the game, or the board, to see the game again.
+The engine scores every move you make. The card marks a move that loses a lot as a blunder, and one that misses a win as a missed chance. Press Explain beside a marked move. The board shows the position before it, with the best move there as a green arrow and the move played as a dashed orange one. The card says what the move cost. Press Back to the game, or the board, to see the game again.
 
 Claude judges your moves only from the engine's scores and lines, which the card saves with each move.
 
@@ -88,9 +88,9 @@ Press Resign to end the game. The button turns red, and a second press within fi
 
 ## 6. After a game
 
-Claude reviews each game when it ends. It shows a small board for each move it talks about, and gives you one thing to practise. A green arrow shows the best move there, and a dashed orange one the move played. Press Next move to step through the best line.
+Claude reviews each game when it ends. For each move it talks about, a card shows the board with Claude's words beside it. Pick a move at the top of the card to see the next one. A green arrow shows the best move there, and a dashed orange one the move played. Press Next move to step through the best line, or Open game to see the whole game. Claude also gives you one thing to practise.
 
-Choose Review the game in the card's menu to see these boards on the card. They cover the move where the game turned and each move the card marked.
+Choose Review the game in the game card's menu to see small boards there. They cover the move where the game turned and each move the card marked.
 
 Choose New game in the menu to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 

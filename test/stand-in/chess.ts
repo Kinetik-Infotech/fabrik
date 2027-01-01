@@ -803,10 +803,10 @@ try {
   check("New game with the settings chosen on the card starts a game at that level, in training and draft mode, and keeps the level; the next one, with both off, counts and has a clock",
     chosenGame?.progress?.level === chosenLevel && chosenGame.game?.training === true && chosenGame.game.draft === true && chosenGame.game.clock === undefined && chosenGame.game.rating === chosenGame.progress.next_game_rating
       && countedGame?.progress?.level === levelNow && countedGame.game?.training === undefined && countedGame.game.draft === undefined && countedGame.game.clock?.base_s === 900, { chosenGame, countedGame });
-  const reviewShown = await call("show_chess", { game_id: lowId, review: [2, 1, 2] });
+  const reviewShown = await call("show_chess", { game_id: lowId, review: [{ ply: 2, words: "My pawn meets yours." }, 1, { ply: 2, words: "Again." }] });
   const reviewsRefused = [await call("show_chess", { review: [1] }), await call("show_chess", { game_id: lowId, review: [3] }), await call("show_chess", { game_id: countedGame?.game_id, review: [1] })];
-  check("show_chess with review opens a finished game with the plies to show, once each in the order given; with no game, a ply past the end or a game in play it is refused",
-    JSON.stringify(reviewShown._meta?.card_data?.review) === "[2,1]" && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
+  check("show_chess with review opens a finished game with the plies to show and the words about each, once each in the order given; with no game, a ply past the end or a game in play it is refused",
+    JSON.stringify(reviewShown._meta?.card_data?.review) === '[{"ply":2,"words":"My pawn meets yours."},{"ply":1}]' && /Don't repeat those words in your reply/.test(textOf(reviewShown)) && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
       && reviewsRefused.every((r) => r.isError === true) && /Give game_id with review/.test(textOf(reviewsRefused[0])) && /has 2 moves, so it has no ply 3/.test(textOf(reviewsRefused[1])) && /Only a finished game's review/.test(textOf(reviewsRefused[2])),
     { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
   const endedTold = v(await call("chess_wait", { game_id: lowId, after_ply: 0, seconds: 1 }));

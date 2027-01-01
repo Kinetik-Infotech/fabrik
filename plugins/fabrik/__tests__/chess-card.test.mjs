@@ -883,21 +883,31 @@ const reviewCard = (review, steps, { game = reviewable(), progress = { level: "C
       levels: [{ name: "Casual", rating: 900 }, { name: "Club", rating: 1400 }] } } });
     ${steps}`);
 
-test("a review on the real card shows a board for each move it is given, in order, and steps through the best line with the move bordered", { skip: !BROWSER }, async () => {
-  const ran = await reviewCard([9, 6, 7], `var first = { moments: moments(), play: play() };
-    var li = document.querySelectorAll(".cb-moments li")[2], acts = li.querySelectorAll(".cb-steps button"), off = function () { return [].slice.call(acts).map(function (b) { return b.disabled; }); };
-    function look() { return { said: li.querySelector(".cb-said").textContent, off: off(), arrows: moments()[2].arrows, squares: [].slice.call(li.querySelectorAll(".cb-mini i.from, .cb-mini i.to")).map(function (i) { return [i.className.trim(), [].indexOf.call(i.parentNode.querySelectorAll("i"), i), getComputedStyle(i).boxShadow !== "none"]; }) }; }
-    acts[1].click(); var next = look(); acts[2].click(); var again = look();
-    document.getElementById("cb-review-close").click();
-    done({ first: first, next: next, again: again, play: play(), left: moments().length });`);
-  assert.deepEqual(ran.first, { play: false, moments: [
-    { said: `1. Move 5, 7.0 pawns lost Blunder You played: queen takes g6 Best: queen to f3 ${AROUND} Your turn ${STEPS}`, pieces: 32, arrows: ["best", "played"] },
-    { said: `2. Move 3, allowed a forced mate I played: knight to f6 Best: pawn to g6 ${AROUND} My turn ${STEPS}`, pieces: 32, arrows: ["best", "played"] },
-    { said: `3. Move 4, mate in 1 Missed chance You played: pawn to d3 You missed: queen takes f7 ${AROUND} Your turn ${STEPS}`, pieces: 32, arrows: ["best", "played"] },
-  ] });
+const turnOf = `function turn() { var t = document.querySelector(".cb-turn"); return !t ? null : { said: t.innerText.replace(/\\s+/g, " ").trim(), pieces: t.querySelectorAll(".cb-pc").length, arrows: [].slice.call(t.querySelectorAll(".cb-arrows g")).map(function (g) { return g.getAttribute("class") || "best"; }), words: t.querySelector(".cb-words").textContent }; }`;
+
+test("a review on the real card shows one board at a time with Claude's words beside it, whole at 280 pixels high, and steps through the best line with the move bordered", { skip: !BROWSER }, async () => {
+  const words = (n) => `${n} `.repeat(120).trim();
+  const ran = await reviewCard([{ ply: 9, words: words(1) }, { ply: 6, words: words(2) }, { ply: 7 }], `${turnOf}
+    function tall() { return Math.ceil(document.documentElement.getBoundingClientRect().height); }
+    function beside() { var b = document.querySelector(".cb-mini").getBoundingClientRect(), w = document.querySelector(".cb-words").getBoundingClientRect(); return w.left >= b.right && w.top >= b.top && w.bottom <= b.bottom; }
+    var tall1 = tall(), seen = [turn()], next, again; document.body.style.width = "560px"; var tall2 = tall(), side = beside(); document.body.style.width = "";
+    button("Move 3, mine").click(); seen.push(turn()); button("Move 4").click(); seen.push(turn());
+    function look() { var t = document.querySelector(".cb-turn"); return { said: t.querySelector(".cb-said").innerText, off: [].slice.call(t.querySelectorAll(".cb-steps button")).map(function (b) { return b.disabled; }), arrows: turn().arrows,
+      squares: [].slice.call(t.querySelectorAll(".cb-mini i.from, .cb-mini i.to")).map(function (i) { return [i.className.trim(), [].indexOf.call(i.parentNode.querySelectorAll("i"), i), getComputedStyle(i).boxShadow !== "none"]; }) }; }
+    button("Next move").click(); next = look(); button("Start again").click(); again = look();
+    var whole = play(); button("Open game").click();
+    done({ tall: [tall1, tall2], side: side, seen: seen, next: next, again: again, play: [whole, play()], left: turn() });`);
+  const around = `Move 5 Move 3, mine Move 4 Open game ${AROUND}`;
+  assert.ok(ran.tall.every((h) => h > 200 && h <= 280), JSON.stringify(ran.tall));
+  assert.equal(ran.side, true);
+  assert.deepEqual(ran.seen, [
+    { said: `${around} Blunder 7.0 pawns lost queen takes g6 queen to f3 ${words(1)} ${STEPS}`, pieces: 32, arrows: ["best", "played"], words: words(1) },
+    { said: `${around} Allowed a forced mate knight to f6 pawn to g6 ${words(2)} ${STEPS}`, pieces: 32, arrows: ["best", "played"], words: words(2) },
+    { said: `${around} Missed chance Mate in 1 pawn to d3 queen takes f7 ${STEPS}`, pieces: 32, arrows: ["best", "played"], words: "" },
+  ]);
   assert.deepEqual(ran.next, { said: "You: queen takes f7, checkmate", off: [false, true, false], arrows: [], squares: [["to", 13, true], ["from", 31, true]] });
-  assert.deepEqual(ran.again, { said: "Your turn", off: [true, false, true], arrows: ["best", "played"], squares: [] });
-  assert.deepEqual([ran.play, ran.left], [true, 0]);
+  assert.deepEqual([ran.again.off, ran.again.arrows, ran.again.squares], [[true, false, true], ["best", "played"], []]);
+  assert.deepEqual([ran.play, ran.left], [[false, true], null]);
 });
 
 test("Review the game on the real card shows a board for the turning point and each marked move, and New game is filled in from the last game", { skip: !BROWSER }, async () => {
@@ -917,17 +927,17 @@ test("Review the game on the real card shows a board for the turning point and e
   assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
 });
 
-test("Dashboard and Help open above a review on the real card with no large board, and the card, showing the review, doesn't ask Claude for it again", { skip: !BROWSER }, async () => {
-  const steps = `function seen(id) { var el = document.getElementById(id); return el.offsetHeight > 0; }
-    function look() { return [seen("cb-note") && text("cb-note").slice(0, 24), seen("cb-board"), moments().length]; }
-    var out = [look()]; button("Help").click(); out.push(look());
+test("Open game on a real card that shows a review brings back the game with its menu, Dashboard and Help, and the card doesn't ask Claude for the review again", { skip: !BROWSER }, async () => {
+  const steps = `${turnOf} function seen(id) { var el = document.getElementById(id); return el.offsetHeight > 0; }
+    function look() { return [seen("cb-note") && text("cb-note").slice(0, 24), seen("cb-board"), seen("cb-burger"), !!turn()]; }
+    var out = [look()]; if (button("Open game")) button("Open game").click(); button("Help").click(); out.push(look());
     button("Dashboard").click();
     when(function () { return /Rating 784/.test(text("cb-note") || "") && reports.length > 1; }, function () {
       out.push(look()); document.querySelector("#cb-note .cb-note-head button").click(); out.push(look());
-      document.getElementById("cb-review-close") && document.getElementById("cb-review-close").click(); button("Review the game").click();
+      button("Review the game").click();
       when(function () { return /Review the game was done/.test(reports[reports.length - 1]); }, function () { done({ out: out, told: reports[reports.length - 1] }); }); });`;
-  const [review, over] = await Promise.all([reviewCard([7], steps), reviewCard(undefined, steps)]);
-  assert.deepEqual(review.out, [[false, false, 1], ["How to play Close Drag a", false, 1], ["Your progress Close Rati", false, 1], [false, false, 1]]);
+  const [review, over] = await Promise.all([reviewCard([{ ply: 7, words: "Mate was there." }], steps), reviewCard(undefined, steps)]);
+  assert.deepEqual(review.out, [[false, false, false, true], ["How to play Close Drag a", true, true, false], ["Your progress Close Rati", true, true, false], [false, true, true, false]]);
   assert.match(review.told, /The game is over\. Position line: /);
   assert.match(over.told, /The game is over\. If you haven't reviewed it, review it now without being asked/);
 });
@@ -937,11 +947,11 @@ test("the real card's review never says a move that mates missed one: another ch
   const opened = scored(1, "h8g8", "Kg8", "claude", { mate: 1 }, ["b1b8"]);
   const other = { ...reviewable(), start_fen, status: "checkmate", result: "1-0", moves: [opened, scored(2, "a1a8", "Ra8#", "person", { score_cp: 100000 })] };
   const slow = { ...reviewable(), start_fen, result: "1-0", moves: [opened, scored(2, "h2h3", "h3", "person", { mate: 3 }, ["f7f6"])] };
-  const steps = `var first = moments().map(function (m) { return [m.said.split(" 8 7 6")[0], m.arrows]; }); document.getElementById("cb-review-close").click(); button("Review the game").click();
+  const steps = `${turnOf} var t = turn(), first = [document.querySelector(".cb-cost").innerText.trim(), document.querySelector(".cb-key").innerText.replace(/\\s+/g, " ").trim(), t.arrows]; document.getElementById("cb-review-close").click(); button("Review the game").click();
     when(function () { return text("cb-review"); }, function () { done({ first: first, own: text("cb-review") }); });`;
-  const [mated, slower] = await Promise.all([reviewCard([2], steps, { game: other }), reviewCard([2], steps, { game: slow })]);
-  assert.deepEqual(mated.first, [["1. Move 1 You played: rook to a8 It was checkmate.", ["played"]]]);
-  assert.deepEqual(slower.first, [["1. Move 1, a slower mate You played: pawn to h3 Best: rook to b8", ["best", "played"]]]);
+  const [mated, slower] = await Promise.all([reviewCard([{ ply: 2 }], steps, { game: other }), reviewCard([{ ply: 2 }], steps, { game: slow })]);
+  assert.deepEqual(mated.first, ["Checkmate", "rook to a8", ["played"]]);
+  assert.deepEqual(slower.first, ["A slower mate", "pawn to h3 rook to b8", ["best", "played"]]);
   for (const own of [mated.own, slower.own]) assert.match(own, /with 0 blunders and 0 missed chances\. You kept within half a pawn of my best move all game\.$/);
 });
 

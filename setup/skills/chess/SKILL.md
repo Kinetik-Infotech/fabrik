@@ -154,9 +154,9 @@ The card's Redo move and Resign buttons do the same on the card, and tell the ag
 
 When a game ends, the agent reviews it at once, without being asked or offering first. It reviews each game once, and a game that ended with no move played has no review. It reviews one again only when the person asks how they played.
 
-The agent reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the `ply` of each move it will talk about, in that order, at most 12. `act` gives the plies that cost the person most. The card shows the board before each move, with arrows for the move played and the best one. The person can step through the best line.
+The agent reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the review itself: each move it talks about, in order, at most 12, as the move's `ply` and the agent's `words` about it. `words` is two or three sentences, at most 240 characters. `act` gives the plies that cost the person most. The card shows the board before one move at a time, with the agent's words beside it and arrows for the move played and the best one. The person picks a move at the top, and can step through the best line. Open game shows the game's own card.
 
-The agent writes the review below the card, naming each move by its number on the card. It gives three things.
+In its reply, the agent says how the game ended and gives the one thing to practise. It doesn't repeat the words on the card, and never describes a position the card doesn't show. On a voice call it says the words aloud too. The review gives three things, the first two on the card.
 
 1. The marked moves: each blunder and missed chance, what the engine's best line was, and what it would have won or saved.
 2. The turning point: the move after which the score moved most for good, read from the saved scores.

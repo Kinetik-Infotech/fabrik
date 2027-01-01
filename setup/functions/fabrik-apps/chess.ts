@@ -21,6 +21,8 @@ export const LOWEST_RATING = 400, HIGHEST_RATING = 3190;
 export const GOOD_ANSWER_CP = 50;
 const NEWEST_READ = 10;
 const REVIEW_MOST = 12;
+const REVIEW_WORDS = 240;
+type Reviewed = { ply: number; words?: string };
 const SAVE_TRIES = 8;
 const ANOTHER_SAVE = /stale|changed by another save/i;
 const afterAnotherSave = () => new Promise((r) => setTimeout(r, 40 + Math.random() * 200));
@@ -685,7 +687,7 @@ const SKILL = "Read the chess skill first: read_skill {\"name\": \"chess\"}. " +
   "Each result gives the board after your move, so you can always see the board. In a training game you also coach, as coaching and act say. " +
   "Judge the person's moves only from the scores and lines the card saved, never from your own reading of the board. ";
 
-async function shown(ctx: Ctx, g: GameRecord, text: string, progress?: Progress, review?: number[]): Promise<Result> {
+async function shown(ctx: Ctx, g: GameRecord, text: string, progress?: Progress, review?: Reviewed[]): Promise<Result> {
   const pass = await issuePass(ctx.person, Date.now(), CARD);
   return {
     content: [{ type: "text", text }],
@@ -726,7 +728,7 @@ const showChess = tool({
     "The person plays white unless colour says otherwise. A new game has a chess clock of 15 minutes each, plus 10 seconds a move. " +
     "minutes and increment_s set another, and minutes 0 plays untimed. training true gives a training game: no clock, you coach the person as they play, " +
     "and it doesn't count towards their rating. draft true gives a training game in draft mode: each move the person makes is a draft, which the card ranks and you explain, and it is played once they confirm it. " +
-    "review with game_id shows a finished game's review in place of the board: a small board for each move your review talks about, with the move played and the best one drawn on it, and the best line to step through. Use it for every review, without being asked. " +
+    "review with game_id shows a finished game's review in place of the board: a small board for each move your review talks about, beside your own words about it, with the move played and the best one drawn on it, and the best line to step through. Use it for every review, without being asked. " +
     "A side whose time runs out loses. Games are kept in the person's private scope. Say in one line what the card shows, then wait for the person's move or question.",
   input: z.object({
     level: z.enum(LEVEL_CHOICES).optional().describe("The person's level, when they name one: kept for later games too, as chess_progress keeps it."),
@@ -738,7 +740,11 @@ const showChess = tool({
     increment_s: z.number().int().min(0).max(60).optional().describe(`Seconds added to a side's time with each of its moves in a new game. ${CLOCK_INCREMENT_S} when left out.`),
     training: z.boolean().optional().describe("True when the person asks for a training or practice game. It opens the training game in play, or starts one."),
     draft: z.boolean().optional().describe("True when the person asks for draft mode. It opens the training game in play, or starts one, with draft mode on."),
-    review: z.array(z.number().int().min(1).max(2000)).min(1).max(REVIEW_MOST).optional().describe("The ply of each move your review of a finished game talks about, in the order you talk about them, from chess_game. Give game_id with it."),
+    review: z.array(z.union([
+      z.object({ ply: z.number().int().min(1).max(2000), words: z.string().trim().min(1).max(REVIEW_WORDS) }),
+      z.number().int().min(1).max(2000),
+    ])).min(1).max(REVIEW_MOST).optional().describe("Your review of a finished game: each move it talks about, in order, with its ply from chess_game and your words about that move, which the card shows beside the board. " +
+      `Write two or three sentences for each, at most ${REVIEW_WORDS} characters. Give game_id with it.`),
   }),
   meta: { ui: { resourceUri: cardUri(CARD) } },
   run: async (ctx, given) => {
@@ -749,10 +755,11 @@ const showChess = tool({
       const g = await readGame(ctx, a.game_id);
       if (typeof g === "string") return refused(g);
       if (g.chess.kind !== "game" || !finished(g.chess)) return refused("Only a finished game's review is shown. In a game in play, explain a move in words.");
-      const last = g.chess.moves.length, plies = [...new Set(a.review)], wrong = plies.filter((ply) => ply > last);
+      const last = g.chess.moves.length, given = a.review.map((x): Reviewed => typeof x === "number" ? { ply: x } : x);
+      const review = given.filter((x, i) => given.findIndex((y) => y.ply === x.ply) === i), plies = review.map((x) => x.ply), wrong = plies.filter((ply) => ply > last);
       if (wrong.length) return refused(`The game has ${last} moves, so it has no ply ${wrong.join(" or ")}. Read each move's ply with chess_game.`);
       const said = plies.map((ply) => `${Math.ceil(ply / 2)}, ${isClaudes(g.chess.moves[ply - 1]) ? "your" : "their"} ${spokenMove(g.chess.moves[ply - 1].san)}`).join("; ");
-      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", with the move played as a dashed orange arrow and the best move as a green one. The person can step through the best line on each board. The moves: ${said}. Write your review below it, in the same order, naming each move by its number.`, undefined, plies);
+      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", one at a time, ${review.every((x) => x.words) ? "with your words beside it" : "with no words beside a move you gave none for"}. The move played is a dashed orange arrow and the best move a green one. The person can step through the best line on each board. The moves: ${said}. Don't repeat those words in your reply. Say how the game ended, and one thing to practise.`, undefined, review);
     }
     try {
       let progress: Progress | undefined;
@@ -907,7 +914,7 @@ function reviewAct(s: ChessState): string {
   if (!s.moves.length) return "Say how the game ended. No move was played, so there is nothing to review.";
   const plies = s.kind === "game" ? reviewPlies(s) : [];
   return "Say how the game ended. Then review it at once, without being asked. " + (plies.length
-    ? `Call show_chess with this game_id and review [${plies.join(", ")}], the moves that cost the person most. Add the ply of any other move your review talks about. The card shows the board at each. Write the review below it, as the chess skill's section 8 says.`
+    ? `Call show_chess with this game_id and review: the moves at ply ${plies.join(", ")}, which cost the person most, and any other move your review talks about, each with your words about it. The card shows the board at each move with your words beside it. In your reply, don't repeat them: give one thing to practise, as the chess skill's section 8 says.`
     : "No move of theirs cost much: say so, and give one thing to practise.") + " Review a game once: if you have reviewed this one already, don't do it again.";
 }
 export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: Draft | null) {
