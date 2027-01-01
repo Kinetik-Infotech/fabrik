@@ -14,7 +14,7 @@ NO_BUILD="versions copies upgrades setup-flow"
 OWN_DATABASE="upgrades setup-flow"
 ALONE="permission-times"
 FIRST="fabrik-apps jobs search-backlog file-search"
-STEPS="versions copies claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack alerts calendar chess poker"
+STEPS="versions copies claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack alerts calendar chess poker project-health"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -1190,6 +1190,12 @@ step_poker() {
     --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/poker.ts" || exit 1
 }
 
+step_project_health() {
+  echo "== project health"
+  STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" STAND_IN_ADMIN_DB="postgres://supabase_admin@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/project-health.ts" || exit 1
+}
+
 BUILD=""
 for name in $NAMED; do case " $NO_BUILD " in *" $name "*) ;; *) BUILD=yes ;; esac; done
 if [ -z "$BUILD" ]; then
@@ -1202,7 +1208,7 @@ fi
 for name in $NO_BUILD; do start "$name"; done
 began=$(date +%s)
 "$PG/initdb" -D "$WORK/data" -U supabase_admin -A trust --lc-messages=C >/dev/null || exit 1
-"$PG/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK -h 127.0.0.1" -l "$WORK/log" -w start >/dev/null || exit 1
+"$PG/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK -h 127.0.0.1 -c shared_preload_libraries=pg_stat_statements" -l "$WORK/log" -w start >/dev/null || exit 1
 "$PG/createdb" -h "$SOCK" -p "$PORT" -U supabase_admin fabrik || exit 1
 psql -U supabase_admin -q -f "$HERE/supabase.sql" || exit 1
 build "$SETUP/setup.sql"
