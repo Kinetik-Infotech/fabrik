@@ -197,7 +197,8 @@ begin
   elsif moved then n.dtend:=n.dtstart+(base.dtend-base.dtstart); end if;
  end if;
  if base.event_id is not null and n.all_day and not was_day and not p ? 'duration' and n.duration is not null then
-  n.duration:=make_interval(days=>greatest(1,ceil(extract(epoch from n.duration)/86400)::integer));
+  n.duration:=make_interval(days=>greatest(1,((base.dtstart+n.duration-interval '1 second') at time zone n.tzid)::date-(base.dtstart at time zone n.tzid)::date+1));
+ elsif was_day and not n.all_day and p ? 'dtstart' and not p ? 'duration' then n.duration:=null;
  end if;
  if n.dtend is not null and n.dtend<n.dtstart then raise exception 'dtend comes after dtstart' using errcode='22023'; end if;
  if p ? 'rrule' then n.rrule:=fabrik_private.checked_rrule(p->>'rrule',not p_import); end if;
@@ -690,10 +691,15 @@ end $$;
 create or replace function fabrik_private.calendar_feed_read(p_hash text) returns jsonb
 language sql stable security definer set search_path=pg_catalog as $$
  select jsonb_build_object('calendar',jsonb_build_object('calendar_id',c.calendar_id,'name',c.name,'tzid',c.tzid),
-  'events',coalesce((select jsonb_agg(fabrik_private.event_json(e) order by e.dtstart,e.recurrence_id nulls first) from (
-   select * from fabrik.calendar_event e where e.calendar_id=c.calendar_id and e.deleted_at is null
-    and (e.rrule is not null or cardinality(e.rdate)>0 or e.recurrence_id is not null or e.dtstart>=now()-interval '400 days')
-   order by (e.rrule is not null or cardinality(e.rdate)>0) desc,(e.recurrence_id is not null) desc,e.dtstart desc limit 5000) e),'[]'::jsonb))
+  'events',coalesce((select jsonb_agg(fabrik_private.event_json(x.e) order by (x.e).dtstart,(x.e).recurrence_id nulls first) from (
+   select w.e, sum(w.size) over (order by w.single,w.away,w.whole,(w.e).uid) as total from (
+    select l.e, l.size, l.single, min(l.away) over same_event as away, sum(l.size) over same_event as whole, count(*) over same_event as held from (
+     select e, octet_length(e::text) as size, e.rrule is null and cardinality(e.rdate)=0 and e.recurrence_id is null as single, abs(extract(epoch from e.dtstart-now())) as away
+     from fabrik.calendar_event e where e.calendar_id=c.calendar_id and e.deleted_at is null
+      and (e.rrule is not null or cardinality(e.rdate)>0 or e.recurrence_id is not null or e.dtstart>=now()-interval '400 days')
+     order by (e.rrule is not null or cardinality(e.rdate)>0) desc,(e.recurrence_id is not null) desc,abs(extract(epoch from e.dtstart-now())) limit 5000) l
+    window same_event as (partition by (l.e).uid)) w
+   where w.whole<=4000000 and w.held=(select count(*) from fabrik.calendar_event o where o.calendar_id=c.calendar_id and o.uid=(w.e).uid and o.deleted_at is null)) x where x.total<=4000000),'[]'::jsonb))
  from fabrik.calendar c join fabrik.actor b on b.actor_id=c.feed_by and b.enabled
   join fabrik.actor h on h.actor_id=b.accountable_human_id and h.enabled and h.actor_kind='human'
  where p_hash ~ '^[0-9a-f]{64}$' and c.feed_token_hash=p_hash and not fabrik_private.feed_kept(c.imported_from)
@@ -740,7 +746,7 @@ create or replace function fabrik_private.calendar_reply(p_uid text, p_recurrenc
  p_mailbox text, p_sequence integer, p_stamp timestamptz) returns integer
 language plpgsql volatile security definer set search_path=pg_catalog as $$
 declare e fabrik.calendar_event; n fabrik.calendar_event; who text:=lower(btrim(coalesce(p_email,''))); s text:=upper(btrim(coalesce(p_partstat,'')));
- done integer:=0; stamp timestamptz:=least(coalesce(p_stamp,clock_timestamp()),clock_timestamp()); one text; lone boolean; had jsonb; t jsonb; people jsonb; rid timestamptz;
+ done integer:=0; stamp timestamptz:=least(coalesce(p_stamp,clock_timestamp()),clock_timestamp()); one text; lone boolean; was jsonb; had jsonb; t jsonb; people jsonb; rid timestamptz;
 begin
  if s not in ('ACCEPTED','DECLINED','TENTATIVE','DELEGATED','NEEDS-ACTION') or who='' then return 0; end if;
  for e in select x.* from fabrik.calendar_event x join fabrik.calendar c on c.calendar_id=x.calendar_id
@@ -758,6 +764,7 @@ begin
   lone:=p_recurrence_id is not null and e.recurrence_id is null;
   select p.v into t from jsonb_array_elements(e.attendees) p(v) where lower(p.v->>'email')=who limit 1;
   if t is null then continue; end if;
+  was:=t;
   had:=case when lone then t->'answers'->one else t end;
   if (had->>'replied_at')::timestamptz>=stamp
    or (lone and (t->>'replied_at')::timestamptz>=stamp) then continue; end if;
@@ -769,9 +776,14 @@ begin
    people:=(select jsonb_object_agg(k,v) from jsonb_each(coalesce(t->'answers','{}'::jsonb)) q(k,v) where (v->>'replied_at')::timestamptz>stamp);
    t:=(t-'answers')||jsonb_build_object('partstat',s,'rsvp',false,'replied_at',stamp)||case when people is not null then jsonb_build_object('answers',people) else '{}'::jsonb end;
   end if;
+  if t=was then continue; end if;
   n:=e;
   n.attendees:=(select jsonb_agg(case when lower(p.v->>'email')=who then t else p.v end order by p.o) from jsonb_array_elements(e.attendees) with ordinality p(v,o));
-  perform fabrik_private.store_event(n,'replied',e,null,left(who,500),null);
+  if had ? 'replied_at' and had-'replied_at'=(case when lone then t->'answers'->one else t end)-'replied_at' then
+   update fabrik.calendar_event set attendees=n.attendees where event_id=e.event_id;
+  else
+   perform fabrik_private.store_event(n,'replied',e,null,left(who,500),null);
+  end if;
   done:=done+1;
  end loop;
  return done;

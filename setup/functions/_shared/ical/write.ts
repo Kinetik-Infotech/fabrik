@@ -14,12 +14,11 @@ function param(v: string): string {
 }
 
 export function fold(line: string): string {
-  const enc = new TextEncoder();
-  if (enc.encode(line).length <= 75) return line;
+  if (line.length <= 25 || (line.length <= 75 && /^[\x00-\x7f]*$/.test(line))) return line;
   const out: string[] = [];
   let current = "", size = 0, limit = 75;
   for (const ch of line) {
-    const n = enc.encode(ch).length;
+    const code = ch.codePointAt(0)!, n = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
     if (size + n > limit) { out.push(current); current = ""; size = 0; limit = 74; }
     current += ch; size += n;
   }

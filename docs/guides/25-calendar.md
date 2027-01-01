@@ -52,6 +52,8 @@ These calendars only show fabrik's events. Make changes in fabrik. Each one read
 
 Anyone who has the address can see the calendar, so keep it private. Press Turn feed off to stop it working. Turning the feed on again gives a new address.
 
+A feed gives events from the last 400 days onwards. A very large calendar's feed gives its repeating events, then the events nearest today, and leaves the rest out.
+
 ## 6. Importing a calendar
 
 To bring in a calendar copied through a connector, ask Claude, such as "Import my work calendar". To bring in a file ending .ics, which most calendars export, add it to the chat and ask Claude to import it. Claude says how many events it would add and replace, and imports them once you approve.
