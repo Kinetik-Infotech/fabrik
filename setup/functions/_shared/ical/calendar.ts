@@ -149,12 +149,15 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
   }
   out.sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.summary.localeCompare(b.summary));
   const merged: Occurrence[] = [];
-  const seen = new Map<string, Occurrence>();
+  const seen = new Map<string, Occurrence[]>();
   for (const o of out) {
     const k = `${o.summary.trim().toLowerCase()}|${o.start}|${o.end}`;
-    const had = seen.get(k);
-    const mine = copiedFrom.get(o)![0], theirs = had ? copiedFrom.get(had)!.filter((c) => c.calendar_id === o.calendar_id) : [];
-    if (had && (!theirs.length || (mine.source !== null && theirs.every((c) => c.source !== null && c.source !== mine.source)))) {
+    const alike = seen.get(k) ?? [], mine = copiedFrom.get(o)![0];
+    const had = alike.find((h) => {
+      const theirs = copiedFrom.get(h)!.filter((c) => c.calendar_id === o.calendar_id);
+      return !theirs.length || (mine.source !== null && theirs.every((c) => c.source !== null && c.source !== mine.source));
+    });
+    if (had) {
       if (!changes.has(had.calendar_id) && changes.has(o.calendar_id)) {
         Object.assign(had, { uid: o.uid, recurrence_id: o.recurrence_id, repeats: o.repeats, changed: o.changed, calendar_id: o.calendar_id });
       }
@@ -165,7 +168,7 @@ export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_
       for (const p of o.attendees) if (!had.attendees.some((x) => x.email === p.email)) had.attendees.push(p);
       continue;
     }
-    if (!had) seen.set(k, o);
+    if (alike.length) alike.push(o); else seen.set(k, [o]);
     merged.push(o);
   }
   return { occurrences: merged, problems, unread };

@@ -723,6 +723,13 @@ try {
     check("words finds events by their title and place, and no other", byWords.events.length > 0 && byWords.events.every((e: any) => /back office/i.test(`${e.summary} ${e.location}`)), byWords.events.map((e: any) => [e.summary, e.location]));
     const heavy = Array.from({ length: 2000 }, (_, i) => ({ event_id: `e${i}`, calendar_id: "c", uid: `u${i}`, recurrence_id: null, recurrence_local: null, summary: `S${i}`, dtstart: "2020-01-01T09:00:00Z", dtstart_local: "20200101T090000",
       dtend: "2020-01-01T09:30:00Z", dtend_local: "20200101T093000", tzid: "Europe/London", all_day: false, rrule: "FREQ=DAILY", rdate: [], exdate: [], rdate_local: [], exdate_local: [], status: "confirmed", attendees: [] })) as unknown as StoredEvent[];
+    const openDay = (o: Record<string, unknown>) => ({ event_id: String(o.uid), calendar_id: "a", recurrence_id: null, recurrence_local: null, summary: "Open day", description: null, location: null, dtstart: "2027-08-13T08:00:00Z",
+      dtstart_local: "20270813T090000", dtend: "2027-08-13T09:00:00Z", dtend_local: "20270813T100000", duration_seconds: null, tzid: "Europe/London", all_day: false, rrule: null, rdate: [], exdate: [], rdate_local: [], exdate_local: [],
+      status: "confirmed", organizer: null, attendees: [], ...o }) as unknown as StoredEvent;
+    const copiesLate = occurrencesBetween([openDay({ uid: "4" }), openDay({ uid: "1", imported_from: "calendar_home", location: "Room 2" }), openDay({ uid: "2", imported_from: "calendar_office" }),
+      openDay({ uid: "3", imported_from: "calendar_office" }), openDay({ uid: "5", imported_from: "calendar_home" })], [{ calendar_id: "a", name: "A" }], "2027-08-01T00:00:00Z", "2028-01-01T00:00:00Z").occurrences;
+    check("two connectors' copies of one event read once whichever event of that name and time comes first: one a person made there reads beside them, and a second copy from each joins the other's",
+      JSON.stringify(copiesLate.map((o) => `${o.uid}:${o.held.length}`)) === JSON.stringify(["4:1", "1:2", "3:2"]) && copiesLate[1].location === "Room 2", copiesLate.map((o) => ({ uid: o.uid, held: o.held.length })));
     const bounded = occurrencesBetween(heavy, [], "2027-01-01T00:00:00Z", "2028-02-01T00:00:00Z");
     check("many heavy repeating events share one limit on the work an answer does, and the ones left out are counted",
       bounded.unread > 1500 && bounded.problems.length === 0 && bounded.occurrences.length > 0 && bounded.occurrences.length <= MOST_WORK, { given: bounded.occurrences.length, unread: bounded.unread });
