@@ -189,8 +189,14 @@
 .cb-mark { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--fk-late-bg); color: var(--fk-late-ink); }
 .cb-mark.missed { background: var(--fk-today-bg); color: var(--fk-today-ink); }
 .cb-mark.fine { background: var(--fk-pending-bg); color: var(--fk-pending-ink); }
-.cb-draft[hidden] { display: none; }
-.cb-draft .cb-mark { margin-left: 0; font-size: 12.5px; padding: 1px 8px; }
+.cb-draft[hidden], .cb-draft [hidden] { display: none; }
+.cb-draft > div { display: grid; gap: 8px; }
+.cb-last { display: flex; justify-content: space-between; gap: 8px; }
+.cb-last span { color: var(--muted); }
+.cb-last b { font-weight: 600; text-align: right; }
+.cb-last:not([hidden]) + div { border-top: 1px solid var(--line); padding-top: 8px; }
+.cb-draft .cb-note-head span { white-space: normal; }
+.cb-draft .cb-mark { flex: none; margin-left: 0; font-size: 12.5px; padding: 1px 8px; }
 .cb-draft li span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cb-draft .cb-answers { color: var(--muted); font-size: 12.5px; }
 .cb-explain { margin-left: 4px; min-height: 24px; padding: 0 8px; font-size: 12px; }
@@ -235,9 +241,12 @@
         </div>
         <p class="cb-score" id="cb-score" hidden><b id="cb-score-word"></b><span id="cb-score-num"></span></p>
         <p class="cb-state" id="cb-state" aria-live="polite"></p>
-        <div class="cb-note cb-draft" id="cb-draft" aria-live="polite" hidden></div>
         <div class="cb-note" id="cb-note" aria-live="polite" hidden></div>
         <p class="cb-question" id="cb-question" hidden></p>
+        <div class="cb-note cb-draft" id="cb-draftbox" hidden>
+          <p class="cb-last" id="cb-last" hidden><span id="cb-last-who"></span><b id="cb-last-move"></b></p>
+          <div id="cb-draft" aria-live="polite" hidden></div>
+        </div>
         <details class="cb-movebox" id="cb-movebox" hidden><summary>Moves <span id="cb-moves-n"></span><b id="cb-moves-last"></b></summary>
           <div class="cb-moves-head"><span></span><span>White</span><span>Black</span></div>
           <div class="cb-moves" id="cb-moves"></div>
@@ -446,21 +455,25 @@ function endScore(b) {
   if (b.isCheckmate()) return { score: { score_cp: b.turn() === "w" ? -MATE_CP : MATE_CP }, lines: [] };
   return { score: { score_cp: 0 }, lines: [] };
 }
+function wholeDepth(depths, n) { return Object.keys(depths).map(Number).sort(function (x, y) { return y - x; }).filter(function (d) { return Object.keys(depths[d]).length >= n; })[0]; }
 function analyse(fen) {
-  var b = new Chess(fen);
+  var b = new Chess(fen), colour = b.turn(), most = Math.min(3, b.moves().length);
   if (b.isGameOver()) return Promise.resolve(endScore(b));
   return startEngine().then(function () {
     return queued(function () {
-      var found = {}, white = b.turn() === "w";
+      var depths = {};
       send("setoption name UCI_LimitStrength value false");
       send("setoption name Skill Level value 20");
       send("setoption name MultiPV value 3");
       send("position fen " + fen);
       return untilLine("go movetime " + SCORE_MS, /^bestmove/, function (line) {
-        var k = /\bmultipv (\d+)/.exec(line), sc = /\bscore (cp|mate) (-?\d+)/.exec(line), pv = /\bpv (.+)$/.exec(line);
-        if (/^info /.test(line) && k && sc && pv) found[k[1]] = Object.assign({ uci: pv[1].trim().split(/\s+/).slice(0, 8) }, whiteSide(sc[1], Number(sc[2]), white));
+        var d = /\bdepth (\d+)/.exec(line), sc = /\bscore (cp|mate) (-?\d+)/.exec(line), pv = /\bpv (.+)$/.exec(line);
+        if (!/^info /.test(line) || /\b(upper|lower)bound\b/.test(line) || !d || !sc || !pv) return;
+        var uci = pv[1].trim().split(/\s+/).slice(0, 8);
+        (depths[d[1]] = depths[d[1]] || {})[uci[0]] = Object.assign({ uci: uci }, whiteSide(sc[1], Number(sc[2]), colour === "w"));
       }).then(function () {
-        var lines = ["1", "2", "3"].filter(function (k) { return found[k]; }).map(function (k) { return found[k]; });
+        var whole = depths[wholeDepth(depths, most) || wholeDepth(depths, 1)] || {};
+        var lines = Object.keys(whole).map(function (m) { return whole[m]; }).sort(function (x, y) { return cpFor(y, colour) - cpFor(x, colour); }).slice(0, 3);
         var best = lines[0] || { score_cp: 0 };
         return { score: best.mate !== undefined ? { mate: best.mate } : { score_cp: best.score_cp }, lines: lines };
       });
@@ -482,7 +495,7 @@ function analyseAll(fen) {
         if (!/^info /.test(line) || !d || !sc || !pv) return;
         (depths[d[1]] = depths[d[1]] || {})[pv[1]] = cpFor(whiteSide(sc[1], Number(sc[2]), colour === "w"), colour);
       }).then(function () {
-        var whole = Object.keys(depths).map(Number).sort(function (x, y) { return y - x; }).filter(function (d) { return Object.keys(depths[d]).length >= n; })[0];
+        var whole = wholeDepth(depths, n);
         return { of: n, scores: whole === undefined ? null : depths[whole] };
       });
     });
@@ -714,7 +727,7 @@ function gradeOf(before, uci, after, colour, ranks, legal) {
   if (rank) g.rank = rank;
   if (grade !== "best") {
     var mineCp = cpFromBefore(after.score, colour), most = rank ? Math.min(3, rank - 1) : 3;
-    g.better = before.filter(function (l) { return l.uci[0] !== uci && cpFor(l, colour) > mineCp; }).slice(0, most);
+    g.better = before.filter(function (l) { return l.uci[0] !== uci && cpFor(l, colour) > mineCp; }).sort(function (x, y) { return cpFor(y, colour) - cpFor(x, colour); }).slice(0, most);
   }
   return g;
 }
@@ -1011,6 +1024,7 @@ function spoken(san) {
   return (m[1] ? NAMES[m[1]] : "pawn") + (m[3] ? " takes " : " to ") + m[4] + (m[5] ? ", promoting to a " + NAMES[m[5]] : "") + tail;
 }
 function drawBoard() {
+  drawDraft();
   if (drag || SETUP) return;
   var d = VIEW ? null : DRAFT, grade = d && d.graded ? d.graded.grade : "", bad = grade === "blunder" || grade === "mistake", drafted = d ? " draft" + (bad ? " bad" : "") : "";
   var flip = S.person_colour === "black", last = VIEW ? null : d || S.moves[S.moves.length - 1], html = "", b = VIEW ? VIEW.board : d ? d.board : board;
@@ -1037,10 +1051,13 @@ function drawBoard() {
   $("cb-files-top").innerHTML = $("cb-files-bottom").innerHTML = files;
   $("cb-ranks-left").innerHTML = $("cb-ranks-right").innerHTML = ranks;
   fresh = null;
-  drawDraft();
 }
 function drawDraft() {
-  var el = $("cb-draft"), d = VIEW ? null : DRAFT, g = d && d.graded;
+  var el = $("cb-draft"), d = VIEW ? null : DRAFT, g = d && d.graded, last = S.moves[S.moves.length - 1];
+  $("cb-draftbox").hidden = !drafting() || !(d || last);
+  $("cb-last").hidden = !last;
+  $("cb-last-who").textContent = last ? isClaudes(last) ? "Claude's last move" : "Your last move" : "";
+  $("cb-last-move").textContent = last && last.san ? spoken(last.san) : "";
   el.hidden = !d;
   if (!d) { el.innerHTML = ""; return; }
   var facts = g ? [draftCost(d), g.rank ? nth(g.rank) + " of " + g.of : ""].filter(Boolean).join(" · ") : "";
@@ -1063,7 +1080,7 @@ function drawMoves() {
   }
   var list = $("cb-moves"), box = $("cb-movebox"), last = S.moves[S.moves.length - 1];
   list.innerHTML = html;
-  box.hidden = !S.moves.length;
+  box.hidden = !S.moves.length || drafting();
   if (!boxSet && S.moves.length) { boxSet = true; box.open = $("cb").clientWidth >= 500; }
   $("cb-moves-n").textContent = "(" + S.moves.length + ")";
   $("cb-moves-last").textContent = last && last.san ? "last " + last.san : "";
