@@ -168,6 +168,50 @@ try {
   check("a shared calendar's feed answers 404 once the person who turned it on may no longer change the calendar",
     revoked.status === 404 && !(await revoked.text()).includes("Stock") && restored.status === 200, { revoked: revoked.status, restored: restored.status });
   await restored.body?.cancel();
+  const keptAgent = crypto.randomUUID();
+  await sql`insert into auth.users(id, email) values (${keptAgent}, 'agent@bakery.example')`;
+  const [{ kept: keptActor }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${keptAgent}::uuid, 'Rota agent', 'agent', ${a}::uuid, 'restricted', true) as kept`;
+  await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${keptActor}::uuid, (select scope_id from fabrik.scope where code='cal_team'),
+    array['activity','decision','evidence','model'], null::uuid, array['read','create','edit'], null::timestamptz, 'Calendar stand-in')`;
+  const callAs = (user: string, fn: string, ...args: unknown[]) => as(user, fn, args);
+  const refusedWith = async (run: Promise<any>) => { try { const got = await run; return got?.refused ? String(got.problem ?? JSON.stringify(got)) : ""; } catch (err) { return (err as Error).message; } };
+  const shopVisit = await callAs(ann, "fabrik_event_save", { calendar: rota, summary: "Oven service", dtstart: "2026-12-11T10:00", duration: "PT1H" }, false);
+  const calendarState = async () => JSON.stringify((await sql`select (select count(*)::int from fabrik.calendar) as calendars, (select count(*)::int from fabrik.calendar_event) as events,
+    (select count(*)::int from fabrik_private.calendar_change) as changes, (select count(*)::int from fabrik_private.calendar_event_version) as versions,
+    (select status from fabrik.calendar_event where uid = ${shopVisit.event.uid}) as visit, (select feed_token_hash from fabrik.calendar where calendar_id = ${rota}::uuid) as feed`)[0]);
+  const calendarWrites: [string, unknown[], boolean][] = [
+    ["fabrik_event_save", [{ calendar: rota, summary: "Agent's event", dtstart: "2026-12-11T12:00", duration: "PT1H" }], true],
+    ["fabrik_event_save", [{ uid: shopVisit.event.uid, summary: "Agent's change" }], true],
+    ["fabrik_event_cancel", [shopVisit.event.uid, null], true],
+    ["fabrik_events_import", [rota, [{ uid: "agent-1@shop.example", summary: "Agent's import", dtstart: "2026-12-11T13:00:00Z", dtend: "2026-12-11T14:00:00Z" }]], true],
+    ["fabrik_calendar_save", [{ name: "Agent's calendar", scope: "cal_team" }], true],
+    ["fabrik_calendar_save", [{ calendar: rota, colour: "#112233" }], true],
+    ["fabrik_calendar_feed", [rota, true], false]];
+  const stateBefore = await calendarState();
+  const approvalAnswers: { fn: string; preview: boolean | null; refused: string }[] = [];
+  for (const [fn, args, previews] of calendarWrites) {
+    const preview = previews ? (await callAs(keptAgent, fn, ...args, true))?.preview === true : null;
+    approvalAnswers.push({ fn, preview, refused: await refusedWith(callAs(keptAgent, fn, ...args, ...(previews ? [false] : []))) });
+  }
+  const unsaid = await refusedWith(callAs(keptAgent, "fabrik_event_save", calendarWrites[0][1][0], null));
+  const stateAfter = await calendarState();
+  check("an actor whose every save needs a person's approval previews each calendar change and makes none, nor turns a feed on",
+    approvalAnswers.every((x) => x.preview !== false && /needs a person's approval/.test(x.refused)) && /needs a person's approval/.test(unsaid) && stateBefore === stateAfter,
+    { approvalAnswers, unsaid, stateBefore, stateAfter });
+  const feedByAgent = async (needsApproval: boolean) => {
+    await sql.begin(async (tx) => {
+      await tx`select set_config('fabrik.provisioning_actor', ${h}, true)`;
+      await tx`update fabrik.actor set requires_human_approval = ${needsApproval} where actor_id = ${keptActor}::uuid`;
+    });
+    const r = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${feedOn.token}`), read);
+    return { status: r.status, text: await r.text() };
+  };
+  const [{ hash: annHash }] = await sql`select feed_token_hash as hash from fabrik.calendar where calendar_id = ${rota}::uuid`;
+  await sql`update fabrik.calendar set feed_by = ${keptActor}::uuid where calendar_id = ${rota}::uuid`;
+  const freeFeed = await feedByAgent(false), keptFeed = await feedByAgent(true);
+  await sql`update fabrik.calendar set feed_by = ${a}::uuid, feed_token_hash = ${annHash} where calendar_id = ${rota}::uuid`;
+  check("a feed turned on by an actor whose every save needs a person's approval answers 404",
+    freeFeed.status === 200 && keptFeed.status === 404 && !keptFeed.text.includes("Stock"), { free: freeFeed.status, kept: keptFeed.status });
   await as(ann, "fabrik_calendar_feed", [rota, false]);
   const off = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${feedOn.token}`), read);
   const madeUp = await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${"0".repeat(64)}`), read);

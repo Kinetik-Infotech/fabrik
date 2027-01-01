@@ -13474,6 +13474,7 @@ begin
    'before',case when old.event_id is not null and old.deleted_at is null then fabrik_private.event_json(old) end,'after',fabrik_private.event_json(n),
    'changed_occurrences_moved',counts->'moved','changed_occurrences_dropped',counts->'dropped');
  end if;
+ if a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. Show a person the preview, and they save it' using errcode='42501'; end if;
  perform fabrik_private.store_event(n,case when old.event_id is null then 'created' else 'changed' end,old,a.actor_id,null,p_event->>'reason');
  if moving then counts:=fabrik_private.move_occurrences(series,n,a.actor_id,null,p_event->>'reason'); end if;
  return jsonb_build_object('saved',true,'calendar',fabrik_private.calendar_json(cal,true),'event',fabrik_private.event_json(n),
@@ -13514,6 +13515,7 @@ begin
    'before',case when old.event_id is not null and old.deleted_at is null then fabrik_private.event_json(old) else fabrik_private.event_json(series) end,
    'after',fabrik_private.event_json(n),'changed_occurrences_cancelled',others);
  end if;
+ if a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. Show a person the preview, and they save it' using errcode='42501'; end if;
  perform fabrik_private.store_event(n,'cancelled',old,a.actor_id,null,p_reason);
  if rid is null then
   for old in select * from fabrik.calendar_event x where x.calendar_id=cal.calendar_id and x.uid=series.uid
@@ -13536,6 +13538,7 @@ declare a fabrik.actor; cal fabrik.calendar; result jsonb; m text; c text;
 begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  cal:=fabrik_private.calendar_named(p_calendar,true);
+ if p_preview is not true and a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. Show a person the preview, and they save it' using errcode='42501'; end if;
  result:=fabrik_private.import_events(cal,p_events,p_preview,a.actor_id,null);
  if p_first and not p_preview then
   update fabrik.calendar set copies_imported_at=clock_timestamp() where calendar_id=cal.calendar_id and copies_imported_at is null;
@@ -13584,6 +13587,7 @@ begin
   return jsonb_build_object('preview',true,'before',case when old.calendar_id is not null then fabrik_private.calendar_json(old,true) end,
    'after',fabrik_private.calendar_json(cal,true)||jsonb_build_object('scope_name',coalesce(sc.display_name,fabrik_private.scope_name(cal.scope_id))));
  end if;
+ if a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. Show a person the preview, and they save it' using errcode='42501'; end if;
  if old.calendar_id is null then
   insert into fabrik.calendar(calendar_id,scope_id,name,colour,tzid,created_at,created_by)
   values(cal.calendar_id,cal.scope_id,cal.name,cal.colour,cal.tzid,cal.created_at,cal.created_by);
@@ -13606,6 +13610,7 @@ declare a fabrik.actor; cal fabrik.calendar; token text; m text; c text;
 begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  if p_on is null then raise exception 'Say whether the feed is on or off' using errcode='22023'; end if;
+ if p_on and a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. A person turns the feed on' using errcode='42501'; end if;
  if nullif(btrim(coalesce(p_calendar,'')),'') is null then raise exception 'Name the calendar whose feed this is' using errcode='22023'; end if;
  if not p_on then
   cal:=fabrik_private.calendar_named(p_calendar,false);
@@ -13712,7 +13717,7 @@ language sql stable security definer set search_path=pg_catalog as $$
      order by (e.rrule is not null or cardinality(e.rdate)>0) desc,(e.recurrence_id is not null) desc,abs(extract(epoch from e.dtstart-now())) limit 5000) l
     window same_event as (partition by (l.e).uid)) w
    where w.whole<=4000000 and w.held=(select count(*) from fabrik.calendar_event o where o.calendar_id=c.calendar_id and o.uid=(w.e).uid and o.deleted_at is null)) x where x.total<=4000000),'[]'::jsonb))
- from fabrik.calendar c join fabrik.actor b on b.actor_id=c.feed_by and b.enabled
+ from fabrik.calendar c join fabrik.actor b on b.actor_id=c.feed_by and b.enabled and not b.requires_human_approval
   join fabrik.actor h on h.actor_id=b.accountable_human_id and h.enabled and h.actor_kind='human'
  where p_hash ~ '^[0-9a-f]{64}$' and c.feed_token_hash=p_hash and not fabrik_private.feed_kept(c.imported_from)
   and case when c.scope_id is null then c.owner_actor_id=b.actor_id
@@ -16704,5 +16709,5 @@ revoke all on function fabrik.fabrik_project_health() from public, anon, authent
 grant execute on function fabrik.fabrik_project_health() to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes'), ('0088-stale-save-code'), ('0089-project-health'), ('0090-repeat-only');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes'), ('0088-stale-save-code'), ('0089-project-health'), ('0090-repeat-only'), ('0091-calendar-approval');
 
