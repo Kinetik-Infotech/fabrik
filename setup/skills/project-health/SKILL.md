@@ -5,13 +5,13 @@ description: Use when fabrik is slow, failing or not answering. That covers "why
 
 # Project health
 
-The person's Supabase project records its own counters every 5 minutes, and keeps them for 7 days. `fabrik_project_health` gives the last hour's problems and the newest numbers. Only an administrator reads it. For anyone else, say that an administrator can ask the same question.
+The person's Supabase project records its own counters every 5 minutes, and keeps them for 7 days. The connector's `project_health` tool gives the last hour's problems and the newest numbers. Only an administrator reads it. For anyone else, say that an administrator can ask the same question.
 
-It records counts, times and the names of database functions. It records no one's records or files. A failed job's error and a query's wording are kept as the database gives them, with quoted values taken out of the query.
+It records counts, times and the names of database functions. It records no one's records or files. It keeps a failed job's name without its error. A slow query's wording is kept only where the database has already taken its values out.
 
 ## 1. Check it
 
-Call `run_function` once with `{"function": "fabrik_project_health"}`. Never call it again in a loop, or time other calls to see how slow fabrik is. Each call adds work to a database that may already be struggling.
+Call `project_health` once, with no arguments. Never call it again in a loop, or time other calls to see how slow fabrik is. Each call adds work to a database that may already be struggling.
 
 - `ok` true means no problem in the last hour. Say so in one line, with the time of `recorded_at`.
 - Each of `problems` gives its `kind`, `what` happened, `first_at`, `last_at`, and `now`. When `now` is false, it has stopped.
@@ -26,7 +26,7 @@ When the call itself fails or times out, say that fabrik isn't answering. Ask th
 | `kind` | What it means | What to do |
 |---|---|---|
 | `refused_over_and_over` | One call is being refused and sent again without end | Find the error in the Postgres logs. Restarting the project stops it |
-| `job_failing` | A scheduled job's newest run failed | Read the error given. Check fabrik is up to date |
+| `job_failing` | A scheduled job's newest run failed | Find the job's error in the Postgres logs. Check fabrik is up to date |
 | `waiting_on_a_lock` | One query is waiting for another to finish | Check again in 5 minutes. A `left_open` beside it is the likely cause |
 | `long_running` | One query has run for over 5 minutes | See whether `slowest_last_hour` names it too |
 | `left_open` | A program began a change and never finished it | Close the program. Restarting the project also ends it |
@@ -45,11 +45,11 @@ Offer this once, when an administrator asks for fabrik to be watched, or after a
 
 1. Call `alert_destinations`. When there is none, set one up as the `alerts` skill's section 1 says. Without Slack, the result stays in the task's own session.
 2. Show the person the prompt below, with the destination's name in it. Create the task only once they approve, with `create_scheduled_task` in the desktop app, every hour. In claude.ai, give them the prompt to paste into a new scheduled task.
-3. Ask them to press Run now once, and to always allow `run_function` and `send_alert` when Claude asks.
+3. Ask them to press Run now once, and to always allow `project_health` and `send_alert` when Claude asks. Never ask them to always allow `run_function`, which can also change fabrik.
 
 The prompt:
 
-> Call fabrik's `run_function` once with function `fabrik_project_health`. Change nothing, and call nothing else to investigate.
+> Call fabrik's `project_health` once. Change nothing, and call nothing else to investigate.
 >
 > When `ok` is true, send nothing and end with "fabrik is healthy".
 >

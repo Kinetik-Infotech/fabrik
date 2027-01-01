@@ -547,6 +547,11 @@ try {
     outsiderScopes.body?.result?.isError !== true && JSON.stringify(codes(outsiderScopes)) === "[]", outsiderScopes.body);
 
   const ownerToken = await tokenOf(owner);
+  const healthRefused = await mcp(outsiderToken, "tools/call", { name: "project_health", arguments: {} });
+  const healthRead = await mcp(ownerToken, "tools/call", { name: "project_health", arguments: {} });
+  check("project_health gives an administrator the project's health, and refuses anyone else",
+    healthRefused.body?.result?.isError === true && healthRead.body?.result?.isError !== true && /not_recorded|recorded_at/.test(JSON.stringify(healthRead.body?.result ?? {})),
+    { refused: healthRefused.body, read: healthRead.body });
   // deno-lint-ignore no-explicit-any
   type Answer = { content?: { text: string }[]; structuredContent?: any; isError?: boolean } | undefined;
   const tool = async (token: string, name: string, args: Record<string, unknown>): Promise<Answer> =>

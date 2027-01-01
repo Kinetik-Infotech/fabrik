@@ -109,8 +109,8 @@ await root`insert into cron.job_run_details(jobid, status, return_message, start
   (902, 'failed', 'ERROR:  deadlock detected', now() - interval '3 minutes', now() - interval '3 minutes'),
   (902, 'succeeded', '1 row', now() - interval '2 minutes', now() - interval '2 minutes')`;
 const jobs = await record();
-check("a scheduled job whose newest finished run failed is job_failing with its error's first line, and one that has since succeeded is not",
-  jobs.problems.length === 1 && jobs.problems[0].kind === "job_failing" && jobs.problems[0].what === 'The scheduled job made-up-job failed: ERROR:  relation "made_up" does not exist', jobs);
+check("a scheduled job whose newest finished run failed is job_failing by its name alone, with none of its error, and one that has since succeeded is not",
+  jobs.problems.length === 1 && jobs.problems[0].kind === "job_failing" && jobs.problems[0].what === "The scheduled job made-up-job failed" && !/made_up|second line/.test(JSON.stringify(jobs)), jobs);
 const again = await record();
 check("a failure from before the last recording is not given again", !again.problems.length, again);
 await root`delete from cron.job_run_details`;
@@ -143,11 +143,16 @@ await waited;
 await holder.end();
 await waiter.end();
 
+const secrets = ["select * from people where pin = 4921", "select $$made-up$$", "select $q$made-up$q$", "select E'it\\'s made-up'", "select 1 -- made-up", "select /* made-up */ x", "update people set name = 'made-up"];
+const kept = (await sql`select fabrik_private.health_query_name(q, n) as n from unnest(${secrets}::text[]) q, unnest(array[true, false]) n`).map((r) => r.n);
+check("a query whose text may hold a value is named by its first word alone", kept.every((n) => n === "select" || n === "update"), kept);
+const worded = (await sql`select fabrik_private.health_query_name('select * from  people where email = $1', n) as n from unnest(array[true, false]) with ordinality u(n, i) order by i`).map((r) => r.n);
+check("a query's wording is kept only from pg_stat_statements, once its values are placeholders", worded.join("|") === "select * from people where email = $1|select", worded);
 const names = (await sql`select fabrik_private.health_query_name(q) as n from unnest(array[
   'with pgrst_source as (select * from "fabrik"."fabrik_get_record"($1)) select 1', 'select fabrik_private.jobs_dispatch()',
   'select * from people where email = ''someone@example.com''', 'alter role someone password ''made-up''', 'ROLLBACK', '']) with ordinality u(q, i) order by i`).map((r) => r.n);
-check("a query is named by its fabrik function, and any other loses its quoted values", JSON.stringify(names) === JSON.stringify(
-  ["fabrik_get_record", "jobs_dispatch", "select * from people where email = '...'", "alter", "rollback", null]), names);
+check("a query is named by its fabrik function, and any other by its first word", JSON.stringify(names) === JSON.stringify(
+  ["fabrik_get_record", "jobs_dispatch", "select", "alter", "rollback", null]), names);
 
 await clear();
 await sql`delete from fabrik_private.health_hourly`;

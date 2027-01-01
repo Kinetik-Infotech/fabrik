@@ -16390,12 +16390,13 @@ revoke all on fabrik_private.health_sample, fabrik_private.health_hourly from pu
 grant select, insert, update, delete on fabrik_private.health_sample, fabrik_private.health_hourly to postgres;
 reset role;
 
-create or replace function fabrik_private.health_query_name(p_query text) returns text
+create or replace function fabrik_private.health_query_name(p_query text, p_normalised boolean default false) returns text
 language sql immutable set search_path=pg_catalog as $$
  select coalesce(
   (regexp_match(p_query, '"?\m(?:fabrik[a-z_]*|file_search)\M"?\."?([a-z_][a-z0-9_]*)"?\s*\('))[1],
-  case when p_query ~* '^\s*(select|insert|update|delete|merge|with)\M'
-   then left(regexp_replace(regexp_replace(p_query, '''[^'']*(''|$)', '''...''', 'g'), '\s+', ' ', 'g'), 120)
+  case when p_normalised and p_query ~* '^\s*(select|insert|update|delete|merge|with)\M'
+    and p_query !~ '''|--|/\*|\$[A-Za-z_]*\$|(^|[^A-Za-z0-9_$])[0-9]'
+   then left(regexp_replace(p_query, '\s+', ' ', 'g'), 120)
    else lower(substring(p_query from '^\s*([A-Za-z]+)')) end)
 $$;
 
@@ -16413,7 +16414,7 @@ begin
      group by queryid order by 2 desc limit 200) s', ext) into cur;
    if h.totals is not null and cur is not null then
     select case when count(*)<200 then 0 else min((value->>0)::numeric) end into least_kept from jsonb_each(h.totals);
-    execute format('select coalesce(jsonb_agg(jsonb_build_object(''query'', fabrik_private.health_query_name(t.query), ''seconds'', round(d.ms/1000, 1), ''calls'', d.calls) order by d.ms desc), ''[]''::jsonb)
+    execute format('select coalesce(jsonb_agg(jsonb_build_object(''query'', fabrik_private.health_query_name(t.query, true), ''seconds'', round(d.ms/1000, 1), ''calls'', d.calls) order by d.ms desc), ''[]''::jsonb)
       from (select c.key, case when (c.value->>0)::numeric<coalesce((p.value->>0)::numeric, $3) then (c.value->>0)::numeric else (c.value->>0)::numeric-coalesce((p.value->>0)::numeric, $3) end as ms,
         case when p.value is null and $3>0 then null when (c.value->>1)::numeric<coalesce((p.value->>1)::numeric, 0) then (c.value->>1)::numeric
          else (c.value->>1)::numeric-coalesce((p.value->>1)::numeric, 0) end as calls
@@ -16460,13 +16461,12 @@ begin
 
  if to_regclass('cron.job_run_details') is not null then
   begin
-   execute 'with newest as (select r.jobid, r.status, r.return_message, coalesce(r.end_time, r.start_time) as ended, r.runid
+   execute 'with newest as (select r.jobid, r.status, coalesce(r.end_time, r.start_time) as ended, r.runid
       from cron.job_run_details r order by r.runid desc limit 200),
      ended as (select n.*, row_number() over (partition by n.jobid order by n.runid desc) as latest,
        count(*) filter (where n.status=''failed'') over (partition by n.jobid) as failures
       from newest n where n.status in (''succeeded'',''failed'') and n.ended>$1)
-    select coalesce(jsonb_agg(jsonb_build_object(''job'', coalesce(c.jobname, ''job ''||e.jobid), ''failures'', e.failures,
-      ''error'', left(split_part(coalesce(e.return_message, ''''), E''\n'', 1), 200)) order by e.jobid), ''[]''::jsonb)
+    select coalesce(jsonb_agg(jsonb_build_object(''job'', coalesce(c.jobname, ''job ''||e.jobid), ''failures'', e.failures) order by e.jobid), ''[]''::jsonb)
     from ended e left join cron.job c on c.jobid=e.jobid where e.latest=1 and e.status=''failed'''
    into jobs using coalesce(prev.at, t-interval '5 minutes');
   exception when insufficient_privilege or undefined_column then jobs:='[]';
@@ -16478,7 +16478,7 @@ begin
   found:=found||jsonb_build_object('kind', 'refused_over_and_over', 'about', '',
    'what', format('The database refused and undid %s calls a second, for 2 recordings in a row', refused)); end if;
  for j in select value from jsonb_array_elements(jobs) loop
-  found:=found||jsonb_build_object('kind', 'job_failing', 'about', j->>'job', 'what', format('The scheduled job %s failed: %s', j->>'job', j->>'error')); end loop;
+  found:=found||jsonb_build_object('kind', 'job_failing', 'about', j->>'job', 'what', format('The scheduled job %s failed', j->>'job')); end loop;
  if s.waiting_s>=60 then
   found:=found||jsonb_build_object('kind', 'waiting_on_a_lock', 'about', '',
    'what', format('%s is waiting for another query to finish, and began %s seconds ago', coalesce(fabrik_private.health_query_name(s.waiter), 'A query'), s.waiting_s)); end if;
@@ -16500,7 +16500,7 @@ begin
  perform fabrik_private.health_hour(t);
  return jsonb_build_object('at', t, 'numbers', nums, 'problems', found);
 end $$;
-revoke all on function fabrik_private.health_query_name(text), fabrik_private.health_hour(timestamptz), fabrik_private.health_record(timestamptz) from public, anon, authenticated, service_role;
+revoke all on function fabrik_private.health_query_name(text, boolean), fabrik_private.health_hour(timestamptz), fabrik_private.health_record(timestamptz) from public, anon, authenticated, service_role;
 
 create or replace function fabrik.fabrik_project_health() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
