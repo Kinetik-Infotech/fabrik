@@ -130,7 +130,7 @@ Each lesson shows its goal and counts your moves. Pass an ending or a checkmate 
 
 A set of puzzles passes with eight right of ten. The puzzles get harder as you get them right. After a wrong move, press Answer to watch the right moves on the board. A passed lesson comes back after 2, 7 and 21 days, and a missed one the next day.
 
-Press Next for another lesson, or Again for the same position. Back to my game, in the menu, opens your game. Lessons have no clock, and your rating stays as it is.
+Press Next for another lesson, or Again for the same position. A position you have already won doesn't count again, and neither does a puzzle. Back to my game, in the menu, opens your game. Lessons have no clock, and your rating stays as it is.
 
 You can also ask Claude to teach you a topic, such as "Teach me en passant". The card shows a position and a question, such as "White to move and take en passant". Answer with one move. When it's wrong, Claude shows the best line and why it works, then sets the same idea in a new position.
 

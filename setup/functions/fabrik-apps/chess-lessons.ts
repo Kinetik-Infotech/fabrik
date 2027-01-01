@@ -25,9 +25,9 @@ export const LESSONS = [
   { id: "rook-behind", name: "Hold with a rook", group: "Rook endings", wins: 3, goal: "Hold the draw", target: 25,
     teaches: "Keep the king in front of the pawn. Hold their king back with the rook on the rank in front of the pawn, until the pawn steps onto it. Then go behind the pawn and give check from far away." },
   { id: "development-white", name: "Development as White", group: "Development", wins: 2, goal: "Ten good moves", target: 10,
-    teaches: "Put a pawn in the centre, bring out the knights and bishops, and castle. Move each piece once, and leave the queen at home until the others are out." },
+    teaches: "Put a pawn in the centre, bring out the knights before the bishops, and castle. Move each piece once, and leave the queen at home until the others are out." },
   { id: "development-black", name: "Development as Black", group: "Development", wins: 2, goal: "Ten good moves", target: 10,
-    teaches: "Meet the first move with a pawn that fights for the centre, bring out the knights and bishops, and castle. Answer each threat with a move that brings a piece out, when one does." },
+    teaches: "Meet the first move with a pawn that fights for the centre, bring out the knights before the bishops, and castle. Answer each threat with a move that brings a piece out, when one does." },
   { id: "forks", name: "Forks", group: "Tactics", wins: 1, goal: "Find the best moves", set: 10,
     teaches: "One piece attacks two at once, and only one can get away. Look at each check first, above all with the knight and the queen." },
   { id: "pins", name: "Pins", group: "Tactics", wins: 1, goal: "Find the best moves", set: 10,
@@ -256,13 +256,14 @@ function tried(was: LessonState | undefined, lesson: LessonId, right: boolean, t
 }
 export function withLesson(l: Lessons, recordId: string, d: Drill, today: string, rating = PUZZLE_LOWEST): Lessons {
   if (!d.outcome || l.counted.includes(recordId)) return l;
-  if (d.line && d.again) return { ...l, counted: [...l.counted, recordId].slice(-COUNTED_KEPT) };
-  const state = d.line ? tried(l.state[d.lesson], d.lesson, d.outcome.passed, today) : scheduled(l.state[d.lesson], d.lesson, d.outcome.passed, today), done = !!state.passed_at && !state.tries?.length;
+  if (d.again) return { ...l, counted: [...l.counted, recordId].slice(-COUNTED_KEPT) };
+  const state = d.line ? tried(l.state[d.lesson], d.lesson, d.outcome.passed, today) : scheduled(l.state[d.lesson], d.lesson, d.outcome.passed, today);
+  const passed = d.line ? !state.tries!.length && state.last_set! >= SET_RIGHT : !!state.passed_at && d.outcome.passed;
   const at = l.played.findLastIndex((p) => p.lesson === d.lesson && p.position === d.position);
   return {
     ...l, ...(d.line ? { puzzle_level: puzzleLevel({ ...l, puzzle_level: levelAfter(puzzleLevel(l, rating), d.rating!, d.outcome.passed) }, rating) } : {}), state: { ...l.state, [d.lesson]: state }, counted: [...l.counted, recordId].slice(-COUNTED_KEPT),
     played: l.played.map((p, i) => i === at ? { ...p, won: d.outcome!.passed } : p),
-    recommended: done && d.outcome.passed ? l.recommended.filter((r) => r.lesson !== d.lesson) : l.recommended,
+    recommended: passed ? l.recommended.filter((r) => r.lesson !== d.lesson) : l.recommended,
   };
 }
 
@@ -272,6 +273,7 @@ export function ownGames(games: Counted[], l: Lessons): Counted[] {
   const lost = open.filter((g) => !g.figures!.finishing!.won).reverse(), slow = open.filter((g) => g.figures!.finishing!.won).sort((a, b) => b.figures!.finishing!.moves - a.figures!.finishing!.moves);
   return [...lost, ...slow].sort((a, b) => tried.lastIndexOf(a.game_id) - tried.lastIndexOf(b.game_id));
 }
+export const countsAgain = (l: Lessons, d: Drill) => !d.line && !d.again && (!!familyIn(d) || !l.played.some((p) => p.lesson === d.lesson && p.position === d.position && p.won));
 const COMMON = { "development-white": ["Italian Game", "Ruy Lopez"], "development-black": ["Italian Game", "Queen's Gambit Declined"] } as const;
 const colourIn = (lesson: LessonId): ChessState["person_colour"] | null => lesson === "development-white" ? "white" : lesson === "development-black" ? "black" : null;
 export const familyIn = (d: Pick<Drill, "lesson" | "position">) => colourIn(d.lesson) ? d.position : null;
@@ -330,6 +332,7 @@ const MISSED: Record<(typeof MISSES)[number], string> = { pieces: "not every kni
 const pawnsSaid = (cp: number) => `${pawns(cp).toFixed(1)} pawns`;
 function endSaid(d: Drill, wins: number): string {
   const { why, missed = [] } = d.outcome!;
+  if (d.again && d.outcome!.passed) return d.line ? "They found it. It was the same puzzle again, so it doesn't count towards the set." : `${why === "won" && d.least !== undefined ? "They gave checkmate within the lesson's moves" : DID[why as keyof typeof DID]}. They had won this position before, so it doesn't count.`;
   if (why === "short") return `They played the moves, but ${missed.map((m) => MISSED[m]).join(", ")}, so it doesn't count.`;
   if (why === "solved") return `They found it. A set is ${SET} puzzles, and ${SET_RIGHT} right pass the lesson.`;
   if (why !== "won" && why !== "held" && why !== "played") return ENDED[why];
@@ -342,7 +345,8 @@ export function shortGoal(d: Drill): string {
   return d.least !== undefined ? `Checkmate in ${movesAllowed(d.least)} moves` : d.goal === "hold" ? "Hold the draw" : family ? `${d.target} moves: ${family}` : d.goal === "play" ? `${d.target} moves: find the plan` : d.goal === "win" ? lessonOf(d.lesson).goal : "Win this game";
 }
 function goalSaid(d: Drill): string {
-  const l = lessonOf(d.lesson), family = familyIn(d), rules = `with no hint and no move taken back, ${l.wins} times in a row.`;
+  const l = lessonOf(d.lesson), family = familyIn(d), rules = `with no hint and no move taken back, ${l.wins} times in a row.${d.again ? " They have won this position before, so it doesn't count this time." : ""}`;
+  if (d.line && d.again) return `${l.goal}. It is the same puzzle again, so it doesn't count towards the set.`;
   if (d.line) return `${l.goal}. It is one puzzle of a set of ${SET}, and ${SET_RIGHT} right, with no hint, pass the lesson.`;
   if (d.least !== undefined) return `${l.goal} in ${movesAllowed(d.least)} moves or fewer, ${rules}`;
   if (family) return `Play the first ${d.target} moves from the ${family}. By then have every knight and bishop out, be castled, hold the centre with a pawn, and give away less than a pawn, ${rules}`;
@@ -358,6 +362,6 @@ export function drillView(s: ChessState) {
     ...(d.least === undefined ? {} : { fewest_moves: d.least, moves_allowed: movesAllowed(d.least) }), ...(d.target ? { moves_in_all: d.target } : {}),
     ...(now ? { so_far: { ...(familyIn(d) ? { knights_and_bishops_out: now.pieces_out, castled: now.castled, pawn_in_the_centre: now.centre } : {}), given_away: pawnsSaid(now.lost_cp) } } : {}),
     ...(plan && o ? { plan: plan[3] } : {}), ...(plan && !o ? { plan_to_keep_back: plan[3] } : {}),
-    ...(o ? { outcome: { counts: o.passed, moves: o.moves, why: o.why, ...(o.lost_cp === undefined ? {} : { given_away: pawnsSaid(o.lost_cp) }), said: endSaid(d, l.wins) } } : {}),
+    ...(o ? { outcome: { counts: o.passed && !d.again, moves: o.moves, why: o.why, ...(o.lost_cp === undefined ? {} : { given_away: pawnsSaid(o.lost_cp) }), said: endSaid(d, l.wins) } } : {}),
   };
 }

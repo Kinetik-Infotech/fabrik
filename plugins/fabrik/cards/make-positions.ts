@@ -176,7 +176,7 @@ const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names
 const SEES: Record<string, (b: Board, m: Board) => string | null> = {
   "open-files": (b, m) => {
     const file = m.to[0];
-    if (m.piece !== "r" || m.captured || m.from[0] === file || !["1", "8"].includes(m.to[1]) || m.from[1] !== m.to[1] || menOf(b).some((p) => p.type === "p" && p.square[0] === file)) return null;
+    if (m.piece !== "r" || m.captured || m.from[0] === file || !["1", "8"].includes(m.to[1]) || m.from[1] !== m.to[1] || menOf(b).some((p) => p.square[0] === file && (p.type === "p" || p.color === m.color && (p.type === "r" || p.type === "q")))) return null;
     const closed = menOf(b).some((p) => p.type === "p" && p.square[0] === m.from[0]);
     const theirs = menOf(b).some((p) => (p.type === "r" || p.type === "q") && p.color !== m.color && p.square[0] === file);
     return closed ? `No pawn stands on the ${file}-file, so it is open. Put a rook on ${m.to}, ${theirs ? "to fight for the file" : "before the other side takes the file"}. Then use the file to get in among their pieces.` : null;
@@ -184,7 +184,7 @@ const SEES: Record<string, (b: Board, m: Board) => string | null> = {
   "weak-squares": (b, m) => {
     const rank = m.color === "w" ? Number(m.to[1]) : 9 - Number(m.to[1]), f = FILES.indexOf(m.to[0]), ahead = (sq: string) => m.color === "w" ? sq[1] > m.to[1] : sq[1] < m.to[1];
     const was = m.color === "w" ? Number(m.from[1]) : 9 - Number(m.from[1]);
-    if (m.piece !== "n" || m.captured || rank < 4 || rank > 6 || was >= rank || was === 1 && rank > 3) return null;
+    if (m.piece !== "n" || m.captured || rank < 5 || rank > 6 || was >= rank || was === 1) return null;
     const pawns = menOf(b).filter((p) => p.type === "p"), next = (sq: string) => Math.abs(FILES.indexOf(sq[0]) - f) === 1;
     const guard = pawns.find((p) => p.color === m.color && next(p.square) && Number(p.square[1]) === Number(m.to[1]) + (m.color === "w" ? -1 : 1));
     if (!guard || pawns.some((p) => p.color !== m.color && next(p.square) && ahead(p.square))) return null;
@@ -197,10 +197,18 @@ const SEES: Record<string, (b: Board, m: Board) => string | null> = {
     const minor = (c: string) => men.filter((p) => p.color === c && (p.type === "n" || p.type === "b")), takes = m.captured === "n" || m.captured === "b";
     if (shut.length < 4 || free > 2 || minor(m.color).length > 3 || (m.captured && !takes) || m.to === bad.square) return null;
     b.move(m);
-    const reach = b.moves({ square: bad.square }).length, back = (b.moves({ verbose: true }) as Board[]).some((r) => r.to === m.to);
+    const open = b.moves({ square: bad.square, verbose: true }) as Board[], back = (b.moves({ verbose: true }) as Board[]).some((r) => r.to === m.to), at = [FILES.indexOf(bad.square[0]), Number(bad.square[1])];
+    const blocked = [[1, 1], [1, -1], [-1, 1], [-1, -1]].filter(([x, y]) => {
+      for (let i = 1; ; i++) {
+        const square = `${FILES[at[0] + i * x]}${at[1] + i * y}`, man = /^[a-h][1-8]$/.test(square) ? b.get(square) : null;
+        if (man || !/^[a-h][1-8]$/.test(square)) return man?.type === "p" && man.color === bad.color;
+      }
+    }).length;
     b.undo();
-    if (reach > 3 || (takes && !back) || (!takes && m.piece === "b" && shade(m.to) === shade(bad.square))) return null;
-    const why = `The bishop on ${bad.square} is their bad piece: their own pawns on ${listed(shut.map((p) => p.square).sort())} shut it in.`;
+    const forward = m.color === "w" ? m.to[1] > m.from[1] : m.to[1] < m.from[1];
+    const forced = takes && menOf(b).some((p) => p.color === m.color && (p.type === "q" || p.type === "r") && b.attackers(p.square, bad.color).includes(m.to));
+    if (open.length > 3 || !blocked || forced || (!takes && (!forward || open.some((r) => r.captured))) || (takes && !back) || (!takes && shade(m.to) === shade(bad.square))) return null;
+    const why = `The bishop on ${bad.square} is their bad piece: their own pawns on ${listed(shut.map((p) => p.square).sort())} stand on its colour.`;
     return takes ? `${why} Trade your ${NAMES[m.piece]} for the ${NAMES[m.captured]} on ${m.to}, and leave them with that bishop.` : `${why} Leave it on the board, and bring your ${NAMES[m.piece]} to ${m.to}, which that bishop can't reach.`;
   },
   trades: (b, m) => {
@@ -215,6 +223,11 @@ const SEES: Record<string, (b: Board, m: Board) => string | null> = {
 export const PLAN_LESSONS = Object.keys(SEES);
 export const planAt = (lesson: string, fen: string, uci: string) => { const b = new Chess(fen), m = b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); b.undo(); return SEES[lesson](b, m); };
 
+export const stillTrue = (all: Record<string, Plan[]>): Record<string, Plan[]> => Object.fromEntries(Object.entries(all).map(([lesson, rows]) => [lesson, rows.flatMap(([fen, cp, uci]) => {
+  const plan = cp === 0 ? null : planAt(lesson, fen, uci);
+  return plan ? [[fen, cp, uci, plan] as Plan] : [];
+})]));
+
 export async function plans(look: Look, kept: Record<string, Plan[]> = {}, each = PLANS_EACH): Promise<Record<string, Plan[]>> {
   const roll = dice(5), out: Record<string, Plan[]> = Object.fromEntries(PLAN_LESSONS.map((l) => [l, kept[l] ?? []])), lines = OPENINGS.filter((o) => o[2].split(" ").length >= 6 && !/Gambit|Attack, /.test(o[1]));
   const short = () => PLAN_LESSONS.filter((l) => out[l].length < each);
@@ -227,10 +240,10 @@ export async function plans(look: Look, kept: Record<string, Plan[]> = {}, each 
         if (!found.length || Math.abs(found[0].cp) > 700) break;
         const moveOf = (uci: string) => { const m = b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); b.undo(); return m; };
         const lesson = b.history().length >= 16 && !b.isCheck() ? short().find((l) => !mine.has(l) && SEES[l](b, moveOf(found[0].uci))) : undefined;
-        const fits = (l: Line[]) => l.length > 2 && l[0].cp >= (lesson === "trades" ? 80 : -20) && l[0].cp <= (lesson === "trades" ? 450 : 200) && l[0].cp - l[2].cp >= 15;
+        const fits = (l: Line[]) => l.length > 2 && l[0].cp !== 0 && l[0].cp >= (lesson === "trades" ? 80 : -20) && l[0].cp <= (lesson === "trades" ? 450 : 200) && l[0].cp - l[2].cp >= 15;
         if (lesson && fits(found) && fits(await look(fen, 500, 4))) {
           const sure = await look(fen, LAST_LOOK_MS, 4), m = fits(sure) ? moveOf(sure[0].uci) : null, plan = m && SEES[lesson](b, m);
-          if (plan && Math.abs(sure[0].cp - found[0].cp) <= 60 && out[lesson].length < each) {
+          if (plan && Math.abs(sure[0].cp - found[0].cp) <= 60 && out[lesson].length < each && !out[lesson].some((p) => p[0] === fen)) {
             mine.add(lesson);
             out[lesson].push([fen, sure[0].cp, sure[0].uci, plan]);
             console.log(lesson, out[lesson].length, fen, sure.map((x) => `${x.uci} ${x.cp}`).join(", "), plan);
@@ -255,7 +268,7 @@ if (import.meta.main) {
   const { PLANS, PLAYED_ENDINGS } = await import("../../../setup/functions/fabrik-apps/chess-positions.ts").catch(() => ({ PLANS: {}, PLAYED_ENDINGS: {} }));
   const began = Date.now(), { look, stop } = engines(), want = process.argv[2];
   const endings = want === "plans" ? PLAYED_ENDINGS : { ...pawnEndings(), ...Object.fromEntries(await Promise.all(MAKERS.map(async (m) => [m.lesson, await checkedEndings(look, m)]))) };
-  const again = process.argv.slice(3), found = want === "endings" ? PLANS : await plans(look, again.length ? Object.fromEntries(Object.entries(PLANS).filter(([l]) => !again.includes(l))) as Record<string, Plan[]> : {});
+  const found = want === "endings" ? PLANS : await plans(look, want === "plans" ? stillTrue(PLANS) : {});
   stop();
   writeFileSync(POSITIONS_TS, made(endings as Record<string, Ending[]>, found as Record<string, Plan[]>));
   console.log(`${POSITIONS_TS} written, ${readFileSync(POSITIONS_TS).length} bytes, ${Math.round((Date.now() - began) / 1000)} s`);

@@ -9,7 +9,7 @@ import { engineSources, ownEngine, type PinnedFile, pinnedFile } from "./engine-
 import { openingOf, openingsAt, START_FEN, usualMove } from "./chess-book.ts";
 import { OPENINGS } from "./chess-openings.ts";
 import { cpFor, GOOD_ANSWER_CP, isClaudes, MATE_CP, type Score, scored } from "./chess-score.ts";
-import { ASSESSED_MOST, assessmentOf, type Drill, drillView, endReached, familyIn, type Figures, figuresOf, LESSON_IDS, type LessonId, lessonOf, type Lessons, lessonsView, nextLesson, nextPosition, NO_LESSONS, ownGames, outcomeOf,
+import { ASSESSED_MOST, assessmentOf, countsAgain, type Drill, drillView, endReached, familyIn, type Figures, figuresOf, LESSON_IDS, type LessonId, lessonOf, type Lessons, lessonsView, nextLesson, nextPosition, NO_LESSONS, ownGames, outcomeOf,
   isSet, nextPuzzle, type Puzzle, type Setup, REASON_LONGEST, RECOMMENDED_MOST, shortGoal, type Recommended, storedDrill, storedFigures, storedLessons, WON_CP, withLesson, withPlayed } from "./chess-lessons.ts";
 export { cpFor, GOOD_ANSWER_CP, isClaudes, type Score };
 
@@ -826,7 +826,7 @@ async function newLesson(ctx: Ctx, o: { lesson?: LessonId; after?: LessonId; aga
   let at: { fen: string; colour: ChessState["person_colour"]; rating: number; drill: Drill };
   if (again) {
     const { helped: _helped, outcome: _outcome, ...drill } = again.drill!;
-    at = { fen: again.start_fen, colour: again.person_colour, rating: again.rating, drill: drill.line ? { ...drill, again: true } : drill };
+    at = { fen: again.start_fen, colour: again.person_colour, rating: again.rating, drill: countsAgain(lessons, drill) ? drill : { ...drill, again: true } };
   }
   else if (lesson === "own-games") {
     const own = ownGames(progress.games, lessons)[0];
@@ -856,12 +856,12 @@ const boardSaid = (s: ChessState) => {
 const LISTEN_ON = (s: ChessState) => ` then call chess_wait with game_id and after_ply ${s.moves.length}, for the moves on the board. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn; when it can't start, call chess_wait.`;
 const lessonIntro = (s: ChessState, progress?: Progress) => {
   const v = lessonView(s), nth = progress?.lessons?.state[s.drill!.lesson]?.tries?.length ?? 0;
-  return nth ? `It is puzzle ${nth + 1} of the set "${v.name}". Say nothing about it unless they ask, and never name the move` : `Give the goal and this idea, in two or three sentences of your own. The goal: ${v.goal} The idea: ${v.idea} ${v.plan_to_keep_back ? `The plan, which you keep back until the lesson ends or they ask for it: ${v.plan_to_keep_back} ` : ""}Don't name a move to play`;
+  return s.drill!.line && s.drill!.again ? "It is the same puzzle again, and it doesn't count towards the set. Say nothing about it unless they ask, and never name the move" : nth ? `It is puzzle ${nth + 1} of the set "${v.name}". Say nothing about it unless they ask, and never name the move` : `Give the goal and this idea, in two or three sentences of your own. The goal: ${v.goal} The idea: ${v.idea} ${v.plan_to_keep_back ? `The plan, which you keep back until the lesson ends or they ask for it: ${v.plan_to_keep_back} ` : ""}Don't name a move to play`;
 };
 function lessonSaid(g: GameRecord): string {
   const s = g.chess, v = lessonView(s);
   return `The chess card shows the lesson "${v.name}", game_id ${g.record_id}: the person plays ${s.person_colour}. The goal: ${v.goal} Moves played: ${s.moves.length}. It doesn't count towards their rating. ${boardSaid(s)}` +
-    (v.outcome ? ` ${s.drill!.line ? PUZZLE_END_ACT : LESSON_END_ACT} lesson: ${JSON.stringify(v)}.` : ` ${s.moves.some((m) => !isClaudes(m)) ? "Say where the lesson stands," : `${lessonIntro(s)},`}${LISTEN_ON(s)} ` +
+    (v.outcome ? ` ${lessonEndAct(s)} lesson: ${JSON.stringify(v)}.` : ` ${s.moves.some((m) => !isClaudes(m)) ? "Say where the lesson stands," : `${lessonIntro(s)},`}${LISTEN_ON(s)} ` +
       `While the lesson is in play, end each reply with the position line from the latest board, copied exactly, on a line of its own. It is now: ${positionLine(boardOf(s), s)}`);
 }
 
@@ -1033,6 +1033,8 @@ const LESSON_ACT = "It is a lesson, so coach towards lesson.goal. Say in a sente
   "Then say your own move in the first person. Never name a move for them to play unless they ask for a hint. When lesson.so_far is there, say what is still to do. Keep lesson.plan_to_keep_back to yourself until the lesson ends or they ask for the plan.";
 const LESSON_END_ACT = "The lesson is over. Say how it ended, from lesson.outcome: the moves they took and the fewest possible, when it gives them, and what they gave away. When lesson.plan is there, tell them the plan, and how their moves followed it. When it doesn't count, say in a sentence what cost them, from the moves chess_game gives, and the idea again. " +
   "Next and Again are on the card, so start nothing yourself. Don't review it with show_chess.";
+const MIDDLE_ACT = " Then give them the plan for the middle of the game in two or three sentences, from the lines chess_game gives and the pawns on the board.";
+const lessonEndAct = (s: ChessState) => s.drill!.line ? PUZZLE_END_ACT : LESSON_END_ACT + (familyIn(s.drill!) && s.drill!.outcome?.why !== "stopped" ? MIDDLE_ACT : "");
 const PUZZLE_ACT = "It is a puzzle, and the person found the right move. Your answer to it is on the board. Say so in a few words, and that there is more to find. Never name the next move unless they ask for a hint.";
 const PUZZLE_END_ACT = "The puzzle is over. Say in a sentence whether they found it, from lesson.outcome. When they didn't, say what the right move does, from lesson.answer, and why theirs doesn't work. Next, Again and Answer are on the card, so start nothing yourself. Don't review it with show_chess.";
 const LESSON_OFFER = " A move taken back means this try doesn't count: say so.";
@@ -1115,7 +1117,7 @@ export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: D
   const drafted = draft?.graded && !finished(s) ? draftView(draft, s) : null;
   if (drafted) say.push(`You drafted ${drafted.move}, and haven't played it.`);
   const replied = isClaudes(fresh[fresh.length - 1]), coaching = replied || offer ? coachingOf(s) : null;
-  const moved = finished(s) ? s.drill ? s.drill.line ? PUZZLE_END_ACT : LESSON_END_ACT : reviewAct(s)
+  const moved = finished(s) ? s.drill ? lessonEndAct(s) : reviewAct(s)
     : offer ? OFFER_ACT + (s.drill ? LESSON_OFFER : "")
     : s.drill?.line && replied && !s.draft ? s.moves.length > 1 ? PUZZLE_ACT : "It is a puzzle, and your move is on the board. Ask what they would play."
     : s.drill && replied && !s.draft ? LESSON_ACT
@@ -1331,7 +1333,7 @@ const chessMove = tool({
 export function takenBack(s: ChessState, now: number): { state: ChessState; summary: string } | string {
   if (s.kind === "lesson") return "A lesson's answer can't be taken back. Set a new lesson with chess_lesson.";
   if (finished(s)) return `The game is over: ${s.status}.`;
-  if (s.drill?.line) return "A puzzle's move can't be taken back. Set the same puzzle again with show_chess, with again.";
+  if (s.drill?.line) return "A puzzle's move can't be taken back. Once the puzzle is over, Again on the card sets it once more.";
   let from = s.moves.length;
   while (from > 0 && isClaudes(s.moves[from - 1])) from--;
   if (from === 0) return "The person has no move to take back.";

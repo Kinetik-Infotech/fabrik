@@ -204,7 +204,7 @@
 .cb-question { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
 .cb-note { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius, 8px); font-size: 14px; line-height: 1.45; }
 .cb-note p { margin: 0; }
-.cb-note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
+.cb-note-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
 .cb-note ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .cb-note .fk-btn, .cb-explain, .cb-note-head span { white-space: nowrap; }
 .cb-note li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -632,7 +632,8 @@ function scoreAndSave(ply, uci, colour, isPerson) {
     var mark = isPerson && S.kind === "game" && !(playedOut() && cpFor(after.score, colour) >= WON_CP) ? markOf(before, uci, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
-    return saveMove(args, ply, uci).then(moveSaved(ply));
+    var ended = !over();
+    return saveMove(args, ply, uci).then(moveSaved(ply)).then(function () { if (ended && over()) shareBoard(); });
   });
 }
 function moveSaved(ply) {
@@ -702,7 +703,7 @@ function told() {
   var side = { w: [], b: [] };
   board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) side[p.color].push(PIECE_NAMES[p.type] + " " + p.square); }); });
   return ["The board now, after " + counted(S.moves.length, "move") + ". White: " + side.w.join(", ") + ". Black: " + side.b.join(", ") + ". Taken from White: " + named(lostBy("w")) + ". Taken from Black: " + named(lostBy("b")) + ".",
-    over() && S.drill ? "The lesson is over. " + stateLine() + (S.drill.outcome ? S.drill.outcome.passed ? " It counts." : " It doesn't count as a pass." : "") : over() ? "The game is over." + (S.kind === "game" && !S.drill && S.moves.length && REVIEWED !== GAME ? " If you haven't reviewed it, review it now without being asked: read it with chess_game, then call show_chess with review." : "") : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
+    over() && S.drill ? "The lesson is over. " + stateLine() + (S.drill.outcome ? S.drill.outcome.passed ? S.drill.again ? " It doesn't count: it was the same " + (puzzle() ? "puzzle" : "position") + " again." : " It counts." : " It doesn't count as a pass." : "") : over() ? "The game is over." + (S.kind === "game" && !S.drill && S.moves.length && REVIEWED !== GAME ? " If you haven't reviewed it, review it now without being asked: read it with chess_game, then call show_chess with review." : "") : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
     "Position line: " + positionLine()].join(" ");
 }
 function notify(action, done, said, ids) { return reported(action, done, said + (S.kind === "game" ? " " + told() : ""), Object.assign({ game_id: GAME }, ids)); }

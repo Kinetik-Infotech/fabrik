@@ -200,6 +200,15 @@ async function playedLessons() {
       Object.values(PLAYED_ENDINGS).every((rows) => rows.length === 60 && new Set(rows.map((x) => x[0])).size === 60 && turns(rows) === 30 && rows.every(([fen]) => !new Chess(fen).isGameOver())), Object.entries(PLAYED_ENDINGS).map(([l, rows]) => [l, rows.length, turns(rows)]));
   const untrue = Object.entries(PLANS).flatMap(([l, rows]) => rows.filter(([fen, , uci, plan]) => maker.planAt(l, fen, uci) !== plan).map(([fen]) => `${l} ${fen}`));
   check("each planning lesson holds ten positions, and each plan is true of its own", same(Object.keys(PLANS).sort(), ["good-and-bad", "open-files", "trades", "weak-squares"]) && Object.values(PLANS).every((r) => r.length === 10) && !untrue.length, untrue);
+  const dark = (square: string) => (square.charCodeAt(0) + Number(square[1])) % 2 === 0;
+  const misread = Object.entries(PLANS).flatMap(([l, rows]) => rows.filter(([fen, cp, uci, plan]) => {
+    const b = new Chess(fen), us = b.turn(), to = uci.slice(2, 4), men = b.board().flat().filter(Boolean) as Any[], bad = /^The bishop on (\w\d)/.exec(plan)?.[1];
+    if (cp === 0 || /shut it in/.test(plan)) return true;
+    if (l === "open-files") return men.some((m) => m.color === us && "rq".includes(m.type) && m.square[0] === to[0]);
+    if (l === "weak-squares") return us === "w" ? Number(to[1]) < 5 : Number(to[1]) > 4;
+    return l === "good-and-bad" && /can't reach/.test(plan) && dark(bad!) === dark(to);
+  }).map(([fen, , uci]) => `${l} ${uci} ${fen}`));
+  check("no plan takes a file the person already holds, calls a square in their own half weak, says a bishop can't reach a square of its own colour, or starts from a forced draw", !misread.length, misread);
   const shipped = JSON.parse(Deno.readTextFileSync(`${puzzles.PUZZLES_FOLDER}${puzzles.PUZZLES_FILE}`)) as Record<string, Any[]>;
   const unsound = Object.entries(shipped).flatMap(([l, rows]) => rows.filter((r) => !puzzles.sound(l, r) || r.length !== 4 || r[3] < 400 || r[3] >= 2200).map((r) => `${l} ${r[0]}`));
   check("each tactics lesson ships 558 puzzles whose moves are legal, and end in checkmate in a mating lesson, and chess-puzzles.ts pins their file",
@@ -216,6 +225,9 @@ async function playedLessons() {
     wrong.status === "done" && wrong.drill.outcome.why === "missed" && same(wrong.drill.answer, first.game.drill.line.slice(1)) && wrong.drill.answer_from === first.game.moves[0].fen_after && after1.tried === 1 && after1.right === 0 && !!readEnd.lesson.answer, { wrong, readEnd });
   const retry = v(await card("card_chess_lesson", { game_id: first.id, again: true })), redone = v(await puzzle(retry.game, retry.game_id, false));
   check("the same puzzle again can be solved, and doesn't count towards the set", redone.drill.outcome.why === "solved" && lessonIn(redone.progress, "forks").tried === 1 && lessonIn(redone.progress, "forks").right === 0, redone);
+  const redoneEnd = v(await call("chess_wait", { game_id: retry.game_id, after_ply: 1, seconds: 1 })).lesson;
+  SHOW("the same puzzle again", { told: retry.intro, redoneEnd });
+  check("the agent is told the same puzzle again isn't the set's next, and that it doesn't count", /the same puzzle again/.test(retry.intro) && !/puzzle \d+ of the set/.test(retry.intro) && redoneEnd.outcome.counts === false && /doesn't count/.test(redoneEnd.outcome.said), { told: retry.intro, redoneEnd });
   let id = retry.game_id as string, last: Any;
   const seen = new Set<string>([first.game.start_fen]), ratings: number[] = [first.game.drill.rating];
   for (let n = 2; n <= 10; n++) {
@@ -223,7 +235,7 @@ async function playedLessons() {
     id = at.game_id; seen.add(at.game.start_fen); ratings.push(at.game.drill.rating);
     if (n === 2) {
       const back = await card("card_chess_take_back", { game_id: id }), spoken = await call("chess_move", { game_id: id, take_back: true });
-      check("a move in a puzzle can't be taken back", back.isError && spoken.isError && /puzzle/.test(textOf(back)), { back, spoken });
+      check("a move in a puzzle can't be taken back", back.isError && spoken.isError && /puzzle/.test(textOf(back)) && !/show_chess/.test(textOf(spoken)) && /Again on the card/.test(textOf(spoken)), { back, spoken });
     }
     last = v(await puzzle(at.game, id, n === 2));
   }
@@ -232,23 +244,35 @@ async function playedLessons() {
   check("eight right of ten different puzzles pass the set, the two misses bring it back the next day, and the puzzles get harder as they are solved",
     seen.size === 10 && set.passed && set.last_set === 8 && set.tried === 0 && set.due_at === nextDay && ratings[9] > ratings[2], { set, ratings });
 
-  const pawn = await open("queening"), b = new Chess(pawn.game.start_fen), you = b.turn(), table = maker.pawnTable();
-  const winning = () => {
-    const men = b.board().flat().filter(Boolean) as Any[], at = (type: string, mine: boolean) => { const m = men.find((p) => p.type === type && (p.color === you) === mine); return m ? sq(m.square) ^ (you === "w" ? 0 : 56) : -1; };
-    return at("q", true) >= 0 ? !b.isGameOver() && ucis(b).every((u) => after(b, u, () => b.board().flat().some((p: Any) => p?.type === "q"))) : table.black(at("k", true), at("p", true), at("k", false));
+  const table = maker.pawnTable();
+  const queenIt = async (id: string, start: string) => {
+    const b = new Chess(start), you = b.turn();
+    const winning = () => {
+      const men = b.board().flat().filter(Boolean) as Any[], at = (type: string, mine: boolean) => { const m = men.find((p) => p.type === type && (p.color === you) === mine); return m ? sq(m.square) ^ (you === "w" ? 0 : 56) : -1; };
+      return at("q", true) >= 0 ? !b.isGameOver() && ucis(b).every((u) => after(b, u, () => b.board().flat().some((p: Any) => p?.type === "q"))) : table.black(at("k", true), at("p", true), at("k", false));
+    };
+    for (let ply = 1; ply < 60; ply++) {
+      const all = b.moves({ verbose: true }) as Any[], mine = b.turn() === you;
+      const m = mine ? all.find((x) => { if (x.promotion && x.promotion !== "q") return false; b.move(x); const ok = winning(); b.undo(); return ok && (x.promotion || x.piece === "p"); }) ?? all.find((x) => { b.move(x); const ok = !x.promotion && winning(); b.undo(); return ok; }) : all[0];
+      b.move(m);
+      const r = await play(id, ply, m.from + m.to + (m.promotion ?? ""), mine ? "person" : "claude", { score_cp: you === "w" ? 900 : -900 }, "a2a3");
+      if (r.isError) throw new Error(textOf(r));
+      if (m.promotion) return v(r);
+    }
+    throw new Error("The pawn never queened");
   };
-  let queened: Any;
-  for (let ply = 1; ply < 60; ply++) {
-    const all = b.moves({ verbose: true }) as Any[], mine = b.turn() === you;
-    const m = mine ? all.find((x) => { if (x.promotion && x.promotion !== "q") return false; b.move(x); const ok = winning(); b.undo(); return ok && (x.promotion || x.piece === "p"); }) ?? all.find((x) => { b.move(x); const ok = !x.promotion && winning(); b.undo(); return ok; }) : all[0];
-    b.move(m);
-    const r = await play(pawn.id, ply, m.from + m.to + (m.promotion ?? ""), mine ? "person" : "claude", { score_cp: you === "w" ? 900 : -900 }, "a2a3");
-    if (r.isError) throw new Error(textOf(r));
-    queened = v(r);
-    if (m.promotion) break;
-  }
-  SHOW("queened", { drill: queened.drill, fen: b.fen() });
+  const pawn = await open("queening"), queened = await queenIt(pawn.id, pawn.game.start_fen);
+  SHOW("queened", { drill: queened.drill });
   check("a pawn ending ends as soon as the pawn queens safely, and counts one of the three", queened.status === "done" && queened.drill.outcome.why === "won" && lessonIn(queened.progress, "queening").in_a_row === 1, queened);
+  const sameWon = v(await card("card_chess_lesson", { game_id: pawn.id, again: true })), wonTwice = await queenIt(sameWon.game_id, sameWon.game.start_fen);
+  const wonTwiceEnd = v(await call("chess_wait", { game_id: sameWon.game_id, after_ply: 0, seconds: 1 })).lesson;
+  SHOW("the same position won again", { drill: wonTwice.drill, wonTwiceEnd });
+  check("a position already won counts nothing when it is played again, and the agent is told so",
+    sameWon.game.start_fen === pawn.game.start_fen && wonTwice.drill.outcome.why === "won" && lessonIn(wonTwice.progress, "queening").in_a_row === 1 && wonTwiceEnd.outcome.counts === false && /doesn't count/.test(wonTwiceEnd.outcome.said), { wonTwice, wonTwiceEnd });
+  const left = v(await card("card_chess_lesson", { game_id: pawn.id, lesson: "queening" }));
+  await card("card_chess_save", { game_id: left.game_id, resign: true });
+  const mended = v(await card("card_chess_lesson", { game_id: left.game_id, again: true })), won = await queenIt(mended.game_id, mended.game.start_fen);
+  check("a position that was missed counts when it is played again and won", won.drill.outcome.why === "won" && lessonIn(won.progress, "queening").in_a_row === 1, won);
 
   const state = (more: Any) => ({ version: 1, kind: "game", rating: 3190, person_colour: "white", start_fen: "x", status: "playing", side_lines: [], hints: [], training: true, ...more }) as Any;
   const shuffled = (n: number, fen: string, cp: number) => Array.from({ length: n }, (_, i) => ({ ply: i + 1, uci: "a1a2", san: "Ra2", by: i % 2 ? "claude" : "person", score_cp: cp, lines: [], fen_after: fen }));
@@ -265,7 +289,7 @@ async function playedLessons() {
       const legal = ucis(g);
       const uci = ply % 2 ? plan.splice(Math.max(0, plan.findIndex((u) => legal.includes(u))), 1)[0] : (await answered(at.id, ply, legal[0])).uci;
       g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: "q" });
-      if (ply % 2) { const r = await play(at.id, ply, uci, "person", { score_cp: 20 }, "a2a3"); if (r.isError) throw new Error(`${uci} ${g.fen()}: ${textOf(r)}`); if (ply === 19) return { end: v(r), first: g.history().slice(0, 2).join(" "), says: at.game.drill.says }; }
+      if (ply % 2) { const r = await play(at.id, ply, uci, "person", { score_cp: 20 }, "a2a3"); if (r.isError) throw new Error(`${uci} ${g.fen()}: ${textOf(r)}`); if (ply === 19) return { id: at.id, end: v(r), first: g.history().slice(0, 2).join(" "), says: at.game.drill.says }; }
       else if (ply === 2) { const so = v(await call("chess_wait", { game_id: at.id, after_ply: 0, seconds: 1 })); check("in a development lesson the agent has what is done so far", so.lesson.so_far.knights_and_bishops_out === 0 && so.lesson.so_far.castled === false, so.lesson); }
     }
     throw new Error("The lesson did not end");
@@ -275,6 +299,8 @@ async function playedLessons() {
   SHOW("development", { well, badly });
   check("ten developing moves pass a try, ten that develop nothing don't, and the lesson says what is missing",
     well.end.drill.outcome.why === "played" && well.end.drill.outcome.moves === 10 && badly.end.drill.outcome.why === "short" && same(badly.end.drill.outcome.missed.slice(0, 2), ["pieces", "castled"]), { well, badly });
+  const afterwards = v(await call("chess_wait", { game_id: well.id, after_ply: 18, seconds: 1 }));
+  check("after a development lesson the agent is asked for the plan for the middle of the game, from the engine's lines and the pawns", /plan for the middle of the game/.test(afterwards.act) && /pawns/.test(afterwards.act) && /knights before the bishops/.test(afterwards.lesson.idea), afterwards);
   check("Claude opens with a move of a named opening, whatever move the card suggests", [well, badly].every((x) => [...book].some((l) => l === x.first)), [well.first, badly.first]);
 
   const plan = await open("trades"), row = PLANS.trades.find(([fen]) => fen === plan.game.start_fen)!;
@@ -435,6 +461,12 @@ try {
     same(days, [["2027-03-01", "2027-03-03"], ["2027-03-03", "2027-03-10"], ["2027-03-10", "2027-03-31"]]) && !st.due_at, { days, st });
   const missed = scheduled({ streak: 3, stage: 1, passed_at: "2027-03-01", last_at: "2027-03-01", due_at: "2027-03-03" }, "rook-and-king", false, "2027-03-03");
   check("a miss starts the count again and comes back the next day", same([missed.streak, missed.due_at, missed.passed_at], [0, "2027-03-04", "2027-03-01"]), missed);
+  const wanted = (tries: boolean[], more: Any, passed: boolean) => withLesson({ ...NO_LESSONS, recommended: [{ lesson: "forks", reason: "You missed three forks." }], state: { forks: { streak: 0, stage: 0, last_at: "2027-03-01", tries, ...more } } },
+    crypto.randomUUID(), { lesson: "forks", position: "x", line: ["a1a2", "a2a1"], rating: 800, outcome: { passed, moves: 1, why: passed ? "solved" : "missed" } }, "2027-03-02").recommended.length;
+  const eight = Array.from({ length: 9 }, (_, i) => i < 8), three = Array.from({ length: 9 }, (_, i) => i < 2);
+  const kept10 = [wanted(eight, {}, false), wanted(three, { passed_at: "2027-02-01", stage: 1 }, true), wanted(eight, {}, true)];
+  check("a set that passes takes its recommendation off, whatever the tenth puzzle did, and a set that doesn't keeps it", same(kept10, [0, 1, 0]), kept10);
+
   const shownNew = await call("show_chess", { new_game: true }), drawnId = v(shownNew).game_id as string;
   pass = shownNew._meta?.pass ?? pass;
   for (const [i, [uci, score]] of STALEMATED.entries()) await play(drawnId, i + 1, uci, i % 2 ? "claude" : "person", { score_cp: score }, "a2a3");

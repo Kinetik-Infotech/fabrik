@@ -832,6 +832,20 @@ test("on the real card a draft with a long name and its grade stay inside the ca
   assert.deepEqual(fits, { draft: "Draft: pawn takes d8, promoting to a queen, checkmate Best 1st of 15", box: true, mark: true, page: true });
 });
 
+test("on the real card a puzzle's answer stays inside its box when the card is narrow", { skip: !BROWSER }, async () => {
+  const b = new Chess("6k1/5ppp/8/8/8/8/r4PPP/1R4K1 b - - 0 1"), fen = b.fen();
+  b.move("Ra5");
+  const asked = b.fen();
+  b.move("h3");
+  const [fits] = await draftCard({ status: "done", draft: undefined, person_colour: "white", start_fen: fen, moves: [{ ply: 1, uci: "a2a5", san: "Ra5", by: "claude", fen_after: asked }, { ply: 2, uci: "h2h3", san: "h3", by: "person", score_cp: 0, lines: [{ uci: ["b1b8"], mate: 1 }], fen_after: b.fen() }],
+    drill: { lesson: "back-rank-mate", position: "x", line: ["a2a5", "b1b8"], name: "Back rank mate", says: "Find the best moves", outcome: { passed: false, moves: 1, why: "missed" }, answer: ["b1b8"], answer_from: asked } }, `
+    document.body.style.width = "700px";
+    when(function () { return [].slice.call(document.querySelectorAll("#cb-acts button")).some(function (b) { return b.textContent.trim() === "Answer"; }); }, function () { click("Answer"); when(function () { return text("cb-note"); }, function () {
+      var right = function (q) { return document.querySelector(q).getBoundingClientRect().right; };
+      out.push({ note: text("cb-note"), button: right("#cb-note-close") <= right("#cb-note"), box: right("#cb-note") <= right(".cb-play") + 1 }); done(); }); });`);
+  assert.deepEqual(fits, { note: "The answer Back to the game", button: true, box: true });
+});
+
 test("on the real card a draft lists the better moves with why, draws the best in green and tells Claude; a best move lists none", { skip: !BROWSER }, async () => {
   const play = (from, to) => `when(function () { return ${ready}; }, function () { drag("${from}", "${to}"); when(graded, function () { snap(); done(); }); });`;
   const after = { person_colour: "black", start_fen: "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3" };
@@ -1253,11 +1267,28 @@ test("when a lesson ends the card tells Claude how it went, and doesn't ask for 
 test("in a lesson a move that stays far ahead isn't marked when the engine loses sight of the mate, and one that throws the win away is", async () => {
   const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const marked = async (drill, after) => {
-    const saves = [], sandbox = { S: { ...rookLesson({ moves: [{ ply: 1, uci: "b6f6" }] }), drill }, WON_CP: 500, BLUNDER_CP: 300, MISSED_CP: 200, MATE_CP: 100000, GAME: "g1", MARKS: {}, board: { fen: () => "x" }, draw() {}, drawBoard() {}, pause: () => Promise.resolve(),
+    const saves = [], sandbox = { S: { ...rookLesson({ moves: [{ ply: 1, uci: "b6f6" }] }), drill }, WON_CP: 500, BLUNDER_CP: 300, MISSED_CP: 200, MATE_CP: 100000, GAME: "g1", MARKS: {}, board: { fen: () => "x" }, over: () => false, draw() {}, drawBoard() {}, pause: () => Promise.resolve(),
       linesBefore: () => [{ uci: ["b5c4"], mate: 12 }], analyse: () => Promise.resolve({ score: after, lines: [{ uci: ["e2e3"], ...after }] }), save: (args) => { saves.push(args); return Promise.resolve({ count: 1, version_number: 2 }); }, moveSaved: () => () => {} };
     vm.runInNewContext(`${take("markOf")}${take("cpFor")}${take("entry")}${take("saveMove")}${take("scoreAndSave")}${/\nfunction playedOut[^\n]*\n/.exec(html)[0]}\nthis.run = scoreAndSave;`, sandbox);
     await sandbox.run(1, "b6f6", "w", true);
     return saves[0].move.mark ?? null;
   };
   assert.deepEqual([await marked(rookLesson().drill, { score_cp: 9000 }), await marked(rookLesson().drill, { score_cp: 0 }), await marked(undefined, { score_cp: 9000 })], [null, "blunder", "missed"]);
+});
+
+test("a lesson the engine's score ends is told to Claude as over, and the same position again as not counting", async () => {
+  const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
+  const ended = async (status) => {
+    let shared = 0;
+    const sandbox = { S: { kind: "game", person_colour: "white", status: "playing", drill: { lesson: "queening", goal: "win" }, moves: [{ ply: 1, uci: "a7a8q" }] }, WON_CP: 500, board: { fen: () => "x" }, draw() {}, resync() {}, shareBoard() { shared++; },
+      over: () => sandbox.S.status !== "playing", playedOut: () => true, cpFor: () => 900, linesBefore: () => null, markOf: () => null, entry: () => ({}), analyse: () => Promise.resolve({ score: {}, lines: [] }), saveMove: () => Promise.resolve({ count: 1, status, last: {} }) };
+    vm.runInNewContext(`${take("scoreAndSave")}${take("moveSaved")}\nthis.run = scoreAndSave;`, sandbox);
+    await sandbox.run(1, "a7a8q", "w", true);
+    return shared;
+  };
+  assert.deepEqual([await ended("done"), await ended("playing")], [1, 0]);
+  const S = { ...afterE4(), status: "done", drill: { lesson: "queening", goal: "win", again: true, outcome: { passed: true, moves: 1, why: "won" } } };
+  assert.match(cardParts(S).told(), /The lesson is over\. The pawn queens\. 1 move\. It doesn't count: it was the same position again\./);
+  S.drill = { ...S.drill, again: undefined };
+  assert.match(cardParts(S).told(), /The pawn queens\. 1 move\. It counts\./);
 });
