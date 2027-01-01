@@ -2973,8 +2973,27 @@ try {
     { feedIn: feedIn?.structuredContent ?? feedIn, eventPreview: eventPreview?.structuredContent ?? eventPreview, eventMade, withEvent: withEvent?.structuredContent });
   await tool(ownerToken, "calendar_save", { calendar: "My calendar", tzid: "Europe/London" });
   const toldOf = (r: any) => (r?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ");
+  const closed = await tool(ownerToken, "event_create", { summary: "Shop closed", start: "2027-01-28", end: "2027-01-29" });
+  const closedWeek = async () => ((await tool(ownerToken, "calendar", { from: "2027-01-25", to: "2027-02-01" }))?.structuredContent?.events ?? []) as any[];
+  const shut = (await closedWeek())[0];
+  check("an event given by dates lasts whole days, its end being its last day", ok(closed) && shut?.all_day === true && shut.start_local === "2027-01-28" && shut.end_local === "2027-01-29", { closed, shut });
+  await tool(ownerToken, "event_update", { uid: shut?.uid, end: "2027-01-30" });
+  const shutLonger = (await closedWeek())[0];
+  check("and a new last day is read the same way", shutLonger?.end_local === "2027-01-30" && shutLonger.start_local === "2027-01-28", shutLonger);
+  const planningUid = (withEvent?.structuredContent?.events ?? []).find((e: { summary: string }) => e.summary === "Planning")?.uid;
+  const nothingNamed = await tool(ownerToken, "event_update", { uid: planningUid }), dayOnly = await tool(ownerToken, "event_update", { uid: planningUid, start: "2026-12-10" });
+  check("a change that names nothing, and a timed event moved to a day with no time, are refused", nothingNamed?.isError === true && /Name what to change/.test(toldOf(nothingNamed))
+    && dayOnly?.isError === true && /give start and end with a time/.test(toldOf(dayOnly)), { nothingNamed: toldOf(nothingNamed), dayOnly: toldOf(dayOnly) });
+  const byWords = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12", words: "planning" });
+  const wordEvents = (byWords?.structuredContent?.events ?? []) as any[];
+  check("words finds an event by its title, and each event carries the event_id a card's request names it by",
+    wordEvents.length === 1 && wordEvents[0].summary === "Planning" && typeof wordEvents[0].event_id === "string" && wordEvents[0].event_id.length > 0
+      && (withEvent?.structuredContent?.events ?? []).every((e: { event_id?: string }) => typeof e.event_id === "string"), byWords?.structuredContent ?? byWords);
   const vans = await tool(ownerToken, "event_create", { summary: "Van check", start: "2027-10-04T10:00", end: "2027-10-04T10:30", tzid: "Europe/London", repeat: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" });
   const vanUid = vans?.structuredContent?.event?.uid;
+  const notOccurrence = await tool(ownerToken, "event_update", { uid: vanUid, recurrence_id: "2027-10-13T10:00", summary: "Never" }), notCancel = await tool(ownerToken, "event_cancel", { uid: vanUid, recurrence_id: "2027-10-13T10:00" });
+  check("a recurrence_id the series has no occurrence at is refused", notOccurrence?.isError === true && notCancel?.isError === true && /does not happen at/.test(toldOf(notOccurrence)) && /does not happen at/.test(toldOf(notCancel)),
+    { notOccurrence: toldOf(notOccurrence), notCancel: toldOf(notCancel) });
   const plainNote = await tool(ownerToken, "event_update", { uid: vanUid, summary: "Vehicle check", preview: true });
   await tool(ownerToken, "event_update", { uid: vanUid, recurrence_id: "2027-10-11T10:00", summary: "Van check and wash" });
   await tool(ownerToken, "event_cancel", { uid: vanUid, recurrence_id: "2027-10-18T10:00" });
@@ -3022,8 +3041,8 @@ try {
     /\bfk wide\b/.test(String(calFrame.root)) && JSON.stringify(calFrame.acts) === JSON.stringify([["Add an event", true], ["Dashboard", false], ["Help", false]])
       && ["Day", "Week", "Month"].every((l) => calFrame.small.includes(l)) && calFrame.said.startsWith("Copy this address into"), calFrame);
   check("the calendar card draws the week from My calendar, and Turn feed on shows the feed's address on the card, which no report to the agent holds",
-    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}$/.test(calFeedAddress)
-      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!)
+    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}\.ics$/.test(calFeedAddress)
+      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!.replace(".ics", ""))
       && !JSON.stringify(calCard.result).includes("calendar-feed/"),
     { cardWeek, calFeedAddress, called: calCard.called, told: calCard.told });
   await calCard.close();

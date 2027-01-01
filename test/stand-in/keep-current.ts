@@ -58,6 +58,7 @@ const NOW = new Date("2026-12-01T00:00:00Z");
 watchModule.seam.now = () => NOW;
 const fetched: { url: string; headers: Record<string, string> }[] = [];
 let feedAnswer: (headers: Record<string, string>) => Response = () => new Response("", { status: 500 });
+const realFeedFetch = watchModule.seam.fetch;
 watchModule.seam.fetch = (url: string, init: RequestInit) => {
   const headers = init.headers as Record<string, string>;
   fetched.push({ url, headers });
@@ -112,7 +113,7 @@ try {
     properties: { name, system: name, via: "connector", ringfenced: false, objects },
   });
   for (const [scope, name] of [["systems", "shop"], ["systems_payroll", "payroll"], ["systems", "code"], ["systems", "issues"], ["systems", "meetings"],
-    ["systems_mail_harbour", "mail_harbour"], ["systems", "calendar_work"]]) {
+    ["systems_mail_harbour", "mail_harbour"], ["systems", "calendar_work"], ["systems", "calendar_home"]]) {
     const [{ r }] = await as(ownerAuth, (tx) => tx`select fabrik.fabrik_add_record(${scope}, 'model', ${"Source: " + name}, 'Keep current check', ${tx.json(source(name, []) as never)}) as r`);
     if (!r?.record_id) throw new Error(`the source ${name} was not saved: ${JSON.stringify(r)}`);
   }
@@ -439,31 +440,16 @@ try {
   const change = (event: Record<string, unknown>) => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_save(${tx.json({ uid: "stall@example.test", ...event } as never)}, false) as r`);
   const callOff = (at: string) => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_cancel('stall@example.test', ${at}, false, null, null) as r`);
   await giveStall(stall, stallMoved);
-  await callOff("2027-03-15T09:00");
-  await change({ recurrence_id: "2027-03-22T09:00", summary: "Stall, mine" });
+  const tried = async (run: () => Promise<unknown>) => { try { return JSON.stringify(await run()); } catch (err) { return (err as Error).message; } };
+  const offTry = await tried(() => callOff("2027-03-15T09:00"));
+  const changeTry = await tried(() => change({ recurrence_id: "2027-03-22T09:00", summary: "Stall, mine" }));
+  const moveTry = await tried(() => change({ dtstart: "2027-03-01T11:00" }));
+  const addTry = await tried(() => as(ownerAuth, (tx) => tx`select fabrik.fabrik_event_save(${tx.json({ calendar: "work", summary: "Mine", dtstart: "2027-03-02T09:00", dtend: "2027-03-02T10:00" } as never)}, false) as r`));
   await giveStall(stall, stallMoved);
-  const keptMine = await stallDays();
-  check("an occurrence of a feed's series that a person changed or cancelled stays so when the feed is copied again",
-    keptMine === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T09:00", keptMine);
-  await change({ dtstart: "2027-03-01T11:00" });
-  await giveStall(stall, stallMoved);
-  const movedMine = await stallDays();
-  await giveStall([...stall, "SEQUENCE:9"], stallMoved);
-  const feedAgain = await stallDays();
-  check("a feed's series a person moved shows no occurrence twice when the feed is copied again, and a newer version of it takes the person's changes back to its own time",
-    movedMine === "Stall 03-01T11:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T11:00" && feedAgain === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall, mine 03-22T09:00", { movedMine, feedAgain });
-  await giveStall(["UID:other@example.test", "DTSTART:20300101T090000Z", "SUMMARY:Other"]);
-  await giveStall(stall, stallMoved);
-  await giveStall(stall);
-  await change({ recurrence_id: "2027-03-08T09:00", summary: "Stall, mine again" });
-  const changedAgain = await stallDays();
-  await giveStall(["UID:other@example.test", "DTSTART:20300101T090000Z", "SUMMARY:Other"]);
-  await giveStall(stall, stallMoved);
-  await giveStall(stall);
-  await callOff("2027-03-08T09:00");
-  const calledOff = await stallDays();
-  check("an occurrence whose change the feed dropped can be changed and cancelled again by a person",
-    changedAgain.includes("Stall, mine again 03-08T09:00") && !calledOff.includes("03-08") && !calledOff.includes("03-09"), { changedAgain, calledOff });
+  const asFeed = await stallDays();
+  check("a person changes, moves, cancels and adds nothing in a calendar a feed fills, which reads as the feed gives it",
+    [offTry, changeTry, moveTry, addTry].every((t) => /copy of a calendar feed/.test(t)) && asFeed === "Stall 03-01T09:00 | Stall, feed 03-09T15:00 | Stall 03-15T09:00 | Stall 03-22T09:00",
+    { offTry, changeTry, moveTry, addTry, asFeed });
   const fair = { uid: "fair@example.test", dtstart: "2027-04-05T09:00", dtend: "2027-04-05T10:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", summary: "Fair" };
   const fairMoved = (zone: string) => ({ uid: "fair@example.test", recurrence_id: "2027-04-12T09:00", dtstart: "2027-04-13T09:00", dtend: "2027-04-13T10:00", tzid: zone, summary: "Fair, moved" });
   const giveFair = (zone: string) => sql`select fabrik_private.calendar_feed_import('calendar_fair', 'systems', 'Fair', ${sql.json([fair, fairMoved(zone)] as never)}, array['fair@example.test']) as r`.then((r: any) => r[0].r);
@@ -500,9 +486,49 @@ try {
   const cut = await watch("calendar");
   check("a feed cut short copies nothing and removes no day", cut.calendars?.[0]?.ok === false && /cut short/.test(cut.calendars[0].problem)
     && uploads.length === calendarUploads && removed.length === removedBefore, cut);
+  const big = (n: number) => withEvents(Array.from({ length: n }, (_, i) => [`UID:big-${i}@example.test`, "DTSTART:20261207T090000Z", "DTEND:20261207T093000Z", "SUMMARY:Big"]));
+  body = big(20_001); etag = '"big"';
+  calendarUploads = uploads.length;
+  const heldBig = await inFeed();
+  const tooBig = (await watch("calendar")).calendars?.[0];
+  check("a feed of more events than fabrik copies is refused whole: no file is copied and its calendar stays as it was",
+    tooBig?.ok === false && /holds more events than fabrik copies, so nothing was copied/.test(tooBig.problem) && uploads.length === calendarUploads && await inFeed() === heldBig, tooBig);
+
+  const aborted = await realFeedFetch("https://calendar.example.test/feed.ics", { headers: {}, signal: AbortSignal.abort() }).then(() => "fetched", (e: Error) => e.message);
+  check("source-watch's fetch passes its signal to the connection, so an aborted feed reaches nothing", aborted === "The calendar did not answer in time.", aborted);
+
+  const WEBCAL = "webcal://calendar.example.test/private-fedcba9876543210/home.ics";
+  const homeKept = await admin({ action: "set_feed", label: "home", address: WEBCAL, scope: "systems" });
+  await sql`update fabrik_private.calendar_feed set last_checked = now() - interval '1 day' where label = 'home'`;
+  await sql`update fabrik_private.calendar_feed set last_checked = now() where label = 'work'`;
+  body = ICS(true); etag = '"v5"';
+  const nowWas = watchModule.seam.now;
+  watchModule.seam.now = () => { throw new Error(`stopped while reading ${WEBCAL.replace("webcal://", "https://")} and ${WEBCAL}`); };
+  const leaked = await watch("calendar");
+  watchModule.seam.now = nowWas;
+  const home = leaked.calendars?.find((c: { label: string }) => c.label === "home");
+  const [homeRow] = await sql`select last_error from fabrik_private.calendar_feed where label = 'home'`;
+  check("an error names neither the webcal:// address nor the https:// one it was fetched at", homeKept.status === 200 && home?.ok === false
+    && home.problem.includes("[address]") && !/private-fedcba9876543210/.test(JSON.stringify(home) + String(homeRow?.last_error)), { leaked, homeRow });
+  check("the feed checked longest ago is taken first", leaked.calendars?.[0]?.label === "home", leaked.calendars?.map((c: { label: string }) => c.label));
+  await sql`update fabrik_private.calendar_feed set last_checked = now() - interval '2 days' where label = 'work'`;
+  const clockWas = watchModule.seam.clock;
+  let tick = 0;
+  watchModule.seam.clock = () => (tick++ < 2 ? 0 : watchModule.LIMITS.runMs);
+  const timed = await watch("calendar");
+  watchModule.seam.clock = clockWas;
+  check("a run whose time is up starts no more feeds, and names those it left", timed.calendars?.length === 1 && timed.calendars[0].label === "work"
+    && JSON.stringify(timed.later) === JSON.stringify(["home"]), timed);
+  const nextRun = await watch("calendar");
+  check("the next run takes the feed left first", nextRun.calendars?.[0]?.label === "home", nextRun.calendars?.map((c: { label: string }) => c.label));
+  await admin({ action: "remove_feed", label: "home" });
+
+  const feedCalendar = async () => (await as(patAuth, (tx) => tx`select fabrik.fabrik_calendars() as c`))[0].c.calendars.find((c: { imported_from: string }) => c.imported_from === "calendar_work");
+  const heldBefore = (await feedCalendar())?.changes;
   const gone = await admin({ action: "remove_feed", label: "work" });
   const [left] = await sql`select count(*)::int as n from vault.secrets where name = 'calendar_feed_work'`;
   check("removing the feed takes its address out of the Vault", gone.body?.address === "removed" && left.n === 0, { gone, left });
+  check("the removed feed's calendar stays, and Pat may change it from then on", heldBefore === false && (await feedCalendar())?.changes === true, await feedCalendar());
 
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const dueObject = (name: string, minutes: number | string, history = true) => ({ name, key: "id", date: "updated_at", cursor: "c1", rows: 3,

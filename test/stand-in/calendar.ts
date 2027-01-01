@@ -3,7 +3,8 @@ import { occurrencesBetween, repliesOf, type StoredEvent } from "../../setup/fun
 import { parseIcal } from "../../setup/functions/_shared/ical/parse.ts";
 import { expandSeries } from "../../setup/functions/_shared/ical/recurrence.ts";
 import { answerFeed } from "../../setup/functions/calendar-feed/index.ts";
-import { writeCalendar } from "../../setup/functions/_shared/ical/write.ts";
+import { ruleOut, writeCalendar } from "../../setup/functions/_shared/ical/write.ts";
+import { MOST_WORK } from "../../setup/functions/_shared/ical/calendar.ts";
 import { run as changesHook } from "../../plugins/fabrik/hooks/changes.mjs";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
@@ -552,9 +553,127 @@ try {
   await as(ann, "fabrik_event_save", [{ uid: iuid, dtstart: "2026-12-18T15:30" }, false]);
   const stale = await reply(replyText("DECLINED", 0), "orders@bakery.example");
   check("a REPLY sets the attendee's partstat on the event its mailbox organizes; one to another mailbox's event, or to an older sequence, changes nothing",
-    wrongBox === 0 && accepted === 1 && afterAccept === "ACCEPTED" && stale === 0 && (await partstat()) === "ACCEPTED"
+    wrongBox === 0 && accepted === 1 && afterAccept === "ACCEPTED" && stale === 0 && ((await partstat()) ?? "NEEDS-ACTION") === "NEEDS-ACTION"
       && (await sql`select count(*)::int as n from fabrik_private.calendar_event_version where uid=${iuid} and change='replied' and by_whom='cleo@customer.example'`)[0].n === 1,
     { wrongBox, accepted, afterAccept, stale });
+
+  {
+    const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+    const organizer = { email: "orders@bakery.example" }, cleo = { email: "cleo@customer.example", name: "Cleo" };
+    const made = async (e: Record<string, unknown>) => (await as(ann, "fabrik_event_save", [{ calendar: "Shop rota", tzid: "Europe/London", ...e }, false])).event.uid as string;
+    const change = (e: Record<string, unknown>) => as(ann, "fabrik_event_save", [e, false]);
+    const answer = async (uid: string, at: string | null, partstat: string, sequence: number, stamp: string, box = "orders@bakery.example", email = "cleo@customer.example") =>
+      (await sql`select fabrik_private.calendar_reply(${uid}, ${at}::timestamptz, ${email}, ${partstat}, ${box}, ${sequence}, ${stamp}::timestamptz) as n`)[0].n as number;
+    const marks = async (uid: string, from: string, to: string) => (await week(ann, from, to)).occurrences.filter((o) => o.uid === uid)
+      .map((o) => o.attendees.find((p) => p.email === cleo.email)?.partstat ?? "NEEDS-ACTION");
+    const weekly = await made({ summary: "Weekly tasting", dtstart: "2027-02-01T15:00", dtend: "2027-02-01T16:00", rrule: "FREQ=WEEKLY;COUNT=4", organizer, attendees: [cleo] });
+    const tastings = () => marks(weekly, "2027-02-01", "2027-03-01");
+    const taken = { other: await answer(weekly, null, "ACCEPTED", 0, "2026-12-01T10:00:00Z", "someone@elsewhere.example"),
+      stranger: await answer(weekly, null, "ACCEPTED", 0, "2026-12-01T10:00:00Z", "orders@bakery.example", "mallory@elsewhere.example"),
+      whole: await answer(weekly, null, "ACCEPTED", 0, "2026-12-01T10:00:00Z"), wholeSeen: await tastings(),
+      one: await answer(weekly, "2027-02-08T15:00:00Z", "DECLINED", 0, "2026-12-01T11:00:00Z"), oneSeen: await tastings(),
+      older: await answer(weekly, "2027-02-08T15:00:00Z", "TENTATIVE", 0, "2026-12-01T10:30:00Z"), olderSeen: await tastings() };
+    check("an answer to a series marks each occurrence, one to a single occurrence marks that one alone, and an older one, one from a stranger or to another mailbox's event changes nothing",
+      taken.other === 0 && taken.stranger === 0 && taken.whole === 1 && same(taken.wholeSeen, ["ACCEPTED", "ACCEPTED", "ACCEPTED", "ACCEPTED"]) && taken.one === 1
+        && same(taken.oneSeen, ["ACCEPTED", "DECLINED", "ACCEPTED", "ACCEPTED"]) && taken.older === 0 && same(taken.olderSeen, taken.oneSeen), taken);
+    await change({ uid: weekly, location: "Counter" });
+    const keptAnswers = await tastings();
+    check("a change that keeps the time keeps every answer", same(keptAnswers, taken.oneSeen), keptAnswers);
+
+    const march = (uid: string) => marks(uid, "2027-03-01", "2027-04-01");
+    const swap = await made({ summary: "Handover", dtstart: "2027-03-01T10:00", dtend: "2027-03-01T11:00", rrule: "FREQ=WEEKLY;COUNT=4", organizer, attendees: [cleo] });
+    await change({ uid: swap, recurrence_id: "2027-03-08T10:00", all_day: true });
+    await change({ uid: swap, recurrence_id: "2027-03-15T10:00", tzid: "America/New_York", dtstart: "2027-03-15T09:00" });
+    const dayAnswer = await answer(swap, "2027-03-08T10:00Z", "DECLINED", 1, "2026-12-01T10:00:00Z"), dayGiven = await march(swap);
+    check("an answer to an occurrence changed to a whole day is marked on it", dayAnswer === 1 && same(dayGiven, ["NEEDS-ACTION", "DECLINED", "NEEDS-ACTION", "NEEDS-ACTION"]), { dayAnswer, dayGiven });
+    const rounds = await made({ summary: "Rounds", dtstart: "2027-03-02T10:00", dtend: "2027-03-02T11:00", rrule: "FREQ=WEEKLY;COUNT=4", organizer, attendees: [cleo] });
+    await change({ uid: rounds, recurrence_id: "2027-03-09T10:00", location: "Yard" });
+    await change({ uid: rounds, recurrence_id: "2027-03-16T10:00", dtstart: "2027-03-17T10:00" });
+    await answer(rounds, null, "ACCEPTED", 0, "2026-12-01T10:00:00Z");
+    const wholeSeries = await march(rounds);
+    await answer(rounds, "2027-03-23T10:00Z", "DECLINED", 0, "2026-12-01T12:00:00Z");
+    await answer(rounds, null, "TENTATIVE", 0, "2026-12-01T11:00:00Z");
+    const lateSeries = await march(rounds);
+    await answer(rounds, null, "TENTATIVE", 0, "2026-12-01T13:00:00Z");
+    const newestSeries = await march(rounds);
+    check("an answer to a series marks an occurrence whose place alone changed, and not one moved since", same(wholeSeries, ["ACCEPTED", "ACCEPTED", "NEEDS-ACTION", "ACCEPTED"]), wholeSeries);
+    check("a series answer that arrives late keeps a newer answer to one occurrence, and the newest answer wins",
+      same(lateSeries, ["TENTATIVE", "TENTATIVE", "NEEDS-ACTION", "DECLINED"]) && same(newestSeries, ["TENTATIVE", "TENTATIVE", "NEEDS-ACTION", "TENTATIVE"]), { lateSeries, newestSeries });
+    const talk = await made({ summary: "Talk", dtstart: "2027-03-02T14:00", dtend: "2027-03-02T15:00", organizer, attendees: [cleo] });
+    await change({ uid: talk, location: "Room 2" });
+    await answer(talk, null, "ACCEPTED", 0, "2026-12-01T10:00:00Z");
+    const afterPlace = await march(talk);
+    await change({ uid: talk, attendees: [cleo, { email: "sam@supplier.example" }] });
+    const afterGuest = await march(talk);
+    await answer(talk, null, "TENTATIVE", 9, "2026-12-01T10:30:00Z");
+    await change({ uid: talk, dtstart: "2027-03-03T14:00" });
+    const afterMove = await march(talk);
+    const oldAnswer = await answer(talk, null, "ACCEPTED", 2, "2026-12-01T11:00:00Z"), afterOld = await march(talk);
+    await answer(talk, null, "DECLINED", 3, "2026-12-01T12:00:00Z");
+    const afterNew = await march(talk);
+    check("an answer to an invitation sent before the place changed is marked", same(afterPlace, ["ACCEPTED"]), afterPlace);
+    check("adding a guest keeps the others' answers", same(afterGuest, ["ACCEPTED"]), afterGuest);
+    check("moving an event asks each guest again, and an answer to the old time is passed over",
+      same(afterMove, ["NEEDS-ACTION"]) && oldAnswer === 0 && same(afterOld, ["NEEDS-ACTION"]) && same(afterNew, ["DECLINED"]), { afterMove, oldAnswer, afterOld, afterNew });
+
+    const rules: Record<string, [Record<string, unknown>, string]> = {
+      "monthly on the 31st until a date": [{ dtstart: "2027-01-31T17:00", dtend: "2027-01-31T18:00", rrule: "FREQ=MONTHLY;UNTIL=20270531" }, "FREQ=MONTHLY;UNTIL=20270531T225959Z;BYMONTHDAY=-1"],
+      "monthly on the 30th": [{ dtstart: "2027-01-30T17:00", dtend: "2027-01-30T18:00", rrule: "FREQ=MONTHLY;COUNT=14" }, "FREQ=MONTHLY;COUNT=14;BYMONTHDAY=28,29,30;BYSETPOS=-1"],
+      "yearly on 29 February": [{ dtstart: "2028-02-29", all_day: true, rrule: "FREQ=YEARLY" }, "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1"],
+      "monthly on the 15th": [{ dtstart: "2027-01-15T17:00", dtend: "2027-01-15T18:00", rrule: "FREQ=MONTHLY" }, "FREQ=MONTHLY"],
+      "yearly on 31 January": [{ dtstart: "2027-01-31T17:00", dtend: "2027-01-31T18:00", rrule: "FREQ=YEARLY" }, "FREQ=YEARLY"],
+    };
+    const monthly: Record<string, string> = {};
+    for (const [name, [e]] of Object.entries(rules)) monthly[name] = await made({ summary: `Rule: ${name}`, ...e });
+    const early = await made({ summary: "Daily opening", dtstart: "2019-01-01T08:00", dtend: "2019-01-01T08:15", rrule: "FREQ=DAILY" });
+    await sql`insert into fabrik.calendar_event(calendar_id, uid, summary, dtstart, dtend, tzid) select ${rota}::uuid, 'full-' || g, 'Full ' || g, timestamptz '2027-06-01 09:00Z' + g * interval '1 hour', timestamptz '2027-06-01 09:30Z' + g * interval '1 hour', 'Europe/London' from generate_series(1, 5000) g`;
+    const fullOn = await as(ann, "fabrik_calendar_feed", [rota, true]);
+    const fullText = await (await answerFeed(new Request(`https://bakery.supabase.co/functions/v1/calendar-feed/${fullOn.token}`), read)).text();
+    await sql`delete from fabrik.calendar_event where uid like 'full-%'`;
+    await as(ann, "fabrik_calendar_feed", [rota, false]);
+    const blocks = (uid: string) => fullText.replace(/\r\n /g, "").split("BEGIN:VEVENT").filter((b) => b.includes(`UID:${uid}\r\n`)), lineOf = (b: string | undefined, name: string) => b?.split("\r\n").find((l) => l.startsWith(name)) ?? null;
+    const written = Object.fromEntries(Object.entries(monthly).map(([name, uid]) => [name, lineOf(blocks(uid)[0], "RRULE")]));
+    const originals = blocks(swap).map((b) => lineOf(b, "RECURRENCE-ID"));
+    check("a feed writes a monthly or yearly rule so another app falls back to a short month's last day as fabrik does, and an end date as a UTC time",
+      Object.entries(rules).every(([name, [, rule]]) => written[name] === `RRULE:${rule}`), written);
+    const spread = (dtstart: string, rrule: string) => expandSeries({ start: { value: dtstart, tzid: "Europe/London", isDate: false, isUtc: false }, rrule, rdates: [], exdates: [] } as never,
+      { from: "2027-01-01T00:00:00Z", to: "2033-01-01T00:00:00Z", zone: "Europe/London" }).occurrences.map((o) => o.civil);
+    const rewritten = [["20270131T170000", "FREQ=MONTHLY;INTERVAL=2"], ["20270130T170000", "FREQ=MONTHLY;COUNT=30"], ["20270129T170000", "FREQ=MONTHLY"], ["20270130T170000", "FREQ=YEARLY;BYMONTH=1,2,6"],
+      ["20270131T170000", "FREQ=MONTHLY;BYMONTH=2,4"], ["20280229T170000", "FREQ=YEARLY;INTERVAL=2"]]
+      .map(([dtstart, rrule]) => { const out = ruleOut({ dtstart_local: dtstart, rrule, tzid: "Europe/London", all_day: false } as StoredEvent); return { rrule, out, same: out !== rrule && same(spread(dtstart, out), spread(dtstart, rrule)) }; });
+    check("each rule written gives the days fabrik shows", rewritten.every((r) => r.same), rewritten);
+    check("a changed occurrence names the start it replaces in its series' own zone and form, so another app replaces it",
+      same(originals.filter(Boolean), ["RECURRENCE-ID;TZID=Europe/London:20270308T100000", "RECURRENCE-ID;TZID=Europe/London:20270315T100000"]), originals);
+    check("a feed of over 5,000 events keeps an event that began years ago and still repeats", blocks(early).length === 1, blocks(early).length);
+    for (const uid of [...Object.values(monthly), swap, early, rounds, talk, weekly]) await sql`update fabrik.calendar_event set deleted_at = now() where uid = ${uid}`;
+
+    const byWords = await as(ann, "fabrik_calendar_events", ["2026-12-01", "2027-01-01", null, "back office"]);
+    await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('systems_fairs', 'Fairs', 'Stand-in scope', ${h}::uuid)`;
+    await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${a}::uuid, (select scope_id from fabrik.scope where code='systems_fairs'),
+      array['activity','decision','evidence','model'], null::uuid, array['read','create','edit'], null::timestamptz, 'Calendar stand-in')`;
+    await sql`insert into fabrik_private.calendar_feed(label, source, scope, secret_id, changed_by) select 'fairs', 'calendar_fairs', 'systems_fairs', gen_random_uuid(), ${h}::uuid`;
+    await sql`select fabrik_private.calendar_feed_import('calendar_fairs', 'systems_fairs', 'fairs', ${JSON.stringify([{ uid: "fair-1@feed.example", summary: "Trade fair", dtstart: "2027-01-20T09:00:00Z", dtend: "2027-01-20T17:00:00Z" }])}::text::jsonb, array['fair-1@feed.example'])`;
+    const fairs = (await as(ann, "fabrik_calendars", [])).calendars.find((c: any) => c.imported_from === "calendar_fairs");
+    const refusedOf = async (fn: string, args: unknown[]) => { try { return JSON.stringify(await as(ann, fn, args)); } catch (err) { return (err as Error).message; } };
+    const feedChange = await refusedOf("fabrik_event_save", [{ uid: "fair-1@feed.example", summary: "Mine now" }, false]);
+    const feedAdd = await refusedOf("fabrik_event_save", [{ calendar: "fairs", summary: "Added", dtstart: "2027-01-20T10:00", dtend: "2027-01-20T11:00" }, false]);
+    const feedCancel = await refusedOf("fabrik_event_cancel", ["fair-1@feed.example", null, false, null, null]);
+    const fairNow = (await sql`select summary, status from fabrik.calendar_event where uid = 'fair-1@feed.example' and deleted_at is null`)[0];
+    check("a feed's calendar is read by whoever reads its scope and changed by no one", fairs?.feed === true && fairs.changes === false && /copy of a calendar feed/.test(feedChange)
+      && /copy of a calendar feed/.test(feedAdd) && /copy of a calendar feed/.test(feedCancel) && fairNow?.summary === "Trade fair" && fairNow.status !== "cancelled", { fairs, feedChange, feedAdd, feedCancel, fairNow });
+    await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;
+    const fairsLater = (await as(ann, "fabrik_calendars", [])).calendars.find((c: any) => c.imported_from === "calendar_fairs");
+    check("a calendar whose feed was removed stays, and may be changed from then on", fairsLater?.feed === false && fairsLater.changes === true, fairsLater);
+    const unused = await as(ann, "fabrik_calendar_save", [{ name: "Unused", scope: "cal_team", tzid: "Europe/London", reason: "Stand-in" }, false]);
+    const cals = (await as(ann, "fabrik_calendars", [])).calendars;
+    check("a calendar with no event says it is empty, and one with events does not", cals.find((c: any) => c.calendar_id === rota)?.empty === false && cals.find((c: any) => c.calendar_id === unused.calendar?.calendar_id)?.empty === true, cals);
+    check("words finds events by their title and place, and no other", byWords.events.length > 0 && byWords.events.every((e: any) => /back office/i.test(`${e.summary} ${e.location}`)), byWords.events.map((e: any) => [e.summary, e.location]));
+    const heavy = Array.from({ length: 2000 }, (_, i) => ({ event_id: `e${i}`, calendar_id: "c", uid: `u${i}`, recurrence_id: null, recurrence_local: null, summary: `S${i}`, dtstart: "2020-01-01T09:00:00Z", dtstart_local: "20200101T090000",
+      dtend: "2020-01-01T09:30:00Z", dtend_local: "20200101T093000", tzid: "Europe/London", all_day: false, rrule: "FREQ=DAILY", rdate: [], exdate: [], rdate_local: [], exdate_local: [], status: "confirmed", attendees: [] })) as unknown as StoredEvent[];
+    const bounded = occurrencesBetween(heavy, [], "2027-01-01T00:00:00Z", "2028-02-01T00:00:00Z");
+    check("many heavy repeating events share one limit on the work an answer does, and the ones left out are counted",
+      bounded.unread > 1500 && bounded.problems.length === 0 && bounded.occurrences.length > 0 && bounded.occurrences.length <= MOST_WORK, { given: bounded.occurrences.length, unread: bounded.unread });
+  }
 
   const at = (minutes: number) => new Date(Math.floor(Date.now() / 60_000) * 60_000 + minutes * 60_000).toISOString();
   const lands = (minutes: number, weeks = 0) => { const d = new Date(at(minutes)); d.setUTCDate(d.getUTCDate() - weeks * 7); return d.toISOString(); };
@@ -592,7 +711,7 @@ try {
   const callItem = coming.items[2];
   check("a place that is only a link reads Online, the person is left out of the people, and the buttons fit the event",
     callItem?.place === "Online" && JSON.stringify(callItem.people) === '["Sam Patel"]' && callItem.minutes >= 38 && callItem.minutes <= 40
-      && JSON.stringify(callItem.actions.map((b: any) => b.label)) === '["Prepare me","Move it","Draft a message"]' && /^Prepare me for “Supplier call” (today|tomorrow) at \d\d:\d\d\.$/.test(callItem.actions[0].text)
+      && JSON.stringify(callItem.actions.map((b: any) => b.label)) === '["Prepare me","Move it","Draft a message"]' && /^Prepare me for the event at \d\d:\d\d on \d+ [A-Z][a-z]+ \d{4} in my calendar\.$/.test(callItem.actions[0].text) && !JSON.stringify(callItem.actions).includes("Supplier call")
       && JSON.stringify(coming.items[0].actions.map((b: any) => b.label)) === '["Prepare me","Move it"]' && !coming.line.includes("meet.example.com"), callItem);
   const beaComing = await hook(bea);
   const beaMark = await as(bea, "fabrik_mark_events_shown", [coming.marks]);
