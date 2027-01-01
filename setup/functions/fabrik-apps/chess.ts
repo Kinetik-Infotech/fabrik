@@ -8,7 +8,7 @@ import { engineSources, type PinnedFile, pinnedFile } from "./engine-fetch.ts";
 import { OPENINGS } from "./chess-openings.ts";
 import { cpFor, GOOD_ANSWER_CP, isClaudes, MATE_CP, type Score, scored } from "./chess-score.ts";
 import { ASSESSED_MOST, assessmentOf, type Drill, drillView, type Figures, figuresOf, LESSON_IDS, type LessonId, lessonOf, type Lessons, lessonsView, nextLesson, nextPosition, NO_LESSONS, ownGames, outcomeOf,
-  PLAYED_KEPT, REASON_LONGEST, RECOMMENDED_MOST, type Recommended, storedDrill, storedFigures, storedLessons, TOO_FEW, WON_CP, withLesson } from "./chess-lessons.ts";
+  REASON_LONGEST, RECOMMENDED_MOST, type Recommended, storedDrill, storedFigures, storedLessons, WON_CP, withLesson, withPlayed } from "./chess-lessons.ts";
 export { cpFor, GOOD_ANSWER_CP, isClaudes, type Score };
 
 const CARD = "chess";
@@ -377,7 +377,7 @@ export function summaryOf(s: ChessState): string {
   const moves = Math.ceil(s.moves.length / 2);
   if (s.drill) {
     const v = drillView(s);
-    return `Chess lesson: ${v.name}. ${v.goal} ${v.outcome ? `${v.outcome.said} They made ${v.moves_made} moves.` : "In play."}`;
+    return `Chess lesson: ${v.name}. ${v.goal} ${v.outcome ? `${v.outcome.said} They made ${v.moves_made} move${v.moves_made === 1 ? "" : "s"}.` : "In play."}`;
   }
   const end = s.status === "playing" ? "In play." : s.status === "resigned" ? `The person resigned, ${s.result}.`
     : s.status === "time" ? `Ended on time, ${s.result}.`
@@ -484,7 +484,7 @@ export const withDrill = (p: Progress, recordId: string, d: Drill, date: string)
   return lessons === was ? p : { ...p, lessons };
 };
 export function withRecommended(p: Progress, recommended: Recommended[], now = Date.now()): Progress | string {
-  const enough = p.games.filter((x) => x.figures).length >= TOO_FEW, named = new Set<string>();
+  const enough = !assessmentOf(p.games).too_few, named = new Set<string>();
   for (const x of recommended) {
     if (named.has(x.lesson)) return `The lesson ${x.lesson} is there twice.`;
     named.add(x.lesson);
@@ -496,7 +496,12 @@ export function withRecommended(p: Progress, recommended: Recommended[], now = D
 }
 
 export function withResult(p: Progress, gameId: string, s: ChessState, date: string): Progress {
-  if (s.kind !== "game" || s.training || !s.result || p.games.some((x) => x.game_id === gameId)) return p;
+  if (s.kind !== "game" || s.training || !s.result) return p;
+  const listed = p.games.find((x) => x.game_id === gameId);
+  if (listed) {
+    const figures = listed.figures === undefined ? undefined : figuresOf(s);
+    return JSON.stringify(figures) === JSON.stringify(listed.figures) ? p : { ...p, games: p.games.map((x) => x === listed ? { ...x, figures } : x) };
+  }
   const result: Progress["games"][number]["result"] = s.result === "1/2-1/2" ? "drawn" : s.result === (s.person_colour === "white" ? "1-0" : "0-1") ? "won" : "lost";
   const rating = ratingAfter(p.rating, s.rating, result === "won" ? 1 : result === "drawn" ? 0.5 : 0);
   return {
@@ -825,7 +830,7 @@ async function newLesson(ctx: Ctx, o: { lesson?: LessonId; after?: LessonId; aga
   const state: ChessState = { version: 1, kind: "game", rating: at.rating, person_colour: at.colour, start_fen: new Chess(at.fen).fen(), status: "playing", moves: [], side_lines: [], hints: [], training: true, drill: at.drill };
   const g = await newRecord(ctx, `Chess lesson, ${today()}: ${lessonOf(lesson).name}`, "Chess lesson", state, "A chess lesson to play out", o.from);
   if (typeof g === "string") return g;
-  const kept = await progressOf(ctx, `The chess lesson ${lessonOf(lesson).name} was started`, (p) => ({ ...p, lessons: { ...lessonsIn(p), played: [...lessonsIn(p).played, { lesson, position: at.drill.position }].slice(-PLAYED_KEPT) } }));
+  const kept = await progressOf(ctx, `The chess lesson ${lessonOf(lesson).name} was started`, (p) => ({ ...p, lessons: withPlayed(lessonsIn(p), lesson, at.drill.position) }));
   return typeof kept === "string" ? kept : { g, progress: kept };
 }
 
@@ -1009,7 +1014,7 @@ const COACH_ACT = "It is a training game, so coach. Say in a sentence or two of 
   "Point at the squares you name with chess_point. Don't name the best move for the person's turn.";
 const LESSON_ACT = "It is a lesson, so coach towards lesson.goal. Say in a sentence what the person's last move did for the goal, from coaching and lesson.idea, and say so when it cost something. " +
   "Then say your own move in the first person. Never name a move for them to play unless they ask for a hint.";
-const LESSON_END_ACT = "The lesson is over. Say how it ended, from lesson.outcome: the moves they took and the fewest possible, when it gives them. When they didn't pass, say in a sentence what cost them, from the moves chess_game gives, and the idea again. " +
+const LESSON_END_ACT = "The lesson is over. Say how it ended, from lesson.outcome: the moves they took and the fewest possible, when it gives them. When it doesn't count, say in a sentence what cost them, from the moves chess_game gives, and the idea again. " +
   "Next and Again are on the card, so start nothing yourself. Don't review it with show_chess.";
 const LESSON_OFFER = " A move taken back means this try doesn't count: say so.";
 const DRAFT_ACT = "The person drafted a move in the training game and hasn't played it. Explain it from draft, in plain words: what the move does, its grade, what it costs and where it ranks among their legal moves. " +
@@ -1535,7 +1540,7 @@ const chessLesson = tool({
     "good when it loses 50 centipawns or less against the best, and wrong otherwise. accept says which counts as passed. " +
     "It saves the lesson in the person's private scope and shows the card. Read the answer with chess_game.",
   input: z.object({
-    topic: z.string().min(2).max(120).describe("The topic from the chess skill's topic map, such as Forks or The Italian Game."),
+    topic: z.string().min(2).max(120).describe("The topic, such as Forks. The chess skill's section 13 lists the topics that suit one move."),
     fen: z.string().min(20).max(100).describe("The lesson's position, as FEN. The side to move is the person's."),
     question: z.string().min(5).max(500).describe("The question the card shows, in plain words."),
     accept: z.enum(["best", "good"]).describe("best when only the engine's best move passes, good when a move within 50 centipawns of it passes too."),

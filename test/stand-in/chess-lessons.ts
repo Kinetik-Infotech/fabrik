@@ -69,13 +69,14 @@ async function setUp() {
   return await tokenOf(pat);
 }
 const token = await setUp();
-async function call(name: string, args: Record<string, unknown>): Promise<Any> {
+async function ask(method: string, params: Record<string, unknown>): Promise<Any> {
   const res = await handler!(new Request("http://127.0.0.1/fabrik-apps", { method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "X-Forwarded-Host": "abcdefghijklmnopqrst.supabase.co", "X-Forwarded-Proto": "https", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name, arguments: args } }) }));
+    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params }) }));
   const text = await res.text(), json = text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5)).join("") || text;
   return JSON.parse(json)?.result ?? { isError: true, content: [{ text }] };
 }
+const call = (name: string, args: Record<string, unknown>) => ask("tools/call", { name, arguments: args });
 const v = (r: Any): Any => r.structuredContent, textOf = (r: Any): string => r.content?.map((c: { text: string }) => c.text).join(" ") ?? "";
 const card = async (name: string, args: Record<string, unknown>) => {
   const r = await call("card_call", { card: "chess", name, arguments: { ...args, pass } });
@@ -149,13 +150,17 @@ const THROWN_AWAY: Ply[] = [
   ["e2e4", 30], ["e7e5", 30], ["g1f3", 30], ["b8c6", 30], ["f1c4", 10], ["f8c5", 10], ["e1g1", 10], ["g8f6", 10], ["d2d3", 10], ["d7d6", 10],
   ["c2c3", -10], ["a7a6", -10], ["c4b3", -10], ["c5a7", -10], ["h2h3", -40], ["e8g8", -40], ["b1d2", -40], ["c8e6", -40], ["f1e1", -40], ["d8d7", -40],
   ["d2f1", -100], ["f8e8", 520], ["f1g3", 120, "blunder"], ["h7h6", 120], ["f3h4", 120], ["d6d5", 120], ["h4f5", 100]];
+const STALEMATED: Ply[] = [
+  ["e2e3", 20], ["a7a5", 20], ["d1h5", 0], ["a8a6", 100], ["h5a5", 100], ["h7h5", 100], ["h2h4", 100], ["a6h6", 100], ["a5c7", 100], ["f7f6", 400],
+  ["c7d7", 400], ["e8f7", 500], ["d7b7", 500], ["d8d3", 900], ["b7b8", 900], ["d3h7", 1200], ["b8c8", 1200], ["f7g6", 1500]];
 const SHORT: Ply[] = [["d2d4", 20], ["d7d5", 20], ["d1d3", -40], ["g8f6", -40], ["c1f4", -40], ["e7e6", -40]];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const lessonIn = (p: Any, id: string) => p.lessons.find((l: Any) => l.lesson === id);
 const SHOW = Deno.env.get("SHOW_RUN") ? (n: string, x: unknown) => console.log(`## ${n}\n${typeof x === "string" ? x : JSON.stringify(x)}`) : () => {};
 
 try {
-  const { figuresOf, scheduled, outcomeOf } = await import("../../setup/functions/fabrik-apps/chess-lessons.ts");
+  const { assessmentOf, figuresOf, nextPosition, NO_LESSONS, outcomeOf, ownGames, scheduled, withLesson, withPlayed } = await import("../../setup/functions/fabrik-apps/chess-lessons.ts");
+  const { FIRST_PROGRESS, summaryOf, withRecommended } = await import("../../setup/functions/fabrik-apps/chess.ts");
   const positions = positionsOf(tables);
   check("chess-endings.ts is what make-endings.ts writes", Deno.readTextFileSync(ENDINGS_TS) === made(positions), ENDINGS_TS);
   check("the longest checkmates are 7 moves with two rooks, 10 with the queen and 16 with the rook",
@@ -240,7 +245,9 @@ try {
     if (n === 1) {
       const waited = v(await call("chess_wait", { game_id: at.game_id, after_ply: end.count - 1, seconds: 1 }));
       SHOW("waited", waited);
-      check("the agent is told how the lesson ended, its goal, its fewest moves, and not to review it", waited.lesson.outcome.passed && waited.lesson.fewest_moves === at.game.drill.least && /The lesson is over/.test(waited.act) && /Don't review it/.test(waited.act), waited);
+      check("after one of the three checkmates the agent is told it counts and how many the lesson needs, never that it is passed",
+        waited.lesson.outcome.counts === true && !("passed" in waited.lesson.outcome) && /so it counts\. The lesson is passed after 3 in a row\./.test(waited.lesson.outcome.said), waited.lesson);
+      check("the agent is told how the lesson ended, its goal, its fewest moves, and not to review it", waited.lesson.outcome.moves === done.moves && waited.lesson.fewest_moves === at.game.drill.least && /The lesson is over/.test(waited.act) && /Don't review it/.test(waited.act), waited);
       const again = await card("card_chess_poll", { game_id: at.game_id, since_ply: 0 });
       check("a lesson's end is counted once, however often it is read", v(again).status === "checkmate" && lessonIn(v(await call("chess_progress", {})), "rook-and-king").in_a_row === 1, again);
     }
@@ -297,6 +304,38 @@ try {
     same(days, [["2027-03-01", "2027-03-03"], ["2027-03-03", "2027-03-10"], ["2027-03-10", "2027-03-31"]]) && !st.due_at, { days, st });
   const missed = scheduled({ streak: 3, stage: 1, passed_at: "2027-03-01", last_at: "2027-03-01", due_at: "2027-03-03" }, "rook-and-king", false, "2027-03-03");
   check("a miss starts the count again and comes back the next day", same([missed.streak, missed.due_at, missed.passed_at], [0, "2027-03-04", "2027-03-01"]), missed);
+  const shownNew = await call("show_chess", { new_game: true }), drawnId = v(shownNew).game_id as string;
+  pass = shownNew._meta?.pass ?? pass;
+  for (const [i, [uci, score]] of STALEMATED.entries()) await play(drawnId, i + 1, uci, i % 2 ? "claude" : "person", { score_cp: score }, "a2a3");
+  const bareSave = v(await card("card_chess_save", { game_id: drawnId, move: { ply: 19, uci: "c8e6" }, moved_ms_ago: 0 }));
+  const scoredSave = await card("card_chess_save", { game_id: drawnId, move: { ply: 19, uci: "c8e6", score_cp: 0, lines: [], mark: "blunder" }, kept: true });
+  const judged = v(await call("chess_progress", { assess: true })).assessment, thrown = judged.cost_most.find((g: Any) => g.game_id === drawnId);
+  SHOW("a last move scored after it was saved", { bareSave, scoredSave: v(scoredSave), judged });
+  check("a last move that throws a won game away is in the assessment, though its score is saved after the game ends",
+    bareSave.status === "stalemate" && judged.finishing.drawn === 1 && same([thrown?.blunders_at_ply, thrown?.won_position_at_ply], [[19], 14]) && thrown.pawns_lost >= 10, { bareSave, judged });
+
+  const versions = async () => (await sql`select count(*)::int as n from fabrik.record_version where record_id = ${kept.record_id}::uuid`)[0].n as number, savedSoFar = await versions();
+  await card("card_chess_save", { game_id: drawnId, move: { ply: 19, uci: "c8e6", score_cp: 0, lines: [], mark: "blunder" }, kept: true });
+  check("a game's end read again with the same scores saves no new chess progress", await versions() === savedSoFar, { savedSoFar, now: await versions() });
+
+  const won = { finishing: { ply: 22, moves: 3, won: false } } as Any, wonId = crypto.randomUUID(), positionsOfRook = ENDINGS["rook-and-king"].slice(0, 20).map(([fen]) => fen);
+  let practised = withLesson(withPlayed(NO_LESSONS, "own-games", wonId), crypto.randomUUID(), { lesson: "own-games", position: wonId, outcome: { passed: true, moves: 3, why: "won" } }, "2027-03-01");
+  for (const fen of positionsOfRook) practised = withPlayed(practised, "rook-and-king", fen);
+  for (const [fen] of ENDINGS["queen-and-king"]) practised = withPlayed(practised, "queen-and-king", fen);
+  const drawn = Array.from({ length: 150 }, (_, i) => nextPosition("rook-and-king", practised, i / 150)!.fen);
+  check("practice at one lesson never brings back another lesson's last 20 positions, or the person's own game already won",
+    !drawn.some((fen) => positionsOfRook.includes(fen)) && !ownGames([{ game_id: wonId, date: "2027-03-01", result: "lost", figures: won }], practised).length, { repeats: drawn.filter((fen) => positionsOfRook.includes(fen)).length, kept: practised.played.length });
+
+  const listed = (figures: Any) => ({ game_id: crypto.randomUUID(), date: "2027-03-01", result: "lost" as const, opponent: 800, rating_after: 800, figures });
+  const manyUnscored = { ...FIRST_PROGRESS, games: [...Array.from({ length: 3 }, () => listed(ended)), ...Array.from({ length: 20 }, () => listed(null))] };
+  const noGame = withRecommended(manyUnscored, [{ lesson: "rook-and-king", reason: "A good first checkmate to learn." }]);
+  check("when the assessment says there are too few games, a lesson is recommended without a game", assessmentOf(manyUnscored.games).too_few === true && typeof noGame !== "string", noGame);
+
+  const tools = (await ask("tools/list", {})).tools, topic = tools.find((t: Any) => t.name === "chess_lesson").inputSchema.properties.topic.description;
+  const skill = Deno.readTextFileSync(new URL("../../setup/skills/chess/SKILL.md", import.meta.url)), section = /section (\d+)/.exec(topic)?.[1];
+  check("chess_lesson's topic names the skill's section that lists the topics", !!section && (skill.split(`\n## ${section}. `)[1] ?? "").split("\n## ")[0].includes("The topics that suit one move"), topic);
+  const oneMove = summaryOf({ status: "resigned", person_colour: "white", moves: [{ ply: 1, uci: "a1a2", by: "person" }], side_lines: [], hints: [], drill: { lesson: "rook-and-king", position: "x", least: 9, outcome: { passed: false, moves: 1, why: "stopped" } } } as Any);
+  check("a lesson stopped after one move says one move", oneMove.endsWith("They made 1 move."), oneMove);
   check("a lesson that ends in stalemate isn't passed", outcomeOf({ status: "stalemate", result: "1/2-1/2", person_colour: "white", moves: [], side_lines: [], hints: [], drill: { lesson: "queen-and-king", position: "x", least: 5 } } as Any).why === "drawn", null);
 } finally {
   Date.now = realNow;

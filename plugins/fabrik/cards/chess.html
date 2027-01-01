@@ -196,7 +196,7 @@
 @container (max-width: 499px) {
   .cb-acts .fk-btn { padding: 0 6px; }
   .cb-acts .cb-fallen { width: 28px; height: 28px; }
-  .cb-acts .fk-btn span:not(.cb-fallen) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cb-acts:has(> :nth-child(3)) .fk-btn span:not(.cb-fallen) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .cb-acts .fk-btn .fk-ic.small { width: 24px; height: 24px; }
 }
 .cb-acts:empty { display: none; }

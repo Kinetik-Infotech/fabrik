@@ -111,12 +111,12 @@ export function assessmentOf(games: Counted[]) {
   };
 }
 
-export const REASON_LONGEST = 200, RECOMMENDED_MOST = 3, PLAYED_KEPT = 60, COUNTED_KEPT = 60;
+export const REASON_LONGEST = 200, RECOMMENDED_MOST = 3, PLAYED_KEPT = 50, COUNTED_KEPT = 60;
 const recommended = z.object({ lesson: z.enum(LESSON_IDS), reason: z.string().min(5).max(REASON_LONGEST), game_id: z.string().uuid().optional() });
 export const storedLessons = z.object({
   assessed_at: z.string().max(40).optional(), recommended: z.array(recommended).max(RECOMMENDED_MOST),
   state: z.partialRecord(z.enum(LESSON_IDS), z.object({ streak: count, stage: count, passed_at: day.optional(), last_at: day, due_at: day.optional() })),
-  played: z.array(z.object({ lesson: z.enum(LESSON_IDS), position: z.string().max(100), won: z.boolean().optional() })).max(PLAYED_KEPT),
+  played: z.array(z.object({ lesson: z.enum(LESSON_IDS), position: z.string().max(100), won: z.boolean().optional() })).max(PLAYED_KEPT * LESSONS.length),
   counted: z.array(z.string().uuid()).max(COUNTED_KEPT),
 });
 export type Lessons = z.infer<typeof storedLessons>;
@@ -135,6 +135,10 @@ export function scheduled(was: LessonState | undefined, lesson: LessonId, passed
   return { ...now, streak, stage: now.stage + 1, passed_at: now.passed_at ?? today, last_at: today, ...(days ? { due_at: daysOn(today, days) } : {}) };
 }
 
+export const withPlayed = (l: Lessons, lesson: LessonId, position: string): Lessons => {
+  const played = [...l.played, { lesson, position }], kept = new Set(played.filter((p) => p.lesson === lesson).slice(-PLAYED_KEPT));
+  return { ...l, played: played.filter((p) => p.lesson !== lesson || kept.has(p)) };
+};
 export function withLesson(l: Lessons, recordId: string, d: Drill, today: string): Lessons {
   if (!d.outcome || l.counted.includes(recordId)) return l;
   const state = scheduled(l.state[d.lesson], d.lesson, d.outcome.passed, today), done = !!state.passed_at;
@@ -176,15 +180,17 @@ export function nextLesson(games: Counted[], l: Lessons, today: string, after?: 
   return (recommended.find((x) => x.lesson !== after) ?? can.find((x) => x.due && x.lesson !== after) ?? can.find((x) => !x.passed && x.lesson !== after) ?? can.find((x) => x.lesson !== after) ?? can[0]).lesson;
 }
 
-const ENDED: Record<Outcome["why"], string> = {
-  won: "They passed it.", slow: "They won, but took more moves than the lesson allows, so it doesn't count.", helped: "They won with a hint, a move taken back or draft mode, so it doesn't count.",
+const ENDED: Record<Exclude<Outcome["why"], "won">, string> = {
+  slow: "They won, but took more moves than the lesson allows, so it doesn't count.", helped: "They won with a hint, a move taken back or draft mode, so it doesn't count.",
   lost: "They lost it.", drawn: "It ended in a draw, so it doesn't count.", stopped: "They stopped the lesson.",
 };
+const endSaid = (why: Outcome["why"], wins: number) => why !== "won" ? ENDED[why]
+  : wins > 1 ? `They gave checkmate within the lesson's moves, so it counts. The lesson is passed after ${wins} in a row.` : "They won it, so the lesson is passed.";
 export function drillView(s: ChessState) {
   const d = s.drill!, l = lessonOf(d.lesson);
   return {
     lesson: d.lesson, name: l.name, goal: d.least === undefined ? `${l.goal}.` : `${l.goal} in ${movesAllowed(d.least)} moves or fewer, with no hint and no move taken back, ${l.wins} times in a row.`,
     idea: l.teaches, moves_made: personMoves(s), ...(d.least === undefined ? {} : { fewest_moves: d.least, moves_allowed: movesAllowed(d.least) }),
-    ...(d.outcome ? { outcome: { ...d.outcome, said: ENDED[d.outcome.why] } } : {}),
+    ...(d.outcome ? { outcome: { counts: d.outcome.passed, moves: d.outcome.moves, why: d.outcome.why, said: endSaid(d.outcome.why, l.wins) } } : {}),
   };
 }

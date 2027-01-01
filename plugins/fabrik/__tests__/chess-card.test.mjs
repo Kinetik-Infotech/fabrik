@@ -1198,6 +1198,14 @@ test("once Claude has assessed a finished game, the real card shows a button wit
   assert.deepEqual(ran, { before: [], row: ["Two rooks, main"], sent: ["card_chess_lesson", "two-rooks"], asks: [] });
 });
 
+test("on a phone's width the real card names the recommended lesson, Next and Again on their buttons, and keeps three buttons in play to their icons", { skip: !BROWSER }, async () => {
+  const over = { ...inPlay(), status: "resigned", result: "0-1" }, ended = rookLesson({ status: "checkmate", result: "1-0", start_fen: "7k/5K2/7R/8/8/8/8/8 b - - 0 1", drill: { ...rookLesson().drill, outcome: { passed: true, moves: 15, why: "won" } } });
+  const shown = `document.body.style.width = "375px"; when(function () { return row().length; }, function () { done([].slice.call(document.querySelectorAll("#cb-acts button")).map(function (b) {
+    var s = b.querySelector("span:not(.cb-fallen)"), r = s.getBoundingClientRect(), w = b.getBoundingClientRect(); return [s.textContent.trim(), r.width > 20 && r.left >= w.left && r.right <= w.right]; })); });`;
+  const ran = await Promise.all([lessonCard(over, shown, { polled: { recommended: [{ lesson: "queen-and-king", name: "Queen and king", reason: "You were a queen up." }] } }), lessonCard(ended, shown), lessonCard(rookLesson(), shown)]);
+  assert.deepEqual(ran, [[["Queen and king", true]], [["Next", true], ["Again", true]], [["Hint", false], ["Redo move", false], ["Resign", false]]]);
+});
+
 test("Next lesson in a lesson of one move sets the next lesson up on the real card, and sends nothing to the chat", { skip: !BROWSER }, async () => {
   const one = { ...inPlay(), kind: "lesson", moves: [], lesson: { topic: "Forks", question: "White to move.", accept: "best" } };
   const ran = await lessonCard(one, `button("Next lesson").click(); when(function () { return calls.length; }, function () { done({ sent: calls[0][0], asks: asks }); });`);

@@ -220,7 +220,7 @@ The person starts a lesson themselves. Lessons in the card's menu lists them. Af
   1. At the start, gives the goal and the idea, in two or three sentences of its own. It names no move.
   2. After each move, says in a sentence what the person's move did for the goal, then says its own move. `lesson` gives the goal, the idea and the moves made so far.
   3. Names a move for the person to play only when they ask for a hint. It then says that this try no longer counts.
-  4. At the end, says how it went, from `lesson.outcome`: the person's moves beside the fewest possible. When it wasn't passed, it says in a sentence what cost them, from the moves `chess_game` gives.
+  4. At the end, says how it went, from `lesson.outcome`: the person's moves beside the fewest possible. `counts` says whether it counts towards passing the lesson. When it doesn't, the agent says in a sentence what cost them, from the moves `chess_game` gives.
 - **Evidence:** the lesson's record, and `lessons` in `chess_progress`.
 
 The agent doesn't review a lesson with `show_chess`, and saves no notes from one. Next and Again on the card set up another position, or the same one again. Back to my game, in the card's menu, opens the person's game.
