@@ -5,7 +5,7 @@ import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { aboutOf, update } from "../cli/update.mjs";
+import { aboutOf, update as updateWith } from "../cli/update.mjs";
 import { writeActorFile } from "../cli/lib/actor-file.mjs";
 import { functionHash, PROJECT_FILE, SETUP_FOLDER } from "../cli/owner-setup.mjs";
 import { startManagementApi } from "./stand-in-management-api.mjs";
@@ -13,6 +13,8 @@ import { COMPUTE_STOP } from "../cli/management.mjs";
 
 const REF = "abcdefghijklmnopqrst";
 const TOKEN = "sbp_madeup0000token1111for2222tests";
+const NEWEST = { installed: "1.0.0", newest: "1.0.0", behind: false };
+const update = (argv, folder, call, options = {}) => updateWith(argv, folder, call, { plugin: async () => NEWEST, ...options });
 const noToken = async () => { throw new Error("asked for a token"); };
 
 const build = await import(pathToFileURL(join(SETUP_FOLDER, "build.mjs")).href);

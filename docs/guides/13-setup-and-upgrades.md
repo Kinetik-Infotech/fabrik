@@ -2,10 +2,18 @@
 
 # Updates, and running setup again
 
-<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look; update fails; can't update; address may belong to somebody else -->
+<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look; update fails; can't update; is fabrik up to date; old plugin; address may belong to somebody else -->
 
 
-fabrik updates on one approval. A new release reaches your computer when Claude starts. When you next open a Code session in your `fabrik` folder, Claude says what the update brings and asks whether to update. Approve it, and Claude brings your project up to the new release. It applies fabrik's database upgrades and deploys fabrik's hosted functions that changed, then tells you what's new.
+fabrik updates on one approval. A new release reaches your computer as the fabrik plugin, usually when Claude starts. When you next open a Code session in your `fabrik` folder, Claude says what the update brings and asks whether to update. Approve it, and Claude brings your project up to the new release. It applies fabrik's database upgrades and deploys fabrik's hosted functions that changed, then tells you what's new.
+
+## How Claude checks for an update
+
+Claude checks two things. It compares the fabrik plugin on your computer with the newest release on GitHub, and your project with the plugin. It says fabrik is up to date only when both are current.
+
+When the plugin is behind, Claude gives you its version and the newest one. Your one approval covers both parts. Claude updates the plugin first, then brings your project up from the new plugin's files. It works the same on a Mac, Windows and Linux. Restart Claude afterwards, so your computer uses the new plugin.
+
+When your computer can't reach GitHub, Claude can't tell whether a newer release is out, and says so. Connect to the internet, and ask again.
 
 ## What the update needs
 
@@ -31,7 +39,7 @@ Any administrator can update fabrik from their own `fabrik` folder. Add them as 
 
 Their first update deploys each of fabrik's hosted functions once, since nothing was deployed from that folder before. fabrik offers it only when your project lacks a database upgrade or the newest card pages and guides. Until then, they can ask for it. It needs a Supabase token, or a Supabase CLI login, from an account with access to your project, as "What the update needs" says. Invite them to your Supabase organization first. Later updates deploy only what changed.
 
-When the fabrik plugin on a computer is older than your project, an update there stops and asks for the plugin to be updated first. An older plugin's functions would replace the newer ones your project runs. This holds in every administrator's folder, yours too.
+The fabrik plugin on a computer may be older than the newest release, or older than your project. Nothing in your project then changes until the plugin is updated. An older plugin's functions would replace the newer ones your project runs. This holds in every administrator's folder, yours too.
 
 ## Updates when Claude starts
 
@@ -44,7 +52,7 @@ claude plugin update fabrik@fabrik
 
 ## When Claude Code refuses the update
 
-fabrik's code on GitHub was replaced on 23 December 2026, at the same address, `github.com/Kinetik-Infotech/fabrik`. If you installed fabrik before then, Claude Code refuses to update it, and says "this GitHub address may belong to somebody else now". The address is still fabrik's. Your installed fabrik keeps working, but gets no updates until you do this once.
+fabrik's code on GitHub was replaced on 23 December 2026, at the same address, `github.com/Kinetik-Infotech/fabrik`. If you installed fabrik before then, Claude Code refuses to update it, and says "this GitHub address may belong to somebody else now". The address is still fabrik's. Your installed fabrik keeps working, but gets no updates until you do this once. When Claude meets this during an update, it stops before changing your project, and gives you these commands to run.
 
 On a Mac or Linux, run this in a terminal:
 

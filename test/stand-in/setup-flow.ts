@@ -176,6 +176,7 @@ const server = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen() {} }, asy
   const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer /, "");
   try {
     if (path.startsWith("/v1/")) return await managementApi(req, url);
+    if (path === "/newest-release/plugin.json") return json(JSON.parse(await Deno.readTextFile(`${REPO}/plugins/fabrik/.claude-plugin/plugin.json`)));
     const slug = path.match(/^\/functions\/v1\/([a-z-]+)/)?.[1];
     if (owning && slug) {
       const fn = mgmt.functions.get(slug);
@@ -640,7 +641,7 @@ else if (args.slice(0, 2).join(" ") === "pages deploy") { s.deployed = args[2]; 
 else { console.error("unexpected: " + cmd); process.exit(9); }
 `);
   const ownerEnvironment = { HOME: ownerHome, USERPROFILE: ownerHome, PATH: `${ownerBin}:${Deno.env.get("PATH")}`,
-    FABRIK_TEST_MANAGEMENT_API: PROJECT_URL, FABRIK_TEST_HEALTH_WAIT_MS: "1500", FABRIK_TEST_WRANGLER: `${ownerBin}/wrangler.mjs` };
+    FABRIK_TEST_MANAGEMENT_API: PROJECT_URL, FABRIK_TEST_NEWEST_RELEASE: `${PROJECT_URL}/newest-release/plugin.json`, FABRIK_TEST_HEALTH_WAIT_MS: "1500", FABRIK_TEST_WRANGLER: `${ownerBin}/wrangler.mjs` };
   await Deno.mkdir(ownerHome, { recursive: true });
   const OWNER_COMMAND = ["node", FABRIK, "setup", "--owner", "--folder", ownerFolder];
   const ownerOutputs: string[] = [];

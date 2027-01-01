@@ -9,6 +9,7 @@ import { API, apiBase, askHidden as terminalHidden, COMPUTE_STOP, computeCheck, 
 import { cliDeploy, cliFor, cliList } from "./lib/supabase-cli.mjs";
 import { forgetToken, keepToken, keptToken, keeper } from "./lib/keychain.mjs";
 import { TOKEN_PAGE } from "./connector-settings.mjs";
+import { pluginBehind, pluginState, UPDATE_PLUGIN } from "./lib/newest-release.mjs";
 
 export const UPDATE_USAGE = `Usage: node fabrik.mjs update --check
        node fabrik.mjs update --apply
@@ -81,7 +82,7 @@ export function contentOf(setup = SETUP_FOLDER) {
 
 const newerContent = (bundle, stored) => bundle?.signature && bundle.serial > (stored ?? 0) ? bundle.serial : null;
 
-export async function update(argv, folder, call, { setup = SETUP_FOLDER, askHidden = terminalHidden, say = () => {}, base = apiBase(), env = process.env, cli, keys } = {}) {
+export async function update(argv, folder, call, { setup = SETUP_FOLDER, askHidden = terminalHidden, say = () => {}, base = apiBase(), env = process.env, cli, keys, plugin = pluginState } = {}) {
   const [flag, ...rest] = argv;
   if (rest.length || !["--check", "--apply", "--forget"].includes(flag)) return { ok: false, problem: UPDATE_USAGE };
   const where = resolve(folder);
@@ -93,7 +94,10 @@ export async function update(argv, folder, call, { setup = SETUP_FOLDER, askHidd
   try {
     if (flag === "--forget") return await forget(project, keys);
     if (windowsLineEndings(setup)) return { ok: false, problem: lineEndings(setup) };
-    return await (flag === "--check" ? check(where, project, call, setup) : apply(where, project, call, setup, { askHidden, say, base, cli, keys }));
+    const installed = await plugin();
+    if (flag === "--check") return await check(where, project, call, setup, installed);
+    if (installed.behind) return { ok: false, deployed: [], applied: [], plugin: installed, problem: pluginBehind(installed) };
+    return { ...await apply(where, project, call, setup, { askHidden, say, base, cli, keys }), plugin: installed };
   }
   catch (err) { return { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
 }
@@ -121,7 +125,7 @@ export function olderThanProject(ledgers, stored, setup = SETUP_FOLDER) {
   const bundle = contentOf(setup);
   if (!ahead.length && !(stored !== null && bundle && stored > bundle.serial)) return null;
   return `Your fabrik project is newer than the fabrik plugin on this computer${ahead.length ? `: it holds ${ahead.join(", ")}, which this plugin doesn't` : ""}. `
-    + "Update the plugin first, with claude plugin update fabrik@fabrik, then run this again.";
+    + UPDATE_PLUGIN;
 }
 
 function keysFor(cmd) {
@@ -138,7 +142,8 @@ export const COMPUTE_UNREAD = "fabrik could not read the project's compute size,
   + "An upgrade that builds a search index stops part way on Nano compute. If it stops, check in Supabase that the project is on Micro compute or larger, "
   + "under Project Settings, Compute and Disk, and run this again.";
 
-async function check(where, project, call, setup) {
+async function check(where, project, call, setup, plugin) {
+  if (plugin.behind) return { ok: true, behind: true, current: false, plugin, first: project.first, ledgers: null, upgrades: null, unsigned: [], functions: null, content: null };
   const { ledgers, content: stored } = await listOf(call);
   const older = olderThanProject(ledgers, stored, setup);
   if (older) return { ok: false, problem: older };
@@ -147,11 +152,17 @@ async function check(where, project, call, setup) {
   const bundle = contentOf(setup);
   const unsigned = [...SERIES.flatMap(({ series }) => upgradesOf(series, setup).unsigned), ...(bundle && !bundle.signature ? ["content.json"] : [])];
   const content = newerContent(bundle, stored);
+  const behind = (!project.first && functions.length > 0) || (upgrades?.length ?? 1) > 0 || content !== null;
   return {
-    ok: true, behind: (!project.first && functions.length > 0) || (upgrades?.length ?? 1) > 0 || content !== null, first: project.first, ledgers,
+    ok: true, behind, current: !behind && plugin.newest !== null, plugin, first: project.first, ledgers,
     upgrades: upgrades?.map(u => ({ series: u.series, id: u.id, about: u.about })) ?? null, unsigned,
     functions: functions.map(f => f.name), content,
   };
+}
+
+export function updatedWords({ deployed, applied, content, plugin }) {
+  const nothing = deployed.length || applied.length || content ? "" : " Nothing needed changing.";
+  return plugin.newest === null ? `Your project matches the fabrik plugin on this computer, ${plugin.installed}.${nothing} ${plugin.problem}` : `fabrik is up to date.${nothing}`;
 }
 
 async function sendContent(call, setup) {
