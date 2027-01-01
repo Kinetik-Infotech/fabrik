@@ -9,6 +9,7 @@ grant authenticator to postgres with admin option, inherit false, set false;
 grant set on parameter pgrst.db_schemas to postgres;
 grant anon, authenticated, service_role to postgres;
 grant supabase_storage_admin to postgres with inherit true, set false;
+grant pg_monitor to postgres;
 grant create on database fabrik to postgres;
 
 create schema auth;
@@ -108,8 +109,11 @@ create table cron.job (jobid bigserial primary key, jobname text unique, schedul
 create function cron.schedule(job_name text, schedule text, command text) returns bigint
 language sql as $$ insert into cron.job(jobname, schedule, command) values (job_name, schedule, command)
  on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command returning jobid $$;
+create table cron.job_run_details (jobid bigint, runid bigserial primary key, job_pid integer, database text, username text, command text, status text,
+ return_message text, start_time timestamptz, end_time timestamptz);
 grant usage on schema cron to postgres;
 grant all on cron.job, cron.job_jobid_seq to postgres;
+grant select on cron.job_run_details to postgres;
 create function cron.unschedule(job_name text) returns boolean
 language sql as $$ with gone as (delete from cron.job where jobname = job_name returning 1) select exists(select 1 from gone) $$;
 grant execute on function cron.schedule(text, text, text), cron.unschedule(text) to postgres;

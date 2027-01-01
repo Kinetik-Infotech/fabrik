@@ -27,6 +27,7 @@ export const FUNCTIONS: Readonly<Record<string, FunctionKind>> = Object.freeze({
   fabrik_waiting_jobs: "read",
   fabrik_work_status: "read",
   fabrik_database_summary: "read",
+  fabrik_project_health: "read",
   fabrik_find_entities: "read",
   fabrik_get_entity: "read",
   fabrik_get_same_as: "read",
