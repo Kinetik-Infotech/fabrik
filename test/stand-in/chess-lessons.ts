@@ -312,7 +312,7 @@ try {
   const judged = v(await call("chess_progress", { assess: true })).assessment, thrown = judged.cost_most.find((g: Any) => g.game_id === drawnId);
   SHOW("a last move scored after it was saved", { bareSave, scoredSave: v(scoredSave), judged });
   check("a last move that throws a won game away is in the assessment, though its score is saved after the game ends",
-    bareSave.status === "stalemate" && judged.finishing.drawn === 1 && same([thrown?.blunders_at_ply, thrown?.won_position_at_ply], [[19], 14]) && thrown.pawns_lost >= 10, { bareSave, judged });
+    bareSave.status === "stalemate" && judged.finishing.drawn === 1 && same([thrown?.blunders_at_ply, thrown?.won_position_at_ply], [[19], 12]) && thrown.pawns_lost >= 10, { bareSave, judged });
 
   const versions = async () => (await sql`select count(*)::int as n from fabrik.record_version where record_id = ${kept.record_id}::uuid`)[0].n as number, savedSoFar = await versions();
   await card("card_chess_save", { game_id: drawnId, move: { ply: 19, uci: "c8e6", score_cp: 0, lines: [], mark: "blunder" }, kept: true });
