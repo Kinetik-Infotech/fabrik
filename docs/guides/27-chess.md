@@ -24,13 +24,13 @@ In a game with a clock, Claude takes time over its moves too, up to about a minu
 
 ### Training games
 
-Ask for a training game, such as "Let's play a training game", or turn on Training in the card's menu, at its top right. Press Start in the New game box that opens. A training game has no clock, and it doesn't count towards your rating or your games won and lost.
+Ask for a training game, such as "Let's play a training game", or turn on Training in the card's menu, at its top right. New game opens with Training set, and Start begins it. A training game has no clock, and it doesn't count towards your rating or your games won and lost.
 
 Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude tells you before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
 
 ### Draft mode
 
-In a training game, turn on Draft in the card's menu, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft opens the New game box, and Start begins a training game in draft mode.
+In a training game, turn on Draft in the card's menu, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft opens New game, and Start begins a training game in draft mode.
 
 While draft mode is on, a box for your draft takes the place of the list of moves. It also shows the last move played. The list, with Explain beside each marked move, comes back when you turn draft mode off or the game ends.
 
@@ -98,7 +98,7 @@ Claude also gives you one thing to practise.
 
 Choose Review the game in the game card's menu to see small boards there. They cover the move where the game turned and each move the card marked.
 
-Choose New game in the menu to start another game. A box opens with the level, Training and Draft, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
+Choose New game in the menu to start another game. It first shows the level, Training and Draft, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
 Training starts a training game at once. In a lesson, Back to my game opens the game you have in play, or a new one.
 
