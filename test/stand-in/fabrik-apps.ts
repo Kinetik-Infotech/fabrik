@@ -3066,6 +3066,19 @@ try {
     calDescribed.includes("in place of a calendar connector's own list or search tools") && connector.INSTRUCTIONS.includes("call calendar") && connector.INSTRUCTIONS.includes("never a calendar connector"),
     calDescribed);
 
+  {
+    const copy = (uid: string, source: string, more: Record<string, unknown> = {}) => ({ uid, summary: "Trade show", dtstart: "2030-03-04T09:00", dtend: "2030-03-04T10:00", tzid: "Europe/London", imported_from: source, ...more });
+    const put = await rpc(ownerToken, "fabrik_events_import", { p_calendar: "My calendar", p_events: [copy("show-home@harbour.test", "calendar_home", { location: "Hall 1" }),
+      copy("show-office@harbour.test", "calendar_office"), copy("show-office-2@harbour.test", "calendar_office")], p_preview: false, p_first: false });
+    const madeThere = await tool(ownerToken, "event_create", { summary: "Trade show", start: "2030-03-04T09:00", end: "2030-03-04T10:00", tzid: "Europe/London" });
+    const drawn = await tool(ownerToken, "calendar", { from: "2030-03-04", to: "2030-03-05" });
+    const shown = ((drawn?.structuredContent?.events ?? []) as any[]).map((e) => ({ made_here: String(e.uid).endsWith("@fabrik"), place: e.location ?? null }));
+    check("the calendar tool gives an event two connectors copied into one calendar once, with the place either copy holds, and beside it a second event of one copy and one a person made there",
+      put?.added === 3 && ok(madeThere) && shown.length === 3 && shown.filter((e) => e.made_here).length === 1
+        && JSON.stringify(shown.filter((e) => !e.made_here).map((e) => e.place).sort()) === JSON.stringify(["Hall 1", null].sort()) && shown.find((e) => e.made_here)?.place === null,
+      { put, shown, drawn: drawn?.structuredContent ?? drawn });
+  }
+
   const ap: Record<string, unknown> = {};
   const people = await import(new URL("../../setup/functions/fabrik-apps/people.ts", import.meta.url).href);
   ap.template = await rpc(ownerToken, "fabrik_save_access_template", { p_code: "stand_in_staff", p_description: "Stand-in staff", p_authority_class: "restricted",

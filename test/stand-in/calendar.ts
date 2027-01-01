@@ -570,7 +570,7 @@ try {
     const answer = async (uid: string, at: string | null, partstat: string, sequence: number, stamp: string, box = "orders@bakery.example", email = "cleo@customer.example") =>
       (await sql`select fabrik_private.calendar_reply(${uid}, ${at}::timestamptz, ${email}, ${partstat}, ${box}, ${sequence}, ${stamp}::timestamptz) as n`)[0].n as number;
     const marks = async (uid: string, from: string, to: string) => (await week(ann, from, to)).occurrences.filter((o) => o.uid === uid)
-      .map((o) => o.attendees.find((p) => p.email === cleo.email)?.partstat ?? "NEEDS-ACTION");
+      .map((o) => o.attendees.find((p) => p.email === cleo.email)?.partstat);
     const weekly = await made({ summary: "Weekly tasting", dtstart: "2027-02-01T15:00", dtend: "2027-02-01T16:00", rrule: "FREQ=WEEKLY;COUNT=4", organizer, attendees: [cleo] });
     const tastings = () => marks(weekly, "2027-02-01", "2027-03-01");
     const taken = { other: await answer(weekly, null, "ACCEPTED", 0, "2026-12-01T10:00:00Z", "someone@elsewhere.example"),
@@ -675,6 +675,18 @@ try {
     const ownFeedOffs = (await sql`select count(*)::int as n from fabrik_private.calendar_change g join fabrik.calendar c using (calendar_id) where c.imported_from = 'calendar_fairs' and g.change = 'feed_off'`)[0].n;
     await sql`update fabrik.calendar set feed_token_hash = ${ownFeedOn.hash}, feed_by = ${ownFeedOn.by}::uuid where imported_from = 'calendar_fairs'`;
     const ownFeedHidden = (await sql`select fabrik_private.calendar_feed_read(${ownFeedOn.hash}) as r`)[0].r;
+    const dot = crypto.randomUUID();
+    await sql`insert into auth.users(id, email) values (${dot}, 'dot@bakery.example')`;
+    const [{ d }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${dot}::uuid, 'Dot Baker', 'human', null, 'restricted', false) as d`;
+    await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${d}::uuid, (select scope_id from fabrik.scope where code='systems_fairs'),
+      array['activity','decision','evidence','model'], null::uuid, array['read'], null::timestamptz, 'Calendar stand-in')`;
+    const dotReads = (await as(dot, "fabrik_calendars", [])).calendars.find((c: any) => c.imported_from === "calendar_fairs");
+    const feedRefused = async (user: string, on: boolean) => { try { return JSON.stringify(await as(user, "fabrik_calendar_feed", ["fairs", on])); } catch (err) { return (err as Error).message; } };
+    const ownFeedReader = [await feedRefused(dot, false), await feedRefused(dot, true), await feedRefused(admin, true)];
+    const ownFeedStill = await ownFeedRow();
+    check("while a feed is kept, a person who only reads its calendar can't turn the calendar's own feed off, and no one turns it on",
+      dotReads?.feed === true && /an administrator or the person who turned its own feed on turns it off/.test(ownFeedReader[0]) && ownFeedReader.slice(1).every((r) => /copy of a calendar feed/.test(r))
+        && ownFeedStill?.hash === ownFeedOn.hash, { dotReads, ownFeedReader, ownFeedStill });
     const ownFeedOff = await as(ann, "fabrik_calendar_feed", ["fairs", false]);
     const ownFeedCleared = await ownFeedRow();
     await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;

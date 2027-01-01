@@ -595,7 +595,7 @@ try {
   const answerFile = (partstat: string, ago: number) => ({ type: "text", subtype: "calendar", filename: "reply.ics", body: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Stand-in//EN", "METHOD:REPLY", "BEGIN:VEVENT",
     `UID:${invited.event.uid}`, `DTSTAMP:${new Date(Date.now() - ago).toISOString().replace(/[-:]|\.\d+/g, "")}`, "SEQUENCE:0", `ORGANIZER:mailto:${USER}`, `ATTENDEE;PARTSTAT=${partstat}:mailto:ann@example.com`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n") });
   await sql`update fabrik_private.mailbox set address = ${USER} where name = 'harbour'`;
-  const answer = async () => (await sql`select attendees->0->>'partstat' as p from fabrik.calendar_event where uid = ${invited.event.uid}`)[0].p ?? "NEEDS-ACTION";
+  const answer = async () => (await sql`select attendees->0->>'partstat' as p from fabrik.calendar_event where uid = ${invited.event.uid}`)[0].p;
   INBOX.messages.push({ ...message(20, "2026-12-01", "Declined: Tasting"), date: today, attachments: [answerFile("DECLINED", 60_000)] });
   INBOX.messages.push({ ...message(21, "2026-12-01", "Declined: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=none header.from=example.com"], attachments: [answerFile("DECLINED", 50_000)] });
   INBOX.messages.push({ ...message(22, "2026-12-01", "Declined: Tasting"), date: today, headers: ["Authentication-Results: mx.harbour.test; spf=pass; dkim=pass; dmarc=pass header.from=elsewhere.test"], attachments: [answerFile("DECLINED", 45_000)] });

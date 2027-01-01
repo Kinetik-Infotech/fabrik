@@ -180,7 +180,7 @@ export type Invitation = { method: "REQUEST" | "CANCEL"; name: string; events: S
 export const MOST_CHANGED = 50;
 const HASHED_AT = "2000-01-01T00:00:00Z";
 
-export function invitationFor(held: { calendar: { name: string }; events: StoredEvent[] }, own: string, inv: Invited): Invitation | { problem: string } {
+export function invitationFor(held: { calendar: { name: string }; events: StoredEvent[] }, own: string, inv: Invited, shown: (s: string) => string): Invitation | { problem: string } {
   const method = inv.method === "cancel" ? "CANCEL" : "REQUEST";
   const series = held.events.find((e) => e.recurrence_id === null);
   let events = held.events.map((e) => e.recurrence_id === null ? e : { ...e, recurrence_local: originalAt(e, series) });
@@ -194,7 +194,7 @@ export function invitationFor(held: { calendar: { name: string }; events: Stored
   const main = events.find((e) => e.recurrence_id === null) ?? events[0], changed = events.filter((e) => e !== main);
   if (changed.length > MOST_CHANGED) return { problem: `The event has ${changed.length} occurrences changed or cancelled on their own, over the ${MOST_CHANGED} one invitation takes. Send each on its own, with its recurrence_id.` };
   const organizer = events.map((e) => (e.organizer?.email ?? "no address").toLowerCase()).find((x) => x !== own.toLowerCase());
-  if (organizer) return { problem: `The event is called by ${organizer.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 320)}, not this mailbox's ${own}. Change who calls it, its organizer, in the calendar first.` };
+  if (organizer) return { problem: `The event is called by ${shown(organizer)}, not this mailbox's ${own}. Change who calls it, its organizer, in the calendar first.` };
   if (method === "CANCEL" && main.status !== "cancelled") return { problem: "The event is still on. Cancel it in the calendar first, then tell the people in it." };
   if (method === "REQUEST" && main.status === "cancelled") return { problem: "The event is cancelled. Give method cancel to tell the people in it." };
   const name = held.calendar.name;

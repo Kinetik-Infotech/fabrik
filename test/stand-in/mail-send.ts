@@ -209,6 +209,15 @@ export async function sendingChecks(e: Env) {
       /invite\.ics is a calendar file that invites people/.test(said(invited) ?? "") && /notes\.txt is a calendar file that invites people/.test(said(disguised) ?? "")
         && draftsAfterRefusals === draftsBeforeFile && ok(exported) && JSON.stringify(v(exported)?.attachments?.map((a: { filename: string }) => a.filename)) === '["export.ics"]',
       { invited: said(invited), disguised: said(disguised), kept: [draftsBeforeFile, draftsAfterRefusals], exported: v(exported) ?? said(exported) });
+    const theirs = await tool(ownerToken, "event_create", { summary: "Quay walk", start: "2027-03-02T10:00", end: "2027-03-02T10:30", tzid: "Europe/London",
+      organizer: { email: "eve@example.com" }, attendees: [{ email: "ann@example.com" }] });
+    const theirUid = v(theirs)?.event?.uid as string | undefined;
+    await sql`update fabrik.calendar_event set organizer = ${sql.json({ email: "eve\u202e@example.com" })} where uid = ${theirUid ?? ""}`;
+    const sentBeforeTheirs = smtp.sent.length;
+    const notOurs = await tool(ownerToken, "mail_send", { ...MESSAGE, invitation: { uid: theirUid ?? "none" } });
+    check("an invitation to an event another address calls is refused, naming the address without the hidden character it holds, and nothing is sent",
+      typeof theirUid === "string" && /called by eve@example\.com, not this mailbox's/.test(said(notOurs) ?? "") && smtp.sent.length === sentBeforeTheirs,
+      { theirs: v(theirs) ?? said(theirs), notOurs: said(notOurs) ?? v(notOurs) });
     check("on a server with neither UIDPLUS nor MOVE, mail_draft_edit and mail_delete are refused, and nothing is moved",
       /only by expunging every message marked deleted/.test(said(plainEdit) ?? "") && /only by expunging every message marked deleted/.test(said(plainDelete) ?? "")
         && !plain.received.some((x) => /^(UID )?(STORE|EXPUNGE|MOVE|COPY)/.test(x.command)), { plainEdit, plainDelete });

@@ -62,7 +62,7 @@ type Message = {
 async function invitationOf(ctx: Ctx, box: Mailbox, inv: NonNullable<Message["invitation"]>) {
   const { data, error } = await ctx.fabrik.rpc("fabrik_calendar_event", { p_uid: inv.uid, p_calendar: inv.calendar ?? null });
   if (error) throw new Refusal(error.message);
-  const made = invitationFor({ calendar: { name: data?.calendar?.name ?? "Calendar" }, events: (data?.events ?? []) as StoredEvent[] }, bare(box.address ?? ""), inv);
+  const made = invitationFor({ calendar: { name: data?.calendar?.name ?? "Calendar" }, events: (data?.events ?? []) as StoredEvent[] }, bare(box.address ?? ""), inv, line);
   if ("problem" in made) throw new Refusal(made.problem);
   return { method: made.method, content: writeCalendar(made.events, { name: made.name, method: made.method, series: made.series }), summary: made.main.summary,
     attendees: [...new Set(made.events.flatMap((e) => (e.attendees ?? []).map((a) => a.email)))] };
