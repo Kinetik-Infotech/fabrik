@@ -530,7 +530,7 @@ try {
   const forged = writeCalendar([{ ...one, uid: "x\r\nATTENDEE:mailto:intruder@elsewhere.example", rrule: "FREQ=WEEKLY\nORGANIZER:mailto:intruder@elsewhere.example" }], { name: "Shop rota" });
   const forgedBack = parseIcal(forged);
   check("a line break in a uid or a rule is dropped, so it adds no attendee or organizer to the file",
-    !/^(ATTENDEE|ORGANIZER)[:;].*intruder/m.test(forged) && forgedBack.events.length === 1 && forgedBack.events[0].attendees.length === 0 && !forgedBack.events[0].organizer,
+    !/^(ATTENDEE|ORGANIZER)[:;].*intruder/m.test(forged) && forgedBack.events.length === 1 && forgedBack.events[0].attendees.length === 0 && !forgedBack.events[0].organiser,
     forged.split("\r\n").filter((l) => l.includes("intruder")));
 
   const invite = await as(ann, "fabrik_event_save", [{ summary: "Tasting", dtstart: "2026-12-18T15:00", dtend: "2026-12-18T16:00", tzid: "Europe/London",
