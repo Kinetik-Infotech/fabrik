@@ -758,17 +758,18 @@ const showChess = tool({
       const g = await readGame(ctx, a.game_id);
       if (typeof g === "string") return refused(g);
       if (g.chess.kind !== "game" || !finished(g.chess)) return refused("Only a finished game's review is shown. In a game in play, explain a move in words.");
-      const last = g.chess.moves.length, off: string[] = [], given = a.review.map((x): Reviewed => {
+      const last = g.chess.moves.length, off: string[] = [], unsaved: number[] = [], given = a.review.map((x): Reviewed => {
         if (typeof x === "number") return { ply: x };
         const { steps, ...rest } = x, line = steps && x.ply <= last ? sanLine(...bestLine(g.chess, x.ply)) : [];
-        if (steps && x.ply <= last && steps.some((t, i) => bare(t.move) !== bare(line[i] ?? ""))) off.push(line.length ? `At ply ${x.ply} the best line is ${line.join(" ")}.` : `Ply ${x.ply} has no saved best line: leave out its steps.`);
+        if (steps && x.ply <= last && !line.length) unsaved.push(x.ply);
+        else if (steps && x.ply <= last && steps.some((t, i) => bare(t.move) !== bare(line[i] ?? ""))) off.push(`At ply ${x.ply} the best line is ${line.join(" ")}.`);
         return { ...rest, ...(steps ? { steps: steps.map((t) => t.words) } : {}) };
       });
       const review = given.filter((x, i) => given.findIndex((y) => y.ply === x.ply) === i), plies = review.map((x) => x.ply), wrong = plies.filter((ply) => ply > last);
       if (wrong.length) return refused(`The game has ${last} moves, so it has no ply ${wrong.join(" or ")}. Read each move's ply with chess_game.`);
-      if (off.length) return refused(`${off.join(" ")} Give steps in that order, from the first move, and stop where you like.`);
+      if (off.length || unsaved.length) return refused([...off, ...(off.length ? ["Give steps in that order, from the first move, and stop where you like."] : []), ...unsaved.map((ply) => `Ply ${ply} has no saved best line: leave out its steps.`)].join(" "));
       const said = plies.map((ply) => `${Math.ceil(ply / 2)}, ${isClaudes(g.chess.moves[ply - 1]) ? "your" : "their"} ${spokenMove(g.chess.moves[ply - 1].san)}`).join("; ");
-      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", one at a time, ${review.every((x) => x.words) ? "with your words beside it" : "with no words beside a move you gave none for"}. The move played is a dashed orange arrow and the best move a green one. Replay plays the best line on the board, with your steps as subtitles and spoken by the computer's own voice. The moves: ${said}. Don't repeat those words in your reply. Say how the game ended, and one thing to practise.`, undefined, review);
+      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", one at a time, ${review.every((x) => x.words) ? "with your words beside it" : "with no words beside a move you gave none for"}. The move played is a dashed orange arrow and the best move a green one. Replay plays the best line on the board, with your steps as subtitles and spoken by the computer's own voice. The moves: ${said}. Don't repeat those words in your reply.${review.every((x) => x.words) ? "" : " Explain each move you gave no words for, naming it by its number."} Say how the game ended, and one thing to practise.`, undefined, review);
     }
     try {
       let progress: Progress | undefined;

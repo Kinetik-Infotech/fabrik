@@ -145,9 +145,13 @@
 .cb-told .cb-sound { padding: 0; }
 .cb-sound svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .cb-sound[aria-pressed="true"] .off, .cb-sound[aria-pressed="false"] .on { display: none; }
-@container (min-width: 520px) {
+@container (min-width: 480px) {
   .cb-turn { grid-template: "shot pick" auto "shot told" minmax(0, 1fr) / 242px minmax(0, 1fr); gap: 8px 16px; height: 242px; }
   .cb-turn .cb-shot { grid-template-rows: auto 16px; }
+}
+@container (min-width: 480px) and (max-width: 599px) {
+  .cb-turn { column-gap: 12px; } .cb-told { gap: 4px; font-size: 13px; line-height: 1.3; } .cb-told .cb-key { font-size: 13px; }
+  .cb-told .cb-steps { grid-template-columns: repeat(3, auto) 30px; gap: 4px; } .cb-told .cb-steps .fk-btn:not(.cb-sound) { padding: 0 4px; }
 }
 .cb-new { box-sizing: border-box; width: min(340px, calc(100% - 32px)); margin: 72px auto auto; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
 .cb-new::backdrop { background: rgba(0, 0, 0, .35); }
@@ -1375,21 +1379,22 @@ function reviewOf(given) {
   drawTurn(rows, 0);
   $("cb").classList.add("reviewing");
 }
-var SOUND = true, PLAYING = null, SPOKEN = null, SLIDE_MS = 700;
+var SOUND = true, PLAYING = null, SPOKEN = null, REPLAY_SLIDE_MS = 700;
 var NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Eddy|Flo|Fred|Good News|Grandma|Grandpa|Jester|Junior|Kathy|Organ|Ralph|Reed|Rocko|Sandy|Shelley|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/;
 function voiceOf() {
   var score = function (v) { return (/premium|enhanced|natural/i.test(v.name) ? 4 : 0) + (v.default ? 2 : 0) + (/^en[-_]GB/i.test(v.lang) ? 1 : 0); };
   return speechSynthesis.getVoices().filter(function (v) { return v.localService && /^en/i.test(v.lang) && !NOVELTY.test(v.name); }).sort(function (a, b) { return score(b) - score(a); })[0] || null;
 }
-function hush() { SPOKEN = null; if (window.speechSynthesis) speechSynthesis.cancel(); }
+function hush() { var u = SPOKEN; SPOKEN = null; if (window.speechSynthesis) speechSynthesis.cancel(); if (u) u.hushed(); }
 function say(text) {
-  var ms = Math.max(2200, 900 + text.length * 62);
+  var ms = Math.max(2200, 900 + text.length * 62), voice = SOUND && window.speechSynthesis && window.SpeechSynthesisUtterance ? voiceOf() : null;
   return new Promise(function (done) {
-    if (!SOUND || !window.speechSynthesis || !window.SpeechSynthesisUtterance) { setTimeout(done, ms); return; }
-    var u = SPOKEN = new SpeechSynthesisUtterance(text), voice = voiceOf(), started = false;
-    u.lang = voice ? voice.lang : "en-GB"; if (voice) u.voice = voice;
+    if (!voice) { setTimeout(done, ms); return; }
+    var u = SPOKEN = new SpeechSynthesisUtterance(text), started = false;
+    u.lang = voice.lang; u.voice = voice;
+    u.hushed = function () { setTimeout(done, ms); };
     u.onstart = function () { started = true; };
-    u.onend = function () { setTimeout(done, started ? 400 : ms); };
+    u.onend = function () { setTimeout(done, started && SPOKEN === u ? 400 : ms); };
     u.onerror = function () { setTimeout(done, ms); };
     setTimeout(function () { if (!started && SPOKEN === u) { hush(); setTimeout(done, ms - 2000); } }, 2000);
     setTimeout(done, ms * 3);
@@ -1406,7 +1411,7 @@ function drawStep(root, x, step) {
   if (!on || !from || !pc || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   var a = from.getBoundingClientRect(), b = pc.parentNode.getBoundingClientRect();
   pc.style.zIndex = 3;
-  pc.animate([{ transform: "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px)" }, { transform: "none" }], { duration: SLIDE_MS, easing: "ease-in-out" });
+  pc.animate([{ transform: "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px)" }, { transform: "none" }], { duration: REPLAY_SLIDE_MS, easing: "ease-in-out" });
 }
 function stopReplay() {
   if (!PLAYING) return;
@@ -1442,8 +1447,10 @@ function drawTurn(rows, at) {
       '<button type="button" class="fk-btn small cb-sound" aria-label="Sound" title="Sound" aria-pressed="' + SOUND + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="off" d="M17 9.5l5 5M22 9.5l-5 5"/></svg></button></div>' : "") + "</div></div>";
   el.hidden = false;
   $("cb-review-close").addEventListener("click", closeReview);
-  [].slice.call(el.querySelectorAll(".cb-tabs button")).forEach(function (b, i) { b.addEventListener("click", function () { drawTurn(rows, i); $("cb-review").querySelectorAll(".cb-tabs button")[i].focus(); }); });
+  [].slice.call(el.querySelectorAll(".cb-tabs button")).forEach(function (b, i) { b.addEventListener("click", function () { drawTurn(rows, i); $("cb-review").querySelectorAll(".cb-tabs button")[i].focus({ preventScroll: true }); }); });
   var acts = el.querySelectorAll(".cb-steps button"), root = el.querySelector(".cb-turn");
+  var tabs = el.querySelector(".cb-tabs"), tab = tabs.children[at].getBoundingClientRect(), row = tabs.getBoundingClientRect();
+  tabs.scrollLeft += tab.left - row.left - (row.width - tab.width) / 2;
   x.step = 0; drawMoment(root, x);
   if (!acts.length) return;
   if (window.speechSynthesis) speechSynthesis.getVoices();

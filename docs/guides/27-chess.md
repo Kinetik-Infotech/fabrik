@@ -90,7 +90,7 @@ Press Resign to end the game. The button turns red, and a second press within fi
 
 Claude reviews each game when it ends. For each move it talks about, a card shows the board with Claude's words beside it. Pick a move at the top of the card to see the next one. A green arrow shows the best move there, and a dashed orange one the move played.
 
-Press Replay to watch the best line played out on the board. Claude explains each move in subtitles, and your computer reads them aloud. The speaker button turns the sound off. To go at your own pace, press Next move and Back. Press Open game to see the whole game.
+Press Replay to watch the best line played out on the board. Claude explains each move in subtitles, and your computer reads them aloud. The speaker button turns the sound off. If your computer has no English voice, the subtitles play without sound. To go at your own pace, press Next move and Back. Press Open game to see the whole game.
 
 Claude also gives you one thing to practise.
 
