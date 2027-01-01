@@ -808,6 +808,28 @@ test("in draft mode on the real card the draft's box stands in the place of the 
   assert.match(off.moves, /^Moves \(2\) White Black 1\. e4 e5$/);
 });
 
+test("on the real card the draft's box and the moves change places while a piece is held", { skip: !BROWSER }, async () => {
+  const moves = [{ ply: 1, uci: "e2e4", san: "e4", by: "person", score_cp: 30, lines: [{ uci: ["e7e5"], score_cp: 30 }] }, { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 30, lines: [{ uci: ["g1f3"], score_cp: 30 }] }];
+  const [on, off] = await draftCard({ person_colour: "white", start_fen: new Chess().fen(), moves }, `
+    function boxes() { out.push([!!text("cb-draftbox"), !!text("cb-movebox"), document.querySelectorAll(".cb-pc.lifted").length]); }
+    when(function () { return /Draft a move\\.$/.test(text("cb-state")) && !text("fk-said"); }, function () {
+      press("g1", "pointerdown"); G.mode = false; G.version++;
+      when(function () { return /Your move\\.$/.test(text("cb-state")); }, function () {
+        boxes(); G.mode = true; G.version++;
+        when(function () { return /Draft a move\\.$/.test(text("cb-state")); }, function () { boxes(); done(); });
+      });
+    });`);
+  assert.deepEqual([on, off], [[false, true, 1], [true, false, 1]]);
+});
+
+test("on the real card a draft with a long name and its grade stay inside the card", { skip: !BROWSER }, async () => {
+  const [fits] = await draftCard({ person_colour: "white", start_fen: "3r2k1/P3Pppp/8/8/8/8/8/K7 w - - 0 1" }, `
+    when(function () { return ${ready}; }, function () { drag("e7", "d8"); when(graded, function () {
+      var box = document.getElementById("cb-draftbox").getBoundingClientRect(), side = document.querySelector(".cb-side").getBoundingClientRect(), mark = document.querySelector("#cb-draft .cb-mark").getBoundingClientRect();
+      out.push({ draft: text("cb-draft"), box: box.right <= side.right + 1, mark: mark.right <= box.right, page: document.documentElement.scrollWidth <= innerWidth }); done(); }); });`);
+  assert.deepEqual(fits, { draft: "Draft: pawn takes d8, promoting to a queen, checkmate Best 1st of 15", box: true, mark: true, page: true });
+});
+
 test("on the real card a draft lists the better moves with why, draws the best in green and tells Claude; a best move lists none", { skip: !BROWSER }, async () => {
   const play = (from, to) => `when(function () { return ${ready}; }, function () { drag("${from}", "${to}"); when(graded, function () { snap(); done(); }); });`;
   const after = { person_colour: "black", start_fen: "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3" };
@@ -966,4 +988,17 @@ test("a draft's better moves come best first when the engine stops between depth
   const order = (scores, colour, mine) => plain(box.gradeOf(scores.map((score_cp, i) => ({ uci: [["a1", "b1", "c1"][i] + "d4"], score_cp })), "h2h3", { score: { score_cp: mine }, lines: [] }, colour, null, 30).better.map((l) => l.score_cp));
   assert.deepEqual(order([-26, -88, -81], "w", -900), [-26, -81, -88]);
   assert.deepEqual(order([26, 88, 81], "b", 900), [26, 81, 88]);
+});
+
+test("a position's lines come from the last depth the engine finished, best first, with no bound taken for a score", async () => {
+  const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
+  const info = (depth, k, score, uci) => `info depth ${depth} seldepth 20 multipv ${k} score ${score} nodes 900 pv ${uci} g8f6`;
+  const box = { Chess, said: [], send() {}, startEngine: () => Promise.resolve(), queued: (job) => job(), untilLine: (command, pattern, heard) => { box.said.forEach(heard); return Promise.resolve(); } };
+  vm.runInNewContext(`${/\nvar SCORE_MS[^\n]*\n/.exec(html)[0]}${/\nvar MATE_CP[^\n]*\n/.exec(html)[0]}${/\nfunction wholeDepth[^\n]*\n/.exec(html)[0]}${["whiteSide", "cpFor", "analyse"].map(take).join("\n")}\nthis.analyse = analyse;`, box);
+  const after = async (...said) => { box.said = said; const a = plain(await box.analyse(new Chess().fen())); return [a.score, a.lines.map((l) => [l.uci[0], l.score_cp])]; };
+  const whole = [info(10, 1, "cp -30", "e2e4"), info(10, 2, "cp -37", "d2d4"), info(10, 3, "cp -45", "c2c4")];
+  const best = [{ score_cp: -30 }, [["e2e4", -30], ["d2d4", -37], ["c2c4", -45]]];
+  assert.deepEqual(await after(...whole, info(11, 1, "cp -39", "e2e4"), info(10, 2, "cp -37", "d2d4"), info(10, 3, "cp -45", "c2c4")), best);
+  assert.deepEqual(await after(...whole, info(11, 1, "cp -39", "e2e4"), info(11, 2, "cp -41", "d2d4"), info(11, 3, "cp -60 upperbound", "c2c4")), best);
+  assert.deepEqual(await after(info(1, 1, "cp 12", "e2e4")), [{ score_cp: 12 }, [["e2e4", 12]]]);
 });
