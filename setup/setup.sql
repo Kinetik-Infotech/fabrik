@@ -13047,6 +13047,9 @@ begin
   elsif was_day and p ? 'dtstart' then n.dtend:=null;
   elsif moved then n.dtend:=n.dtstart+(base.dtend-base.dtstart); end if;
  end if;
+ if base.event_id is not null and n.all_day and not was_day and not p ? 'duration' and n.duration is not null then
+  n.duration:=make_interval(days=>greatest(1,ceil(extract(epoch from n.duration)/86400)::integer));
+ end if;
  if n.dtend is not null and n.dtend<n.dtstart then raise exception 'dtend comes after dtstart' using errcode='22023'; end if;
  if p ? 'rrule' then n.rrule:=fabrik_private.checked_rrule(p->>'rrule',not p_import); end if;
  if p ? 'rdate' then

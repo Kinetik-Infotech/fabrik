@@ -196,6 +196,19 @@ export async function sendingChecks(e: Env) {
     check("an attachment over 20 MB is refused, and nothing is kept; withoutBcc takes out a folded Bcc header from LF-only bytes and leaves the body",
       /over 20 MB/.test(said(big) ?? "") && drafts.messages.length === draftsBefore
         && stripped === "From: a@example.com\r\nSubject: x\r\n\r\nBcc: stays in the body\r\n", { big, stripped });
+    const ics = (method: string | null) => new TextEncoder().encode(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Stand-in//EN", ...(method ? [`METHOD:${method}`] : []), "BEGIN:VEVENT", "UID:quay@example.test",
+      "DTSTAMP:20261201T090000Z", "DTSTART:20261214T110000Z", "SUMMARY:Quay walk", "ATTENDEE:mailto:ann@example.com", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"));
+    for (const [name, type, bytes] of [["invite.ics", "text/calendar", ics("REQUEST")], ["notes.txt", "text/plain", ics("request")], ["export.ics", "text/calendar", ics(null)]] as [string, string, Uint8Array][]) {
+      await sql`insert into storage.objects(bucket_id, name, owner_id, metadata) values ('mail_files', ${name}, ${e.actor}, ${sql.json({ mimetype: type })})`;
+      e.files.set(`mail_files/${name}`, bytes);
+    }
+    const draftsBeforeFile = drafts.messages.length;
+    const withFile = (path: string) => tool(ownerToken, "mail_draft", { ...MESSAGE, attachments: [{ scope: "mail_files", path }] });
+    const invited = await withFile("invite.ics"), disguised = await withFile("notes.txt"), draftsAfterRefusals = drafts.messages.length, exported = await withFile("export.ics");
+    check("an attached calendar file that invites people is refused whatever it is called, and nothing is kept; one that invites no one is attached",
+      /invite\.ics is a calendar file that invites people/.test(said(invited) ?? "") && /notes\.txt is a calendar file that invites people/.test(said(disguised) ?? "")
+        && draftsAfterRefusals === draftsBeforeFile && ok(exported) && JSON.stringify(v(exported)?.attachments?.map((a: { filename: string }) => a.filename)) === '["export.ics"]',
+      { invited: said(invited), disguised: said(disguised), kept: [draftsBeforeFile, draftsAfterRefusals], exported: v(exported) ?? said(exported) });
     check("on a server with neither UIDPLUS nor MOVE, mail_draft_edit and mail_delete are refused, and nothing is moved",
       /only by expunging every message marked deleted/.test(said(plainEdit) ?? "") && /only by expunging every message marked deleted/.test(said(plainDelete) ?? "")
         && !plain.received.some((x) => /^(UID )?(STORE|EXPUNGE|MOVE|COPY)/.test(x.command)), { plainEdit, plainDelete });

@@ -459,6 +459,11 @@ try {
   check("an imported event whose rule fabrik can't read keeps an occurrence changed on its own at another time of day, when another start is skipped and when the event moves",
     twiceDailySkip === "seen 0/0 saved 0/0; 07-03T15:00 kept s0, 07-04T09:00 kept s0" && twiceDailyLater === "seen 2/0 saved 2/0; 07-03T16:00 kept s1, 07-04T10:00 kept s1",
     { twiceDailySkip, twiceDailyLater });
+  const stocktake = (await as(ann, "fabrik_event_save", [{ calendar: "Shop rota", tzid: "Europe/London", summary: "Stocktake", dtstart: "2029-08-01T10:00", duration: "PT1H30M" }, false])).event.uid;
+  await as(ann, "fabrik_event_save", [{ uid: stocktake, all_day: true }, false]);
+  const stocktakeRow = (await sql`select all_day, duration::text as lasts from fabrik.calendar_event where uid = ${stocktake}`)[0];
+  check("a timed event that lasts a length of time, made a whole-day event, lasts whole days", stocktakeRow?.all_day === true && stocktakeRow.lasts === "1 day", stocktakeRow);
+  await sql`update fabrik.calendar_event set deleted_at = now() where uid = ${stocktake}`;
   const skipped = (await as(ann, "fabrik_event_save", [{ calendar: rota, summary: "Skipped", dtstart: "2027-03-21T01:30", dtend: "2027-03-21T02:00", tzid: "Europe/London", rrule: "FREQ=WEEKLY;COUNT=3", exdate: ["2027-03-28T01:30"] }, false])).event.uid;
   const skippedDays = (await week(ann, "2027-03-20", "2027-04-10", [rota])).occurrences.filter((o) => o.uid === skipped).map((o) => o.start_local.slice(5, 16)).join(" | ");
   check("a start skipped in the hour the clocks skip stays skipped", skippedDays === "03-21T01:30 | 04-04T01:30", skippedDays);
@@ -553,7 +558,7 @@ try {
   await as(ann, "fabrik_event_save", [{ uid: iuid, dtstart: "2026-12-18T15:30" }, false]);
   const stale = await reply(replyText("DECLINED", 0), "orders@bakery.example");
   check("a REPLY sets the attendee's partstat on the event its mailbox organizes; one to another mailbox's event, or to an older sequence, changes nothing",
-    wrongBox === 0 && accepted === 1 && afterAccept === "ACCEPTED" && stale === 0 && ((await partstat()) ?? "NEEDS-ACTION") === "NEEDS-ACTION"
+    wrongBox === 0 && accepted === 1 && afterAccept === "ACCEPTED" && stale === 0 && (await partstat()) === "NEEDS-ACTION"
       && (await sql`select count(*)::int as n from fabrik_private.calendar_event_version where uid=${iuid} and change='replied' and by_whom='cleo@customer.example'`)[0].n === 1,
     { wrongBox, accepted, afterAccept, stale });
 
@@ -681,6 +686,25 @@ try {
     await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;
     const fairsLater = (await as(ann, "fabrik_calendars", [])).calendars.find((c: any) => c.imported_from === "calendar_fairs");
     check("a calendar whose feed was removed stays, and may be changed from then on", fairsLater?.feed === false && fairsLater.changes === true, fairsLater);
+    const fairFeed = [{ uid: "fair-1@feed.example", summary: "Trade fair", dtstart: "2027-01-20T09:00:00Z", dtend: "2027-01-20T17:00:00Z" },
+      { uid: "fair-2@feed.example", summary: "Fair desk", dtstart: "2027-02-01T09:00:00Z", dtend: "2027-02-01T10:00:00Z", rrule: "FREQ=WEEKLY;COUNT=4" }];
+    const giveFairs = () => sql`select fabrik_private.calendar_feed_import('calendar_fairs', 'systems_fairs', 'fairs', ${JSON.stringify(fairFeed)}::text::jsonb, array['fair-1@feed.example', 'fair-2@feed.example'])`;
+    const fairsRead = async () => (await week(ann, "2027-01-01", "2027-03-15", [fairs.calendar_id])).occurrences.map((o) => `${o.summary} ${o.start_local.slice(5, 16)}`).join(" | ");
+    await giveFairs();
+    const fairsGiven = await fairsRead();
+    await as(ann, "fabrik_event_save", [{ uid: "fair-1@feed.example", summary: "Mine now" }, false]);
+    await as(ann, "fabrik_event_save", [{ calendar: "fairs", summary: "Added", dtstart: "2027-02-02T10:00", dtend: "2027-02-02T11:00" }, false]);
+    await as(ann, "fabrik_event_cancel", ["fair-2@feed.example", "2027-02-08T09:00", false, null, null]);
+    await as(ann, "fabrik_event_save", [{ uid: "fair-2@feed.example", recurrence_id: "2027-02-15T09:00", summary: "Desk, mine" }, false]);
+    await as(ann, "fabrik_event_save", [{ uid: "fair-2@feed.example", dtstart: "2027-02-01T11:00", dtend: "2027-02-01T12:00" }, false]);
+    const fairsMine = await fairsRead();
+    await sql`insert into fabrik_private.calendar_feed(label, source, scope, secret_id, changed_by) select 'fairs', 'calendar_fairs', 'systems_fairs', gen_random_uuid(), ${h}::uuid`;
+    await giveFairs();
+    const fairsAgain = await fairsRead();
+    check("a feed kept again over a calendar people changed since copies it as the feed gives it: their changes, cancelled occurrence and added event go",
+      fairsGiven === "Trade fair 01-20T09:00 | Fair desk 02-01T09:00 | Fair desk 02-08T09:00 | Fair desk 02-15T09:00 | Fair desk 02-22T09:00"
+        && fairsMine === "Mine now 01-20T09:00 | Fair desk 02-01T11:00 | Added 02-02T10:00 | Desk, mine 02-15T11:00 | Fair desk 02-22T11:00" && fairsAgain === fairsGiven, { fairsGiven, fairsMine, fairsAgain });
+    await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;
     const unused = await as(ann, "fabrik_calendar_save", [{ name: "Unused", scope: "cal_team", tzid: "Europe/London", reason: "Stand-in" }, false]);
     const cals = (await as(ann, "fabrik_calendars", [])).calendars;
     check("a calendar with no event says it is empty, and one with events does not", cals.find((c: any) => c.calendar_id === rota)?.empty === false && cals.find((c: any) => c.calendar_id === unused.calendar?.calendar_id)?.empty === true, cals);

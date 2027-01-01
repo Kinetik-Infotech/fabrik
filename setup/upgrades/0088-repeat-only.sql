@@ -1,6 +1,6 @@
 -- 0088-repeat-only
 -- base: 92c3671
--- redeploy: source-watch, source-pull, fabrik-apps
+-- redeploy: source-watch, source-pull, fabrik-apps, calendar-feed, slack-events
 
 create or replace function fabrik_private.feed_kept(p_source text) returns boolean
 language sql stable security definer set search_path=pg_catalog as $$
@@ -158,6 +158,9 @@ begin
    n.dtend:=((n.dtstart at time zone n.tzid)::date+((base.dtend at time zone base.tzid)::date-(base.dtstart at time zone base.tzid)::date))::timestamp at time zone n.tzid;
   elsif was_day and p ? 'dtstart' then n.dtend:=null;
   elsif moved then n.dtend:=n.dtstart+(base.dtend-base.dtstart); end if;
+ end if;
+ if base.event_id is not null and n.all_day and not was_day and not p ? 'duration' and n.duration is not null then
+  n.duration:=make_interval(days=>greatest(1,ceil(extract(epoch from n.duration)/86400)::integer));
  end if;
  if n.dtend is not null and n.dtend<n.dtstart then raise exception 'dtend comes after dtstart' using errcode='22023'; end if;
  if p ? 'rrule' then n.rrule:=fabrik_private.checked_rrule(p->>'rrule',not p_import); end if;
@@ -836,6 +839,7 @@ drop trigger if exists feed_takes_calendar on fabrik_private.calendar_feed;
 create trigger feed_takes_calendar after insert or update of source on fabrik_private.calendar_feed
  for each row execute function fabrik_private.feed_takes_calendar();
 update fabrik.calendar c set feed_token_hash=null,feed_by=null where c.feed_token_hash is not null and fabrik_private.feed_kept(c.imported_from);
+update fabrik_private.calendar_feed set etag=null,last_modified=null,sha256=null;
 revoke all on function fabrik_private.answers_kept(fabrik.calendar_event,fabrik.calendar_event,jsonb), fabrik_private.answer_sequence(fabrik.calendar_event),
  fabrik_private.calendar_feed_read(text),
  fabrik_private.calendar_reply(text,timestamptz,text,text,text,integer,timestamptz) from public, anon, authenticated, service_role;
