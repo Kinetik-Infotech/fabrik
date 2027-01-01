@@ -1,4 +1,4 @@
-import { normaliseInstant, validateTimezone } from "./instant.ts";
+import { normaliseInstant, zoneNamed } from "./instant.ts";
 import { type IcalAttendee, type IcalDateTime, type IcalEvent, parseIcal } from "./parse.ts";
 import { civilOfDate, expandSeries } from "./recurrence.ts";
 
@@ -6,6 +6,8 @@ const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 export const MAX_FEED_BYTES = 12 * 1024 * 1024;
 const DESCRIPTION_CHARS = 64 * 1024;
+export const MAX_FEED_EVENTS = 20_000;
+export const MAX_FEED_ROWS = 50_000;
 
 export function feedUrlProblem(raw: string): string | null {
   const url = raw.trim();
@@ -60,8 +62,7 @@ function isoFrom(value: string): string | null {
 
 function zoneOf(d: IcalDateTime, fallback: string): string | null {
   if (d.isUtc) return "UTC";
-  if (!d.tzid) return fallback;
-  try { validateTimezone(d.tzid); return d.tzid; } catch { return null; }
+  return d.tzid ? zoneNamed(d.tzid) : fallback;
 }
 
 function instantOf(d: IcalDateTime, fallback: string): string | null {
@@ -71,11 +72,14 @@ function instantOf(d: IcalDateTime, fallback: string): string | null {
   try { return normaliseInstant(d.isUtc ? `${iso}Z` : iso, zone); } catch { return null; }
 }
 
-export function eventRows(body: string, window: { from: Date; to: Date; zone?: string }): { rows: EventRow[]; problems: string[]; events: number } {
+export function eventRows(body: string, window: { from: Date; to: Date; zone?: string }, limits = { events: MAX_FEED_EVENTS, rows: MAX_FEED_ROWS }):
+  { rows: EventRow[]; problems: string[]; events: number; too_large?: boolean } {
   const zone = window.zone ?? "UTC";
   const from = window.from.toISOString(), to = window.to.toISOString();
   const parsed = parseIcal(body);
   const problems = [...parsed.problems];
+  const tooLarge = (what: string) => ({ rows: [], problems: [`the calendar holds more ${what} than fabrik copies`], events: parsed.events.length, too_large: true });
+  if (parsed.events.length > limits.events) return tooLarge("events");
   const series = new Map(parsed.events.filter((e) => !e.recurrenceId).map((e) => [e.uid, e]));
   const changedDate = (e: IcalEvent) => civilOfDate(e.recurrenceId!, series.get(e.uid) ?? e, zone);
   const changed = new Set(parsed.events.filter((e) => e.recurrenceId).map((e) => `${e.uid}|${changedDate(e)}`));
@@ -99,6 +103,7 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
     if (got.capped) problems.push(`"${event.summary || event.uid}" repeats more often than is copied; the first ${got.occurrences.length} are`);
     for (const o of got.occurrences) {
       if (repeats && changed.has(`${event.uid}|${o.civil}`)) continue;
+      if (rows.length >= limits.rows) return tooLarge("events in its window");
       rows.push({
         uid: event.uid, recurrence_id: event.recurrenceId?.value ?? (repeats ? o.civil : null),
         start: o.start, end: new Date(Date.parse(o.start) + span).toISOString(), all_day: event.allDay,

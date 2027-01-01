@@ -1,3 +1,5 @@
+import { zoneNamed } from "./instant.ts";
+
 export interface IcalProperty {
   name: string;
   params: Record<string, string>;
@@ -141,11 +143,11 @@ export function toAttendee(prop: IcalProperty): IcalAttendee {
   };
 }
 
-function toDateTime(prop: IcalProperty, raw: string): IcalDateTime {
+export function toDateTime(prop: IcalProperty, raw: string): IcalDateTime {
   const value = raw.trim();
   return {
     value,
-    tzid: prop.params.TZID ?? null,
+    tzid: prop.params.TZID ? zoneNamed(prop.params.TZID) ?? prop.params.TZID : null,
     isDate: (prop.params.VALUE ?? "").toUpperCase() === "DATE" || /^\d{8}$/.test(value),
     isUtc: value.endsWith("Z"),
   };

@@ -4,8 +4,8 @@ import type { ImapFlow } from "npm:imapflow@2.12.1";
 import { z } from "npm:zod@4.3.6";
 import { call, type Ctx, refused, type Result, scopeOf, type Tool, tool } from "./tool.ts";
 import { objectPath } from "./ported.ts";
-import { isoLocal, type StoredEvent } from "../_shared/ical/calendar.ts";
-import { invitationProblem, writeCalendar } from "../_shared/ical/write.ts";
+import type { StoredEvent } from "../_shared/ical/calendar.ts";
+import { invitationFor, writeCalendar } from "../_shared/ical/write.ts";
 import {
   ADDRESS, examine, type Folder, folderPath, line, list, type Mailbox, mailboxArg, mailboxRow, MAX_MESSAGES,
   MESSAGE, onMailbox, Refusal, same, uidArg, uidValidityArg, using,
@@ -62,22 +62,18 @@ type Message = {
 async function invitationOf(ctx: Ctx, box: Mailbox, inv: NonNullable<Message["invitation"]>) {
   const { data, error } = await ctx.fabrik.rpc("fabrik_calendar_event", { p_uid: inv.uid, p_calendar: inv.calendar ?? null });
   if (error) throw new Refusal(error.message);
-  let events = (data?.events ?? []) as StoredEvent[];
-  if (inv.recurrence_id) {
-    const one = events.filter((e) => e.recurrence_local !== null && isoLocal(e.recurrence_local) === inv.recurrence_id!.slice(0, 19));
-    if (!one.length) throw new Refusal("That occurrence has no change of its own to send: change or cancel it with event_update or event_cancel first.");
-    events = one;
-  }
-  const method = inv.method === "cancel" ? "CANCEL" : "REQUEST";
-  if (method === "CANCEL" && !inv.recurrence_id) events = events.filter((e) => e.recurrence_id === null);
-  const problem = invitationProblem(events);
-  if (problem) throw new Refusal(problem);
-  const organizer = (events.find((e) => e.recurrence_id === null) ?? events[0]).organizer!.email, own = bare(box.address ?? "");
-  if (organizer.toLowerCase() !== own) {
-    throw new Refusal(`The event's organizer is ${organizer}, not this mailbox's ${own}: set organizer to the mailbox's address with event_update first.`);
-  }
-  return { method, content: writeCalendar(events, { name: data?.calendar?.name ?? "Calendar", method }), summary: events[0].summary,
-    attendees: [...new Set(events.flatMap((e) => (e.attendees ?? []).map((a) => a.email)))] };
+  const made = invitationFor({ calendar: { name: data?.calendar?.name ?? "Calendar" }, events: (data?.events ?? []) as StoredEvent[] }, bare(box.address ?? ""), inv);
+  if ("problem" in made) throw new Refusal(made.problem);
+  return { method: made.method, content: writeCalendar(made.events, { name: made.name, method: made.method, series: made.series }), summary: made.main.summary,
+    attendees: [...new Set(made.events.flatMap((e) => (e.attendees ?? []).map((a) => a.email)))] };
+}
+
+export function invites(filename: string, contentType: string, content: Uint8Array): boolean {
+  const text = new TextDecoder("latin1").decode(content).replaceAll("\0", "").replace(/(?:\r\n|\r|\n)[ \t]/g, "");
+  const calendar = /BEGIN\s*:\s*VCALENDAR/i.test(text);
+  if (!calendar && !/^\s*(?:text\/(?:x-v)?calendar|application\/ics)/i.test(contentType) && !/\.(?:ics|ical|ifb|vcs)\s*$/i.test(filename)) return false;
+  const method = /;\s*method\s*=\s*"?([^";\s]*)/i.exec(contentType)?.[1];
+  return !calendar || (method !== undefined && !/^publish$/i.test(method)) || [...text.matchAll(/^\s*METHOD\s*[:;](.*)$/gim)].some((m) => !/^\s*PUBLISH\s*$/i.test(m[1]));
 }
 
 
@@ -108,6 +104,9 @@ async function filesOf(ctx: Ctx, wanted: { scope: string; path: string }[]): Pro
       chunks.push(value);
     }
     const content = Buffer.concat(chunks);
+    if (invites(w.path, res.headers.get("Content-Type") ?? "", content)) {
+      throw new Refusal(`${w.path.split("/").pop()} is a calendar file that invites people. Send the event with mail_send's invitation, so nothing is sent this way.`);
+    }
     out.push({ filename: w.path.split("/").pop()!, content, contentType: res.headers.get("Content-Type") ?? "application/octet-stream" });
   }
   return out;

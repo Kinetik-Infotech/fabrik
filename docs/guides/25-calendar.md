@@ -34,7 +34,9 @@ To change one time, name it, such as "Move next Monday's team call to 10:00". To
 
 Name the people to invite when you add the event, with their email addresses. Claude drafts the invitation as an email from your fabrik mailbox, and sends it once you approve. Each person's calendar shows the invitation with Accept and Decline. You need a fabrik mailbox that sends email, as [Email](10-email.md) explains.
 
-When someone answers, fabrik marks them as accepted, declined or maybe. It marks an answer only when your mail server says the reply passed DMARC for the guest's own domain. DMARC is the check that an email really comes from its sender's domain. Any other answer stays in the mailbox for you to read. Ask Claude who is coming. When you change or cancel the event, ask Claude to send the change to the people invited.
+When someone answers, fabrik marks them as accepted, declined or maybe. It marks an answer only when your mail server says the reply passed DMARC for the guest's own domain. DMARC is the check that an email really comes from its sender's domain. Any other answer stays in the mailbox for you to read. Ask Claude who is coming.
+
+When you change or cancel the event, ask Claude to send the change to the people invited. When you move an event to another time, fabrik asks each guest again, and their earlier answers are cleared.
 
 ## 5. Seeing the calendar in Google, Apple or Outlook
 
@@ -54,7 +56,7 @@ Anyone who has the address can see the calendar, so keep it private. Press Turn 
 
 To bring in a calendar copied through a connector, ask Claude, such as "Import my work calendar". To bring in a file ending .ics, which most calendars export, add it to the chat and ask Claude to import it. Claude says how many events it would add and replace, and imports them once you approve.
 
-An event imported again replaces the earlier copy only when it is newer. A calendar feed your administrator adds, as [Connected systems](22-connected-systems.md) explains, comes into a shared calendar of its own, and stays current on its own.
+An event imported again replaces the earlier copy only when it is newer. A calendar feed your administrator adds, as [Connected systems](22-connected-systems.md) explains, comes into a shared calendar of its own, and stays current on its own. You can't change that calendar's events in fabrik while the feed is kept. Change them in the calendar the feed comes from, and fabrik copies the change.
 
 ## 7. Events coming up
 

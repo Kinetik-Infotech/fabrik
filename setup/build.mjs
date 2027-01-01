@@ -18,7 +18,7 @@ const MAIL_OUT = [...IMAP, "mail-out.ts"];
 const SEND_LATER = [...MAIL_OUT, "windsor.ts"];
 const PARQUET = ["parquet.ts"];
 const INTAKE = ["intake.ts", "chunk.ts", "kinds.ts", "suspect.ts", ...PARQUET];
-const ICAL = ["ical/feed.ts", "ical/parse.ts", "ical/recurrence.ts", "ical/instant.ts", "ical/calendar.ts", "ical/write.ts"];
+const ICAL = ["ical/feed.ts", "ical/parse.ts", "ical/recurrence.ts", "ical/instant.ts", "ical/calendar.ts", "ical/write.ts", "ical/coming.ts"];
 const CHESS = ["vendor/chess.js-1.4.0/chess.js"];
 export const FUNCTIONS = [
   { name: "fabrik-setup", verify_jwt: false, files: ["index.ts"] },
