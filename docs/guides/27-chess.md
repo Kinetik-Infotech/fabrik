@@ -62,7 +62,9 @@ You can also say your move on a voice call with Claude, such as "knight to f3" o
 
 When you drag a piece, Claude says your move and its answer aloud, such as "You played pawn to c4. I played pawn to e6." When you say a move, Claude says its answer. Claude is told the whole board after every move, so ask about any piece at any time.
 
-In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and speaks after each move by itself. It stops after 20 minutes with no move, and when you press New game, Training or, in a game that counts, Draft on the card. The board still answers your moves. To start Claude listening again, say something to it. In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
+In Claude's desktop app, in the Code tab, Claude keeps listening while you think, and speaks after each move by itself. When you start another game on the card, or go back to one, Claude listens to that game instead. It stops after 20 minutes with no move. The board still answers your moves. To start Claude listening again, say something to it.
+
+In claude.ai and on your phone, Claude checks for your move every 5 seconds, and stops after 2 minutes with no move. When you speak again, it says any moves you made on the board meanwhile.
 
 A pawn that reaches the last rank becomes a queen. To make it another piece, say so, such as "e8, make it a knight".
 

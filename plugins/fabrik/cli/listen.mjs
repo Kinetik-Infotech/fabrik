@@ -4,7 +4,7 @@ listen watches one chess or poker game, signed in as you, and speaks each time C
 In chess that is each time you have played and Claude's answer is on the board: it prints both moves and the board. In draft
 mode it also prints each move you draft, with the card's grade of it. moves
 is how many moves of the chess game Claude has already told you about, such as 4, or the count the listener's last line
-gave, such as 4-1: 4 moves, after 1 take-back. Claude runs it in the background while you play, so
+gave, such as 4-1: 4 moves, after 1 take-back. In 4-1-ended, Claude has told you how the game ended too. Claude runs it in the background while you play, so
 it answers without being told. It only reads the game. When you start another game on the card, it
 reads that one from then on. It stops after 20 minutes with nothing played, or after 29 minutes, when Claude starts it again.`;
 
@@ -96,38 +96,41 @@ const UNSURE = "You may have said this already, after chess_move. If so, say not
 
 const STILL_AFTER = "This listener is still running, and reads the next game when the person starts one on the card. Then end your turn.";
 const wentOn = id => `Chess: the person went on to another game on the card, game_id ${id}. Use that game_id from now on, never the last one. This listener now reads that game, so start no other. Say nothing about it, and end your turn.`;
-const nextGame = record => record?.payload?.properties?.chess_next?.game_id ?? null;
+const nextGame = record => record?.payload?.properties?.chess_next ?? null;
 
-async function listenChess({ id: firstId, known: given, sides: givenSides, call, connector, say, now, sleep, limit }) {
-  const began = now(), left = new Set();
+async function listenChess({ id: firstId, known: given, sides: givenSides, ended, call, connector, say, now, sleep, limit }) {
+  const began = now(), left = new Set(), told = new Map();
   let id = firstId, over = false, version = null, playedAt = began, failedAt = null, news = null, since = 0, said = null, known = given ?? null, sides = givenSides ?? 0, game = null, voice = null, unsure = "", lines = Infinity, drafted = null;
-  const count = () => `${known ?? 0}-${sides}`;
+  const count = () => `${known ?? 0}-${sides}${over ? "-ended" : ""}`;
   const tell = async (more, draft) => {
     const got = await within(limit, connector("chess_wait", { game_id: id, after_ply: chessKnown(game, known, sides), seconds: 1, ...(drafted ? { draft_id: drafted } : {}) }));
+    if (got.game_id && got.game_id !== id) return;
     drafted = got.draft?.id ?? draft ?? drafted;
     if (draft && !got.draft && !got.say) return;
     say(`${chessSaid(got, (game.side_lines ?? []).length > sides)}\n${more}`);
     known = got.next_after_ply; sides = (game.side_lines ?? []).length;
   };
   for (;;) {
-    if (over && (now() - began >= RUN_MS || now() - playedAt >= QUIET_MS)) return say("This listener stopped, since no new chess game was started. Say nothing about it.");
+    if (over && now() - playedAt >= QUIET_MS) return say(`This listener stopped, since no new chess game was started. Say nothing about it. When the person next speaks about chess, start it on chess game ${id} again, with ${count()} as its moves.`);
     if (now() - began >= RUN_MS) return say(`Start this listener on chess game ${id} again, with ${count()} as its moves: it runs for 29 minutes at a time. Say nothing about it.`);
-    if (now() - playedAt >= QUIET_MS) return say(`Nothing was played for 20 minutes, so this listener stopped. Say nothing about it. Start it again, with ${count()} as its moves, when the person next speaks.`);
+    if (now() - playedAt >= QUIET_MS) return say(`Nothing was played for 20 minutes, so this listener stopped. Say nothing about it. Start it on chess game ${id} again, with ${count()} as its moves, when the person next speaks.`);
     try {
       const record = await within(limit, call("fabrik_show_record", { p_record: id }));
       game = record?.payload?.properties?.chess;
       if (!game || game.kind !== "game") return say(`${id} is not a chess game, so this listener stopped.`);
+      const first = version === null;
+      if (first) { if (givenSides === undefined) sides = (game.side_lines ?? []).length; known ??= game.moves.length; if (ended && game.status !== "playing") over = true; ended = false; }
       const next = nextGame(record);
-      if (next && !left.has(next) && (over || game.status === "playing")) {
-        left.add(id);
-        id = next; over = false; version = null; news = null; said = null; known = 0; sides = 0; givenSides = undefined; given = undefined; voice = null; unsure = ""; lines = Infinity; drafted = null; playedAt = now(); failedAt = null;
+      if (next && !left.has(next.game_id) && (over || game.status === "playing" || (first && left.size))) {
+        left.add(id); told.set(id, { known, sides, drafted });
+        const was = told.get(next.game_id);
+        id = next.game_id; known = was?.known ?? next.moves ?? 0; sides = was?.sides ?? 0; givenSides = was?.sides; drafted = was?.drafted ?? null; given = undefined;
+        over = false; version = null; news = null; said = null; voice = null; unsure = ""; lines = Infinity; playedAt = now(); failedAt = null;
         say(wentOn(id));
         continue;
       }
       if (!next) left.clear();
       if (over) { failedAt = null; await sleep(READ_MS); continue; }
-      const first = version === null;
-      if (first) { if (givenSides === undefined) sides = (game.side_lines ?? []).length; known ??= game.moves.length; }
       const spoken = saidByVoice(game);
       if (spoken !== null && voice?.move !== spoken) voice = { move: spoken, at: (game.side_lines ?? []).length > lines && playedByClaude(last(game.moves)) ? -Infinity : now() };
       lines = (game.side_lines ?? []).length;
@@ -158,8 +161,8 @@ async function listenChess({ id: firstId, known: given, sides: givenSides, call,
   }
 }
 
-export async function listen({ kind, id, call, connector, say, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)), limit = READ_LIMIT_MS, known, sides }) {
-  if (kind === "chess") return listenChess({ id, known, sides, call, connector, say, now, sleep, limit });
+export async function listen({ kind, id, call, connector, say, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)), limit = READ_LIMIT_MS, known, sides, ended }) {
+  if (kind === "chess") return listenChess({ id, known, sides, ended, call, connector, say, now, sleep, limit });
   const { read, wait, from, missed } = WAITS[kind];
   const began = now();
   let version = null, playedAt = began, failedAt = null, waiting = null, since = 0, said = null, settled = SETTLED_MS, again = false;

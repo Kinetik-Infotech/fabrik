@@ -875,7 +875,42 @@ try {
       && endedLeft.on_the_card?.game_id === afterOver && endedLeft.on_the_card.moves === 0 && waitedOver?.game_id === leftId && waitedOver.status === "resigned" && (waitedOver.next ?? "").includes(afterOver),
     { broughtBack: broughtBack?.game_id, wentBack: wentBack?.game_id, afterReopen: [afterReopen?.game_id, afterReopen?.moved_on], afterOver, endedLeft: [endedLeft?.game_id, endedLeft?.status, endedLeft?.on_the_card], waitedOver });
 
-  for (const over of [nextId, afterOver]) await card("card_chess_save", { game_id: over, resign: true });
+  await card("card_chess_save", { game_id: afterOver, resign: true });
+  const shownAgain = v(await call("show_chess", { training: true })), readAgain = await game(nextId), endedOn = await game(afterOver);
+  check("a game the person left, which show_chess opens again since no other is in play, is read under its own id, and the ended game before it leads to it",
+    endedOn?.on_the_card?.game_id === nextId && shownAgain?.game_id === nextId && readAgain?.game_id === nextId && readAgain.moved_on === undefined && readAgain.status === "playing",
+    { nextId, endedOn: endedOn?.on_the_card?.game_id, shownAgain: shownAgain?.game_id, readAgain: [readAgain?.game_id, readAgain?.status, readAgain?.moved_on] });
+
+  const twoCards = v(await planted("chess_pat", played))?.record_id, otherCard = v(await card("card_chess_new", { game_id: twoCards }))?.game_id;
+  const heardOther = listened("chess", otherCard, 8000, 0);
+  await card("card_chess_save", { game_id: twoCards, move: { ply: 3, uci: "g1f3", score_cp: 30, lines: lines(["b8c6"]) } });
+  const playedThere = await game(twoCards), otherNow = await game(otherCard), noneNow = v(await call("chess_game", {}));
+  check("a move on a second card that still shows the game the person left makes that game the one each tool and the listener reads",
+    playedThere?.game_id === twoCards && playedThere.moves?.length === 3 && playedThere.moved_on === undefined && otherNow?.game_id === twoCards && noneNow?.game_id === twoCards
+      && (await heardOther ?? "").startsWith(`Chess: the person went on to another game on the card, game_id ${twoCards}.`),
+    { twoCards, otherCard, there: [playedThere?.game_id, playedThere?.moves?.length], other: otherNow?.game_id, none: noneNow?.game_id, heard: await heardOther });
+
+  await card("card_chess_save", { game_id: otherCard, resign: true });
+  const waitedOn = v(await call("chess_wait", { game_id: otherCard, after_ply: 0, seconds: 1 }));
+  check("chess_wait on an ended game gives the next game with the count before its last two moves", (waitedOn?.next ?? "").startsWith(`Then call chess_wait with game_id ${twoCards} and after_ply 1.`), waitedOn?.next);
+  await card("card_chess_save", { game_id: twoCards, resign: true });
+  const fork = { topic: "Forks", fen: "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1", question: "White to move and win the rook.", accept: "best" };
+  const forkId = v(await call("chess_lesson", fork))?.game_id, afterLesson = v(await card("card_chess_new", { game_id: forkId }))?.game_id;
+  const beforeLesson = await game(twoCards), lessonBack = v(await call("show_chess", { game_id: forkId })), lessonSaid = v(await call("chess_move", { game_id: forkId, move: "Nc7+" })), untouched = await game(afterLesson);
+  check("New game on a lesson's card leads on from the game before the lesson too, and the lesson, opened again, takes its own answer",
+    beforeLesson?.on_the_card?.game_id === afterLesson && lessonBack?.game_id === forkId && lessonSaid?.game_id === forkId && lessonSaid.moved_on === undefined && untouched?.moves?.length === 0,
+    { afterLesson, before: [beforeLesson?.game_id, beforeLesson?.on_the_card?.game_id], lessonBack: lessonBack?.game_id, lessonSaid: [lessonSaid?.game_id, lessonSaid?.moved_on], untouched: untouched?.moves?.length });
+
+  const olderGame = v(await planted("chess_pat", played))?.record_id, newerGame = v(await planted("chess_pat", []))?.record_id;
+  await call("show_chess", { game_id: olderGame });
+  const openedOlder = v(await call("chess_game", {})), leftUnplayed = v(await card("card_chess_new", { game_id: newerGame }))?.game_id;
+  const relevelled = await call("show_chess", { game_id: newerGame, level: chosenLevel });
+  await call("chess_progress", { level: levelNow });
+  check("a game from before chess_next, opened by its id, is the one chess_game reads with no id, and a level given with a left game's id is set on the game shown",
+    openedOlder?.game_id === olderGame && v(relevelled)?.game_id === leftUnplayed && relevelled._meta?.card_data?.game?.rating === (chosenLevel === "Club" ? 1200 : 900),
+    { olderGame, openedOlder: openedOlder?.game_id, leftUnplayed, relevelled: [v(relevelled)?.game_id, relevelled._meta?.card_data?.game?.rating] });
+
+  for (const over of [nextId, afterLesson, olderGame, newerGame, leftUnplayed]) await card("card_chess_save", { game_id: over, resign: true });
 
   const { thinkMs, newClock: clockOf, THINK_MOST_MS, LEVELS: levels, START_FEN: startFen } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const clear9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 200 }, { uci: ["g7g6"], score_cp: 300 }];
