@@ -35,6 +35,7 @@ setup/upgrades/0090-repeat-only.*                  versions upgrades setup-flow 
 setup/upgrades/0091-calendar-approval.*                versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0092-booking-page.*                  versions upgrades setup-flow fabrik-apps booking calendar
 setup/upgrades/0093-booking-confirmations.*         versions upgrades setup-flow fabrik-apps booking booking-emails send-later
+setup/upgrades/0094-booking-several.*               versions upgrades setup-flow fabrik-apps booking booking-emails send-later
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary

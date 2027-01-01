@@ -23,6 +23,9 @@ export function busySpans(events: StoredEvent[], calendars: string[], from: numb
   return { spans, problems: got.problems.length };
 }
 
+export const clash = (rules: Rules, times: number[]): boolean =>
+  [...times].sort((a, b) => a - b).some((t, i, all) => i > 0 && t - all[i - 1] < (rules.minutes + rules.buffer_minutes) * MINUTE);
+
 export function openSlots(rules: Rules, busy: Span[], now: number): number[] {
   const length = rules.minutes * MINUTE, gap = rules.buffer_minutes * MINUTE;
   const earliest = now + rules.notice_hours * HOUR, latest = now + rules.days_ahead * DAY;

@@ -150,10 +150,13 @@ try {
   const styled = await simpleParser(smtp.sent.find((m) => m.to.join() !== FROM)!.data);
   check("with an HTML signature, nothing the visitor typed is in the HTML either",
     String(styled.html).includes("What: Cake tasting") && String(styled.html).includes("<b>Bakery</b>") && !/zebedee|advert|prize|claim/i.test(String(styled.html)), styled.html);
+  await sql`insert into fabrik_private.booking(booking_key, page_id, starts, email_sha256)
+    select gen_random_uuid(), b.page_id, now(), b.email_sha256 from fabrik_private.booking b, generate_series(1, 7) where b.booking_key = ${onceKey}::uuid`;
   const tagged = [];
   for (const [i, email] of ["joy@customer.example", "joy+b@customer.example", "JOY+c@customer.example", "joy@customer.example"].entries()) tagged.push(await post({ start: slots[9 + i], email }));
-  check("an address counts once towards its three bookings a day, whatever follows its plus sign",
-    tagged.map((r) => r.status).join() === "200,200,429,429" && tagged[2].body.problem === SAID.full, tagged);
+  check("an address counts once towards its 10 bookings a day, whatever follows its plus sign",
+    tagged.map((r) => r.status).join() === "200,200,429,429" && tagged[2].body.problem === SAID.enough, tagged);
+  await sql`delete from fabrik_private.booking where event_uid is null`;
   await run();
 
   const before = await queued();
@@ -214,6 +217,38 @@ try {
   const [{ late }] = await sql`select fabrik_private.send_later_dispatch() as late`, lateRun = await run();
   check("when the call to the hosted function fails, the emails stay queued and the schedule sends them",
     asleep.body.emailed === true && late.called === true && lateRun.sent === 2, { asleep, late, lateRun });
+
+  smtp.sent.length = 0;
+  const listKey = crypto.randomUUID(), list = [slots[14], slots[13], slots[12]], ask = { start: undefined, starts: list, email: "jan@customer.example", key: listKey };
+  const some = await post(ask), someRun = await run(), someAgain = await post(ask), someAgainRun = await run();
+  const jan = smtp.sent.find((m) => m.to.join() === "jan@customer.example")!, ours = smtp.sent.find((m) => m.to.join() === FROM)!;
+  check("a list of times sends the visitor one email and the owner one, and the same list sent again sends nothing more",
+    some.body.emailed === true && someRun.sent === 2 && smtp.sent.length === 2 && someAgainRun.sent === 0 && JSON.stringify(someAgain) === JSON.stringify(some), { some, someRun, someAgain });
+  const janMail = await simpleParser(jan.data), oursMail = await simpleParser(ours.data), inOrder = [...list].sort();
+  const row = (zone: string, iso: string) => `${say(zone, iso)} to ${say(zone, new Date(Date.parse(iso) + 3_600_000).toISOString())} (${zone.replace("_", " ")})`;
+  const rows = (text: string) => text.split("\n").filter((l) => l.startsWith("- "));
+  check("each email lists every time, soonest first, the visitor's in their zone and the owner's in the page's",
+    janMail.subject === "Booked: Cake tasting, 3 times" && oursMail.subject === "New booking: Cake tasting, 3 times"
+      && rows(janMail.text!).length === 3 && rows(janMail.text!).every((l, i) => l.includes(row("America/New_York", inOrder[i])))
+      && rows(oursMail.text!).length === 3 && rows(oursMail.text!).every((l, i) => l.includes(row("Europe/London", inOrder[i]))), { jan: janMail.text, ours: oursMail.text });
+  const each = janMail.attachments.map((a: { content: Uint8Array }) => new TextDecoder().decode(a.content).replace(/\r\n /g, ""));
+  check("the visitor's email has one calendar file for each time, each with one event, its own uid, the title and the link, and no method or person",
+    janMail.attachments.length === 3 && new Set(janMail.attachments.map((a: { filename?: string }) => a.filename)).size === 3 && janMail.attachments.every((a: { contentType: string }) => a.contentType === "text/calendar")
+      && each.every((f: string, i: number) => f.match(/BEGIN:VEVENT/g)!.length === 1 && f.includes(`UID:${some.body.times[i].uid}\r\n`) && f.includes(`DTSTART;TZID=Europe/London:${inOrder[i].slice(0, 10).replace(/-/g, "")}T`)
+        && f.includes("SUMMARY:Cake tasting\r\n") && f.includes(`URL:${LINK}\r\n`) && !/METHOD|ATTENDEE|ORGANIZER|DESCRIPTION/.test(f)), each);
+  check("nothing the visitor typed is in the email about several times, in its raw text or in any file",
+    !/zebedee|advert|prize|claim/i.test([jan.data, janMail.subject, janMail.text, ...each].join("\n")), janMail.text);
+  const sofar = (await tasks()).length;
+  onData = () => "reject";
+  await post({ start: undefined, starts: [slots[15], slots[16]], email: "jan@customer.example" });
+  await run();
+  onData = () => {};
+  const listTasks = (await tasks()).slice(sofar);
+  check("a refused email about several times becomes one task for each email, which counts the times", listTasks.length === 2 && (await events(slots[16])).length === 1
+    && listTasks.every((t) => /for 2 times, the first on /.test(t.description) && t.description.includes("Its times are in the calendar")), listTasks);
+  const waiting = await queued();
+  const lost = await post({ start: undefined, starts: [slots[17], slots[16]], email: "kim@customer.example" });
+  check("a list with a time that has gone queues no email", lost.status === 409 && lost.body.taken.join() === slots[16] && await queued() === waiting, lost);
 
   await sql`delete from fabrik_private.send_later`;
   await sql.end();
