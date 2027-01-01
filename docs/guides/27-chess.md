@@ -24,13 +24,13 @@ In a game with a clock, Claude takes time over its moves too, up to about a minu
 
 ### Training games
 
-Ask for a training game, such as "Let's play a training game", or choose Training in the card's menu, at its top right. It has no clock, and it doesn't count towards your rating or your games won and lost.
+Ask for a training game, such as "Let's play a training game", or turn on Training in the card's menu, at its top right. New game opens with Training set, and Start begins it. A training game has no clock, and it doesn't count towards your rating or your games won and lost.
 
 Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude tells you before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
 
 ### Draft mode
 
-In a training game, choose Draft in the card's menu, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft starts a training game in draft mode.
+In a training game, turn on Draft in the card's menu, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft opens New game, and Start begins a training game in draft mode.
 
 While draft mode is on, a box for your draft takes the place of the list of moves. It also shows the last move played. The list, with Explain beside each marked move, comes back when you turn draft mode off or the game ends.
 
@@ -38,11 +38,11 @@ Within a second or two the card grades the draft as best, good, poor, a mistake 
 
 The card then lists up to three better moves you could have made, each with its score and why it is better than yours. A green arrow shows the best of them. Grey arrows show Claude's strongest answers to your move, up to three, and the card lists each with the score it leads to. Claude then explains your move, the better ones and each answer in words.
 
-Press Confirm to play the draft, and Claude answers at once. To try something else, move another piece, or press Change. You can also say a move to draft it, and say "play it" to confirm. Choose Stop drafting in the menu to play as before.
+Press Confirm to play the draft, and Claude answers at once. To try something else, move another piece, or press Change. You can also say a move to draft it, and say "play it" to confirm. Turn Draft off in the menu to play as before.
 
 ## 2. Your level
 
-Claude plays at one of six levels: Beginner, Casual, Club, Strong, Expert and Master. The card shows the level after "You play white against Claude at". Press it to choose another, or tell Claude, such as "play me at Club".
+Claude plays at one of six levels: Beginner, Casual, Club, Strong, Expert and Master. The card's menu shows the level. Press Level to choose another, or tell Claude, such as "play me at Club".
 
 Each level sets how strongly Claude plays. At Beginner, Claude makes the mistakes a new player makes. At Master, it gives very little away.
 
@@ -72,7 +72,7 @@ A pawn that reaches the last rank becomes a queen. To make it another piece, say
 
 The pieces Claude has taken from you are above the board, and the pieces you have taken are below it. A number such as +3 beside them says how many points of pieces that side is ahead.
 
-The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the line beside the clocks says it in words, such as "You're slightly ahead +0.7". The number is in pawns, from your side. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, choose Hide the score in the menu.
+The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the number above it gives the score, such as +0.7. The number is in pawns, from your side, and stops at 10. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, turn off Show score in the menu.
 
 When Claude talks about squares or moves, the card lights those squares up in green, and draws each move as an arrow. The light goes when the next move is played, or after a minute.
 
@@ -98,9 +98,9 @@ Claude also gives you one thing to practise.
 
 Choose Review the game in the game card's menu to see small boards there. They cover the move where the game turned and each move the card marked.
 
-Choose New game in the menu to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
+Choose New game in the menu to start another game. It first shows the level, Training and Draft, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
-Training starts a training game at once. In a lesson, Back to my game opens the game you have in play, or a new one.
+In a lesson, Back to my game opens the game you have in play, or a new one.
 
 Choose Dashboard to see your rating, your results and your last five games on the card. Choose Help to see how to play.
 

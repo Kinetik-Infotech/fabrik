@@ -6,17 +6,14 @@
 .cb-left { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px; max-width: 526px; }
 .cb-left.noscore { grid-template-columns: minmax(0, 1fr); max-width: 492px; }
 .cb-left.noscore .cb-gauge { display: none; }
-.cb-gauge { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 42px 0; }
+.cb-gauge { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 0 42px; }
 .cb-gauge .cb-eval { flex: 1; width: 14px; margin: 0; }
 .cb-eval { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #2A2A2E; }
 .cb-eval i { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #FFFDF8; transition: height 600ms cubic-bezier(.2, .8, .3, 1); }
 .cb-eval.black i { background: #2A2A2E; } .cb-eval.black { background: #FFFDF8; }
 .cb-eval::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid color-mix(in srgb, var(--cb-move, #E3A82B) 70%, transparent); }
 @media (prefers-reduced-motion: reduce) { .cb-eval i { transition: none; } }
-.cb-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; }
-.cb-score[hidden] { display: none; }
-.cb-score b { font: 600 15px/1.3 var(--fk-heading-font); }
-.cb-score span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+.cb-score { flex: none; height: 16px; font: 600 13px/16px var(--fk-body-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cb-why { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1.5px solid var(--fk-accent, currentColor); border-radius: 50%;
   background: transparent; color: var(--fk-accent-text, var(--fg)); cursor: pointer; }
 .cb-why:hover { background: var(--soft); }
@@ -121,10 +118,30 @@
 .cb-burger { position: absolute; right: 0; top: 8px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--fg); cursor: pointer; }
 .cb-burger:hover, .cb-burger[aria-expanded="true"] { background: var(--soft); }
 .cb-burger svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.cb > .cb-menu { position: absolute; top: 72px; right: 24px; z-index: 30; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 220px; margin: 6px 0 0; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
-.cb > .cb-menu[hidden] { display: none; }
-.cb-menu .fk-btn, .cb-menu .fk-btn.main { justify-content: flex-start; gap: 12px; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--fg); font-size: 15px; font-weight: 500; }
-.cb-menu .fk-btn:hover, .cb-menu .fk-btn:focus-visible { background: var(--soft); opacity: 1; }
+.cb-menu, .cb-levels, .cb-new { border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+.cb-menu { position: absolute; top: 66px; right: 16px; z-index: 30; width: 232px; padding: 6px; }
+.cb-menu[hidden], .cb-levels[hidden], .cb-set[hidden] { display: none; }
+.cb-menu > .fk-acts { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+.cb-set { display: grid; }
+.cb-menu > .cb-set { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.cb-set > button, .cb-levels button, .cb-menu .fk-acts .fk-btn, .cb-menu .fk-acts .fk-btn.main { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 36px; margin: 0; padding: 0 10px;
+  border: 0; border-radius: 8px; background: none; color: var(--fg); font: 400 15px/1.3 var(--fk-body-font); text-align: left; cursor: pointer; }
+.cb-set > button:hover, .cb-set > button[aria-expanded="true"], .cb-levels button:hover, .cb-menu .fk-acts .fk-btn:hover { background: var(--soft); opacity: 1; }
+.cb-set > button:focus-visible, .cb-levels button:focus-visible, .cb-menu .fk-acts .fk-btn:focus-visible { outline: 2px solid var(--fk-key); outline-offset: -2px; }
+.cb-set span, .cb-levels button span { flex: 1; }
+.cb-set small, .cb-levels small { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.cb-set svg { flex: none; width: 14px; height: 14px; margin-right: -2px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cb-set i { flex: none; position: relative; width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 32%, transparent); transition: background-color 150ms; }
+.cb-set i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #FFFFFF; transition: translate 150ms; }
+.cb-set [aria-checked="true"] i { background: light-dark(#2F6FDE, #4A86EC); }
+.cb-set [aria-checked="true"] i::after { translate: 14px 0; }
+@media (prefers-reduced-motion: reduce) { .cb-set i, .cb-set i::after { transition: none; } }
+.cb-levels { position: absolute; z-index: 20; width: 232px; padding: 6px; }
+.cb-levels p { margin: 4px 10px 6px; color: var(--muted); font-size: 14px; }
+.cb-levels .tick { flex: none; width: 14px; color: var(--muted); font-weight: 400; text-align: right; }
+.cb-levels hr { border: 0; border-top: 1px solid var(--line); margin: 5px 10px; }
+.cb-menu .cb-levels { top: -1px; right: calc(100% + 6px); }
+@container (max-width: 539px) { .cb-menu .cb-levels { top: 44px; right: -1px; } }
 .cb.reviewing { padding: 12px 14px; gap: 0; }
 .cb.reviewing > :not(#fk-body), .cb.reviewing #fk-body > :not(#cb-review) { display: none; }
 .cb-pick { display: flex; gap: 4px; min-width: 0; }
@@ -153,28 +170,16 @@
   .cb-turn { column-gap: 12px; } .cb-told { gap: 4px; font-size: 13px; line-height: 1.3; } .cb-told .cb-key { font-size: 13px; }
   .cb-told .cb-steps { grid-template-columns: repeat(3, auto) 30px; gap: 4px; } .cb-told .cb-steps .fk-btn:not(.cb-sound) { padding: 0 4px; }
 }
-.cb-new { box-sizing: border-box; width: min(340px, calc(100% - 32px)); margin: 72px auto auto; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+.cb-new { box-sizing: border-box; width: min(320px, calc(100% - 32px)); margin: 72px auto auto; padding: 14px 8px 12px; overflow: visible; }
 .cb-new::backdrop { background: rgba(0, 0, 0, .35); }
-.cb-new h3 { margin: 0 0 8px; font: 600 17px/1.3 var(--fk-heading-font); }
-.cb-new label { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); font-size: 15px; cursor: pointer; }
-.cb-new select { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
-.cb-new input { width: 20px; height: 20px; margin: 0; accent-color: var(--fk-key); }
-.cb-new .fk-acts { margin-top: 14px; }
+.cb-new h3 { margin: 0 10px 8px; font: 600 17px/1.3 var(--fk-heading-font); }
+.cb-new .cb-levels { top: 82px; right: 8px; }
+.cb-new-acts { display: flex; justify-content: flex-end; gap: 8px; margin: 12px 10px 0; }
+.cb-new-acts .fk-btn { min-height: 36px; padding: 0 16px; border-width: 1px; }
 .cb.setting .cb-board .cb-pc { opacity: .55; cursor: default; }
 .cb.setting .cb-acts { opacity: .5; }
 .cb.setting .cb-side > :not(.cb-state), .cb.setting .cb-taken, .cb.setting .cb-gauge, .cb.setting .cb-files, .cb.setting .cb-ranks { visibility: hidden; }
-.cb-level { font: inherit; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; cursor: pointer; }
-.cb-level:hover, .cb-level[aria-expanded="true"] { border-color: var(--cb-pick); color: var(--cb-pick); }
 .cb { position: relative; }
-.cb-levels { position: absolute; z-index: 20; display: grid; min-width: 230px; padding: 6px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg);
-  border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
-.cb-levels[hidden] { display: none; }
-.cb-levels button { display: grid; grid-template-columns: 1fr auto 18px; align-items: center; gap: 14px; font: inherit; font-size: 15px; text-align: left;
-  background: none; border: 0; border-radius: 8px; padding: 7px 10px; cursor: pointer; color: var(--fg); }
-.cb-levels button:hover, .cb-levels button:focus-visible { background: var(--soft); outline: none; }
-.cb-levels small { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-.cb-levels .tick { color: var(--muted); font-size: 16px; text-align: right; }
-.cb-levels hr { border: 0; border-top: 1px solid var(--line); margin: 5px 10px; }
 .cb-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .cb-fallen { display: inline-flex; width: 26px; height: 26px; transform: rotate(90deg) translateX(2px); }
 .cb-fallen svg { width: 100%; height: 100%; }
@@ -239,14 +244,23 @@
 @media (prefers-reduced-motion: reduce) { .cb-clock.low.run { animation: none; } }
 </style>
 <section class="fk wide cb" id="cb">
-  <div class="fk-head"><h2 id="cb-title">Chess</h2><button type="button" class="cb-burger" id="cb-burger" title="Menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false" aria-controls="fk-acts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7H20M4 12H20M4 17H20"/></svg></button></div>
-  <div class="fk-acts cb-menu" id="fk-acts" hidden></div>
+  <div class="fk-head"><h2 id="cb-title">Chess</h2><button type="button" class="cb-burger" id="cb-burger" title="Menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false" aria-controls="cb-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7H20M4 12H20M4 17H20"/></svg></button></div>
+  <div class="cb-menu" id="cb-menu" hidden>
+    <div class="cb-set" id="cb-set" hidden>
+      <button type="button" id="cb-set-level" aria-haspopup="menu" aria-expanded="false" aria-controls="cb-levels"><span>Level</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L16 12L9 19"/></svg></button>
+      <button type="button" id="cb-set-training" role="switch" aria-checked="false"><span>Training</span><i></i></button>
+      <button type="button" id="cb-set-draft" role="switch" aria-checked="false"><span>Draft</span><i></i></button>
+      <button type="button" id="cb-set-score" role="switch" aria-checked="false"><span>Show score</span><i></i></button>
+    </div>
+    <div class="fk-acts" id="fk-acts"></div>
+    <div class="cb-levels" id="cb-levels" role="menu" aria-label="Level" hidden></div>
+  </div>
   <p class="fk-sub" id="cb-sub">A game against Claude.</p>
-  <div class="cb-levels" id="cb-levels" role="menu" hidden></div>
   <div class="fk-stack" id="fk-body">
     <div class="cb-play">
       <div class="cb-left noscore" id="cb-left">
         <div class="cb-gauge">
+          <span class="cb-score" id="cb-score" role="img"></span>
           <div class="cb-eval" id="cb-eval" aria-hidden="true"><i id="cb-eval-fill"></i></div>
           <button type="button" class="cb-why" id="cb-why" title="Explain the score" aria-label="Explain the score"></button>
         </div>
@@ -265,7 +279,6 @@
           <div class="cb-clock" id="cb-clock-claude"><small>Claude</small><b>0:00</b></div>
           <div class="cb-clock" id="cb-clock-you"><small>You</small><b>0:00</b></div>
         </div>
-        <p class="cb-score" id="cb-score" hidden><b id="cb-score-word"></b><span id="cb-score-num"></span></p>
         <p class="cb-state" id="cb-state" aria-live="polite"></p>
         <div class="cb-note" id="cb-note" aria-live="polite" hidden></div>
         <p class="cb-question" id="cb-question" hidden></p>
@@ -285,10 +298,13 @@
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
   <dialog class="cb-new" id="cb-new" aria-labelledby="cb-new-title">
     <h3 id="cb-new-title">New game</h3>
-    <label id="cb-new-levels">Level <select id="cb-new-level"></select></label>
-    <label>Training <input type="checkbox" id="cb-new-training"></label>
-    <label>Draft <input type="checkbox" id="cb-new-draft"></label>
-    <div class="fk-acts"><button type="button" class="fk-btn main" id="cb-new-start">Start</button><button type="button" class="fk-btn" id="cb-new-cancel">Cancel</button></div>
+    <div class="cb-set">
+      <button type="button" id="cb-new-level" aria-haspopup="menu" aria-expanded="false" aria-controls="cb-new-levels"><span>Level</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9L12 16L19 9"/></svg></button>
+      <button type="button" id="cb-new-training" role="switch" aria-checked="false"><span>Training</span><i></i></button>
+      <button type="button" id="cb-new-draft" role="switch" aria-checked="false"><span>Draft</span><i></i></button>
+    </div>
+    <div class="cb-levels" id="cb-new-levels" role="menu" aria-label="Level" hidden></div>
+    <div class="cb-new-acts"><button type="button" class="fk-btn" id="cb-new-cancel">Cancel</button><button type="button" class="fk-btn main" id="cb-new-start" autofocus>Start</button></div>
   </dialog>
 </section>
 <script>
@@ -379,54 +395,55 @@ function levelOf(rating) {
   LEVELS.forEach(function (l) { if (Math.abs(l.rating - rating) < Math.abs(near.rating - rating)) near = l; });
   return near ? near.name : String(rating);
 }
-function drawSub() {
-  var sub = $("cb-sub");
-  if (S.kind === "lesson") { sub.textContent = "Find the best move."; return; }
-  sub.textContent = (S.training ? S.draft ? "Training, draft mode. " : "Training. " : "") + "You play " + S.person_colour + " against Claude at ";
-  if (!LEVELS.length) { sub.appendChild(document.createTextNode(S.rating + ".")); return; }
-  var b = document.createElement("button");
-  b.type = "button"; b.className = "cb-level"; b.id = "cb-level";
-  b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-controls", "cb-levels");
-  b.setAttribute("aria-expanded", String(!$("cb-levels").hidden));
-  b.textContent = levelOf(S.rating) + " \u25BE";
-  b.title = "Rated " + S.rating + ". Choose the level.";
-  sub.appendChild(b);
+function switched(id, on) { $(id).setAttribute("aria-checked", String(!!on)); }
+function isOn(id) { return $(id).getAttribute("aria-checked") === "true"; }
+function levelPicked() { return PROGRESS ? PROGRESS.level : ""; }
+function drawSettings() {
+  var lesson = S.kind === "lesson";
+  $("cb-sub").hidden = !lesson;
+  if (lesson) $("cb-sub").textContent = "Find the best move.";
+  $("cb-set").hidden = lesson;
+  $("cb-set-level").hidden = !LEVELS.length;
+  $("cb-set-level").querySelector("small").textContent = LEVELS.length ? levelPicked() : "";
+  switched("cb-set-training", S.training); switched("cb-set-draft", S.training && S.draft); switched("cb-set-score", SHOW_SCORE);
 }
-function drawLevels() {
-  var menu = $("cb-levels"), mine = PROGRESS ? PROGRESS.level : null;
-  menu.innerHTML = "";
-  [{ name: "Automatic", note: PROGRESS ? String(PROGRESS.rating) : "", title: "Your rating, which rises as you win" }].concat(LEVELS.map(function (l) {
-    return { name: l.name, note: String(l.rating), title: "Rated " + l.rating };
-  })).forEach(function (o, i) {
-    var b = document.createElement("button");
-    b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(o.name === mine));
-    b.dataset.level = o.name; b.title = o.title;
-    b.appendChild(document.createTextNode(o.name));
-    var small = document.createElement("small"); small.textContent = o.note; b.appendChild(small);
-    var tick = document.createElement("span"); tick.className = "tick"; tick.setAttribute("aria-hidden", "true"); tick.textContent = o.name === mine ? "\u2713" : ""; b.appendChild(tick);
-    menu.appendChild(b);
-    if (i === 0) { var hr = document.createElement("hr"); hr.setAttribute("role", "separator"); menu.appendChild(hr); }
+function drawLevels(menu, mine, about) {
+  menu.innerHTML = (about ? "<p>" + esc(about) + "</p>" : "") + [{ name: "Automatic", rating: PROGRESS ? PROGRESS.rating : "", title: "Your rating, which rises as you win" }].concat(LEVELS).map(function (l, i) {
+    return '<button type="button" role="menuitemradio" aria-checked="' + (l.name === mine) + '" data-level="' + esc(l.name) + '" title="' + esc(l.title || "Rated " + l.rating) + '"><span>' + esc(l.name) + "</span><small>" + esc(String(l.rating)) +
+      '</small><b class="tick" aria-hidden="true">' + (l.name === mine ? "\u2713" : "") + "</b></button>" + (i ? "" : '<hr role="separator">');
+  }).join("");
+}
+function openLevels(row, menu, on, mine, about) {
+  if (on) drawLevels(menu, mine, about);
+  menu.hidden = !on;
+  row.setAttribute("aria-expanded", String(on));
+  if (on) (menu.querySelector('[aria-checked="true"]') || menu.querySelector("button")).focus();
+}
+[["cb-levels", "cb-set-level"], ["cb-new-levels", "cb-new-level"]].forEach(function (x) {
+  $(x[0]).addEventListener("keydown", function (e) {
+    if (e.key === "Tab") { closeLevels(); $(x[1]).focus(); return; }
+    var all = [].slice.call(this.querySelectorAll("button")), at = all.indexOf(document.activeElement);
+    var to = { ArrowDown: (at + 1) % all.length, ArrowUp: (at + all.length - 1) % all.length, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); all[to].focus();
   });
-}
-$("cb-sub").addEventListener("click", function (e) {
-  if (!e.target.closest || !e.target.closest("#cb-level")) return;
-  var menu = $("cb-levels"), chip = $("cb-level");
-  if (menu.hidden) {
-    drawLevels();
-    menu.style.top = (chip.offsetTop + chip.offsetHeight + 6) + "px";
-    menu.style.left = chip.offsetLeft + "px";
-  }
-  menu.hidden = !menu.hidden;
-  drawSub();
 });
-function closeLevels() { if (!$("cb-levels").hidden) { $("cb-levels").hidden = true; drawSub(); } }
-document.addEventListener("pointerdown", function (e) { if (e.target.closest && !e.target.closest("#cb-levels, #cb-level")) closeLevels(); });
-document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeLevels(); });
+function closeLevels() { openLevels($("cb-set-level"), $("cb-levels"), false); openLevels($("cb-new-level"), $("cb-new-levels"), false); }
+$("cb-set-level").addEventListener("click", function () {
+  var mine = levelPicked(), at = levelOf(S.rating), kept = !!mine && !over() && S.moves.length && at !== (mine === "Automatic" ? PROGRESS.plays_at : mine);
+  openLevels(this, $("cb-levels"), $("cb-levels").hidden, mine, kept ? "This game is at " + at + "." : "");
+});
+$("cb-set-training").addEventListener("click", function () { openMenu(false); newGame(this, { training: !S.training, draft: false }); });
+$("cb-set-draft").addEventListener("click", function () {
+  if (S.training && !over()) { draftMode(this); return; }
+  openMenu(false); newGame(this, { training: true, draft: !(S.training && S.draft) });
+});
+$("cb-set-score").addEventListener("click", function () { keepShowScore(!SHOW_SCORE); buttons(); draw(); });
 $("cb-levels").addEventListener("click", function (e) {
   var b = e.target.closest ? e.target.closest("[data-level]") : null;
   if (!b) return;
   var level = b.dataset.level, asked = GAME;
-  $("cb-levels").hidden = true;
+  openMenu(false); $("cb-burger").focus();
   tell("Setting the level…", false, true);
   read("card_chess_level", { game_id: GAME, level: level, pass: PASS }).then(function (r) {
     PROGRESS = r.progress;
@@ -898,16 +915,16 @@ function draftSync(r) {
   draw();
 }
 function draftMode(b) {
-  if (!S || S.kind !== "game") return;
-  if (!S.training || over()) return switchGame(b, "card_chess_new", function () { return leaving({ draft: true }); }, function () { return "A training game in draft mode. You play " + S.person_colour + "."; });
+  if (b.hasAttribute("aria-busy")) return;
   var on = !S.draft;
+  switched(b.id, on);
+  b.setAttribute("aria-busy", "true");
   return claimed().then(function () { return keepDraft({ on: on }); }).then(function () {
     if (!on) DRAFT = null;
-    openMenu(false);
     tell(on ? "Draft mode is on." : "Draft mode is off.");
     buttons();
-    notify(b.textContent.trim(), true, on ? "Draft mode is on: each move the person makes is a draft, which the card ranks, until they confirm it." : "Draft mode is off: moves are played as they are made.");
-  }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; draw(); return advance(); });
+    notify("Draft", true, on ? "Draft mode is on: each move the person makes is a draft, which the card ranks, until they confirm it." : "Draft mode is off: moves are played as they are made.");
+  }, function (e) { tell(String(e && e.message || e), true); }).then(function () { b.removeAttribute("aria-busy"); busy = false; draw(); return advance(); });
 }
 function resync(shownAt) {
   var asked = GAME, held = S.moves[S.moves.length - 1];
@@ -1002,7 +1019,7 @@ function drawSetup(b) {
 function settingUp(on) {
   $("cb").classList.toggle("setting", on);
   if ($("cb-board")) $("cb-board").setAttribute("aria-busy", String(on));
-  ["cb-acts", "fk-acts", "cb-sub"].forEach(function (id) { if ($(id)) $(id).inert = on && !!S; });
+  ["cb-acts", "cb-menu"].forEach(function (id) { if ($(id)) $(id).inert = on && !!S; });
 }
 function setUp(work) {
   var mine = SETUP = {}, still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches, b = null;
@@ -1140,14 +1157,13 @@ function advantage() {
 function drawScore() {
   var on = SHOW_SCORE && S.kind !== "lesson", a = on ? advantage() : null;
   $("cb-left").classList.toggle("noscore", !on);
-  $("cb-score").hidden = !on; $("cb-why").classList.toggle("off", !S.moves.length);
+  $("cb-why").classList.toggle("off", !S.moves.length);
   if (!on) return;
   $("cb-eval").classList.toggle("black", S.person_colour !== "white");
   $("cb-eval-fill").style.height = a.share.toFixed(1) + "%";
-  $("cb-score-word").textContent = a.word;
-  var pawns = a.cp === null ? 0 : Math.round(Math.abs(a.cp) / 10) / 10;
-  $("cb-score-num").textContent = a.cp === null ? "" : (a.cp > 0 ? "+" : a.cp < 0 ? "−" : "") + pawns.toFixed(1);
-  $("cb-score").setAttribute("aria-label", "Score: " + a.word + (a.cp === null ? "" : ", " + (a.cp < 0 ? "minus " : "") + pawns.toFixed(1) + " pawns from your side"));
+  var pawns = a.cp === null ? 0 : Math.round(Math.abs(a.cp) / 10) / 10, most = a.cp === null || pawns >= 10;
+  $("cb-score").textContent = (!most && !pawns ? "" : (a.cp === null ? a.who === "you" : a.cp > 0) ? "+" : "−") + (most ? "10" : pawns.toFixed(1));
+  $("cb-score").setAttribute("aria-label", "Score: " + a.word + (a.cp === null ? "" : ", " + (pawns && a.cp < 0 ? "minus " : "") + (most ? "10 or more" : pawns.toFixed(1)) + " pawns from your side"));
 }
 $("cb-why").innerHTML = icon("help", true);
 $("cb-why").addEventListener("click", function () { explainScore(); });
@@ -1177,7 +1193,7 @@ function draw() {
   if (!S) return;
   if (DRAFT && (!drafting() || DRAFT.ply !== S.moves.length + 1 || !personToMove())) DRAFT = null;
   $("cb-title").textContent = S.kind === "lesson" ? "Chess lesson: " + (S.lesson ? S.lesson.topic : "") : "Chess";
-  drawSub();
+  drawSettings();
   $("cb-question").hidden = S.kind !== "lesson";
   if (S.lesson) $("cb-question").textContent = S.lesson.question;
   drawBoard(); drawTaken(); drawMoves(); drawClocks(); drawScore();
@@ -1555,7 +1571,7 @@ function switchGame(b, name, args, said) {
     begin(r);
     openMenu(false);
     tell(said(r));
-    notify(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" + (S.draft ? " in draft mode" : "") : "opened the game in play") + ", game_id " + r.game_id +
+    notify(name === "card_chess_new" ? "New game" : b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" + (S.draft ? " in draft mode" : "") : "opened the game in play") + ", game_id " + r.game_id +
       ": the person plays " + S.person_colour + ", " + counted(S.moves.length, "move") + " played.");
   }, function (e) { tell(String(e && e.message || e), true); }).then(function () { busy = false; switching = false; advance(); });
 }
@@ -1566,36 +1582,48 @@ function playOn(b) {
     return replied(r);
   }, function (e) { tell(String(e && e.message || e), true); return resync().catch(function () {}); }).then(function () { busy = false; draw(); return advance(); });
 }
-function training(b) {
-  return switchGame(b, "card_chess_new", function () { return leaving({ training: true }); }, function () { return "A training game. You play " + S.person_colour + "."; });
-}
 function leaving(args) { return Object.assign({ game_id: GAME, pass: PASS }, SHOWN ? { shown_at: SHOWN } : {}, args); }
-function newGame(b) {
+function newGame(b, asked) {
   if (switching || SETUP) return;
-  if (PROGRESS) return askNew(b);
-  return read("card_chess_progress", { pass: PASS }).then(function (r) { PROGRESS = r.progress; }, function () {}).then(function () { return askNew(b); });
+  if (PROGRESS) return askNew(b, asked);
+  return read("card_chess_progress", { pass: PASS }).then(function (r) { PROGRESS = r.progress; }, function () {}).then(function () { return askNew(b, asked); });
 }
-function askNew(b) {
+var NEW_LEVEL = null;
+function askNew(b, asked) {
   if (switching || SETUP) return;
-  var box = $("cb-new"), level = $("cb-new-level"), train = $("cb-new-training"), draft = $("cb-new-draft"), leveled = !!PROGRESS && LEVELS.length > 0;
-  $("cb-new-levels").hidden = !leveled;
-  level.innerHTML = !leveled ? "" : [{ name: "Automatic", rating: PROGRESS.rating }].concat(LEVELS).map(function (l) {
-    return '<option value="' + esc(l.name) + '"' + (l.name === PROGRESS.level ? " selected" : "") + ">" + esc(l.name + " · " + l.rating) + "</option>";
-  }).join("");
-  train.checked = !!S.training; draft.checked = !!S.draft;
+  var box = $("cb-new"), want = asked || { training: S.training, draft: S.training && S.draft };
+  NEW_LEVEL = PROGRESS && LEVELS.length ? PROGRESS.level : null;
+  closeLevels();
+  $("cb-new-level").hidden = !NEW_LEVEL;
+  $("cb-new-level").querySelector("small").textContent = NEW_LEVEL || "";
+  switched("cb-new-training", want.training); switched("cb-new-draft", want.draft);
+  box.onclose = function () { $("cb-burger").focus(); };
   box.showModal();
   return new Promise(function (done) {
-    box.oncancel = $("cb-new-cancel").onclick = function () { box.close(); done(); };
+    $("cb-new-cancel").onclick = function () { box.close(); done(); };
+    box.oncancel = function (e) {
+      if ($("cb-new-levels").hidden) { done(); return; }
+      e.preventDefault(); closeLevels(); $("cb-new-level").focus();
+    };
     $("cb-new-start").onclick = function () {
       box.close();
       done(switchGame(b, "card_chess_new", function () {
-        return leaving(Object.assign({ training: train.checked, draft: draft.checked }, leveled ? { level: level.value } : {}));
+        return leaving(Object.assign({ training: isOn("cb-new-training"), draft: isOn("cb-new-draft") }, NEW_LEVEL ? { level: NEW_LEVEL } : {}));
       }, function () { return (S.training ? "A training game" : "A new game") + ". You play " + S.person_colour + "."; }));
     };
   });
 }
-$("cb-new-training").addEventListener("change", function () { if (!this.checked) $("cb-new-draft").checked = false; });
-$("cb-new-draft").addEventListener("change", function () { if (this.checked) $("cb-new-training").checked = true; });
+$("cb-new-level").addEventListener("click", function () { openLevels(this, $("cb-new-levels"), $("cb-new-levels").hidden, NEW_LEVEL); });
+$("cb-new-levels").addEventListener("click", function (e) {
+  var b = e.target.closest("[data-level]");
+  if (!b) return;
+  NEW_LEVEL = b.dataset.level;
+  $("cb-new-level").querySelector("small").textContent = NEW_LEVEL;
+  closeLevels(); $("cb-new-level").focus();
+});
+$("cb-new").addEventListener("pointerdown", function (e) { if (!e.target.closest("#cb-new-levels, #cb-new-level")) closeLevels(); });
+$("cb-new-training").addEventListener("click", function () { switched(this.id, !isOn(this.id)); if (!isOn(this.id)) switched("cb-new-draft", false); });
+$("cb-new-draft").addEventListener("click", function () { switched(this.id, !isOn(this.id)); if (isOn(this.id)) switched("cb-new-training", true); });
 function backToGame(b) {
   return switchGame(b, "card_chess_open", function () { return leaving({}); }, function () { return S.moves.length ? "Your game, where you left it." : "A new game. You play " + S.person_colour + "."; });
 }
@@ -1646,7 +1674,7 @@ function openHelp(b) {
     "<li>Claude's answer appears on the board by itself.</li>" +
     "<li>Hint lights up the piece to move. Press it again to see the move.</li>" +
     "<li>Redo move takes back your last move and Claude's answer.</li>" +
-    "<li>Press the level beside your colour to change it. Training has no clock, and your rating stays as it is.</li>" +
+    "<li>The menu at the top right holds the level, training and draft. Training has no clock, and your rating stays as it is.</li>" +
     "<li>Draft is training where each move waits for Confirm. The card ranks it and shows Claude's answers first.</li></ul>", true);
   reported("Help", true, "The card shows how to play chess on it.", {});
 }
@@ -1678,20 +1706,25 @@ function buttons() {
     if (a.king) b.insertAdjacentHTML("afterbegin", '<span class="cb-fallen" aria-hidden="true">' + (PIECES.wK || "") + "</span>");
     row.appendChild(b);
   });
+  var held = document.activeElement && document.activeElement.closest("#fk-acts [data-act]");
   actions(S.kind === "lesson" ? [] : [
+    { label: "New game", icon: "plus", press: function (b) { return newGame(b); } },
     { label: "Review the game", icon: "note", press: review },
-    { label: "New game", icon: "plus", press: newGame },
-    { label: "Training", icon: "clue", press: training },
-    { label: drafting() ? "Stop drafting" : "Draft", icon: "note", press: draftMode },
-    { label: SHOW_SCORE ? "Hide the score" : "Show the score", icon: SHOW_SCORE ? "close" : "search", press: function () { keepShowScore(!SHOW_SCORE); buttons(); draw(); } },
   ]);
-  openMenu(false);
+  if (held) [].slice.call(document.querySelectorAll("#fk-acts [data-act]")).forEach(function (b) { if (b.textContent === held.textContent) b.focus(); });
 }
-function openMenu(on) { $("fk-acts").hidden = !on; $("cb-burger").setAttribute("aria-expanded", String(on)); }
-$("cb-burger").addEventListener("click", function () { openMenu($("fk-acts").hidden); });
+function openMenu(on) { closeLevels(); $("cb-menu").hidden = !on; $("cb-burger").setAttribute("aria-expanded", String(on)); }
+$("cb-burger").addEventListener("click", function () {
+  openMenu($("cb-menu").hidden);
+  if (S && !PROGRESS && !$("cb-menu").hidden) read("card_chess_progress", { pass: PASS }).then(function (r) { PROGRESS = r.progress; drawSettings(); }, function () {});
+});
 $("fk-acts").addEventListener("click", function (e) { if (e.target.closest("button")) openMenu(false); });
-document.addEventListener("pointerdown", function (e) { if (e.target.closest && !e.target.closest("#fk-acts, #cb-burger")) openMenu(false); });
-document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("fk-acts").hidden) { openMenu(false); $("cb-burger").focus(); } });
+document.addEventListener("pointerdown", function (e) { if (e.target.closest && !e.target.closest("#cb-menu, #cb-burger")) openMenu(false); });
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "Escape" || $("cb-menu").hidden) return;
+  if (!$("cb-levels").hidden) { closeLevels(); $("cb-set-level").focus(); return; }
+  openMenu(false); $("cb-burger").focus();
+});
 
 footer({ dashboard: openDashboard, help: openHelp });
 onResult(function (given, meta) {
