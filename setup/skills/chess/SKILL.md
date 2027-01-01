@@ -218,7 +218,7 @@ Each lesson sets up a position on the card, and the person plays it out against 
 
 fabrik knows the fewest moves each checkmate needs. One counts when it takes at most half as many moves again. No lesson counts with a hint, a move taken back or draft mode, except Win from ahead. Any other ending starts the count again.
 
-Again sets up the same position. One the person has already won counts for nothing a second time, and neither does a puzzle. A passed lesson is due again after 2, 7 and 21 days, and a missed one the next day. A lesson has no clock, and never changes the person's rating.
+With Again, a position already won doesn't count a second time, and no puzzle counts. A passed lesson is due again after 2, 7 and 21 days, and a missed one the next day. A lesson has no clock, and never changes the person's rating.
 
 A development lesson uses the openings the person meets most, or common ones until they have played enough. Claude plays that opening's usual moves. A puzzle is near the person's puzzle level, which moves with each answer. It ends at the first wrong move, and the card then has Answer, which plays the right moves on the board. Any checkmate is right where the puzzle ends in one.
 
@@ -230,7 +230,7 @@ The person starts a lesson themselves. Lessons in the card's menu lists them. Af
   3. Names a move for the person to play only when they ask for a hint. It then says that this try no longer counts.
   4. At the end, says how it went, from `lesson.outcome`: the person's moves beside the fewest possible. `counts` says whether it counts towards passing the lesson. When it doesn't, the agent says in a sentence what cost them, from the moves `chess_game` gives.
   5. In a planning lesson, keeps `plan_to_keep_back` to itself until the end, or until the person asks for the plan. At the end it gives the plan and says how the person's moves followed it.
-  6. At the end of a development lesson, gives the plan for the middle of the game in two or three sentences. It reads the plan from the engine's lines in `chess_game` and the pawns on the board.
+  6. At the end of a development lesson, gives the plan for the middle of the game in two or three sentences, from the lines in `chess_game` and the pawns.
   7. In a puzzle, gives the idea before the first one of a set alone. After a right move it says so in a few words. When the person misses, it says what the right move does, from `lesson.answer`, and why theirs doesn't work.
 - **Evidence:** the lesson's record, and `lessons` in `chess_progress`.
 
