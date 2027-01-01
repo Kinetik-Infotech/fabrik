@@ -2,7 +2,7 @@
 
 # Calendar
 
-<!-- Also called: calendar; my calendar; events; meetings; diary; shared calendar; calendar feed; subscribe to a calendar; ics; coming up; upcoming events; event reminders; next meeting -->
+<!-- Also called: calendar; my calendar; events; meetings; diary; shared calendar; calendar feed; subscribe to a calendar; ics; coming up; upcoming events; event reminders; next meeting; booking page; book a call; appointments; online booking; scheduling page -->
 
 fabrik stores your calendar. Ask Claude what's on today, when you're free this week, or to add, move or cancel an event. The fabrik app in Slack answers from the same calendar.
 
@@ -73,3 +73,20 @@ Each event has buttons. A button puts a request in your message box, and nothing
 You see each event once, or again if its start time changes. The card leaves out all-day events, cancelled events and events you declined.
 
 The card needs a message from you. If you send none in that hour, the event passes without a card. An event copied from another calendar is only as current as its last copy, so check the time there if it may have moved.
+
+## 8. A page where people book a time
+
+fabrik can put up a booking page in your brand. A visitor picks an open time, gives their name and email address, and presses Book. The booking is in your fabrik calendar straight away, and that time is no longer offered.
+
+You need to be an administrator. To make one, ask Claude, such as "Make a booking page for a 30-minute intro call, weekdays from 10:00 to 16:00". Claude asks which calendar the bookings go into, and which other calendars to check. It shows you the page's settings, and saves them once you approve. The page stays off until you approve turning it on.
+
+The page needs two Turnstile keys, the same ones the website chat uses. [Website chat](17-website-chat.md) explains how to get them. Claude then puts the page up on your Cloudflare account and gives you its address. Add that address to your Turnstile widget, as Claude shows you, or the page takes no bookings.
+
+Visitors see your open times only. They never see your events. You choose the days and hours, how long a booking lasts and the gap around each event. You also choose how much notice you need, and how far ahead people can book.
+
+- The page checks only the calendars you name, as fabrik holds them. An event you add in another app closes its time only once fabrik has copied it. Add that calendar's feed so fabrik keeps it current.
+- fabrik doesn't email the visitor. The page confirms the time, and gives them a file to add it to their own calendar.
+- A visitor can't change or cancel a booking on the page. They contact you, and you ask Claude to move or cancel the event.
+- Your business keeps the name, email address and note each visitor gives, so your website's privacy notice should say so.
+
+To stop taking bookings, ask Claude to turn the page off. Bookings already made stay in your calendar.

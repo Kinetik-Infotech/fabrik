@@ -20,6 +20,7 @@ import { ALERT_TOOLS } from "./alerts.ts";
 import { CONNECTIONS_TOOLS } from "./connections.ts";
 import { SOURCES_TOOLS } from "./sources.ts";
 import { CALENDAR_TOOLS } from "./calendar.ts";
+import { BOOKING_TOOLS } from "./booking.ts";
 import { CHESS_TOOLS } from "./chess.ts";
 import { POKER_TOOLS } from "./poker.ts";
 import { PUBLIC_AGENT_TOOLS } from "./public-agent.ts";
@@ -509,6 +510,7 @@ export const TOOLS: Tool[] = [
   ...CONNECTIONS_TOOLS,
   ...SOURCES_TOOLS,
   ...CALENDAR_TOOLS,
+  ...BOOKING_TOOLS,
   ...CHESS_TOOLS,
   ...POKER_TOOLS,
   ...PUBLIC_AGENT_TOOLS,

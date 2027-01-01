@@ -16,6 +16,7 @@ import { connectorSettings, CONNECTOR_SETTINGS_USAGE } from "./connector-setting
 import { importMaxy, reportLines, LABEL_MAP, REPORT_FILE } from "./lib/import-maxy.mjs";
 import { exportFolder, fetchExport } from "./lib/maxy-ssh.mjs";
 import { chatPage } from "./chat-page.mjs";
+import { bookingPage } from "./booking-page.mjs";
 import { checkEmbedding, EMBED_USAGE, runEmbed } from "./embed.mjs";
 import { connectionsHandler, driftHandler, embedHandler, extractHandler, matchHandler, profileHandler, runWork, watchOn, work, WORK_USAGE } from "./work.mjs";
 import { connectionCalls } from "./connections.mjs";
@@ -38,6 +39,7 @@ export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <
        node fabrik.mjs import maxy <export folder> [--project <ref> --email <email>] [--labels <label map>]
        node fabrik.mjs import maxy --ssh <user@computer> [--brand <install>] [--account <id>] [--project <ref> --email <email>]
        node fabrik.mjs chat-page [--domain <address>] [--project <ref> --email <email>]
+       node fabrik.mjs booking-page [--build-only] [--project <ref> --email <email>]
        node fabrik.mjs embed [--project <ref> --email <email>]
        node fabrik.mjs work [--project <ref> --email <email>]
        node fabrik.mjs listen chess|poker <game_id> [<moves>] [--project <ref> --email <email>]
@@ -81,6 +83,10 @@ names the address. --domain pages.dev keeps the pages.dev address. Later runs us
 prints each agent's page and the line that puts its chat button on any website. Run it again after you add or remove an agent.
 It puts nothing up when fabrik's Cloudflare sign-in doesn't hold the Cloudflare account the pages were first put on, and
 names both accounts.
+
+booking-page builds a page for each booking page that is on, in your brand, and a page that lists them. It puts them up on
+Cloudflare Pages, with the same Cloudflare sign-in as chat-page, and prints each page's address. --build-only builds them
+on this computer and puts nothing up. Run it again after you add a booking page, rename one, or turn one on.
 
 embed makes file search's vectors on this computer, for the parts of files waiting for one in the scopes
 where you may open files and add or change them. The first run downloads the gte-small model and what runs it, once.
@@ -339,6 +345,21 @@ export async function chatPageCommand(argv, cwd = process.cwd(), home = homedir(
   return { ok: true, site, agents };
 }
 
+export async function bookingPageCommand(argv, cwd = process.cwd(), home = homedir(), say = () => {}, ask = askLine) {
+  const rest = argv.filter(a => a !== "--build-only");
+  const { callTool, who } = signedInTools(rest, USAGE, cwd, home);
+  const { url } = readSession(who.ref, who.email);
+  const call = async (fn, args) => {
+    const out = JSON.parse((await callTool("rpc", { function: fn, schema: SCHEMA, args })).content[0].text);
+    if (!out.ok) throw new Error(out.problem);
+    return out.result;
+  };
+  const { site, pages } = await bookingPage({ ref: who.ref, url, readBrand: () => readBrand(call, { strict: true, wait: 30_000 }), readProjectBrand: () => readProjectBrand(call),
+    readPages: async () => (await call("fabrik_booking_pages", {})).items, buildOnly: rest.length !== argv.length,
+    saveAddress: (slug, address) => call("fabrik_booking_page_address", { p_slug: slug, p_address: address }) }, { ask, say, home });
+  return { ok: true, site, pages };
+}
+
 function signedIn(argv, usage, cwd, home) {
   return signedInTools(argv, usage, cwd, home).call;
 }
@@ -591,6 +612,12 @@ if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(resolve(pro
     catch (err) { out = { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
     if (out.ok === false) { process.stderr.write(`${out.problem}\n`); process.exitCode = 1; }
     else process.stdout.write(`Your chat pages: ${out.site}\n${out.agents.map(a => `\n${a.name}: ${a.page}\nTo put its chat button on a website, paste this line into its pages:\n${a.widget}\n`).join("")}`);
+  } else if (process.argv[2] === "booking-page") {
+    let out;
+    try { out = await bookingPageCommand(process.argv.slice(3), process.cwd(), homedir(), line => process.stdout.write(`${line}\n`)); }
+    catch (err) { out = { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
+    if (out.ok === false) { process.stderr.write(`${out.problem}\n`); process.exitCode = 1; }
+    else process.stdout.write(`${out.site ? `Your booking pages: ${out.site}` : "Nothing was put up. The pages are on this computer:"}\n${out.pages.map(p => `${p.title}: ${p.page}\n`).join("")}`);
   } else if (process.argv[2] === "update") {
     let out;
     const apply = process.argv[3] === "--apply";
