@@ -1105,7 +1105,7 @@ begin
  perform fabrik_private.validate_shape(p);
  perform fabrik_private.assert_request_scope(p,(fabrik_private.current_actor()).actor_id);
  select * into oldv from fabrik.record_version where record_id=rid order by change_no desc limit 1;
- if oldv.version_id is distinct from (p->>'expected_previous_version_id')::uuid then raise exception 'Previous version is stale' using errcode='40001'; end if;
+ if oldv.version_id is distinct from (p->>'expected_previous_version_id')::uuid then raise exception 'Previous version is stale' using errcode='PT409'; end if;
  if oldv.version_id is null then
   if exists(select 1 from fabrik.record where record_id=rid) then raise exception 'Record has no saved version' using errcode='23514'; end if;
   actions:=array['create'];
@@ -1376,7 +1376,7 @@ begin
  exception when unique_violation then
   get stacked diagnostics k=constraint_name;
   if k in ('record_pkey','record_version_record_id_version_number_key','record_version_request_id_key') then
-   raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='40001';
+   raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='PT409';
   end if;
   raise;
  end;
@@ -4002,7 +4002,7 @@ begin
  perform fabrik_private.assert_request_scope(p,(fabrik_private.current_actor()).actor_id);
  select * into oldv from fabrik.record_version where record_id=rid order by change_no desc limit 1;
  if oldv.version_id is distinct from (p->>'expected_previous_version_id')::uuid then
-  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='40001';
+  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='PT409';
  end if;
  if oldv.version_id is null then
   if exists(select 1 from fabrik.record where record_id=rid) then raise exception 'Record has no saved version' using errcode='23514'; end if;
@@ -4901,7 +4901,7 @@ begin
  z:=fabrik_private.assert_authority(p_request,aid,actions);
  select * into oldv from fabrik.record_version where record_id=rid order by change_no desc limit 1;
  if oldv.version_id is distinct from (p_request->>'expected_previous_version_id')::uuid then
-  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='40001';
+  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='PT409';
  end if;
  t:=clock_timestamp(); vid:=gen_random_uuid(); vnum:=coalesce(oldv.version_number,0)+1;
  begin
@@ -4915,7 +4915,7 @@ begin
  exception when unique_violation then
   get stacked diagnostics k=constraint_name;
   if k in ('record_pkey','record_version_record_id_version_number_key','record_version_request_id_key') then
-   raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='40001';
+   raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='PT409';
   end if;
   raise;
  end;
@@ -14257,10 +14257,10 @@ begin
   raise exception 'Hand % is not the one dealt',p_after#>>'{hand,number}' using errcode='22023';
  end if;
  if h.play is not null and h.play is distinct from p_before then
-  raise exception 'The game''s record was changed outside the poker tools' using errcode='40001';
+  raise exception 'The game''s record was changed outside the poker tools' using errcode='PT409';
  end if;
  if h.play is null and p_before->'hand' is distinct from 'null'::jsonb then
-  raise exception 'The game began before its betting was kept' using errcode='40001';
+  raise exception 'The game began before its betting was kept' using errcode='PT409';
  end if;
  update fabrik_private.poker_hidden set play=p_after, updated_at=clock_timestamp() where record_id=p_record;
  return jsonb_build_object('hand',h.hand);
@@ -14815,7 +14815,7 @@ begin
  perform fabrik_private.assert_request_scope(p,(fabrik_private.current_actor()).actor_id);
  select * into oldv from fabrik.record_version where record_id=rid order by change_no desc limit 1;
  if oldv.version_id is distinct from (p->>'expected_previous_version_id')::uuid then
-  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='40001';
+  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='PT409';
  end if;
  if oldv.version_id is null then
   if exists(select 1 from fabrik.record where record_id=rid) then raise exception 'Record has no saved version' using errcode='23514'; end if;
@@ -15593,7 +15593,7 @@ begin
  perform fabrik_private.assert_request_scope(p,(fabrik_private.current_actor()).actor_id);
  select * into oldv from fabrik.record_version where record_id=rid order by change_no desc limit 1;
  if oldv.version_id is distinct from (p->>'expected_previous_version_id')::uuid then
-  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='40001';
+  raise exception 'This record was changed by another save. Read it again, then save again.' using errcode='PT409';
  end if;
  if oldv.version_id is null then
   if exists(select 1 from fabrik.record where record_id=rid) then raise exception 'Record has no saved version' using errcode='23514'; end if;
@@ -16528,5 +16528,5 @@ revoke all on function fabrik.fabrik_coming_events(), fabrik.fabrik_mark_events_
 grant execute on function fabrik.fabrik_coming_events(), fabrik.fabrik_mark_events_shown(jsonb) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes'), ('0088-repeat-only');
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes'), ('0088-stale-save-code'), ('0089-repeat-only');
 

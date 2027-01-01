@@ -1,5 +1,5 @@
--- 0088-repeat-only
--- base: 92c3671
+-- 0089-repeat-only
+-- base: 9bb43c6
 -- redeploy: source-watch, source-pull, fabrik-apps, calendar-feed, slack-events
 
 create or replace function fabrik_private.feed_kept(p_source text) returns boolean
@@ -910,4 +910,4 @@ alter table fabrik_private.event_notice drop constraint if exists event_notice_c
 alter table fabrik_private.event_notice add constraint event_notice_calendar_id_fkey
  foreign key (calendar_id) references fabrik.calendar(calendar_id) on delete cascade;
 
-insert into fabrik_private.schema_upgrade(id) values ('0088-repeat-only') on conflict (id) do nothing;
+insert into fabrik_private.schema_upgrade(id) values ('0089-repeat-only') on conflict (id) do nothing;

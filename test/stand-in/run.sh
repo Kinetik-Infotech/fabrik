@@ -757,6 +757,38 @@ step_stored_checks() {
     grep -q "ERROR:  PASS: part $part of $parts passed" "$WORK/out" || exit 1
     part=$((part+1))
   done
+  psql -U postgres -v ON_ERROR_STOP=1 -q >"$WORK/out" 2>&1 <<'SQL' || { echo "FAIL the refusal codes check"; cat "$WORK/out"; exit 1; }
+begin;
+create function fabrik_private.spelt_01() returns void language plpgsql as $f$ begin raise exception 'x' using errcode='40001'; end $f$;
+create function fabrik_private.spelt_02() returns void language plpgsql as $f$ begin raise exception 'x' using ERRCODE = '40P01'; end $f$;
+create function fabrik_private.spelt_03() returns void language plpgsql as $f$ begin raise exception 'x' using errcode:='40001'; end $f$;
+create function fabrik_private.spelt_04() returns void language plpgsql as $f$ begin raise exception 'x' using errcode := 'serialization_failure'; end $f$;
+create function fabrik_private.spelt_05() returns void language plpgsql as $f$ begin raise exception sqlstate '40001' using message='x'; end $f$;
+create function fabrik_private.spelt_06() returns void language plpgsql as $f$ begin raise sqlstate '40003'; end $f$;
+create function fabrik_private.spelt_07() returns void language plpgsql as $f$ begin raise serialization_failure; end $f$;
+create function fabrik_private.spelt_08() returns void language plpgsql as $f$ begin raise exception deadlock_detected using message='x'; end $f$;
+create function fabrik_private.spelt_09() returns void language plpgsql as $f$ begin raise exception 'x' using errcode=E'40001'; end $f$;
+create function fabrik_private.spelt_10() returns void language plpgsql as $f$ begin raise exception 'x' using errcode=$c$40002$c$; end $f$;
+create function file_search.spelt_11() returns void language plpgsql as $f$ begin raise exception 'x' using message='y', errcode
+ =
+ 'transaction_rollback'; end $f$;
+create function fabrik_private.kept_01() returns void language plpgsql as $f$ begin perform 1; exception when serialization_failure then null; when sqlstate '40P01' then null; end $f$;
+create function fabrik_private.kept_02() returns void language plpgsql as $f$ begin raise exception 'x' using errcode='PT409'; end $f$;
+create function fabrik_private.kept_03() returns void language plpgsql as $f$ begin raise exception 'sqlstate 40001' using errcode='23514'; end $f$;
+do $d$
+declare said text:=''; n int;
+begin
+ begin perform fabrik_tests.suite_46_refusal_codes(); exception when others then said:=sqlerrm; end;
+ for n in 1..11 loop
+  if said !~ ('\.spelt_'||to_char(n,'FM00')||'\(') then raise exception 'FAIL suite 46 passes over spelling %: %',n,said; end if;
+ end loop;
+ if said ~ 'kept_' then raise exception 'FAIL suite 46 names a function that raises no class 40 code: %',said; end if;
+end $d$;
+rollback;
+SQL
+  psql -U postgres -v ON_ERROR_STOP=1 -q -c "select fabrik_tests.suite_46_refusal_codes();" >"$WORK/out" 2>&1 \
+    || { echo "FAIL suite 46 fails on the build"; cat "$WORK/out"; exit 1; }
+  echo "ok - suite 46 names a function that raises a class 40 code in each of 11 spellings, and none that only catches one"
   psql -U postgres -c "select pg_advisory_lock(19483,31001), pg_sleep(3);" >/dev/null 2>&1 &
   sleep 1
   psql -U postgres -c "select fabrik_tests.run(1);" >"$WORK/out" 2>&1
@@ -787,10 +819,10 @@ side -U postgres -c "$agent" -c "begin; select side.save('First of two'); select
 sleep 1
 side -U postgres -c "$agent" -c "select side.save('Second of two');" >"$WORK/out" 2>&1
 wait
-grep -q "ERROR:  40001: This record was changed by another save. Read it again, then save again." "$WORK/out" \
+grep -q "ERROR:  PT409: This record was changed by another save. Read it again, then save again." "$WORK/out" \
   || { echo "FAIL the second of two saves at once was not refused"; cat "$WORK/out"; exit 1; }
 grep -q "COMMIT" "$WORK/first" || { echo "FAIL the first of two saves at once was not kept"; cat "$WORK/first"; exit 1; }
-echo "ok - of two saves of one record at once, the first is kept and the second is refused with 40001"
+echo "ok - of two saves of one record at once, the first is kept and the second is refused with PT409"
 waiton() { side -U postgres -q -c "do \$w\$ declare t timestamptz:=clock_timestamp(); begin while not ($1) loop
   if clock_timestamp()-t>interval '20 s' then raise exception 'FAIL $2'; end if; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$w\$;"; }
 waited_save() {
@@ -806,12 +838,12 @@ waited_save() {
   wait $waiting
   wait $hold || { echo "FAIL the hold on lock $1 failed"; cat "$WORK/hold"; exit 1; }
   grep -qx " 2" "$WORK/first" || { echo "FAIL the save beside a save waiting for lock $1 was not kept"; cat "$WORK/first"; exit 1; }
-  grep -q "ERROR:  40001: This record was changed by another save. Read it again, then save again." "$WORK/out" \
+  grep -q "ERROR:  PT409: This record was changed by another save. Read it again, then save again." "$WORK/out" \
     || { echo "FAIL a save that waited for lock $1 after its version check was kept over the save before it"; cat "$WORK/out"; exit 1; }
 }
 waited_save 31002 plan1 "side.save_parent('plan1','plan2')"
 waited_save 31003 plan2 "side.save('Later finish','plan2','{\"forecast_finish_at\":\"2026-10-19T17:00:00Z\"}')"
-echo "ok - a save that has checked its version and waits, for the parent lock or the finish lock, is refused with 40001 once another save of the record is kept"
+echo "ok - a save that has checked its version and waits, for the parent lock or the finish lock, is refused with PT409 once another save of the record is kept"
 side -U postgres -c "$agent" -c "begin; select side.save_parent('plan1','plan2'); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
 sleep 1
 side -U postgres -c "$agent" -c "select side.save_parent('plan2','plan1');" >"$WORK/out" 2>&1
