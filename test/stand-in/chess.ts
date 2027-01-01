@@ -774,6 +774,18 @@ try {
       && cardFresh.game?.clock?.increment_s === 5 && cardFresh.game?.moves?.length === 0 && typeof cardFresh?.pass === "string" && cardOpened?.game_id === cardFresh.game_id,
     { cardFresh: { id: cardFresh?.game_id, colour: cardFresh?.game?.person_colour, clock: cardFresh?.game?.clock }, cardOpened: cardOpened?.game_id });
 
+  const shownAt = Date.now() - 60_000, onceLeft = v(await button("card_chess_new", { game_id: cardFresh?.game_id }, ranOut));
+  const reopened = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: shownAt }, ranOut));
+  const shownSince = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: Date.now() + 1000 }, ranOut));
+  const plainPoll = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0 }, ranOut));
+  const neverLeft = v(await button("card_chess_poll", { game_id: onceLeft?.game_id, since_ply: 0, shown_at: shownAt }, ranOut));
+  const openedFrom = v(await button("card_chess_open", { game_id: backId }, ranOut));
+  const backReopened = v(await button("card_chess_poll", { game_id: backId, since_ply: 0, shown_at: shownAt }, ranOut));
+  check("a card opened again on a game New game or Back to my game left is given the last game it went on to, through each one between; a card shown since, one that left no game, and a usual poll are given none",
+    typeof onceLeft?.game_id === "string" && reopened?.moved_on?.game_id === onceLeft.game_id && reopened.moved_on.game?.moves?.length === 0 && typeof reopened.moved_on.version_number === "number"
+      && shownSince?.moved_on === undefined && plainPoll?.moved_on === undefined && neverLeft?.count === 0 && neverLeft.moved_on === undefined && openedFrom?.game_id === onceLeft.game_id && backReopened?.moved_on?.game_id === onceLeft.game_id,
+    { left: onceLeft?.game_id, reopened: reopened?.moved_on?.game_id, shownSince: shownSince?.moved_on?.game_id, plain: plainPoll?.moved_on, never: neverLeft?.moved_on?.game_id, openedFrom: openedFrom?.game_id, back: backReopened?.moved_on?.game_id });
+
   const { thinkMs, newClock: clockOf, THINK_MOST_MS, LEVELS: levels, START_FEN: startFen } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const clear9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 200 }, { uci: ["g7g6"], score_cp: 300 }];
   const open9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 100 }, { uci: ["g7g6"], score_cp: 200 }];
@@ -887,10 +899,13 @@ try {
   check("show_chess with draft starts a training game in draft mode, with no clock, and tells Claude each move is a draft",
     drafty._meta?.card_data?.game?.training === true && drafty._meta.card_data.game.draft === true && drafty._meta.card_data.game.clock === undefined
       && /Draft mode is on: each move the person makes is a draft\./.test(textOf(drafty)), textOf(drafty));
-  const slip = { grade: "inaccuracy", score_cp: -60, lines: lines(["e7e5", "e2e4"], ["d7d5"]), cost_cp: 90, rank: 17, of: 20 };
+  const slip = { grade: "inaccuracy", score_cp: -60, lines: lines(["e7e5", "e2e4"], ["d7d5"]), cost_cp: 90, rank: 17, of: 20, better: [{ uci: ["e2e4", "e7e5", "g1f3"], score_cp: 30 }, { uci: ["d2d4"], score_cp: 25 }] };
   const kept = v(await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "f2f3", ...slip } }));
   const draftTold = v(await call("chess_wait", { game_id: did, after_ply: 0 }));
   const draftAgain = v(await call("chess_wait", { game_id: did, after_ply: 0, seconds: 1, draft_id: kept?.draft?.id }));
+  check("a drafted move comes with the better moves, each with the moves after it, its score and how much better it is, and Claude is told to explain why",
+    JSON.stringify(draftTold?.draft?.better_moves) === JSON.stringify([{ move: "pawn to e4", moves: ["e4", "e5", "Nf3"], score: "+0.30", better_by: "0.9 pawns" }, { move: "pawn to d4", moves: ["d4"], score: "+0.25", better_by: "0.8 pawns" }])
+      && /name each move in draft\.better_moves, best first, and explain why it is better than theirs/.test(draftTold.act) && !/Don't name the best move/.test(draftTold.act), { draft: draftTold?.draft, act: draftTold?.act });
   const draftRead = await game(did), draftPolled = v(await card("card_chess_poll", { game_id: did, since_ply: 0 }));
   const draftHeard = await listened("chess", did, 6000);
   check("a move drafted on the card isn't played: chess_wait gives it once, with its grade, cost, rank and Claude's answers, and what to do about it",
