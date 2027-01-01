@@ -16,7 +16,8 @@ Answer every calendar question from fabrik's calendar, never from a calendar con
   1. Calls the connector's `calendar` with `from` and `to`, as dates or ISO times. A time with no offset is read in the zone of My calendar. It leaves `calendars` out unless the person names one calendar. It gives `words` to find one event by its title, place, notes or people.
   2. Answers from the events `calendar` gives. Each one has its time in its own zone, `start_local`, `end_local` and `tzid`. It gives each time in that zone, and names the zone when it isn't the person's.
   3. A repeating event comes as one event for each time it happens. `repeats` is true on each, and `changed` is true on one that was moved.
-  4. The first time a person reads their calendar, `calendar` imports their calendar copies made through a connector into My calendar. Its answer then holds `imported`, naming the copies and how many events came in. The agent tells the person so, once.
+  4. When the answer holds `problems`, tells the person what was left out. That is an event fabrik could not read, or events past the answer's size.
+  5. The first time a person reads their calendar, `calendar` imports their calendar copies made through a connector into My calendar. Its answer then holds `imported`, naming the copies and how many events came in. The agent tells the person so, once.
 - **Evidence:** the `calendar` call and its `from` and `to`.
 
 When the person asks to see the calendar, the agent calls `show_calendar`. It gives `view`, which is `day`, `week` or `month`, and a `date`. It ends the turn with the next-step box the result gives.
@@ -31,7 +32,7 @@ When the person asks to see the calendar, the agent calls `show_calendar`. It gi
   4. Leaves `calendar` out to use My calendar. For a shared calendar, names it as `calendar` gives it.
 - **Evidence:** the preview, the person's approval and the saved event.
 
-Give `start` and `end` as local times, such as `2026-12-14T11:00`, with `tzid`, such as `Europe/London`. An all-day event takes dates, written `YYYY-MM-DD`, and `all_day` true. A change keeps what it doesn't name: moving `start` alone keeps the event's length.
+Give `start` and `end` as local times, such as `2026-12-14T11:00`, with `tzid`, such as `Europe/London`. An all-day event takes dates, written `YYYY-MM-DD`, and `all_day` true. Its `end` is its last day. A change keeps what it doesn't name: moving `start` alone keeps the event's length.
 
 Each change is kept with the event's earlier version and the person's `reason`, and is in the audit log.
 
@@ -41,7 +42,7 @@ Each change is kept with the event's earlier version and the person's `reason`, 
 
 - To change one time, call `event_update` with its `recurrence_id`. To change every time, leave `recurrence_id` out.
 - The event starts on a day its `repeat` gives. A rule that names its days, such as `BYDAY=MO`, keeps them, so a move to another weekday gives `repeat` as well. Without it, the move is refused.
-- Moving every time also moves the times changed, cancelled or skipped on their own. A time given a start of its own keeps that start. A time changed on its own goes when the moved event no longer gives it. That is one before the new start, one after the last time, one on a day the new repeat leaves out, or one on another changed time's day. The preview's `note` counts each one.
+- Moving every time also moves the times changed, cancelled or skipped on their own. A time given a start of its own keeps that start. A time changed on its own goes when the moved event no longer gives it. That is one before the new start, one after the last time, one on a day the new repeat leaves out, or one on another changed time's day. The same holds when only the repeat changes. Then a time changed on its own also goes when `skip` now names it, when the `extra` start it stood on is taken out, or when the event no longer repeats. An event that no longer repeats keeps no skipped start either. The preview's `note` counts each one.
 - When every time changes, a time changed on its own before keeps its own details. The preview's `note` says how many times move and how many keep their details, and the agent tells the person.
 - To cancel one time, call `event_cancel` with its `recurrence_id`. To end the series, cancel it with no `recurrence_id`.
 
@@ -49,11 +50,11 @@ Each change is kept with the event's earlier version and the person's `reason`, 
 
 An event's `attendees` lists the people invited, each with an `email`. `organizer` is the person's own fabrik mailbox's From address. To send the invitations, the agent drafts an email with `mail_draft`, with `invitation` `{ uid, method: "request" }`, to the attendees. It sends it with `mail_send` once the person approves. Each guest's calendar then shows the invitation with Accept and Decline. A change is sent the same way, and a cancelling with `method` `"cancel"`.
 
-When a guest answers, the reply reaches the mailbox, and fabrik marks the guest accepted, declined or tentative. `calendar` gives each attendee's `partstat`.
+When a guest answers, the reply reaches the mailbox, and fabrik marks the guest accepted, declined or tentative. It marks an answer only from a reply the mail server says passed DMARC for the guest's own domain. `calendar` gives each attendee's `partstat`. An answer to one time of a repeating event is kept with that time alone. A change of an event's time sets each guest back to `NEEDS-ACTION`, and any other change keeps their answers.
 
 ## 5. Shared calendars
 
-`calendar_save` makes a shared calendar, with `scope`, `name`, `colour` and `tzid`. It saves after a preview the person approves, as an event does. Everyone who reads the scope reads the calendar. With `calendar`, it changes one the person may edit in.
+`calendar_save` makes a shared calendar, with `scope`, `name`, `colour` and `tzid`. It saves after a preview the person approves, as an event does. Everyone who reads the scope reads the calendar. With `calendar`, it changes one the person may edit in. `calendar` marks a calendar with no event as `empty`.
 
 ## 6. Seeing the calendar in Google, Apple or Outlook
 
@@ -67,11 +68,13 @@ On the calendar card, Turn feed on under a calendar gives its feed's address, on
   2. Gives `preview` true first, says how many events would be added and replaced, and imports once the person approves.
 - **Evidence:** the counts `calendar_import` gives.
 
-An event imported again replaces the one before only when the copy is newer. A calendar feed's events come in on their own. Each time fabrik copies a feed, it imports the events into a calendar named after the feed, in the feed's scope. It removes the events the feed no longer holds. A change the person made to one time of a feed's repeating event stays.
+An event imported again replaces the one before only when the copy is newer. A calendar feed's events come in on their own. Each time fabrik copies a feed, it imports the events into a calendar named after the feed, in the feed's scope. It removes the events the feed no longer holds.
+
+`calendar` marks that calendar as `feed`, and no one changes it in fabrik while the feed is kept. The agent tells the person to change the event where the feed comes from. Once an administrator removes the feed, the calendar stays and is changed as any other.
 
 ## 8. Events coming up
 
-In Claude Code, fabrik shows the events that start within the hour on the coming-up card, before the agent answers the person's message. Each button puts a request in the person's message box, and the person sends it.
+In Claude Code, fabrik shows the events that start within the hour on the coming-up card, before the agent answers the person's message. Each button puts a request in the person's message box, and the person sends it. The request names the event by its time and date. It adds the event's `event_id` when another event starts at the same minute. `calendar` gives each event's `event_id`, and the `uid` that section 2 takes.
 
 - **Prepare me:** the agent finds the event with `calendar`, and reads its notes and people. It searches fabrik for the people and the subject with `show_entity` and `search`. It gives a short brief: what the event is for, who is coming, what fabrik holds about them, and what is still open. It saves nothing.
 - **Move it:** the agent asks for the new time when the person hasn't given one. Then it changes the event as section 2 says. For a repeating event, it changes that one time.

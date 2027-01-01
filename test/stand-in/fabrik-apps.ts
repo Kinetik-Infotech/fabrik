@@ -2978,8 +2978,27 @@ try {
     { feedIn: feedIn?.structuredContent ?? feedIn, eventPreview: eventPreview?.structuredContent ?? eventPreview, eventMade, withEvent: withEvent?.structuredContent });
   await tool(ownerToken, "calendar_save", { calendar: "My calendar", tzid: "Europe/London" });
   const toldOf = (r: any) => (r?.content ?? []).map((c: { text?: string }) => c.text ?? "").join(" ");
+  const closed = await tool(ownerToken, "event_create", { summary: "Shop closed", start: "2027-01-28", end: "2027-01-29" });
+  const closedWeek = async () => ((await tool(ownerToken, "calendar", { from: "2027-01-25", to: "2027-02-01" }))?.structuredContent?.events ?? []) as any[];
+  const shut = (await closedWeek())[0];
+  check("an event given by dates lasts whole days, its end being its last day", ok(closed) && shut?.all_day === true && shut.start_local === "2027-01-28" && shut.end_local === "2027-01-29", { closed, shut });
+  await tool(ownerToken, "event_update", { uid: shut?.uid, end: "2027-01-30" });
+  const shutLonger = (await closedWeek())[0];
+  check("and a new last day is read the same way", shutLonger?.end_local === "2027-01-30" && shutLonger.start_local === "2027-01-28", shutLonger);
+  const planningUid = (withEvent?.structuredContent?.events ?? []).find((e: { summary: string }) => e.summary === "Planning")?.uid;
+  const nothingNamed = await tool(ownerToken, "event_update", { uid: planningUid }), dayOnly = await tool(ownerToken, "event_update", { uid: planningUid, start: "2026-12-10" });
+  check("a change that names nothing, and a timed event moved to a day with no time, are refused", nothingNamed?.isError === true && /Name what to change/.test(toldOf(nothingNamed))
+    && dayOnly?.isError === true && /give start and end with a time/.test(toldOf(dayOnly)), { nothingNamed: toldOf(nothingNamed), dayOnly: toldOf(dayOnly) });
+  const byWords = await tool(ownerToken, "calendar", { from: "2026-12-05", to: "2026-12-12", words: "planning" });
+  const wordEvents = (byWords?.structuredContent?.events ?? []) as any[];
+  check("words finds an event by its title, and each event carries the event_id a card's request names it by",
+    wordEvents.length === 1 && wordEvents[0].summary === "Planning" && typeof wordEvents[0].event_id === "string" && wordEvents[0].event_id.length > 0
+      && (withEvent?.structuredContent?.events ?? []).every((e: { event_id?: string }) => typeof e.event_id === "string"), byWords?.structuredContent ?? byWords);
   const vans = await tool(ownerToken, "event_create", { summary: "Van check", start: "2027-10-04T10:00", end: "2027-10-04T10:30", tzid: "Europe/London", repeat: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" });
   const vanUid = vans?.structuredContent?.event?.uid;
+  const notOccurrence = await tool(ownerToken, "event_update", { uid: vanUid, recurrence_id: "2027-10-13T10:00", summary: "Never" }), notCancel = await tool(ownerToken, "event_cancel", { uid: vanUid, recurrence_id: "2027-10-13T10:00" });
+  check("a recurrence_id the series has no occurrence at is refused", notOccurrence?.isError === true && notCancel?.isError === true && /does not happen at/.test(toldOf(notOccurrence)) && /does not happen at/.test(toldOf(notCancel)),
+    { notOccurrence: toldOf(notOccurrence), notCancel: toldOf(notCancel) });
   const plainNote = await tool(ownerToken, "event_update", { uid: vanUid, summary: "Vehicle check", preview: true });
   await tool(ownerToken, "event_update", { uid: vanUid, recurrence_id: "2027-10-11T10:00", summary: "Van check and wash" });
   await tool(ownerToken, "event_cancel", { uid: vanUid, recurrence_id: "2027-10-18T10:00" });
@@ -2993,6 +3012,12 @@ try {
   const startsLater = await tool(ownerToken, "event_update", { uid: vanUid, start: "2027-10-18T10:00", preview: true });
   check("a repeating event's preview says how many occurrences changed on their own go, the event no longer giving them",
     startsLater?.structuredContent?.note === "The occurrence changed or cancelled on its own moves with it. The occurrence changed on its own that the event no longer gives goes.", startsLater?.structuredContent ?? startsLater);
+  const skipsOne = await tool(ownerToken, "event_update", { uid: vanUid, skip: ["2027-10-11T10:00"], preview: true });
+  const stopsRepeating = await tool(ownerToken, "event_update", { uid: vanUid, repeat: "", preview: true });
+  check("a repeating event's preview says an occurrence changed on its own goes when the event skips it, and when the event stops repeating",
+    skipsOne?.structuredContent?.note === "The occurrence changed on its own that the event no longer gives goes."
+      && stopsRepeating?.structuredContent?.note === "The occurrence changed on its own that the event no longer gives goes.",
+    { skipsOne: skipsOne?.structuredContent ?? skipsOne, stopsRepeating: stopsRepeating?.structuredContent ?? stopsRepeating });
   const zoneMoved = await tool(ownerToken, "event_update", { uid: vanUid, tzid: "Pacific/Pago_Pago" });
   const tooLate = await tool(ownerToken, "event_create", { summary: "Ended", start: "2027-11-08T09:00", tzid: "Europe/London", repeat: "FREQ=WEEKLY;BYDAY=MO;UNTIL=20271101T090000Z", preview: true });
   check("a zone that moves a repeating event to a day its repeat never gives is refused", zoneMoved?.isError === true && toldOf(zoneMoved).includes("does not repeat on"), zoneMoved);
@@ -3021,8 +3046,8 @@ try {
     /\bfk wide\b/.test(String(calFrame.root)) && JSON.stringify(calFrame.acts) === JSON.stringify([["Add an event", true], ["Dashboard", false], ["Help", false]])
       && ["Day", "Week", "Month"].every((l) => calFrame.small.includes(l)) && calFrame.said.startsWith("Copy this address into"), calFrame);
   check("the calendar card draws the week from My calendar, and Turn feed on shows the feed's address on the card, which no report to the agent holds",
-    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}$/.test(calFeedAddress)
-      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!)
+    ["Weekly review", "Feed meeting", "Planning", "Holiday"].every((t) => cardWeek.includes(t)) && /\/functions\/v1\/calendar-feed\/[0-9a-f]{64}\.ics$/.test(calFeedAddress)
+      && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!.replace(".ics", ""))
       && !JSON.stringify(calCard.result).includes("calendar-feed/"),
     { cardWeek, calFeedAddress, called: calCard.called, told: calCard.told });
   await calCard.close();
@@ -3045,6 +3070,19 @@ try {
   check("a calendar question goes to calendar, never a calendar connector: its description and the instructions say so",
     calDescribed.includes("in place of a calendar connector's own list or search tools") && connector.INSTRUCTIONS.includes("call calendar") && connector.INSTRUCTIONS.includes("never a calendar connector"),
     calDescribed);
+
+  {
+    const copy = (uid: string, source: string, more: Record<string, unknown> = {}) => ({ uid, summary: "Trade show", dtstart: "2030-03-04T09:00", dtend: "2030-03-04T10:00", tzid: "Europe/London", imported_from: source, ...more });
+    const put = await rpc(ownerToken, "fabrik_events_import", { p_calendar: "My calendar", p_events: [copy("show-home@harbour.test", "calendar_home", { location: "Hall 1" }),
+      copy("show-office@harbour.test", "calendar_office"), copy("show-office-2@harbour.test", "calendar_office")], p_preview: false, p_first: false });
+    const madeThere = await tool(ownerToken, "event_create", { summary: "Trade show", start: "2030-03-04T09:00", end: "2030-03-04T10:00", tzid: "Europe/London" });
+    const drawn = await tool(ownerToken, "calendar", { from: "2030-03-04", to: "2030-03-05" });
+    const shown = ((drawn?.structuredContent?.events ?? []) as any[]).map((e) => ({ made_here: String(e.uid).endsWith("@fabrik"), place: e.location ?? null }));
+    check("the calendar tool gives an event two connectors copied into one calendar once, with the place either copy holds, and beside it a second event of one copy and one a person made there",
+      put?.added === 3 && ok(madeThere) && shown.length === 3 && shown.filter((e) => e.made_here).length === 1
+        && JSON.stringify(shown.filter((e) => !e.made_here).map((e) => e.place).sort()) === JSON.stringify(["Hall 1", null].sort()) && shown.find((e) => e.made_here)?.place === null,
+      { put, shown, drawn: drawn?.structuredContent ?? drawn });
+  }
 
   const ap: Record<string, unknown> = {};
   const people = await import(new URL("../../setup/functions/fabrik-apps/people.ts", import.meta.url).href);

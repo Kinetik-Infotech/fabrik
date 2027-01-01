@@ -1,8 +1,14 @@
-import { normaliseInstant } from "./instant.ts";
-import { type IcalAttendee, type IcalDateTime, type IcalEvent, type IcalProperty, parseIcal, parseLine, toAttendee } from "./parse.ts";
-import { expandSeries } from "./recurrence.ts";
+import { normaliseInstant, offsetMsAt, wallAt, zoneNamed } from "./instant.ts";
+import { type IcalAttendee, type IcalDateTime, type IcalEvent, type IcalProperty, parseIcal, parseLine, toAttendee, toDateTime } from "./parse.ts";
+import { expandSeries, SPENT } from "./recurrence.ts";
 
-export type EventPerson = { email: string; name?: string; role?: string; partstat?: string; rsvp?: boolean; replied_at?: string };
+export type EventPerson = { email: string; name?: string; role?: string; partstat?: string; rsvp?: boolean; replied_at?: string; answers?: Record<string, { partstat: string; replied_at: string }> };
+
+export function answersAt(people: EventPerson[] | null, at: string | null): EventPerson[] {
+  const key = at === null ? null : new Date(at).toISOString().replace(/\.\d{3}/, "");
+  return (people ?? []).map(({ answers, ...p }) => key !== null && answers?.[key] ? { ...p, ...answers[key] } : p);
+}
+
 export type EventAlarm = { action: string; trigger: string; description?: string };
 
 export type StoredEvent = {
@@ -55,23 +61,12 @@ export function spanOf(e: StoredEvent): number {
   return e.all_day ? DAY_MS : 0;
 }
 
-const clocks = new Map<string, Intl.DateTimeFormat>();
-function clockOf(zone: string): Intl.DateTimeFormat {
-  let f = clocks.get(zone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-GB", {
-      timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-    });
-    clocks.set(zone, f);
-  }
-  return f;
+export function daysOf(e: StoredEvent): number {
+  const day = (v: string) => Date.parse(`${isoLocal(v).slice(0, 10)}T00:00:00Z`) / DAY_MS;
+  return Math.max(1, e.dtend_local ? day(e.dtend_local) - day(e.dtstart_local) : Math.ceil((e.duration_seconds ?? 0) / 86_400));
 }
-const partsAt = (ms: number, zone: string) => Object.fromEntries(clockOf(zone).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
 
-export function offsetAt(ms: number, zone: string): number {
-  const p = partsAt(ms, zone);
-  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60_000);
-}
+export const offsetAt = (ms: number, zone: string): number => Math.round(offsetMsAt(ms, zone) / 60_000);
 
 export function addDays(date: string, n: number): string {
   const [y, m, d] = date.split("-").map(Number);
@@ -84,125 +79,189 @@ export function midnightIn(date: string, zone: string): number {
   return wall - offsetAt(wall - offsetAt(wall, zone) * 60_000, zone) * 60_000;
 }
 
-export function dateIn(ms: number, zone: string): string {
-  const p = partsAt(ms, zone);
-  return `${p.year}-${p.month}-${p.day}`;
-}
+export const dateIn = (ms: number, zone: string): string => wallAt(ms, zone).slice(0, 10);
 
 export function wallClock(iso: string, zone: string, day: boolean): string {
-  const p = partsAt(Date.parse(iso), zone);
-  return day ? `${p.year}-${p.month}-${p.day}` : `${p.year}-${p.month}-${p.day}T${String(+p.hour % 24).padStart(2, "0")}:${p.minute}:${p.second}`;
+  const at = wallAt(Date.parse(iso), zone);
+  return day ? at.slice(0, 10) : at;
 }
 
-export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_id: string; name: string }[], from: string, to: string,
-  cap = 2000, deadline?: number): { occurrences: Occurrence[]; problems: string[] } {
+export const originalAt = (e: StoredEvent, series: StoredEvent | undefined): string =>
+  wallClock(e.recurrence_id!, (series ?? e).tzid, (series ?? e).all_day).replace(/[-:]/g, "");
+
+export const MOST_WORK = 30_000;
+
+export function occurrencesBetween(events: StoredEvent[], calendars: { calendar_id: string; name: string; changes?: boolean }[], from: string, to: string,
+  cap = 2000, work = { left: MOST_WORK }, words: string[] = []): { occurrences: Occurrence[]; problems: string[]; unread: number } {
   const named = new Map(calendars.map((c) => [c.calendar_id, c.name]));
+  const changes = new Set(calendars.filter((c) => c.changes).map((c) => c.calendar_id));
   const lo = Date.parse(from), hi = Date.parse(to);
   const problems: string[] = [];
+  let unread = 0;
   const out: Occurrence[] = [];
+  const copiedFrom = new WeakMap<Occurrence, { calendar_id: string; source: string | null }[]>();
   const groups = new Map<string, StoredEvent[]>();
   for (const e of events) {
     const k = `${e.calendar_id}|${e.uid}`;
-    groups.set(k, [...(groups.get(k) ?? []), e]);
+    const group = groups.get(k);
+    if (group) group.push(e); else groups.set(k, [e]);
   }
   const emit = (e: StoredEvent, startIso: string, recurrence: string | null, repeats: boolean, changed: boolean) => {
-    const span = spanOf(e);
-    const s = Date.parse(startIso), end = s + span;
+    const s = Date.parse(startIso), first = dateIn(s, e.tzid), days = e.all_day ? daysOf(e) : 0;
+    const end = e.all_day ? midnightIn(addDays(first, days), e.tzid) : s + spanOf(e), span = end - s;
     if (s >= hi || (end <= lo && !(span === 0 && s >= lo))) return;
-    out.push({
+    const made: Occurrence = {
       uid: e.uid, recurrence_id: recurrence, repeats, calendar_id: e.calendar_id, calendars: [named.get(e.calendar_id) ?? e.calendar_id],
       held: [{ event_id: e.event_id, calendar_id: e.calendar_id, uid: e.uid }],
       start: new Date(s).toISOString(), end: new Date(end).toISOString(), start_local: wallClock(startIso, e.tzid, e.all_day),
-      end_local: wallClock(new Date(e.all_day ? end - DAY_MS : end).toISOString(), e.tzid, e.all_day), tzid: e.tzid, all_day: e.all_day,
+      end_local: e.all_day ? addDays(first, days - 1) : wallClock(new Date(end).toISOString(), e.tzid, false), tzid: e.tzid, all_day: e.all_day,
       summary: e.summary, location: e.location, description: e.description, url: e.url, status: e.status, transp: e.transp,
-      organizer: e.organizer, attendees: e.attendees ?? [], changed,
-    });
+      organizer: e.organizer, attendees: answersAt(e.attendees, repeats && recurrence !== null ? e.recurrence_id ?? startIso : null), changed,
+    };
+    copiedFrom.set(made, [{ calendar_id: e.calendar_id, source: e.imported_from ?? null }]);
+    out.push(made);
   };
-  for (const group of groups.values()) {
+  const readGroup = (group: StoredEvent[]) => {
     const master = group.find((e) => e.recurrence_id === null);
     const overrides = group.filter((e) => e.recurrence_id !== null);
-    if (!master) continue;
-    const series = Boolean(master.rrule) || (master.rdate ?? []).length > 0;
-    if (!series) {
-      if (master.status !== "cancelled") emit(master, master.dtstart, null, false, false);
-      continue;
-    }
-    if (master.status === "cancelled") continue;
-    const moved = new Set(overrides.map((o) => o.recurrence_local));
-    const movedAt = new Set(overrides.map((o) => Date.parse(o.recurrence_id!)));
-    const got = expandSeries(toIcal(master), { from: new Date(lo - spanOf(master)).toISOString(), to, zone: master.tzid, cap, deadline });
+    if (!master || master.status === "cancelled") return;
+    if (!master.rrule && !(master.rdate ?? []).length) return emit(master, master.dtstart, null, false, false);
+    const named = (iso: string) => wallClock(iso, master.tzid, master.all_day);
+    const which = (iso: string) => master.all_day ? named(iso) : String(Date.parse(iso));
+    const moved = new Set(overrides.map((o) => which(o.recurrence_id!)));
+    const got = expandSeries(toIcal(master), { from: new Date(lo - spanOf(master) - (master.all_day ? DAY_MS : 0)).toISOString(), to, zone: master.tzid, cap, work });
+    if (got.problem === SPENT) { unread++; return; }
     if (got.problem) { problems.push(`"${master.summary || master.uid}" repeats by a rule fabrik can't expand: ${got.problem}`); emit(master, master.dtstart, null, true, false); }
     if (got.capped) problems.push(`"${master.summary || master.uid}" repeats more often than one answer gives: the first ${got.occurrences.length} are given`);
-    for (const o of got.occurrences) if (!moved.has(o.civil) && !movedAt.has(Date.parse(o.start))) emit(master, o.start, isoLocal(o.civil), true, false);
-    for (const o of overrides) if (o.status !== "cancelled") emit(o, o.dtstart, isoLocal(o.recurrence_local!), true, true);
+    for (const o of got.occurrences) if (!moved.has(which(o.start))) emit(master, o.start, isoLocal(o.civil), true, false);
+    for (const o of overrides) if (o.status !== "cancelled") emit(o, o.dtstart, named(o.recurrence_id!), true, true);
+  };
+  for (const group of groups.values()) {
+    const had = out.length;
+    try { readGroup(group); } catch {
+      out.length = had;
+      problems.push(`"${group[0].summary || group[0].uid}" is left out: its zone or its dates can't be read`);
+    }
+  }
+  if (words.length) {
+    const holds = (o: Occurrence) => { const t = [o.summary, o.location, o.description, JSON.stringify([o.attendees, o.organizer])].join(" ").toLowerCase(); return words.every((w) => t.includes(w.toLowerCase())); };
+    out.splice(0, out.length, ...out.filter(holds));
   }
   out.sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.summary.localeCompare(b.summary));
   const merged: Occurrence[] = [];
-  const seen = new Map<string, Occurrence>();
+  const seen = new Map<string, Occurrence[]>();
   for (const o of out) {
-    const k = `${o.summary.trim().toLowerCase()}|${o.start}`;
-    const had = seen.get(k);
-    if (had && (had.calendar_id !== o.calendar_id || had.uid !== o.uid)) {
+    const k = `${o.summary.trim().toLowerCase()}|${o.start}|${o.end}`;
+    const alike = seen.get(k) ?? [], mine = copiedFrom.get(o)![0];
+    const had = alike.find((h) => {
+      const theirs = copiedFrom.get(h)!.filter((c) => c.calendar_id === o.calendar_id);
+      return !theirs.length || (mine.source !== null && theirs.every((c) => c.source !== null && c.source !== mine.source));
+    });
+    if (had) {
+      if (!changes.has(had.calendar_id) && changes.has(o.calendar_id)) {
+        Object.assign(had, { uid: o.uid, recurrence_id: o.recurrence_id, repeats: o.repeats, changed: o.changed, calendar_id: o.calendar_id });
+      }
       for (const c of o.calendars) if (!had.calendars.includes(c)) had.calendars.push(c);
       had.held.push(...o.held);
+      copiedFrom.get(had)!.push(mine);
       if (!had.location && o.location) had.location = o.location;
       for (const p of o.attendees) if (!had.attendees.some((x) => x.email === p.email)) had.attendees.push(p);
       continue;
     }
-    seen.set(k, o);
+    if (alike.length) alike.push(o); else seen.set(k, [o]);
     merged.push(o);
   }
-  return { occurrences: merged, problems };
+  return { occurrences: merged, problems, unread };
 }
 
 
 export type ImportEvent = Record<string, unknown> & { uid: string };
 
-function written(d: IcalDateTime): string {
-  const iso = isoLocal(d.value.replace(/Z$/, ""));
-  return d.isUtc && !d.isDate ? `${iso}Z` : iso;
+const ADDRESS = /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$/;
+const isAddress = (v: string | null | undefined): v is string => Boolean(v) && v!.length <= 320 && ADDRESS.test(v!);
+const LENGTH = /^P(?=\d|T\d)(?:\d+W)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/;
+const clean = (v: string, most = 65_536) => v.replaceAll("\u0000", "").slice(0, most).replace(/[\ud800-\udbff]$/, "");
+const cleanOr = (v: string | null, most?: number) => v === null ? null : clean(v, most);
+const count = (v: unknown) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) ? Math.min(2_147_483_647, Math.max(0, n)) : 0; };
+
+const localOf = (d: IcalDateTime) => isoLocal(d.value.replace(/Z$/, ""));
+
+function instantIn(d: IcalDateTime, zone: string): string | null {
+  const local = localOf(d);
+  try { return normaliseInstant(d.isDate ? `${local.slice(0, 10)}T00:00:00` : d.isUtc ? `${local}Z` : local, d.isUtc ? "UTC" : d.isDate ? zone : zoneNamed(d.tzid) ?? zone); } catch { return null; }
+}
+
+function written(d: IcalDateTime, zone: string, day: boolean): string {
+  const local = localOf(d);
+  if (day) return local.slice(0, 10);
+  if (d.isDate) return local;
+  if (d.isUtc) return `${local}Z`;
+  return (zoneNamed(d.tzid) ?? zone) === zone ? local : instantIn(d, zone) ?? local;
 }
 
 function stampOf(v: string | null): string | null {
-  if (!v) return null;
-  const m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/);
-  return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z` : null;
+  const m = v?.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/);
+  const iso = m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z` : null;
+  return iso && !Number.isNaN(Date.parse(iso)) ? iso : null;
 }
 
-function knownZone(z: string | null): string | null {
-  if (!z) return null;
-  try { new Intl.DateTimeFormat("en-GB", { timeZone: z }); return z; } catch { return null; }
-}
-
-const peopleOf = (p: IcalAttendee) => (p.email ? { email: p.email, ...(p.name && p.name.toLowerCase() !== p.email ? { name: p.name } : {}) } : null);
+const peopleOf = (p: IcalAttendee) => {
+  const email = p.email ? clean(p.email) : "";
+  if (!isAddress(email)) return null;
+  const name = p.name ? clean(p.name, 200).trim() : "";
+  return { email, ...(name && name.toLowerCase() !== email ? { name } : {}) };
+};
 
 export function importFromIcal(text: string, source: string, zone = "UTC"): { events: ImportEvent[]; problems: string[]; name: string | null } {
   const parsed = parseIcal(text);
-  const fallback = knownZone(parsed.zone) ?? zone;
+  const fallback = zoneNamed(parsed.zone) ?? zone;
   const problems = [...parsed.problems];
-  const events: ImportEvent[] = [];
+  const zoneOf = (d: IcalDateTime) => d.isUtc ? "UTC" : (zoneNamed(d.tzid) ?? fallback);
+  const series = new Map(parsed.events.filter((e) => !e.recurrenceId).map((e) => [e.uid, zoneOf(e.start)]));
+  const events = new Map<string, ImportEvent>();
   for (const e of parsed.events) {
-    const startZone = e.start.isUtc ? "UTC" : (knownZone(e.start.tzid) ?? fallback);
-    if (e.start.tzid && !e.start.isUtc && !knownZone(e.start.tzid)) problems.push(`"${e.summary || e.uid}" names the zone ${e.start.tzid}, which fabrik doesn't know; it is read in ${fallback}`);
-    events.push({
-      uid: e.uid, imported_from: source, sequence: e.sequence, summary: e.summary, description: e.description, location: e.location,
-      url: e.url, categories: e.categories, tzid: startZone, all_day: e.allDay,
-      dtstart: written(e.start), ...(e.end ? { dtend: written(e.end) } : {}), ...(!e.end && e.duration ? { duration: e.duration.replace(/^\+/, "") } : {}),
-      ...(e.recurrenceId ? { recurrence_id: written(e.recurrenceId) } : {}),
-      ...(e.rrule && !e.recurrenceId ? { rrule: e.rrule } : {}),
-      rdate: e.recurrenceId ? [] : e.rdates.filter((d) => !/\//.test(d.value)).map(written), exdate: e.recurrenceId ? [] : e.exdates.map(written),
+    const startZone = zoneOf(e.start);
+    if (e.start.tzid && !e.start.isUtc && !zoneNamed(e.start.tzid)) problems.push(`"${e.summary || e.uid}" names the zone ${e.start.tzid}, which fabrik doesn't know; it is read in ${fallback}`);
+    const url = e.url && e.url.length <= 2000 && !/\s/.test(e.url) ? clean(e.url) : null;
+    const length = !e.end && e.duration ? e.duration.replace(/^\+/, "") : null;
+    const attendees = e.attendees.flatMap((a) => {
+      const p = peopleOf(a);
+      return p ? [{ ...p, ...(a.role && ["CHAIR", "REQ-PARTICIPANT", "OPT-PARTICIPANT", "NON-PARTICIPANT"].includes(a.role) ? { role: a.role } : {}),
+        ...(a.status && ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE", "DELEGATED"].includes(a.status) ? { partstat: a.status } : {}), ...(a.rsvp !== null ? { rsvp: a.rsvp } : {}) }] : [];
+    });
+    if (attendees.length > 200) problems.push(`"${e.summary || e.uid}" has ${attendees.length} people, and the first 200 are kept`);
+    const recurrence = e.recurrenceId ? instantIn(e.recurrenceId, series.get(e.uid) ?? startZone) ?? localOf(e.recurrenceId) : null;
+    const made: ImportEvent = {
+      uid: clean(e.uid), imported_from: source, sequence: count(e.sequence), summary: clean(e.summary, 1000), description: cleanOr(e.description), location: cleanOr(e.location, 1000),
+      url, categories: e.categories.map((c) => clean(c, 100)).slice(0, 50), tzid: startZone, all_day: e.allDay,
+      dtstart: written(e.start, startZone, e.allDay), ...(e.end ? { dtend: written(e.end, startZone, e.allDay) } : {}), ...(length && LENGTH.test(length) ? { duration: length } : {}),
+      ...(recurrence ? { recurrence_id: recurrence } : {}),
+      ...(e.rrule && !recurrence ? { rrule: clean(e.rrule) } : {}),
+      rdate: recurrence ? [] : e.rdates.filter((d) => !/\//.test(d.value)).map((d) => written(d, startZone, e.allDay)), exdate: recurrence ? [] : e.exdates.map((d) => written(d, startZone, e.allDay)),
       status: (e.status ?? "CONFIRMED").toLowerCase() === "cancelled" ? "cancelled" : (e.status ?? "").toLowerCase() === "tentative" ? "tentative" : "confirmed",
       transp: e.transparent ? "free" : "busy",
-      organizer: e.organiser ? peopleOf(e.organiser) : null,
-      attendees: e.attendees.map((a) => a.email ? { ...peopleOf(a), ...(a.role && ["CHAIR", "REQ-PARTICIPANT", "OPT-PARTICIPANT", "NON-PARTICIPANT"].includes(a.role) ? { role: a.role } : {}),
-        ...(a.status && ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE", "DELEGATED"].includes(a.status) ? { partstat: a.status } : {}), ...(a.rsvp !== null ? { rsvp: a.rsvp } : {}) } : null)
-        .filter((a) => a !== null),
-      alarms: e.alarms.filter((a) => ["DISPLAY", "EMAIL", "AUDIO"].includes(a.action)).slice(0, 20)
-        .map((a) => ({ action: a.action, trigger: a.trigger, ...(a.description ? { description: a.description } : {}) })),
+      organizer: e.organiser ? peopleOf(e.organiser) : null, attendees: attendees.slice(0, 200),
+      alarms: e.alarms.map((a) => ({ ...a, trigger: a.trigger.replace(/^\+/, "") }))
+        .filter((a) => ["DISPLAY", "EMAIL", "AUDIO"].includes(a.action) && (LENGTH.test(a.trigger.replace(/^-/, "")) || stampOf(a.trigger) !== null)).slice(0, 20)
+        .map((a) => ({ action: a.action, trigger: a.trigger, ...(a.description ? { description: clean(a.description, 1000) } : {}) })),
       created: stampOf(e.created), last_modified: stampOf(e.lastModified) ?? stampOf(e.stamp),
-    });
+    };
+    const key = `${made.uid}|${recurrence ?? ""}`, had = events.get(key);
+    const older = had && (Number(had.sequence) > Number(made.sequence) || (had.sequence === made.sequence && String(had.last_modified ?? "") > String(made.last_modified ?? "")));
+    if (!older) events.set(key, made);
   }
-  return { events, problems, name: parsed.name };
+  return { events: [...events.values()], problems, name: parsed.name === null ? null : clean(parsed.name, 200) };
+}
+
+export function wholeSeries(events: ImportEvent[], most: number): ImportEvent[] {
+  const groups = new Map<string, ImportEvent[]>();
+  for (const e of events) { const g = groups.get(e.uid); if (g) g.push(e); else groups.set(e.uid, [e]); }
+  const kept: ImportEvent[] = [];
+  for (const g of groups.values()) {
+    if (kept.length + g.length > most) continue;
+    kept.push(...g);
+  }
+  return kept.sort((a, b) => Number(Boolean(a.recurrence_id)) - Number(Boolean(b.recurrence_id)));
 }
 
 export function importFromRow(row: Record<string, unknown>, source: string, zone = "UTC"): ImportEvent | null {
@@ -216,23 +275,24 @@ export function importFromRow(row: Record<string, unknown>, source: string, zone
     const o = parsed(v);
     if (o && typeof o === "object") {
       const r = o as Record<string, unknown>;
-      if (r.dateTime) return { at: String(r.dateTime), day: false, zone: knownZone(r.timeZone ? String(r.timeZone) : null) };
-      if (r.date) return { at: String(r.date), day: true, zone: knownZone(r.timeZone ? String(r.timeZone) : null) };
+      if (r.dateTime) return { at: String(r.dateTime), day: false, zone: zoneNamed(r.timeZone ? String(r.timeZone) : null) };
+      if (r.date) return { at: String(r.date), day: true, zone: zoneNamed(r.timeZone ? String(r.timeZone) : null) };
       return { at: null, day: false, zone: null };
     }
     if (typeof o === "string" && o) return { at: o, day: /^\d{4}-\d{2}-\d{2}$/.test(o), zone: null };
     return { at: null, day: false, zone: null };
   };
-  const s = when(row.start), e = when(row.end);
+  const original = when(row.originalStartTime), base = row.recurringEventId ? String(row.recurringEventId) : null;
+  const given = when(row.start), s = given.at ? given : original, e = when(row.end);
   if (!s.at) return null;
-  const text = (v: unknown) => v === null || v === undefined || v === "" ? null : String(v);
+  const text = (v: unknown, most?: number) => v === null || v === undefined || v === "" ? null : clean(String(v), most);
   const who = (p: unknown): EventPerson | null => {
     const o = parsed(p);
     if (o && typeof o === "object") {
       const r = o as Record<string, unknown>;
       const email = text(r.email)?.toLowerCase();
-      if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return null;
-      const name = text(r.name) ?? text(r.displayName);
+      if (!isAddress(email)) return null;
+      const name = text(r.name, 200)?.trim() || text(r.displayName, 200)?.trim();
       const status = String(r.status ?? r.responseStatus ?? "").toUpperCase();
       const partstat = ({ ACCEPTED: "ACCEPTED", DECLINED: "DECLINED", TENTATIVE: "TENTATIVE", NEEDSACTION: "NEEDS-ACTION", "NEEDS-ACTION": "NEEDS-ACTION" } as Record<string, string>)[status];
       return { email, ...(name ? { name } : {}), ...(partstat ? { partstat } : {}) };
@@ -242,16 +302,22 @@ export function importFromRow(row: Record<string, unknown>, source: string, zone
   const people = parsed(row.attendees);
   const status = String(row.status ?? "").toLowerCase();
   const updated = text(row.updated) ?? text(row.last_modified);
-  const all_day = row.all_day === true || s.day;
+  const all_day = row.all_day === true || s.day, tzid = s.zone ?? zone;
+  const lines = parsed(row.recurrence), rules = (Array.isArray(lines) ? lines : typeof lines === "string" ? lines.split(/\r?\n/) : []).map((l) => parseLine(String(l))).filter((p) => p !== null);
+  const listed = (name: string) => rules.filter((p) => p.name === name).flatMap((p) => p.value.split(",").map((v) => v.trim()).filter((v) => v && !v.includes("/")).map((v) => written(toDateTime(p, v), tzid, all_day)));
+  const rrule = rules.find((p) => p.name === "RRULE")?.value.trim();
+  let recurrence: string | null = null;
+  if (base && original.at) try { recurrence = normaliseInstant(original.day ? `${original.at.slice(0, 10)}T00:00:00` : original.at, original.zone ?? tzid); } catch { recurrence = null; }
   return {
-    uid: text(row.key) ?? text(row.iCalUID) ?? text(row.id) ?? text(row.uid) ?? `${source}:${s.at}:${text(row.summary) ?? ""}`,
-    imported_from: source, summary: text(row.summary) ?? "", location: text(row.location), description: text(row.description),
-    tzid: s.zone ?? zone, all_day, dtstart: all_day ? s.at.slice(0, 10) : s.at, ...(e.at ? { dtend: all_day ? e.at.slice(0, 10) : e.at } : {}),
+    uid: text(row.key) ?? (base && !recurrence ? null : text(row.iCalUID)) ?? (recurrence ? base : null) ?? text(row.id) ?? text(row.uid) ?? `${source}:${s.at}:${text(row.summary) ?? ""}`,
+    imported_from: source, summary: text(row.summary, 1000) ?? "", location: text(row.location, 1000), description: text(row.description),
+    ...(recurrence ? { recurrence_id: recurrence } : { ...(rrule ? { rrule: clean(rrule) } : {}), rdate: listed("RDATE"), exdate: listed("EXDATE") }),
+    tzid, all_day, dtstart: all_day ? s.at.slice(0, 10) : s.at, ...(e.at ? { dtend: all_day ? e.at.slice(0, 10) : e.at } : {}),
     status: status === "cancelled" ? "cancelled" : status === "tentative" ? "tentative" : "confirmed",
     transp: String(row.transparency ?? "").toLowerCase() === "transparent" || row.transparent === true ? "free" : "busy",
-    organizer: who(row.organizer ?? row.organiser), attendees: Array.isArray(people) ? people.map(who).filter((p) => p !== null) : [],
+    organizer: who(row.organizer ?? row.organiser), attendees: Array.isArray(people) ? people.map(who).filter((p) => p !== null).slice(0, 200) : [],
     ...(updated && !Number.isNaN(Date.parse(updated)) ? { last_modified: new Date(Date.parse(updated)).toISOString() } : {}),
-    sequence: Number.isFinite(Number(row.sequence)) ? Math.max(0, Math.trunc(Number(row.sequence))) : 0,
+    sequence: count(row.sequence ?? 0),
   };
 }
 
@@ -285,7 +351,7 @@ export function repliesOf(text: string): Reply[] {
     const r = one("RECURRENCE-ID");
     if (r) {
       const v = r.value.trim(), utc = v.endsWith("Z");
-      const z = utc ? "UTC" : (knownZone(r.params.TZID ?? null) ?? knownZone(zone) ?? "UTC");
+      const z = utc || !/T/i.test(v) ? "UTC" : (zoneNamed(r.params.TZID ?? null) ?? zoneNamed(zone) ?? "UTC");
       try { rid = normaliseInstant(utc ? `${isoLocal(v.replace(/Z$/, ""))}Z` : isoLocal(v), z); } catch { continue; }
     }
     const seq = Number.parseInt(one("SEQUENCE")?.value.trim() ?? "0", 10);

@@ -57,12 +57,30 @@ export function parseAnswer(raw: Uint8Array): Response {
   return new Response(empty ? null : new Uint8Array(body), { status, headers });
 }
 
-export async function httpsGet(url: string, headers: Record<string, string>, { maxBytes, timeoutMs }: { maxBytes: number; timeoutMs: number }): Promise<Response> {
+const LATE = "The calendar did not answer in time.";
+
+function untilAborted(connecting: Promise<Deno.TlsConn>, signal?: AbortSignal): Promise<Deno.TlsConn> {
+  if (!signal) return connecting;
+  return new Promise((resolve, reject) => {
+    const stop = () => { reject(new Refusal(LATE)); connecting.then(closeQuietly, () => {}); };
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    connecting.then((conn) => {
+      signal.removeEventListener("abort", stop);
+      if (signal.aborted) closeQuietly(conn); else resolve(conn);
+    }, (error) => { signal.removeEventListener("abort", stop); reject(error); });
+  });
+}
+
+export async function httpsGet(url: string, headers: Record<string, string>, { maxBytes, timeoutMs, signal }: { maxBytes: number; timeoutMs: number; signal?: AbortSignal }): Promise<Response> {
   const u = new URL(url);
   if (u.protocol !== "https:" || (u.port && u.port !== "443") || u.username || u.password) throw new Refusal("fabrik reaches a calendar only at an https:// address on port 443.");
   const host = u.hostname.replace(/^\[|\]$/g, "");
-  const conn = await connectTls(host, 443);
+  if (signal?.aborted) throw new Refusal(LATE);
+  const conn = await untilAborted(connectTls(host, 443), signal);
   const timer = setTimeout(() => closeQuietly(conn), timeoutMs);
+  const abort = () => closeQuietly(conn);
+  signal?.addEventListener("abort", abort, { once: true });
   try {
     const lines = [`GET ${u.pathname || "/"}${u.search} HTTP/1.1`, `Host: ${u.host}`, "User-Agent: fabrik", "Accept-Encoding: identity", "Connection: close"];
     for (const [k, v] of Object.entries(headers)) if (!/[\r\n]/.test(k + v)) lines.push(`${k}: ${v}`);
@@ -72,7 +90,8 @@ export async function httpsGet(url: string, headers: Record<string, string>, { m
     const buf = new Uint8Array(64 * 1024);
     for (;;) {
       let n: number | null;
-      try { n = await conn.read(buf); } catch { throw new Refusal("The calendar did not answer in time."); }
+      try { n = await conn.read(buf); } catch { throw new Refusal(LATE); }
+      if (signal?.aborted) throw new Refusal(LATE);
       if (n === null) break;
       size += n;
       if (size > maxBytes + 64 * 1024) throw new Refusal("The calendar is larger than fabrik copies.");
@@ -84,6 +103,7 @@ export async function httpsGet(url: string, headers: Record<string, string>, { m
     return parseAnswer(raw);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
     closeQuietly(conn);
   }
 }

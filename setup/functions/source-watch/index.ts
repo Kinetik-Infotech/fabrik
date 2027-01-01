@@ -6,7 +6,7 @@ import {
   attachments, category, examine, type Folder, folderPath, htmlText, line, logFailure, type Mailbox, readPart, Refusal, text, unwrap, using,
 } from "../_shared/imap.ts";
 import { ATTACHMENT_BYTES, intake } from "../_shared/intake.ts";
-import { domainOf, headersOf, type SuspectReason, suspectReasons } from "../_shared/suspect.ts";
+import { domainOf, headersOf, type SuspectReason, suspectReasons, provenDomain } from "../_shared/suspect.ts";
 import { httpsGet } from "../_shared/https.ts";
 import { eventRows, feedUrlProblem, MAX_FEED_BYTES, normaliseFeedUrl } from "../_shared/ical/feed.ts";
 import { importFromIcal, repliesOf } from "../_shared/ical/calendar.ts";
@@ -34,7 +34,7 @@ async function fetchFeed(url: string, init: RequestInit): Promise<Response> {
   let at = url;
   const headers = Object.fromEntries(new Headers(init.headers).entries());
   for (let hop = 0; ; hop++) {
-    const res = await httpsGet(at, headers, { maxBytes: MAX_FEED_BYTES, timeoutMs: LIMITS.feedTimeout });
+    const res = await httpsGet(at, headers, { maxBytes: MAX_FEED_BYTES, timeoutMs: LIMITS.feedTimeout, signal: init.signal ?? undefined });
     if (res.status < 300 || res.status >= 400 || res.status === 304) return res;
     const next = res.headers.get("location");
     if (!next || hop >= LIMITS.redirects) throw new Refusal(`The calendar answered ${res.status}, a redirect, too many times or to nowhere.`);
@@ -250,6 +250,8 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
   const rows: Record<string, unknown>[] = [];
   const parts = new Map<number, Map<string, string>>();
   const suspect = new Map<string, SuspectReason[]>();
+  const proven = new Map<string, string>();
+  const senders = new Map<number, string>();
   const wroteTo = new Set<string>();
   const asked = { uid: true, flags: true, envelope: true, internalDate: true, bodyStructure: true, source: { start: 0, maxLength: LIMITS.sourceBytes } };
   for await (const m of client.fetch(take, asked, { uid: true })) {
@@ -260,11 +262,16 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       const parsed = await simpleParser(m.source.subarray(0, LIMITS.sourceBytes));
       body = clip(text(parsed.text?.trim() || htmlText(String(parsed.html || ""))), LIMITS.textBytes);
       if (folder === "inbox") {
+        const headers = headersOf(parsed.headerLines);
+        const passed = provenDomain(headers);
+        if (passed) proven.set(key, passed);
         const reasons = suspectReasons({
-          headers: headersOf(parsed.headerLines), flags: m.flags, from: addressesOf(parsed.from)[0] ?? m.envelope?.from?.[0]?.address,
+          headers, flags: m.flags, from: addressesOf(parsed.from)[0] ?? m.envelope?.from?.[0]?.address,
           replyTo: addressesOf(parsed.replyTo), html: typeof parsed.html === "string" ? parsed.html : null,
         }, mail.known.size ? [...mail.known, ...mail.own] : []);
         if (reasons.length) suspect.set(key, reasons);
+        const [from, ...more] = addressesOf(parsed.from), given = m.envelope?.from ?? [];
+        if (from && !more.length && given.length === 1 && given[0].address?.toLowerCase() === from.toLowerCase()) senders.set(m.uid, from.toLowerCase());
       }
     } else if (folder === "inbox" && m.flags) {
       const reasons = suspectReasons({ headers: [], flags: m.flags }, []);
@@ -293,7 +300,7 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
       return decoded.length > ATTACHMENT_BYTES ? null : new Uint8Array(decoded.buffer as ArrayBuffer, decoded.byteOffset, decoded.length);
     },
   });
-  const replied = folder === "inbox" && !history ? await takeReplies(sql, client, rows, parts, suspect, mail) : 0;
+  const replied = folder === "inbox" && !history ? await takeReplies(sql, client, rows, parts, senders, suspect, proven, mail) : 0;
   if (wroteTo.size) {
     const fresh = [...wroteTo].filter((d) => !mail.known.has(d) && d.length <= 253);
     if (fresh.length) {
@@ -305,30 +312,27 @@ async function copyBatch(sql: postgres.Sql, client: ImapFlow, folder: Folder, ui
 }
 
 const REPLY_BYTES = 256 * 1024;
+const STOPS = /^(?:08|40|53|55|57)[0-9A-Z]{3}$|^CONNECT|^E[A-Z]+$/;
 
 async function takeReplies(sql: postgres.Sql, client: ImapFlow, rows: Record<string, unknown>[], parts: Map<number, Map<string, string>>,
-  suspect: Map<string, SuspectReason[]>, mail: MailCtx): Promise<number> {
-  if (!mail.address) return 0;
+  senders: Map<number, string>, suspect: Map<string, SuspectReason[]>, proven: Map<string, string>, mail: MailCtx): Promise<number> {
   let changed = 0;
-  for (const row of rows) {
-    if (suspect.has(String(row.key))) continue;
-    const fromText = String(row.from ?? "").toLowerCase();
-    const bracketed = [...fromText.matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]);
-    const from = bracketed.length ? bracketed : [...fromText.matchAll(/[^\s,<>"]+@[^\s,<>"]+/g)].map((m) => m[0]);
-    if (from.length !== 1) continue;
-    for (const att of (row.attachments as { part?: string; mime_type: string }[]) ?? []) {
-      if (att.mime_type !== "text/calendar" || !att.part) continue;
+  for (const row of mail.address ? rows : []) {
+    const uid = Number(row.uid), from = senders.get(uid);
+    if (!from || suspect.has(String(row.key)) || domainOf(from) !== proven.get(String(row.key))) continue;
+    const invites = ((row.attachments as { part?: string; mime_type: string }[]) ?? []).filter((a) => a.part && a.mime_type === "text/calendar");
+    for (const att of invites.slice(0, 3)) {
       try {
-        const read = await readPart(client, Number(row.uid), att.part, REPLY_BYTES);
+        const read = await readPart(client, uid, att.part!, REPLY_BYTES);
         if (read.over) continue;
-        const text = new TextDecoder().decode(unwrap(read.bytes, parts.get(Number(row.uid))?.get(att.part) ?? "7bit"));
-        for (const r of repliesOf(text)) {
-          if (!from.includes(r.email)) continue;
-          const [{ n }] = await sql`select fabrik_private.calendar_reply(${r.uid}, ${r.recurrence_id}::timestamptz, ${r.email}, ${r.partstat},
-            ${mail.address}, ${r.sequence}, ${r.stamp}::timestamptz) as n`;
+        const got = repliesOf(new TextDecoder().decode(unwrap(read.bytes, parts.get(uid)?.get(att.part!) ?? "7bit")));
+        for (const r of got.filter((x) => x.email.toLowerCase() === from).slice(0, 50)) {
+          const [{ n }] = await sql`select fabrik_private.calendar_reply(${r.uid}, ${r.recurrence_id}::timestamptz, ${from}, ${r.partstat},
+            ${mail.address ?? null}, ${r.sequence}, ${r.stamp}::timestamptz) as n`;
           changed += Number(n ?? 0);
         }
       } catch (err) {
+        if (STOPS.test(String((err as { code?: unknown })?.code ?? "")) || !client.usable) throw err;
         console.error(`source-watch reply in ${mail.mailbox} skipped: ${category(err)}`);
       }
     }
@@ -400,11 +404,18 @@ async function watchMailbox(sql: postgres.Sql, b: Watched, deadline: number) {
 type Feed = { label: string; source: string; scope: string; etag: string | null; last_modified: string | null; sha256: string | null; address: string };
 
 async function watchCalendars(sql: postgres.Sql) {
+  const started = seam.clock();
   const feeds = await sql<Feed[]>`select f.label, f.source, f.scope, f.etag, f.last_modified, f.sha256, s.decrypted_secret as address
-    from fabrik_private.calendar_feed f join vault.decrypted_secrets s on s.id = f.secret_id order by f.label`;
+    from fabrik_private.calendar_feed f join vault.decrypted_secrets s on s.id = f.secret_id order by f.last_checked asc nulls first, f.label`;
   const calendars = [];
-  for (const f of feeds) calendars.push(await watchFeed(sql, f));
-  return { ok: true, mode: "calendar", calendars };
+  const later: string[] = [];
+  const held = new Set((await sql`select c.imported_from as source from fabrik.calendar c join fabrik.scope s on s.scope_id = c.scope_id
+    join fabrik_private.calendar_feed f on f.source = c.imported_from and f.scope = s.code`).map((r) => String(r.source)));
+  for (const f of feeds) {
+    if (seam.clock() - started >= LIMITS.runMs) later.push(f.label);
+    else calendars.push(await watchFeed(sql, f, !held.has(f.source)));
+  }
+  return { ok: true, mode: "calendar", calendars, ...(later.length ? { later } : {}) };
 }
 
 async function bodyOf(res: Response): Promise<Uint8Array> {
@@ -423,17 +434,16 @@ async function bodyOf(res: Response): Promise<Uint8Array> {
 }
 
 async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: string) {
-  const read = importFromIcal(text, f.source);
-  const series = new Set(read.events.filter((e) => !e.recurrence_id).map((e) => e.uid));
-  const events = read.events.map(({ recurrence_id, ...e }) => !recurrence_id ? e : series.has(e.uid) ? { ...e, recurrence_id } : { ...e, uid: `${e.uid}#${recurrence_id}` });
+  const [had] = await sql`select tzid from fabrik.calendar where imported_from = ${f.source}`;
+  const { events, name } = importFromIcal(text, f.source, had ? String(had.tzid) : "UTC");
   const byUid = new Map<string, typeof events>();
-  for (const e of [...events.filter((x) => !("recurrence_id" in x)), ...events.filter((x) => "recurrence_id" in x)]) {
+  for (const e of [...events.filter((x) => !x.recurrence_id), ...events.filter((x) => x.recurrence_id)]) {
     const group = byUid.get(e.uid);
     if (group) group.push(e); else byUid.set(e.uid, [e]);
   }
   const keep = [...byUid.keys()];
-  const counts = { added: 0, replaced: 0, kept: 0, refused: 0, removed: 0 };
   const batches: (typeof events)[] = [[]];
+  const counts = { added: 0, replaced: 0, kept: 0, refused: 0, removed: 0 };
   for (const group of byUid.values()) {
     if (batches[batches.length - 1].length + group.length > 2000) batches.push([]);
     batches[batches.length - 1].push(...group.slice(0, 2000));
@@ -441,7 +451,7 @@ async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: strin
   }
   await sql.begin(async (tx) => {
     for (const [i, batch] of batches.entries()) {
-      const [{ got }] = await tx`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${read.name ?? f.label}, ${tx.json(batch as never)},
+      const [{ got }] = await tx`select fabrik_private.calendar_feed_import(${f.source}, ${scope}, ${name ?? f.label}, ${tx.json(batch as never)},
         ${i === batches.length - 1 ? keep : null}::text[]) as got`;
       counts.added += got.added; counts.replaced += got.replaced; counts.kept += got.kept; counts.refused += (got.refused ?? []).length; counts.removed += got.removed ?? 0;
     }
@@ -449,15 +459,16 @@ async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: strin
   return counts;
 }
 
-async function watchFeed(sql: postgres.Sql, f: Feed) {
+async function watchFeed(sql: postgres.Sql, f: Feed, fill: boolean) {
   const note = (fields: Record<string, unknown>) => sql`update fabrik_private.calendar_feed set ${sql(fields)}, last_checked = now() where label = ${f.label}`;
   try {
+    await sql`update fabrik_private.calendar_feed set last_checked = now() where label = ${f.label}`;
     const scope = await scopeOf(sql, f.source, "sources card", f.scope);
     const url = normaliseFeedUrl(f.address);
     if (feedUrlProblem(url)) throw new Refusal("The feed's address isn't an https:// address. Keep it again on the sources card.");
     const headers: Record<string, string> = { Accept: "text/calendar, */*;q=0.5" };
-    if (f.etag) headers["If-None-Match"] = f.etag;
-    if (f.last_modified) headers["If-Modified-Since"] = f.last_modified;
+    if (f.etag && !fill) headers["If-None-Match"] = f.etag;
+    if (f.last_modified && !fill) headers["If-Modified-Since"] = f.last_modified;
     const signal = AbortSignal.timeout(LIMITS.feedTimeout);
     let res: Response;
     try {
@@ -481,14 +492,16 @@ async function watchFeed(sql: postgres.Sql, f: Feed) {
     const modified = res.headers.get("last-modified")?.slice(0, 100) ?? null;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     if (sha256 === f.sha256) {
+      const calendar = fill ? await importFeed(sql, f, scope, new TextDecoder().decode(bytes)) : null;
       await note({ etag, last_modified: modified, last_error: null });
-      return { label: f.label, ok: true, changed: false, reason: "same" };
+      return { label: f.label, ok: true, changed: false, reason: "same", ...(calendar ? { calendar } : {}) };
     }
     const now = seam.now();
     const window = { from: new Date(now.getTime() - LIMITS.back * DAY_MS), to: new Date(now.getTime() + LIMITS.ahead * DAY_MS) };
     const text = new TextDecoder().decode(bytes);
     if (!/END:VCALENDAR\s*$/i.test(text)) throw new Refusal("The calendar's answer was cut short, so nothing was copied.");
-    const { rows, problems, events } = eventRows(text, window);
+    const { rows, problems, events, too_large } = eventRows(text, window);
+    if (too_large) throw new Refusal(`${problems[0].charAt(0).toUpperCase()}${problems[0].slice(1)}, so nothing was copied.`);
     if (!rows.length && !events && problems.length) throw new Refusal(problems[0].charAt(0).toUpperCase() + problems[0].slice(1));
     const folder = `sources/${f.source}/events/`;
     const written = new Set<string>();
@@ -507,7 +520,9 @@ async function watchFeed(sql: postgres.Sql, f: Feed) {
     await note({ etag, last_modified: modified, sha256, last_copy: now, events: rows.length, last_error: null });
     return { label: f.label, ok: true, changed: true, rows: rows.length, paths, removed: stale.length, skipped: problems.length, calendar };
   } catch (err) {
-    const problem = err instanceof Refusal ? err.message : message(err).split(f.address).join("[address]");
+    const fetched = normaliseFeedUrl(f.address);
+    const addresses = [f.address, fetched, fetched.replace(/^https:\/\//i, "webcal://")].filter((a) => a.length > 0).sort((a, b) => b.length - a.length);
+    const problem = err instanceof Refusal ? err.message : addresses.reduce((text, a) => text.split(a).join("[address]"), message(err));
     if (!(err instanceof Refusal)) console.error(`source-watch calendar ${f.label} failed: ${problem.slice(0, 300)}`);
     await note({ last_error: problem.slice(0, 500) }).catch(() => {});
     return { label: f.label, ok: false, problem };

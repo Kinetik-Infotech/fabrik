@@ -112,11 +112,15 @@ function placeOf(location) {
   return left || "Online";
 }
 
-const cutTitle = title => title.length <= 80 ? title : title.slice(0, 81).replace(/\s+\S*$/, "").slice(0, 80);
+function nameOf(name) {
+  const text = plainText(name, 80);
+  return text?.includes(NO_ADDRESS) ? null : text;
+}
 
-function eventActions(title, when, { moves, others }) {
-  const words = cutTitle(title.replace(/\S*@\S*/g, " ").replace(/["“”„«»`.!?;:]+/g, " ").replace(/\s+/g, " ").trim());
-  const name = `“${words || "Untitled event"}” ${when}`;
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+function eventActions(at, id, moves, others) {
+  const name = `the event ${id ? `with event_id ${id} ` : ""}at ${at.slice(11, 16)} on ${DAY.format(new Date(`${at.slice(0, 10)}T12:00:00Z`))} in my calendar`;
   return [
     { label: "Prepare me", text: `Prepare me for ${name}.` },
     ...(moves ? [{ label: "Move it", text: `Move ${name} to another time.` }] : []),
@@ -124,35 +128,23 @@ function eventActions(title, when, { moves, others }) {
   ];
 }
 
-export function comingEvents(result, { occurrencesBetween, wallClock }, deadline = undefined) {
-  const now = Date.parse(result?.from), to = Date.parse(result?.to);
-  if (!Array.isArray(result?.events) || !Number.isFinite(now) || !Number.isFinite(to)) return [];
-  const calendars = Array.isArray(result.calendars) ? result.calendars : [];
+export function comingEvents(result, { comingEvents: coming, eventIdOf, wallClock }) {
+  const calendars = Array.isArray(result?.calendars) ? result.calendars : [];
   const zone = calendars.find(c => c.own)?.tzid ?? "UTC";
-  const mine = new Set((Array.isArray(result.emails) ? result.emails : []).map(e => String(e).toLowerCase()));
-  const shown = new Set((Array.isArray(result.shown) ? result.shown : []).map(eventKey));
   const movable = new Set(calendars.filter(c => c.changes).map(c => c.calendar_id));
-  const isMine = p => mine.has(String(p?.email ?? "").toLowerCase());
-  const today = wallClock(result.from, zone, true);
-  return occurrencesBetween(result.events, calendars, result.from, result.to, undefined, deadline).occurrences
-    .filter(o => !o.all_day && Date.parse(o.start) >= now && Date.parse(o.start) < to)
-    .filter(o => !o.attendees.some(p => isMine(p) && String(p.partstat).toUpperCase() === "DECLINED"))
-    .filter(o => !o.held.some(h => shown.has(eventKey({ ...h, starts_at: o.start }))))
-    .slice(0, EVENTS_MOST)
-    .map(o => {
-      const at = wallClock(o.start, zone, false), title = plainText(o.summary, 200) ?? "Untitled event";
-      const others = new Map([...(o.organizer ? [o.organizer] : []), ...o.attendees].filter(p => p?.email && !isMine(p)).map(p => [p.email.toLowerCase(), p]));
-      const people = [...others.values()].map(p => plainText(p.name, 80) ?? itemText(p.email, 80)).filter(Boolean);
-      return {
-        item: {
-          title, starts: at.slice(11, 16), minutes: Math.max(1, Math.ceil((Date.parse(o.start) - now) / 60_000)),
-          calendar: plainText(o.calendars.join(", "), 200) ?? "Calendar", place: placeOf(o.location), people: people.slice(0, 3), more_people: Math.max(0, people.length - 3),
-          actions: eventActions(title, `${at.slice(0, 10) === today ? "today" : "tomorrow"} at ${at.slice(11, 16)}`,
-            { moves: o.held.some(h => movable.has(h.calendar_id)), others: people.length > 0 }),
-        },
-        held: o.held.map(h => ({ event_id: h.event_id, starts_at: o.start })),
-      };
-    });
+  return coming(result).slice(0, EVENTS_MOST).map(({ occurrence: o, others, same_minute, held }) => {
+    const at = wallClock(o.start, zone, false), title = plainText(o.summary, 200) ?? "Untitled event";
+    const people = others.map(p => nameOf(p.name) ?? itemText(noWebAddresses(itemText(p.email, 320)), 80)).filter(Boolean);
+    return {
+      item: {
+        title, starts: at.slice(11, 16), minutes: Math.max(1, Math.ceil((Date.parse(o.start) - Date.parse(result.from)) / 60_000)),
+        calendar: plainText(calendars.filter(c => o.held.some(h => h.calendar_id === c.calendar_id)).map(c => c.name).join(", "), 200) ?? "Calendar",
+        place: placeOf(o.location), people: people.slice(0, 3), more_people: Math.max(0, people.length - 3),
+        actions: eventActions(at, same_minute ? eventIdOf(o) : null, o.held.some(h => movable.has(h.calendar_id)), others.length > 0),
+      },
+      held,
+    };
+  });
 }
 
 export function eventsLine(events) {
@@ -208,7 +200,7 @@ export async function run(input, { env = process.env, call = null, limitMs = LIM
     watchOn(env) ? inTime(() => caller("fabrik_queue_due_pulls", { p_limit: 20 }), left()) : null,
     inTime(async () => {
       const coming = await caller("fabrik_coming_events", {});
-      return coming?.events?.length ? comingEvents(coming, await import("../cli/lib/events.mjs"), Date.now() + left() / 2) : null;
+      return coming?.events?.length ? comingEvents(coming, await import("../cli/lib/events.mjs")) : null;
     }, left()),
   ]);
   return output(changed, waiting, pulls, events);

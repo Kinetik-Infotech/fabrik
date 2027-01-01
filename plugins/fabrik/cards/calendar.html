@@ -26,7 +26,7 @@
 </style>
 <section class="fk wide cc" id="cc">
   <div class="fk-head"><h2 id="cc-title">Your calendar</h2></div>
-  <p class="fk-sub">The events of the calendars you read, and each calendar's feed.</p>
+  <p class="fk-sub" id="cc-sub">The events of the calendars you read, and each calendar's feed.</p>
   <div class="fk-stack" id="fk-body">
     <h3 class="fk-h" id="cc-cals-h" hidden>Calendars</h3>
     <div class="fk-list" id="cc-cals"></div>
@@ -47,7 +47,7 @@
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
 </section>
 <script>
-var state = null, view = "week", date = null, opened = null, PASS = "";
+var state = null, view = "week", date = null, opened = null, turn = 0, PASS = "";
 var PLAIN = /^[A-Za-z0-9@._:+-]{1,200}$/, WHEN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$/;
 var COLOUR = /^#[0-9a-fA-F]{6}$/;
 
@@ -55,26 +55,34 @@ function colourOf(id) {
   var c = (state.calendars || []).filter(function (x) { return x.calendar_id === id; })[0];
   return c && COLOUR.test(c.colour || "") ? c.colour : "";
 }
-function dayName(iso) {
-  return new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+function calendarOf(e) { return (state.calendars || []).filter(function (c) { return c.calendar_id === e.calendar_id; })[0] || {}; }
+function dayName(iso, short) {
+  return new Date(iso.slice(0, 10) + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: short ? "short" : "long", day: "numeric", month: short ? "short" : "long", timeZone: "UTC" });
 }
 function timeOf(e) {
-  if (e.all_day) return "All day";
-  return e.start_local.slice(11, 16) + "–" + e.end_local.slice(11, 16);
+  var from = e.start_local.slice(0, 10), to = e.end_local.slice(0, 10);
+  if (e.all_day) return to > from ? dayName(from, true) + " to " + dayName(to, true) : "All day";
+  return to > from ? dayName(from, true) + " " + e.start_local.slice(11, 16) + " to " + dayName(to, true) + " " + e.end_local.slice(11, 16)
+    : e.start_local.slice(11, 16) + "–" + e.end_local.slice(11, 16);
 }
 function draw(s) {
   state = s; view = s.view; date = s.date;
-  $("cc-title").textContent = { day: dayName(s.date), week: "Week of " + dayName(s.from.slice(0, 10)), month: new Date(s.from).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) }[s.view];
+  $("cc-box").hidden = true; opened = null;
+  $("cc-title").textContent = { day: dayName(s.date), week: "Week of " + dayName(s.first_day),
+    month: new Date(s.first_day + "T12:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) }[s.view];
+  $("cc-sub").textContent = s.event_count + (s.event_count === 1 ? " event" : " events") + (s.truncated ? ", " + s.truncated + " shown" : "");
   $("cc-views").innerHTML = ["day", "week", "month"].map(function (v) {
     return '<button type="button" class="fk-btn small" data-view="' + v + '" aria-pressed="' + (v === s.view) + '">' + v[0].toUpperCase() + v.slice(1) + "</button>";
   }).join("");
   var days = {}, order = [];
   (s.events || []).forEach(function (e, i) {
     var d = e.start_local.slice(0, 10);
+    if (d < s.first_day) d = s.first_day;
     if (!days[d]) { days[d] = []; order.push(d); }
     days[d].push(i);
   });
-  var today = new Date().toISOString().slice(0, 10);
+  order.sort();
+  var today = s.today;
   $("cc-days").innerHTML = order.length ? order.map(function (d) {
     return '<div class="cc-day' + (d === today ? " today" : "") + '"><h3>' + esc(dayName(d)) + "</h3>" + days[d].map(function (i) {
       var e = s.events[i], c = colourOf(e.calendar_id);
@@ -88,18 +96,19 @@ function draw(s) {
   $("cc-cals").innerHTML = (s.calendars || []).map(function (c) {
     var col = COLOUR.test(c.colour || "") ? ' style="background:' + c.colour + '"' : "";
     return '<div class="fk-row cc-cal" data-cal="' + esc(c.calendar_id) + '"><i' + col + "></i><span><b>" + esc(c.name) + "</b>" +
-      "<small>" + esc((c.own ? "Yours alone" : "Shared in " + (c.scope || "a scope")) + (c.feed_on ? ", its feed is on" : "")) + "</small></span>" +
-      (c.changes ? '<button type="button" class="fk-btn small" data-feed="' + (c.feed_on ? "off" : "on") + '">' + (c.feed_on ? "Turn feed off" : "Turn feed on") + "</button>" : "<span></span>") + "</div>";
+      "<small>" + esc((c.own ? "Yours alone" : "Shared in " + (c.scope || "a scope")) + (c.feed ? ", filled by a feed" : c.feed_on ? ", its feed is on" : "")) + "</small></span>" +
+      (c.changes && !c.feed ? '<button type="button" class="fk-btn small" data-feed="' + (c.feed_on ? "off" : "on") + '">' + (c.feed_on ? "Turn feed off" : "Turn feed on") + "</button>" : "<span></span>") + "</div>";
   }).join("");
 }
 function load(v, d) {
-  var args = {};
+  var args = {}, mine = ++turn;
   if (v) args.view = v;
   if (d) args.date = d;
-  return (state ? read("calendar_card_state", args) : readFirst("calendar_card_state", args)).then(draw, function (e) { failed($("cc-days"), e); });
+  return (state ? read("calendar_card_state", args) : readFirst("calendar_card_state", args)).then(function (s) { if (mine === turn) draw(s); },
+    function (e) { if (mine === turn) failed($("cc-days"), e); });
 }
 function shift(step) {
-  if (step === 0) return load(view, new Date().toISOString().slice(0, 10));
+  if (!state || step === 0) return load(view);
   var d = new Date(date + "T12:00:00Z");
   if (view === "day") d.setUTCDate(d.getUTCDate() + step);
   else if (view === "week") d.setUTCDate(d.getUTCDate() + 7 * step);
@@ -110,16 +119,16 @@ function openEvent(i) {
   var e = state.events[i]; opened = e;
   var b = $("cc-box");
   var people = (e.attendees || []).map(function (a) { return (a.name || a.email) + (a.partstat && a.partstat !== "NEEDS-ACTION" ? " (" + a.partstat.toLowerCase() + ")" : ""); }).join(", ");
-  var facts = [["When", dayName(e.start_local.slice(0, 10)) + ", " + timeOf(e) + (e.all_day ? "" : " " + e.tzid)], ["Where", e.location], ["Calendar", e.calendars.join(", ")],
-    ["Repeats", e.repeats ? (e.changed ? "Yes; this one was changed" : "Yes") : ""], ["Organizer", e.organizer ? (e.organizer.name || e.organizer.email) : ""], ["Invited", people],
-    ["Notes", e.description]].filter(function (f) { return f[1]; });
+  var facts = [["When", e.start_local.slice(0, 10) === e.end_local.slice(0, 10) ? dayName(e.start_local) + ", " + timeOf(e) : timeOf(e)], ["Zone", e.all_day ? "" : e.tzid], ["Where", e.location],
+    ["Calendar", e.calendars.join(", ")], ["Repeats", e.repeats ? (e.changed ? "Yes; this one was changed" : "Yes") : ""], ["Organizer", e.organizer ? (e.organizer.name || e.organizer.email) : ""],
+    ["Invited", people], ["Link", e.url], ["Notes", e.description]].filter(function (f) { return f[1]; });
   b.innerHTML = "<h3>" + esc(e.summary || "(no title)") + '</h3><dl class="cc-facts">' + facts.map(function (f) { return "<dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" +
-    '<div class="cc-acts"><button type="button" class="fk-btn small" data-act="change">Change</button><button type="button" class="fk-btn small" data-act="cancel">Cancel it</button>' +
+    '<div class="cc-acts">' + (calendarOf(e).changes ? '<button type="button" class="fk-btn small" data-act="change">Change</button><button type="button" class="fk-btn small" data-act="cancel">Cancel it</button>' : "") +
     '<button type="button" class="fk-btn small" data-act="close">Close</button></div>';
   b.hidden = false;
 }
 function named(e) {
-  var one = e.repeats && e.recurrence_id && WHEN.test(e.recurrence_id) ? ", the occurrence " + e.recurrence_id : "";
+  var one = e.repeats && WHEN.test(e.recurrence_id || "") ? ", the occurrence " + e.recurrence_id : "";
   return PLAIN.test(e.uid) ? "the event with uid " + e.uid + one : "the event at " + e.start_local + " in my calendar";
 }
 function feed(el, on) {

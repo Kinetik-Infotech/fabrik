@@ -138,6 +138,18 @@ export function topResults(headers: MailFacts["headers"]): Record<string, string
   return out;
 }
 
+export function provenDomain(headers: MailFacts["headers"] | null | undefined): string | null {
+  const top = (headers ?? []).find((h) => h.key === "authentication-results");
+  if (!top || !top.value.includes(";") || /["\\]/.test(top.value)) return null;
+  let body = top.value.slice(top.value.indexOf(";") + 1);
+  for (let before = ""; before !== body;) { before = body; body = body.replace(/\([^()]*\)/g, " "); }
+  if (/[()]/.test(body)) return null;
+  const dmarc = body.split(";").map((part) => part.trim()).filter((part) => /^dmarc\s*=/i.test(part));
+  if (dmarc.length !== 1 || !/^dmarc\s*=\s*pass(?:\s|$)/i.test(dmarc[0])) return null;
+  const from = [...dmarc[0].matchAll(/(?:^|\s)header\.from\s*=\s*(\S+)/gi)].map((found) => cleanDomain(found[1]));
+  return from.length === 1 && from[0] ? from[0] : null;
+}
+
 export function suspectReasons(m: MailFacts, knownDomains: Iterable<string>): SuspectReason[] {
   const reasons: SuspectReason[] = [];
   const known = [...knownDomains].map(cleanDomain).filter(Boolean);

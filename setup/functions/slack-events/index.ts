@@ -373,7 +373,7 @@ async function runTool(uid: string, name: string, input: Record<string, unknown>
       if (name === "calendar") {
         const [c] = await tx`select fabrik.fabrik_calendars() as cals`;
         const zone = String((c?.cals?.calendars ?? []).find((x: { own?: boolean }) => x.own)?.tzid ?? "UTC");
-        const calendars = limit ? (c?.cals?.calendars ?? []).filter((x: { scope_id?: string }) => open.has(String(x.scope_id ?? "")))
+        const calendars = limit ? (c?.cals?.calendars ?? []).filter((x: { scope_id?: string; own?: boolean }) => !x.own && open.has(String(x.scope_id ?? "")))
           .map((x: { calendar_id: string }) => x.calendar_id) as string[] : null;
         const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
         const at = (v: unknown) => isDate(v) ? midnightIn(v.trim(), zone) : typeof v === "string" && v.trim() ? Date.parse(v.trim()) : NaN;
@@ -385,11 +385,12 @@ async function runTool(uid: string, name: string, input: Record<string, unknown>
         const [r] = await tx`select fabrik.fabrik_calendar_events(${new Date(from).toISOString()}::timestamptz, ${new Date(to).toISOString()}::timestamptz,
           ${calendars}::uuid[], ${typeof input.words === "string" ? input.words.slice(0, 200) : null}) as result`;
         const got = r?.result ?? { events: [], calendars: [] };
-        const { occurrences, problems } = occurrencesBetween(got.events, got.calendars, new Date(from).toISOString(), new Date(to).toISOString());
+        const { occurrences, problems, unread } = occurrencesBetween(got.events, got.calendars, new Date(from).toISOString(), new Date(to).toISOString(), undefined, undefined,
+          (typeof input.words === "string" ? input.words.slice(0, 200) : "").split(/\s+/).filter(Boolean));
         return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), events: occurrences.slice(0, CALENDAR_EVENTS).map((o) => ({
           summary: o.summary, start: o.start_local, end: o.end_local, zone: o.tzid, all_day: o.all_day, location: o.location, calendars: o.calendars,
-          status: o.status, attendees: o.attendees.map((a) => a.name ?? a.email) })), ...(occurrences.length > CALENDAR_EVENTS ? { truncated: true } : {}),
-          ...(problems.length ? { problems } : {}) };
+          status: o.status, attendees: o.attendees.map((a) => a.name ?? a.email) })), ...(occurrences.length > CALENDAR_EVENTS || got.truncated === true || unread > 0 ? { truncated: true } : {}),
+          ...(problems.length ? { problems: problems.slice(0, 3).map((p: string) => p.slice(0, 200)) } : {}) };
       }
       return { problem: `There is no tool ${name}.` };
     });

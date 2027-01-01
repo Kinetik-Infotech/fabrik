@@ -113,6 +113,13 @@ export function parseRRule(value: string): RRuleParseResult {
 }
 
 
+export function ruleProblem(rule: string): string | null {
+  const { parts, problem } = parseRRule(rule);
+  if (!parts) return problem;
+  const until = parts.until === null ? null : civilFromIcal(parts.until);
+  return parts.until !== null && (until === null || Number.isNaN(Date.parse(`${isoFromCivil(until)}Z`))) ? `rule has UNTIL=${parts.until}, which is not a date or a date and time` : null;
+}
+
 function civilFromIcal(value: string): Civil | null {
   const dt = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/);
   if (dt) {
@@ -167,6 +174,7 @@ export interface ExpandOptions {
   zone: string | null;
   cap?: number;
   deadline?: number;
+  work?: { left: number };
 }
 
 export interface Occurrence {
@@ -183,10 +191,15 @@ export interface ExpandResult {
 const MAX_PERIODS = 20_000;
 const MAX_CANDIDATES = 20_000;
 const TOO_MUCH = "it has more dates to work through than this reader allows";
+export const SPENT = "the events before it took all the work one answer allows";
 const WIDEST_OFFSET_MS = 2 * 86_400_000;
 
 export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResult {
   const cap = opts.cap ?? 750;
+  if (opts.work) {
+    if (opts.work.left <= 0) return { occurrences: [], capped: false, problem: SPENT };
+    opts.work.left -= 1 + event.rdates.length + event.exdates.length;
+  }
   const dateOnly = event.start.isDate;
   const zone = event.start.isUtc ? "UTC" : (event.start.tzid ?? opts.zone);
 
@@ -261,7 +274,9 @@ export function expandSeries(event: IcalEvent, opts: ExpandOptions): ExpandResul
   outer: while (period - first < MAX_PERIODS) {
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return { occurrences: [], capped: false, problem: "working it out took too long" };
     const { set, made } = periodSet(parts, startCivil, period, dateOnly);
-    worked += Math.max(made, set.length, periodCost);
+    const cost = Math.max(made, set.length, periodCost);
+    worked += cost;
+    if (opts.work && (opts.work.left -= cost) < 0) return { occurrences: [], capped: false, problem: SPENT };
     if (worked > MAX_CANDIDATES) return { occurrences: [], capped: false, problem: TOO_MUCH };
     period++;
 
