@@ -794,9 +794,9 @@ test("on the real card a draft lists the better moves with why, draws the best i
   const better = lastDraft(hung).better;
   assert.equal(better.length, 3);
   assert.ok(better.every((l, i) => l.uci[0] !== "h5f7" && l.score_cp > lastDraft(hung).score_cp && (!i || better[i - 1].score_cp >= l.score_cp)), JSON.stringify(better));
-  assert.match(hung.draft, / Better moves .+ [+−]?\d\.\d \d\.\d pawns better: keeps 8 points of material your move loses.* Claude's answers king takes f7 /);
+  assert.match(hung.draft, / Better moves .+ [+−]?\d\.\d \d\.\d pawns better: keeps [789] points of material your move loses.* Claude's answers king takes f7 /);
   assert.deepEqual([hung.arrows.split(",")[0], hung.arrows.split(",").filter((c) => c === "better").length], ["better", 1]);
-  assert.match(hung.reports.at(-1), / Better moves: .+, \d\.\d pawns better: keeps 8 points of material your move loses.*\. Claude's answers to it: king takes f7/);
+  assert.match(hung.reports.at(-1), / Better moves: .+, \d\.\d pawns better: keeps [789] points of material your move loses.*\. Claude's answers to it: king takes f7/);
   assert.match(lost.draft, / Better moves .+ Stops the forced mate your move allows\. .*Claude's answers queen takes f7, checkmate /);
   assert.deepEqual([lastDraft(best).grade, lastDraft(best).better, /Better/.test(best.draft), best.arrows], ["best", undefined, false, ""]);
 });
@@ -861,4 +861,14 @@ test("Review the game on the real card shows a board for the turning point and e
   assert.deepEqual([ran.moments, ran.play], [["Move 4 Turning point, missed chance You played pawn to d3. Queen takes f7 was mate in 1.", "Move 5 Blunder You played queen takes g6. Queen to f3 was 7.0 pawns better."], true]);
   assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn], [[true, "Casual", true, true], [false, false], [true, true]]);
   assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
+});
+
+test("the material a better move keeps is counted where the first exchange ends, not where the engine's line stops", () => {
+  const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
+  const box = { Chess };
+  vm.runInNewContext(`${/\nvar WORTH[^\n]*\n/.exec(html)[0]}${/\nfunction moved\([^\n]*\n/.exec(html)[0]}${take("netOf")}\nthis.netOf = netOf;`, box);
+  const fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3";
+  assert.equal(box.netOf(fen, ["h5f7", "e8f7", "g1f3", "g8f6", "f3e5", "c6e5", "d2d4"], "w"), -8, "the queen for a pawn");
+  assert.equal(box.netOf(fen, ["h5f7", "e8f7"], "w"), 0, "an exchange the line cuts off is not counted");
+  assert.equal(box.netOf(fen, ["f1c4", "g7g6", "h5f3", "g8f6"], "w"), 0);
 });

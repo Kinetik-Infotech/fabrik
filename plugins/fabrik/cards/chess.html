@@ -701,16 +701,16 @@ function gradeOf(before, uci, after, colour, ranks, legal) {
 var WORTH = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 function moved(b, uci) { try { return b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch (e) { return null; } }
 function netOf(fen, line, colour) {
-  var b = new Chess(fen), net = 0, kept = 0;
-  line.every(function (uci) {
+  var b = new Chess(fen), net = 0;
+  var traded = line.some(function (uci) {
     var m = moved(b, uci);
     if (!m) return false;
+    if (net && !m.captured) return true;
     var won = (m.captured ? WORTH[m.captured] : 0) + (m.promotion ? WORTH[m.promotion] - 1 : 0);
     net += m.color === colour ? won : -won;
-    if (!m.captured) kept = net;
-    return true;
+    return false;
   });
-  return kept;
+  return traded ? net : 0;
 }
 function factsOf(fen, uci) {
   var b = new Chess(fen), m = moved(b, uci), facts = {};
@@ -733,7 +733,7 @@ function whyBetter(l, d) {
   if (lost) return a <= -MATE_CP / 2 ? "Holds out longer against the forced mate." : "Stops the forced mate your move allows.";
   var fen = board.fen(), line = l.uci.slice(0, 8), mine = [d.uci].concat(((d.graded.lines[0] || {}).uci || []).slice(0, 7)), facts = [];
   var won = netOf(fen, line, d.colour), kept = won - netOf(fen, mine, d.colour);
-  if (kept > 0 && gap >= 60 * kept) facts.push(won > 0 ? "wins " + pointsOf(Math.min(won, kept)) : "keeps " + pointsOf(kept) + " your move loses");
+  if (won >= 0 && kept > 0 && gap >= 60 * kept) facts.push(won > 0 ? "wins " + pointsOf(Math.min(won, kept)) : "keeps " + pointsOf(kept) + " your move loses");
   var theirs = factsOf(fen, l.uci[0]), yours = factsOf(fen, d.uci);
   ["check", "attack", "castle", "develop", "centre"].forEach(function (k) { if (theirs[k] && !yours[k]) facts.push(theirs[k]); });
   if (!facts.length && l.uci[2]) {
