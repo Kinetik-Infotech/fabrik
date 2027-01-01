@@ -801,9 +801,9 @@ try {
     { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
   const endedTold = v(await call("chess_wait", { game_id: lowId, after_ply: 0, seconds: 1 }));
   const { reviewPlies } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
-  const scoredMove = (ply: number, score_cp: number, best: number, mark?: string) => ({ ply, uci: "a2a3", san: "a3", by: ply % 2 ? "person" : "claude", score_cp, lines: [{ uci: ["a7a6"], score_cp: best }], ...(mark ? { mark } : {}) });
-  const costly = [scoredMove(1, 20, 20), scoredMove(2, 20, 20), scoredMove(3, -280, 20, "mistake"), scoredMove(4, 20, 400), scoredMove(5, 300, 20, "missed"), scoredMove(6, 20, 20), scoredMove(7, 10, 20)];
-  const plain = [scoredMove(1, 20, 20), scoredMove(2, 20, 200), scoredMove(3, 60, 20)];
+  const costedMove = (ply: number, score_cp: number, best: number, mark?: string) => ({ ply, uci: "a2a3", san: "a3", by: ply % 2 ? "person" : "claude", score_cp, lines: [{ uci: ["a7a6"], score_cp: best }], ...(mark ? { mark } : {}) });
+  const costly = [costedMove(1, 20, 20), costedMove(2, 20, 20), costedMove(3, -280, 20, "mistake"), costedMove(4, 20, 400), costedMove(5, 300, 20, "missed"), costedMove(6, 20, 20), costedMove(7, 10, 20)];
+  const plain = [costedMove(1, 20, 20), costedMove(2, 20, 200), costedMove(3, 60, 20)];
   check("chess_wait on a finished game says to review it at once, unasked; the plies it gives are the person's marked moves, or the one that cost most, in the game's order",
     /^Say how the game ended\. Then review it at once, without being asked\./.test(endedTold?.act ?? "") && !/offer to review/.test(endedTold.act)
       && JSON.stringify(reviewPlies({ person_colour: "white", moves: costly })) === "[3,5]" && JSON.stringify(reviewPlies({ person_colour: "white", moves: plain })) === "[3]" && reviewPlies({ person_colour: "white", moves: plain.slice(0, 2) }).length === 0,

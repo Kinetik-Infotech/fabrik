@@ -483,19 +483,19 @@ test("on the real card a drafted move is ranked by the engine and not played, a 
   const drafted = (snap) => snap.calls.filter(([tool, args]) => tool === "card_chess_draft" && args.draft).at(-1)?.[1].draft;
   const lost = drafted(blunder), kept = drafted(fine);
   assert.match(blunder.draft, /^Draft: queen takes f7, check Blunder Costs \d+\.\d pawns · \d+(st|nd|rd|th) of 39 Better moves .+ Claude's answers king takes f7 −\d+\.\d$/);
-  assert.deepEqual([blunder.state, blunder.buttons, blunder.marked, blunder.arrows, blunder.played], ["Confirm it, or try another move.", "Confirm|Change|More", "f7!,h5!", "better,reply bad", 0]);
+  assert.deepEqual([blunder.state, blunder.buttons, blunder.marked, blunder.arrows, blunder.played], ["Confirm it, or try another move.", "Confirm|Change", "f7!,h5!", "better,reply bad", 0]);
   assert.deepEqual([lost.ply, lost.uci, lost.grade, lost.mark, lost.of, lost.lines[0].uci[0]], [1, "h5f7", "blunder", "blunder", 39, "e8f7"]);
   assert.ok(lost.cost_cp >= 300 && lost.rank > 1 && lost.rank <= 39 && lost.score_cp < -300, JSON.stringify(lost));
   assert.match(blunder.reports.at(-1), /^On the chess card, a draft was done: The person drafted queen takes f7, check and hasn't played it\. The card grades it blunder: costs \d+\.\d pawns, \d+(st|nd|rd|th) of 39 legal moves\. Better moves: .+\. Claude's answers to it: king takes f7, −\d+\.\d\. The board now, after 0 moves\. .* Position line: Position after 0 moves\. .* White to move\.$/);
   assert.deepEqual([changed.state, changed.draft, changed.buttons, changed.marked, changed.arrows, changed.played, changed.calls.map(([tool, args]) => [tool, args.clear])],
-    ["Draft a move.", null, "Hint|Redo move|Resign|More", "", "", 0, [["card_chess_draft", true]]]);
+    ["Draft a move.", null, "Hint|Redo move|Resign", "", "", 0, [["card_chess_draft", true]]]);
   assert.match(fine.draft, /^Draft: bishop to c4 (Best 1st of 39|Good \d+(st|nd|rd|th) of 39 Better moves? .+) Claude's answers /);
   assert.deepEqual([fine.marked, fine.played, kept.mark, /^(better,)?reply(,reply){0,2}$/.test(fine.arrows), ["best", "good"].includes(kept.grade)], ["c4,f1", 0, undefined, true, true]);
   const [[firstTool, first], ...rest] = confirmed.calls;
   assert.deepEqual([firstTool, first.move.ply, first.move.uci, first.move.mark, first.move.score_cp, first.move.lines], ["card_chess_save", 1, "f1c4", undefined, kept.score_cp, kept.lines]);
   assert.equal(rest[0][0], "card_chess_reply");
   assert.equal(confirmed.calls.some(([tool]) => tool === "card_chess_draft"), false);
-  assert.deepEqual([confirmed.played, confirmed.draft, confirmed.buttons, /^Claude played .+\. Draft a move\.$/.test(confirmed.state)], [2, null, "Hint|Redo move|Resign|More", true]);
+  assert.deepEqual([confirmed.played, confirmed.draft, confirmed.buttons, /^Claude played .+\. Draft a move\.$/.test(confirmed.state)], [2, null, "Hint|Redo move|Resign", true]);
   assert.match(confirmed.reports.at(-1), /a move was done: The person played bishop to c4\. Claude played .* White: .*bishop c4.* Position line: Position after 2 moves\. /);
 });
 
@@ -588,7 +588,7 @@ test("on the real card a draft dropped with Change stays dropped while fabrik is
     });`, { clearMs: 2500 });
   assert.deepEqual([dropped.draft, dropped.chosen, /Confirm/.test(dropped.buttons), dropped.calls.map(([tool, args]) => [tool, args.clear])], [null, "f1", false, [["card_chess_draft", true]]]);
   assert.match(again.draft, /^Draft: bishop to c4 /);
-  assert.deepEqual([again.buttons, lastDraft(again)?.uci, again.played], ["Confirm|Change|More", "f1c4", 0]);
+  assert.deepEqual([again.buttons, lastDraft(again)?.uci, again.played], ["Confirm|Change", "f1c4", 0]);
 });
 
 test("on the real card a draft made after the engine could not be fetched is ranked once it can, and one confirmed while it cannot stays a draft and isn't played", { skip: !BROWSER }, async () => {

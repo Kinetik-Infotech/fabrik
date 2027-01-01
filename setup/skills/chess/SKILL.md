@@ -152,7 +152,11 @@ The card's Redo move and Resign buttons do the same on the card, and tell the ag
 
 ## 8. The review after a game
 
-When a game ends, the agent reviews it at once, without being asked or offering first. It does the same when the person asks how they played. It reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the `ply` of each move it will talk about, in that order, at most 12. `act` gives the plies that cost the person most. The card shows the board before each move, with the move played and the best one as arrows, and the person can step through the best line. The agent writes the review below the card, naming each move by its number on the card. It gives three things.
+When a game ends, the agent reviews it at once, without being asked or offering first. It does the same when the person asks how they played.
+
+The agent reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the `ply` of each move it will talk about, in that order, at most 12. `act` gives the plies that cost the person most. The card shows the board before each move, with arrows for the move played and the best one. The person can step through the best line.
+
+The agent writes the review below the card, naming each move by its number on the card. It gives three things.
 
 1. The marked moves: each blunder and missed chance, what the engine's best line was, and what it would have won or saved.
 2. The turning point: the move after which the score moved most for good, read from the saved scores.

@@ -88,7 +88,7 @@ Press Resign to end the game. The button turns red, and a second press within fi
 
 Claude reviews each game when it ends. It shows a small board for each move it talks about, and gives you one thing to practise. A green arrow shows the best move there, and a dashed orange one the move played. Press Next move to step through the best line.
 
-Choose Review the game in the card's menu to see the same boards on the card, for the move where the game turned and each move it marked.
+Choose Review the game in the card's menu to see these boards on the card. They cover the move where the game turned and each move the card marked.
 
 Choose New game in the menu to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
