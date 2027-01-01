@@ -99,7 +99,7 @@ Getting started sets the brand from who fabrik is for. Your own life gives Beagl
 
 ## Updating fabrik
 
-In a Code session in your `fabrik` folder, ask Claude to update fabrik. It checks the fabrik plugin on your computer against the newest release, and your project against the plugin. Once you approve, it updates both.
+Open fabrik in Claude's Code tab, and ask Claude to update it. It checks the fabrik plugin on your computer against the newest release, and your project against the plugin. Once you approve, it updates both.
 
 You can also run setup again, from the copy of fabrik's code setup left in `~/fabrik-code`. In a Terminal tab, run:
 
