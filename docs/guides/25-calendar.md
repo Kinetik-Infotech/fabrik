@@ -80,7 +80,7 @@ fabrik can put up a booking page in your brand. A visitor picks an open time, gi
 
 You need to be an administrator. To make one, ask Claude, such as "Make a booking page for a 30-minute intro call, weekdays from 10:00 to 16:00". Claude asks which calendar the bookings go into, and which other calendars to check. It shows you the page's settings, and saves them once you approve. The page stays off until you approve turning it on.
 
-The page needs two Turnstile keys, the same ones the website chat uses. [Website chat](17-website-chat.md) explains how to get them. Claude then puts the page up on your Cloudflare account and gives you its address. Add that address to your Turnstile widget, as Claude shows you, or the page takes no bookings.
+The page needs two Turnstile keys, the same ones the website chat uses. [Website chat](17-website-chat.md) explains how to get them. Claude then asks which address the page goes on, such as book.example.com on your own domain. It puts the page up there, on your Cloudflare account, and your website stays as it is. Add that address to your Turnstile widget, as Claude shows you, or the page takes no bookings.
 
 Visitors see your open times only. They never see your events. You choose the days and hours, how long a booking lasts and the gap around each event. You also choose how much notice you need, and how far ahead people can book.
 
