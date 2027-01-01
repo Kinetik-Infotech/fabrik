@@ -11,6 +11,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   tagged_files: { title: "List a term's tagged files", effect: "read" },
   guide: { title: "Read a fabrik guide", effect: "read" },
   read_skill: { title: "Read a fabrik skill", effect: "read" },
+  project_health: { title: "Check the project's health", effect: "read" },
   check_text: { title: "Check a text's plain English", effect: "read" },
   list_files: { title: "List a scope's files", effect: "read" },
   profile_get: { title: "Read your profile", effect: "read" },

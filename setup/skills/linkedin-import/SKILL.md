@@ -1,6 +1,6 @@
 ---
 name: linkedin-import
-description: Use when a person wants their LinkedIn data in fabrik, or mentions a LinkedIn data export or a Basic_LinkedInDataExport folder. Saves the profile, the connections as contacts and the person's own posts through the connector's tools.
+description: Use when a person wants their LinkedIn data in fabrik. Also use when they mention a LinkedIn data export or a Basic_LinkedInDataExport folder. Saves the profile, the connections as contacts and the person's own posts through the connector's tools.
 ---
 
 # LinkedIn import

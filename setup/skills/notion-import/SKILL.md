@@ -1,6 +1,6 @@
 ---
 name: notion-import
-description: Use when a person wants their Notion workspace in fabrik, or mentions a Notion export, an Export-*.zip folder or Markdown & CSV pages. Saves pages as documents and people, companies, projects and tasks from databases, through the connector's tools.
+description: Use when a person wants their Notion workspace in fabrik. Also use when they mention a Notion export, an Export-*.zip folder or Markdown & CSV pages. Saves pages as documents and people, companies, projects and tasks from databases, through the connector's tools.
 ---
 
 # Notion import

@@ -28,5 +28,7 @@ select cron.schedule('fabrik-watch-calendar', '*/15 * * * *', 'select fabrik_pri
 
 select cron.schedule('fabrik-send-later', '* * * * *', 'select fabrik_private.send_later_dispatch()');
 
-select jobname, schedule, active from cron.job where jobname in ('fabrik-drift', 'fabrik-jobs', 'fabrik-send-later', 'fabrik-sources', 'fabrik-watch-calendar', 'fabrik-watch-mail', 'file-search-tally', 'file-search-work', 'graph-reader') order by jobname;
+select cron.schedule('fabrik-health', '*/5 * * * *', 'select fabrik_private.health_record()');
+
+select jobname, schedule, active from cron.job where jobname in ('fabrik-drift', 'fabrik-health', 'fabrik-jobs', 'fabrik-send-later', 'fabrik-sources', 'fabrik-watch-calendar', 'fabrik-watch-mail', 'file-search-tally', 'file-search-work', 'graph-reader') order by jobname;
 select name from vault.decrypted_secrets where name in ('fabrik_jobs_secret', 'file_search_worker_secret', 'file_search_project_url', 'graph_reader_secret') order by name;

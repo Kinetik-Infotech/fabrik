@@ -77,6 +77,14 @@ const runFunction = tool({
   },
 });
 
+const projectHealth = tool({
+  name: "project_health",
+  description: "Read what the person's Supabase project recorded about itself in the last hour: its problems, newest numbers and slowest queries. " +
+    "For an administrator. It takes no arguments and changes nothing. Call it once, never in a loop.",
+  input: z.object({}),
+  run: (ctx) => call(ctx, "fabrik_project_health", {}),
+});
+
 const TEXT_LIMIT = 200_000;
 
 const checkText = tool({
@@ -165,6 +173,7 @@ export const SKILL_OF: Readonly<Record<string, string>> = Object.freeze({
   public_conversations_delete: "public-agent", show_public_agent_setup: "public-agent",
   show_slack_setup: "slack", show_slack_connect: "slack", slack_mark_read: "slack", slack_read_points: "slack",
   show_alerts: "alerts", alert_destinations: "alerts", send_alert: "alerts",
+  project_health: "project-health",
 });
 
 export const NO_SKILL: readonly string[] = Object.freeze([
@@ -182,4 +191,4 @@ export const NO_SKILL: readonly string[] = Object.freeze([
 
 export const skillFirst = (tool: string) => SKILL_OF[tool] ? `Read the ${SKILL_OF[tool]} skill first: read_skill {"name": "${SKILL_OF[tool]}"}. ` : "";
 
-export const SERVED_TOOLS = [readSkill, runFunction, checkText, listFiles];
+export const SERVED_TOOLS = [readSkill, runFunction, projectHealth, checkText, listFiles];

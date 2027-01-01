@@ -138,6 +138,7 @@ Each guide covers one thing fabrik does. In any Claude app, ask Claude how to do
 - [Ask in Slack](docs/guides/24-ask-in-slack.md)
 - [Pictures made with AI](docs/guides/31-pictures.md)
 - [Alerts from scheduled tasks](docs/guides/32-alerts.md)
+- [When fabrik is slow](docs/guides/33-project-health.md)
 
 ## Forgotten your fabrik password
 
