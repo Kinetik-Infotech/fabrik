@@ -1072,6 +1072,15 @@ test("Training and Draft in the real card's menu open New game filled in for a g
   assert.deepEqual(training, { at: "true", box: false, open: true, sent: ["card_chess_draft", true] });
 });
 
+test("the real card gives the score as one number above its bar, from the person's side, and stops at 10 so a forced mate is never told", { skip: !BROWSER }, async () => {
+  const scored = (score, colour = "white") => ({ ...inPlay(), person_colour: colour, moves: inPlay().moves.map(({ score_cp, ...m }) => ({ ...m, ...score })) });
+  const look = `var n = el("cb-score").getBoundingClientRect(), bar = el("cb-eval").getBoundingClientRect(), board = el("cb-board").getBoundingClientRect();
+    done({ score: text("cb-score"), above: n.bottom <= bar.top && n.top >= 0 && n.left >= 0 && n.right <= board.left, level: Math.abs(bar.top - board.top) <= 1, aside: /ahead|Level/.test(document.querySelector(".cb-side").innerText) });`;
+  const shown = await Promise.all([[{ score_cp: 67 }], [{ score_cp: 67 }, "black"], [{ score_cp: -3 }], [{ score_cp: -1240 }], [{ mate: 2 }]].map(([score, colour]) => settingsCard(scored(score, colour), look)));
+  assert.deepEqual(shown.map((s) => s.score), ["+0.7", "−0.7", "0.0", "−10", "+10"]);
+  for (const s of shown) assert.deepEqual([s.above, s.level, s.aside], [true, true, false]);
+});
+
 test("the material a better move keeps is counted where the first exchange ends, not where the engine's line stops", () => {
   const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const box = { Chess };

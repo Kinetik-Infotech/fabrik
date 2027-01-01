@@ -72,7 +72,7 @@ A pawn that reaches the last rank becomes a queen. To make it another piece, say
 
 The pieces Claude has taken from you are above the board, and the pieces you have taken are below it. A number such as +3 beside them says how many points of pieces that side is ahead.
 
-The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the line beside the clocks says it in words, such as "You're slightly ahead +0.7". The number is in pawns, from your side. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, turn off Show score in the menu.
+The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the number above it gives the score, such as +0.7. The number is in pawns, from your side, and stops at 10. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, turn off Show score in the menu.
 
 When Claude talks about squares or moves, the card lights those squares up in green, and draws each move as an arrow. The light goes when the next move is played, or after a minute.
 

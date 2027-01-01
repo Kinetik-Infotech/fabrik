@@ -122,7 +122,7 @@ Whenever the agent names squares or moves, in an explanation, a review or a less
 
 ### Who is ahead
 
-The card shows the score beside the board: a bar that fills towards the side ahead, and a line such as "You're slightly ahead +0.7". The person can hide it under More. `chess_game` gives the same as `advantage`: `who` is ahead, `you`, `claude` or null when level, its `size` and `said` in words. It also gives `material`: each side's points, counting a pawn 1, a knight or bishop 3, a rook 5 and a queen 9, and `said`. A forced mate is said as winning, with no count of moves and `score` null, so the score never shows the person a move to find. After a checkmate, `size` is `won` and `said` names who won.
+The card shows the score beside the board: a bar that fills towards the side ahead, with the score above it as one number, such as +0.7, in pawns from the person's side. It stops at 10, which also stands for a forced mate or a checkmate. The person can hide it with Show score in the card's menu. `chess_game` gives the same as `advantage`: `who` is ahead, `you`, `claude` or null when level, its `size` and `said` in words. It also gives `material`: each side's points, counting a pawn 1, a knight or bishop 3, a rook 5 and a queen 9, and `said`. A forced mate is said as winning, with no count of moves and `score` null, so the score never shows the person a move to find. After a checkmate, `size` is `won` and `said` names who won.
 
 - **Person:** presses Explain the score, or asks who is ahead and why.
 - **Agent:**

@@ -6,17 +6,14 @@
 .cb-left { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px; max-width: 526px; }
 .cb-left.noscore { grid-template-columns: minmax(0, 1fr); max-width: 492px; }
 .cb-left.noscore .cb-gauge { display: none; }
-.cb-gauge { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 42px 0; }
+.cb-gauge { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 0 42px; }
 .cb-gauge .cb-eval { flex: 1; width: 14px; margin: 0; }
 .cb-eval { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #2A2A2E; }
 .cb-eval i { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #FFFDF8; transition: height 600ms cubic-bezier(.2, .8, .3, 1); }
 .cb-eval.black i { background: #2A2A2E; } .cb-eval.black { background: #FFFDF8; }
 .cb-eval::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid color-mix(in srgb, var(--cb-move, #E3A82B) 70%, transparent); }
 @media (prefers-reduced-motion: reduce) { .cb-eval i { transition: none; } }
-.cb-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; }
-.cb-score[hidden] { display: none; }
-.cb-score b { font: 600 15px/1.3 var(--fk-heading-font); }
-.cb-score span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+.cb-score { flex: none; height: 16px; font: 600 13px/16px var(--fk-body-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cb-why { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1.5px solid var(--fk-accent, currentColor); border-radius: 50%;
   background: transparent; color: var(--fk-accent-text, var(--fg)); cursor: pointer; }
 .cb-why:hover { background: var(--soft); }
@@ -263,6 +260,7 @@
     <div class="cb-play">
       <div class="cb-left noscore" id="cb-left">
         <div class="cb-gauge">
+          <span class="cb-score" id="cb-score" role="img"></span>
           <div class="cb-eval" id="cb-eval" aria-hidden="true"><i id="cb-eval-fill"></i></div>
           <button type="button" class="cb-why" id="cb-why" title="Explain the score" aria-label="Explain the score"></button>
         </div>
@@ -281,7 +279,6 @@
           <div class="cb-clock" id="cb-clock-claude"><small>Claude</small><b>0:00</b></div>
           <div class="cb-clock" id="cb-clock-you"><small>You</small><b>0:00</b></div>
         </div>
-        <p class="cb-score" id="cb-score" hidden><b id="cb-score-word"></b><span id="cb-score-num"></span></p>
         <p class="cb-state" id="cb-state" aria-live="polite"></p>
         <div class="cb-note" id="cb-note" aria-live="polite" hidden></div>
         <p class="cb-question" id="cb-question" hidden></p>
@@ -1149,13 +1146,12 @@ function advantage() {
 function drawScore() {
   var on = SHOW_SCORE && S.kind !== "lesson", a = on ? advantage() : null;
   $("cb-left").classList.toggle("noscore", !on);
-  $("cb-score").hidden = !on; $("cb-why").classList.toggle("off", !S.moves.length);
+  $("cb-why").classList.toggle("off", !S.moves.length);
   if (!on) return;
   $("cb-eval").classList.toggle("black", S.person_colour !== "white");
   $("cb-eval-fill").style.height = a.share.toFixed(1) + "%";
-  $("cb-score-word").textContent = a.word;
-  var pawns = a.cp === null ? 0 : Math.round(Math.abs(a.cp) / 10) / 10;
-  $("cb-score-num").textContent = a.cp === null ? "" : (a.cp > 0 ? "+" : a.cp < 0 ? "−" : "") + pawns.toFixed(1);
+  var pawns = a.cp === null ? 0 : Math.round(Math.abs(a.cp) / 10) / 10, most = a.cp === null || pawns >= 10;
+  $("cb-score").textContent = (!most && !pawns ? "" : (a.cp === null ? a.who === "you" : a.cp > 0) ? "+" : "−") + (most ? "10" : pawns.toFixed(1));
   $("cb-score").setAttribute("aria-label", "Score: " + a.word + (a.cp === null ? "" : ", " + (a.cp < 0 ? "minus " : "") + pawns.toFixed(1) + " pawns from your side"));
 }
 $("cb-why").innerHTML = icon("help", true);
