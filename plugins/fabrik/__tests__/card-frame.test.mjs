@@ -51,10 +51,18 @@ test("every card starts through onResult, which fills the business's name and ad
   assert.match(KIT, /fk-business/);
 });
 
+const DIALOG = /<dialog\b[\s\S]*?<\/dialog>/g;
+const filled = text => classLists(text).filter(l => l.includes("fk-btn") && l.includes("main"));
+
 test("every card marks one button as its main one, and no card marks two", () => {
-  const mains = c => classLists(c.markup).concat(classLists(code(c.script))).filter(l => l.includes("fk-btn") && l.includes("main")).length +
+  const aloneInReview = c => /\.cb\.reviewing > :not\(#fk-body\), \.cb\.reviewing #fk-body > :not\(#cb-review\) \{ display: none; \}/.test(readFileSync(new URL(`${c.name}.html`, CARDS), "utf-8"));
+  const mains = c => filled(c.markup.replace(DIALOG, "")).concat(filled(code(c.script)).filter(l => !(l.includes("cb-replay") && aloneInReview(c)))).length +
     (code(c.script).match(/\bmain: true\b/g) ?? []).length;
   assert.deepEqual(cards.filter(c => mains(c) !== 1).map(c => `${c.name}: ${mains(c)}`), []);
+});
+
+test("a dialog on a card marks one button as its main one at most", () => {
+  assert.deepEqual(cards.flatMap(c => (c.markup.match(DIALOG) ?? []).filter(d => filled(d).length > 1).map(() => c.name)), []);
 });
 
 test("no card keeps its own copy of the kit's request to Claude", () => {
@@ -104,6 +112,8 @@ function drawnInChrome(name, given, ids = [], { refusal = null, answers = {} } =
 setTimeout(function () {
   heard["ui/notifications/tool-result"](${JSON.stringify(refusal === null ? { content: [], structuredContent: given, _meta: { pass: "p" } } : { content: [{ type: "text", text: refusal }], isError: true })});
   setTimeout(function () {
+    var menu = document.querySelector('.fk-head [aria-haspopup="true"]');
+    if (menu) menu.click();
     var out = { title: document.querySelector(".fk-head h2").textContent, lines: document.querySelectorAll(".fk > .fk-sub").length,
       acts: Array.prototype.filter.call(document.querySelectorAll("#fk-acts button, #fk-acts a"), seen).map(function (b) { return [b.textContent.trim(), b.classList.contains("main")]; }),
       said: document.getElementById("fk-said").textContent, live: document.querySelectorAll("[aria-live]").length, body: document.getElementById("fk-body").textContent.trim(),
@@ -161,7 +171,7 @@ test("the Slack card asks a person whose marking permission can't read where the
 });
 
 
-test("a card given a refusal shows it, and keeps Dashboard and Help alone in its grid", { skip: !BROWSER }, () => {
+test("a card given a refusal shows it, and keeps Dashboard and Help alone in its grid, or in its menu once that is opened", { skip: !BROWSER }, () => {
   const REFUSAL = "Only an administrator does this.";
   const foot = name => name === "home" ? [["Help", false]] : name === "help" ? [["Dashboard", true]]
     : [["Dashboard", name === "question" || name === "learned"], ["Help", false]];
