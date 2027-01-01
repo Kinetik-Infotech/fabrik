@@ -775,16 +775,34 @@ try {
     { cardFresh: { id: cardFresh?.game_id, colour: cardFresh?.game?.person_colour, clock: cardFresh?.game?.clock }, cardOpened: cardOpened?.game_id });
 
   const shownAt = Date.now() - 60_000, onceLeft = v(await button("card_chess_new", { game_id: cardFresh?.game_id }, ranOut));
-  const reopened = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: shownAt }, ranOut));
+  const wentOn = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: shownAt }, ranOut));
   const shownSince = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: Date.now() + 1000 }, ranOut));
   const plainPoll = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0 }, ranOut));
   const neverLeft = v(await button("card_chess_poll", { game_id: onceLeft?.game_id, since_ply: 0, shown_at: shownAt }, ranOut));
   const openedFrom = v(await button("card_chess_open", { game_id: backId }, ranOut));
   const backReopened = v(await button("card_chess_poll", { game_id: backId, since_ply: 0, shown_at: shownAt }, ranOut));
   check("a card opened again on a game New game or Back to my game left is given the last game it went on to, through each one between; a card shown since, one that left no game, and a usual poll are given none",
-    typeof onceLeft?.game_id === "string" && reopened?.moved_on?.game_id === onceLeft.game_id && reopened.moved_on.game?.moves?.length === 0 && typeof reopened.moved_on.version_number === "number"
+    typeof onceLeft?.game_id === "string" && wentOn?.moved_on?.game_id === onceLeft.game_id && wentOn.moved_on.game?.moves?.length === 0 && typeof wentOn.moved_on.version_number === "number"
       && shownSince?.moved_on === undefined && plainPoll?.moved_on === undefined && neverLeft?.count === 0 && neverLeft.moved_on === undefined && openedFrom?.game_id === onceLeft.game_id && backReopened?.moved_on?.game_id === onceLeft.game_id,
-    { left: onceLeft?.game_id, reopened: reopened?.moved_on?.game_id, shownSince: shownSince?.moved_on?.game_id, plain: plainPoll?.moved_on, never: neverLeft?.moved_on?.game_id, openedFrom: openedFrom?.game_id, back: backReopened?.moved_on?.game_id });
+    { left: onceLeft?.game_id, reopened: wentOn?.moved_on?.game_id, shownSince: shownSince?.moved_on?.game_id, plain: plainPoll?.moved_on, never: neverLeft?.moved_on?.game_id, openedFrom: openedFrom?.game_id, back: backReopened?.moved_on?.game_id });
+
+  const levelNow = v(await call("chess_progress", {}))?.level, chosenLevel = levelNow === "Club" ? "Casual" : "Club", cardShown = Date.now();
+  const chosenGame = v(await button("card_chess_new", { game_id: lowId, level: chosenLevel, training: true, draft: true, shown_at: cardShown }, ranOut));
+  const countedGame = v(await button("card_chess_new", { game_id: chosenGame?.game_id, level: levelNow, training: false, draft: false }, ranOut));
+  check("New game with the settings chosen on the card starts a game at that level, in training and draft mode, and keeps the level; the next one, with both off, counts and has a clock",
+    chosenGame?.progress?.level === chosenLevel && chosenGame.game?.training === true && chosenGame.game.draft === true && chosenGame.game.clock === undefined && chosenGame.game.rating === chosenGame.progress.next_game_rating
+      && countedGame?.progress?.level === levelNow && countedGame.game?.training === undefined && countedGame.game.draft === undefined && countedGame.game.clock?.base_s === 900, { chosenGame, countedGame });
+  const reviewShown = await call("show_chess", { game_id: lowId, review: [2, 1, 2] });
+  const reviewsRefused = [await call("show_chess", { review: [1] }), await call("show_chess", { game_id: lowId, review: [3] }), await call("show_chess", { game_id: countedGame?.game_id, review: [1] })];
+  check("show_chess with review opens a finished game with the plies to show, once each in the order given; with no game, a ply past the end or a game in play it is refused",
+    JSON.stringify(reviewShown._meta?.card_data?.review) === "[2,1]" && reviewShown._meta.card_data.game_id === lowId && /move 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
+      && reviewsRefused.every((r) => r.isError === true) && /Give game_id with review/.test(textOf(reviewsRefused[0])) && /has 2 moves, so it has no ply 3/.test(textOf(reviewsRefused[1])) && /Only a finished game's review/.test(textOf(reviewsRefused[2])),
+    { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
+  const fromReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown, review: true }, ranOut));
+  const otherReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown - 1, review: true }, ranOut));
+  check("a review card opened again goes on to the game started from it, and stays on its review when another card started the game",
+    typeof countedGame?.game_id === "string" && fromReview?.moved_on?.game_id === countedGame.game_id && otherReview?.count === 2 && otherReview.moved_on === undefined,
+    { from: fromReview?.moved_on?.game_id, other: otherReview?.moved_on?.game_id });
 
   const { thinkMs, newClock: clockOf, THINK_MOST_MS, LEVELS: levels, START_FEN: startFen } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const clear9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 200 }, { uci: ["g7g6"], score_cp: 300 }];

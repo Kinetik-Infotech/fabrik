@@ -196,7 +196,7 @@ test("the chess guide and skill say Claude's moves are its own, come by themselv
   assert.match(guide, /Claude ends each reply in a game with one line that gives every piece's square and whose move it is/);
   assert.match(guide, /Claude is told the whole board after every move/);
   assert.match(guide, /In a game with a clock, Claude takes time over its moves too/);
-  assert.match(guide, /After a training game, New game starts a game that counts, with 15 minutes each/);
+  assert.match(guide, /After a training game, a game that counts has 15 minutes each/);
   assert.match(skill, /Then the agent saves its notes on the person, as section 9 says, except after a training game/);
 });
 
@@ -372,8 +372,9 @@ function pressed(steps, { newMs = 800, saveMs = 0, game = inPlay() } = {}) {
   return shownBy(shell, read);
 }
 
-test("New game on the real card starts a game at its first press with one in play, shows the button busy meanwhile, and sends nothing to the chat", { skip: !BROWSER }, () => {
-  const [waiting, started] = pressed([["New game", 50], ["New game", 1000, "Hint"]]);
+test("New game on the real card asks for the settings first, starts at Start, shows the button busy meanwhile, and sends nothing to the chat", { skip: !BROWSER }, () => {
+  const [asked, , , waiting, started] = pressed([["New game", 50], ["Cancel", 50, "New game"], ["New game", 50], ["Start", 50, "New game"], ["New game", 1000, "Hint"]]);
+  assert.deepEqual([asked.calls, asked.state], [[], "Claude played pawn to e5. Your move."], "nothing starts until Start is pressed");
   assert.deepEqual([waiting.busy, waiting.state, waiting.calls, waiting.asks], [true, "Setting up the board…", ["card_chess_new"], []]);
   assert.doesNotMatch(started.state, /Setting up/);
   assert.deepEqual([started.calls, started.asks], [["card_chess_new"], []], "a second press while it starts asks for nothing more");
@@ -392,7 +393,7 @@ test("Dashboard and Help draw on the real card, Resign turns red and ends the ga
 });
 
 test("a button drawn again on the real card while its press is at work stays busy, and Resign's line goes when the buttons are drawn again", { skip: !BROWSER }, () => {
-  const [, drawnAgain] = pressed([["New game", 50], ["Hide the score", 50, "New game"]]);
+  const [, drawnAgain] = pressed([["New game", 50], ["Start", 20], ["Hide the score", 50, "New game"]]).slice(1);
   assert.deepEqual([drawnAgain.busy, drawnAgain.calls], [true, ["card_chess_new"]]);
   const [asked, disarmed] = pressed([["Resign", 50], ["Hide the score", 50, "Resign"]]);
   assert.deepEqual([asked.armed, asked.said], [true, "Press Resign again to end the game."]);
@@ -400,7 +401,7 @@ test("a button drawn again on the real card while its press is at work stays bus
 });
 
 test("a resignation answered after New game on the real card leaves the new game in play", { skip: !BROWSER }, () => {
-  const [, , started] = pressed([["Resign", 50], ["Resign", 20], ["New game", 1500, "Hint"]], { newMs: 300, saveMs: 900 });
+  const [, , , started] = pressed([["Resign", 50], ["Resign", 20], ["New game", 20], ["Start", 1500, "Hint"]], { newMs: 300, saveMs: 900 });
   assert.deepEqual(started.calls, ["card_chess_save", "card_chess_new"]);
   assert.doesNotMatch(started.state, /Game over/);
   assert.match(started.told, /^On the chess card, New game was done: The card started a new game, game_id g2/);
@@ -815,4 +816,49 @@ test("a card opened again on a game New game left shows the game it went on to, 
     when(function () { return polls.length > 1 && !document.getElementById("cb").classList.contains("setting"); }, function () { done({ first: first, asked: polls[0][1] === shown, polls: polls.map(function (p) { return p[0]; }), state: text("cb-state"), told: reports[reports.length - 1] || "", board: document.querySelector('[data-sq="d4"]').getAttribute("aria-label") }); });`);
   assert.deepEqual([ran.first, ran.asked, ran.polls[0], ran.polls[1], ran.state, ran.board], ["Setting up the board…", true, "g1", "g2", "Claude played pawn to d5. Your move.", "d4 white p"]);
   assert.match(ran.told, /Claude played pawn to d5\. The board now, after 2 moves\. White: .*pawn d4/);
+});
+
+const reviewable = () => ({ kind: "game", status: "resigned", result: "0-1", person_colour: "white", rating: 900, training: true, draft: true, start_fen: inPlay().start_fen, side_lines: [], moves: [
+  ["e2e4", "e4", 30, ["e7e5"]], ["e7e5", "e5", 30, ["g1f3"]], ["f1c4", "Bc4", 10, ["g8f6"]], ["b8c6", "Nc6", 20, ["g1f3"]], ["d1h5", "Qh5", -20, ["g7g6"]], ["g8f6", "Nf6", null, ["h5f7"]],
+  ["d2d3", "d3", -500, ["f6h5"], "missed"], ["g7g6", "g6", 0, ["h5f3"]], ["h5g6", "Qxg6", -700, ["h7g6"], "blunder"], ["f7g6", "fxg6", -700, ["g1f3"]],
+].map(([uci, san, cp, line, mark], i) => { const score = cp === null ? { mate: 1 } : { score_cp: cp }; return { ply: i + 1, uci, san, by: i % 2 ? "claude" : "person", ...score, lines: [{ uci: line, ...score }], ...(mark ? { mark } : {}) }; }) });
+const reviewCard = (review, steps) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+    call: function (tool, args) { if (tool === "card_chess_new") calls.push(args); if (tool !== "card_chess_poll") return new Promise(function () {});
+      return Promise.resolve({ structuredContent: { count: 10, version_number: 3, status: "resigned", result: "0-1", now: Date.now(), claude_turn: null, moves: ${JSON.stringify(reviewable().moves)}.slice(args.since_ply) } }); } };`, `${shownOn}
+    function button(label) { return [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === label; })[0]; }
+    function moments() { return [].slice.call(document.querySelectorAll(".cb-moments li")).map(function (li) { return { said: li.innerText.replace(/\\s+/g, " ").trim(), pieces: li.querySelectorAll(".cb-pc").length, arrows: [].slice.call(li.querySelectorAll(".cb-arrows g")).map(function (g) { return g.getAttribute("class") || "best"; }) }; }); }
+    function play() { return document.querySelector(".cb-play").offsetHeight > 0; }
+    var shown = Date.now();
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(reviewable())}, now: shown, review: ${JSON.stringify(review)}, progress: { level: "Casual", rating: 800 },
+      levels: [{ name: "Casual", rating: 900 }, { name: "Club", rating: 1400 }] } } });
+    ${steps}`);
+
+test("a review on the real card shows a board for each move it is given, in order, and a press shows that position on the large board", { skip: !BROWSER }, async () => {
+  const ran = await reviewCard([9, 6, 7], `var first = { moments: moments(), play: play() };
+    document.querySelectorAll(".cb-mini")[2].click();
+    done({ first: first, play: play(), note: text("cb-note"), left: moments().length, board: document.querySelector('[data-sq="h5"]').getAttribute("aria-label") });`);
+  assert.deepEqual(ran.first, { play: false, moments: [
+    { said: "Move 5 Blunder You played queen takes g6. Queen to f3 was 7.0 pawns better.", pieces: 32, arrows: ["best", "played"] },
+    { said: "Move 3 I played knight to f6. Pawn to g6 stopped a forced mate.", pieces: 32, arrows: ["best", "played"] },
+    { said: "Move 4 Missed chance You played pawn to d3. Queen takes f7 was mate in 1.", pieces: 32, arrows: ["best", "played"] },
+  ] });
+  assert.deepEqual([ran.play, ran.left, ran.board], [true, 3, "h5 white q"]);
+  assert.match(ran.note, /^Move 4 Back to the game Move 4: You played pawn to d3, a missed chance\./);
+});
+
+test("Review the game on the real card shows a board for the turning point and each marked move, and New game is filled in from the last game", { skip: !BROWSER }, async () => {
+  const ran = await reviewCard(undefined, `button("Review the game").click();
+    when(function () { return moments().length; }, function () {
+      var seen = { moments: moments().map(function (m) { return m.said; }), play: play() };
+      button("New game").click();
+      var level = document.getElementById("cb-new-level"), train = document.getElementById("cb-new-training"), draft = document.getElementById("cb-new-draft");
+      seen.filled = [document.getElementById("cb-new").open, level.value, train.checked, draft.checked];
+      train.click(); seen.trainingOff = [train.checked, draft.checked];
+      draft.click(); seen.draftOn = [train.checked, draft.checked];
+      level.value = "Club"; button("Start").click();
+      when(function () { return calls.length; }, function () { seen.sent = Object.assign({}, calls[0], { shown_at: calls[0].shown_at === shown }); done(seen); });
+    });`);
+  assert.deepEqual([ran.moments, ran.play], [["Move 4 Turning point, missed chance You played pawn to d3. Queen takes f7 was mate in 1.", "Move 5 Blunder You played queen takes g6. Queen to f3 was 7.0 pawns better."], true]);
+  assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn], [[true, "Casual", true, true], [false, false], [true, true]]);
+  assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
 });

@@ -21,7 +21,7 @@
   background: transparent; color: var(--fk-accent-text, var(--fg)); cursor: pointer; }
 .cb-why:hover { background: var(--soft); }
 .cb-why.off { visibility: hidden; }
-.cb-board, .cb-taken {
+.cb-board, .cb-taken, .cb-mini {
   --cb-light: color-mix(in srgb, var(--fk-cream) 92%, var(--fk-blue));
   --cb-dark: color-mix(in srgb, var(--fk-blue) 62%, var(--fk-cream));
   --cb-w: #FFFDF8; --cb-k: var(--fk-navy);
@@ -92,6 +92,27 @@
 .cb-pc [stroke="#000"], .cb-pc [style*="stroke:#000000"] { stroke: var(--cb-k) !important; }
 .cb-pc [stroke="#fff"], .cb-pc [style*="stroke:#ffffff"] { stroke: var(--cb-w) !important; }
 .cb-side { display: grid; gap: 10px; }
+.cb-mini { --cb-move: light-dark(#E3A82B, #F0BE4C); --cb-point: light-dark(#1F9D6B, #45D19A); position: relative; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr));
+  width: 100%; aspect-ratio: 1; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--cb-light); cursor: pointer; }
+.cb-mini:hover, .cb-mini[aria-current="true"] { box-shadow: 0 0 0 2px var(--cb-point); }
+.cb-mini i { display: grid; place-items: center; min-width: 0; min-height: 0; }
+.cb-mini i.dark { background: var(--cb-dark); }
+.cb-mini .cb-pc { cursor: pointer; }
+.cb-mini .cb-arrows { z-index: 2; }
+.cb-mini .cb-arrows g { animation: none; }
+.cb-review { display: grid; gap: 10px; }
+.cb-review[hidden] { display: none; }
+.cb-review p { margin: 0; }
+.cb-moments { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 18px 14px; }
+.cb-moments li { display: grid; align-content: start; gap: 8px; font-size: 14px; line-height: 1.45; }
+.cb.reviewing .cb-play { display: none; }
+.cb-new { box-sizing: border-box; width: min(340px, calc(100% - 32px)); padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+.cb-new::backdrop { background: rgba(0, 0, 0, .35); }
+.cb-new h3 { margin: 0 0 8px; font: 600 17px/1.3 var(--fk-heading-font); }
+.cb-new label { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); font-size: 15px; cursor: pointer; }
+.cb-new select { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.cb-new input { width: 20px; height: 20px; margin: 0; accent-color: var(--fk-key); }
+.cb-new .fk-acts { margin-top: 14px; }
 .cb.setting .cb-board .cb-pc { opacity: .55; cursor: default; }
 .cb.setting .cb-acts { opacity: .5; }
 .cb.setting .cb-side > :not(.cb-state), .cb.setting .cb-taken, .cb.setting .cb-gauge, .cb.setting .cb-files, .cb.setting .cb-ranks { visibility: hidden; }
@@ -202,10 +223,18 @@
         </details>
       </div>
     </div>
+    <div class="cb-review" id="cb-review" hidden></div>
     <div class="cb-acts" id="cb-acts"></div>
   </div>
   <div class="fk-acts" id="fk-acts"></div>
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
+  <dialog class="cb-new" id="cb-new" aria-labelledby="cb-new-title">
+    <h3 id="cb-new-title">New game</h3>
+    <label id="cb-new-levels">Level <select id="cb-new-level"></select></label>
+    <label>Training <input type="checkbox" id="cb-new-training"></label>
+    <label>Draft <input type="checkbox" id="cb-new-draft"></label>
+    <div class="fk-acts"><button type="button" class="fk-btn main" id="cb-new-start">Start</button><button type="button" class="fk-btn" id="cb-new-cancel">Cancel</button></div>
+  </dialog>
 </section>
 <script>
 /*CHESS_JS*/
@@ -811,7 +840,7 @@ function draftSync(r) {
 }
 function draftMode(b) {
   if (!S || S.kind !== "game") return;
-  if (!S.training || over()) return switchGame(b, "card_chess_new", function () { return { game_id: GAME, draft: true, pass: PASS }; }, function () { return "A training game in draft mode. You play " + S.person_colour + "."; });
+  if (!S.training || over()) return switchGame(b, "card_chess_new", function () { return leaving({ draft: true }); }, function () { return "A training game in draft mode. You play " + S.person_colour + "."; });
   var on = !S.draft;
   return claimed().then(function () { return keepDraft({ on: on }); }).then(function () {
     if (!on) DRAFT = null;
@@ -824,7 +853,7 @@ function draftMode(b) {
 function resync(shownAt) {
   var asked = GAME, held = S.moves[S.moves.length - 1];
   if (held && !held.unsaved) held = null;
-  return read("card_chess_poll", Object.assign({ game_id: GAME, since_ply: 0, pass: PASS }, shownAt ? { shown_at: shownAt } : {})).then(function (r) {
+  return read("card_chess_poll", Object.assign({ game_id: GAME, since_ply: 0, pass: PASS }, shownAt ? { shown_at: shownAt } : {}, shownAt && REVIEWED ? { review: true } : {})).then(function (r) {
     if (r.pass) PASS = r.pass;
     if (GAME !== asked) return;
     if (r.moved_on) { begin(r.moved_on); return; }
@@ -1201,6 +1230,7 @@ function explainMove(ply) {
   var arrows = [{ uci: m.uci, cls: "played" }];
   if (best && best.uci[0] !== m.uci) arrows.unshift({ uci: best.uci[0] });
   VIEW = { board: b, arrows: arrows };
+  $("cb").classList.remove("reviewing");
   drawBoard();
   note("Move " + Math.ceil(ply / 2), "<p>" + esc(text) + "</p>" + (arrows.length > 1 ? "<p>The green arrow is the best move; the grey arrow, the move played.</p>" : ""));
   notify("Explain a move", true, text, { ply: ply });
@@ -1222,6 +1252,53 @@ function strayed() {
   });
   return out;
 }
+function miniBoard(b, arrows) {
+  var flip = S.person_colour === "black", html = "";
+  for (var r = 0; r < 8; r++) for (var f = 0; f < 8; f++) {
+    var rank = flip ? r + 1 : 8 - r, file = flip ? 7 - f : f, p = b.get(FILES[file] + rank);
+    html += "<i" + ((file + rank) % 2 === 1 ? ' class="dark"' : "") + ">" + (p ? '<span class="cb-pc">' + (PIECES[p.color + p.type.toUpperCase()] || "") + "</span>" : "") + "</i>";
+  }
+  return html + arrowsSvg(flip, arrows);
+}
+function momentSaid(m, b, best) {
+  var colour = b.turn(), yours = !isClaudes(m), said = (yours ? "You" : "I") + " played " + uciSaid(b, m.uci) + ".";
+  if (!best || (m.score_cp === undefined && m.mate === undefined)) return said;
+  if (best.uci[0] === m.uci) return said + " It was the best move.";
+  var move = uciSaid(b, best.uci[0]).replace(/, check(mate)?$/, ""), a = cpFor(best, colour), c = cpFor(m, colour), pawns = (Math.round((a - c) / 10) / 10).toFixed(1);
+  move = move.charAt(0).toUpperCase() + move.slice(1);
+  if (a >= MATE_CP / 2) return said + " " + move + " was " + (best.mate ? "mate in " + Math.abs(best.mate) : "a forced mate") + ".";
+  if (c <= -MATE_CP / 2) return said + " " + move + (a <= -MATE_CP / 2 ? " held out longer." : " stopped a forced mate.");
+  return said + " " + move + (a - c < 10 ? " was as good." : " was " + pawns + (pawns === "1.0" ? " pawn" : " pawns") + " better.");
+}
+function momentRow(m, label, said) {
+  var b = boardBefore(m.ply), best = (linesBefore(m.ply) || [])[0], arrows = [{ uci: m.uci, cls: "played" }], move = "Move " + Math.ceil(m.ply / 2);
+  if (best && best.uci[0] !== m.uci) arrows.unshift({ uci: best.uci[0] });
+  return '<li><button type="button" class="cb-mini" data-show="' + m.ply + '" title="Show on the board" aria-label="' + move + ', show on the board">' + miniBoard(b, arrows) + "</button><div><b>" + move + "</b> " +
+    (label ? '<b class="cb-mark ' + esc(m.mark || "missed") + '">' + esc(label) + "</b>" : "") + "<p>" + esc(said || momentSaid(m, b, best)) + "</p></div></li>";
+}
+function drawReview(head, rows, own) {
+  var el = $("cb-review"), list = function (items) { return '<ul class="cb-moments">' + items.join("") + "</ul>"; };
+  el.innerHTML = '<div class="cb-note-head"><span>Review</span><button type="button" class="fk-btn small" id="cb-review-close">Close</button></div>' + (head ? "<p>" + esc(head) + "</p>" : "") +
+    (rows.length ? "<p>Green is the best move. Grey is the move played.</p>" + list(rows) : "") + (own.length ? "<p><b>Where I played my own way</b></p>" + list(own) : "");
+  el.hidden = false;
+  $("cb-review-close").addEventListener("click", closeReview);
+  var shows = [].slice.call(el.querySelectorAll("[data-show]"));
+  shows.forEach(function (b) {
+    b.addEventListener("click", function () {
+      shows.forEach(function (x) { x.removeAttribute("aria-current"); });
+      b.setAttribute("aria-current", "true");
+      explainMove(Number(b.getAttribute("data-show")));
+      $("cb-board").scrollIntoView({ block: "nearest" });
+    });
+  });
+}
+function closeReview() { $("cb-review").hidden = true; $("cb-review").innerHTML = ""; $("cb").classList.remove("reviewing"); }
+function reviewOf(plies) {
+  var rows = plies.map(function (ply) { return S.moves[ply - 1]; }).filter(Boolean).map(function (m) { return momentRow(m, m.mark ? MARKS[m.mark] : ""); });
+  if (!rows.length) return;
+  drawReview("", rows, []);
+  $("cb").classList.add("reviewing");
+}
 function reviewed() {
   var you = S.person_colour === "white" ? "w" : "b", worst = null, rows = [];
   S.moves.forEach(function (m) {
@@ -1230,30 +1307,26 @@ function reviewed() {
     var drop = cpFor(before[0], you) - cpFor(m, you);
     if (!worst || drop > worst.drop) worst = { m: m, drop: drop };
   });
-  if (worst && worst.drop >= GOOD_CP) rows.push({ m: worst.m, said: "The turning point" + (worst.m.mark ? ", a " + MARKS[worst.m.mark].toLowerCase() : "") });
+  if (worst && worst.drop >= GOOD_CP) rows.push({ m: worst.m, said: "Turning point" + (worst.m.mark ? ", " + MARKS[worst.m.mark].toLowerCase() : "") });
   S.moves.forEach(function (m) { if (m.mark && !isClaudes(m) && !(worst && worst.m === m && worst.drop >= GOOD_CP)) rows.push({ m: m, said: MARKS[m.mark] }); });
   var blunders = S.moves.filter(function (m) { return m.mark === "blunder" && !isClaudes(m); }).length;
   var missed = S.moves.filter(function (m) { return m.mark === "missed" && !isClaudes(m); }).length;
   var head = "You played " + counted(S.moves.filter(function (m) { return !isClaudes(m); }).length, "move") +
     ", with " + counted(blunders, "blunder") + " and " + missed + (missed === 1 ? " missed chance." : " missed chances.");
   if (!rows.length) head += " You kept within half a pawn of my best move all game.";
-  var row = function (ply, said) { return "<li><span>" + esc(said) + '</span><button type="button" class="fk-btn small" data-show="' + ply + '">Show</button></li>'; };
   var own = over() ? strayed().map(function (x) {
     var b = boardBefore(x.m.ply), m = x.m;
-    var said = "Move " + Math.ceil(m.ply / 2) + ": I played " + uciSaid(b, m.uci) + " over " + uciSaid(b, m.advice.uci) + (m.reason ? ". " + m.reason.replace(/\.?$/, ".") : ".") +
+    var said = "I played " + uciSaid(b, m.uci) + " over " + uciSaid(b, m.advice.uci) + (m.reason ? ". " + m.reason.replace(/\.?$/, ".") : ".") +
       (m.against ? " I played against this habit of yours: " + m.against.replace(/\.?$/, ".") : "") +
       (x.drop !== null && x.drop >= GOOD_CP ? " It cost me " + (x.drop >= MATE_CP / 2 ? "a forced mate" : (Math.round(x.drop / 10) / 10).toFixed(1) + " pawns") + "." : "") +
       (x.punished === true ? " You found the answer." : x.punished === false ? " You didn't punish it." : "");
     return { ply: m.ply, said: said };
   }) : [];
-  note("Review", "<p>" + esc(head) + "</p>" + (rows.length ? "<ul>" + rows.map(function (x) { return row(x.m.ply, x.said + ": move " + Math.ceil(x.m.ply / 2) + ", " + x.m.san); }).join("") + "</ul>" : "") +
-    (own.length ? "<p><b>Where I played my own way</b></p><ul>" + own.map(function (x) { return row(x.ply, x.said); }).join("") + "</ul>" : ""));
-  [].slice.call($("cb-note").querySelectorAll("[data-show]")).forEach(function (b) {
-    b.addEventListener("click", function () { explainMove(Number(b.getAttribute("data-show"))); });
-  });
+  note("");
+  drawReview(head, rows.map(function (x) { return momentRow(x.m, x.said); }), own.map(function (x) { return momentRow(S.moves[x.ply - 1], "", x.said); }));
   $("fk-acts").hidden = !over();
   notify("Review the game", true, head + (rows.length ? " The card lists " + rows.map(function (x) { return x.said.toLowerCase() + " at move " + Math.ceil(x.m.ply / 2) + ", " + x.m.san; }).join("; ") + "." : "") +
-    (own.length ? " Where Claude played its own way: " + own.map(function (x) { return x.said; }).join(" ") : ""), { game_id: GAME });
+    (own.length ? " Where Claude played its own way: " + own.map(function (x) { return "Move " + Math.ceil(x.ply / 2) + ": " + x.said; }).join(" ") : ""), { game_id: GAME });
 }
 var hinted = null;
 function hint() {
@@ -1311,9 +1384,9 @@ function begin(data) {
   PROGRESS = data.progress || PROGRESS; LEVELS = data.levels || LEVELS;
   if (typeof data.now === "number") SKEW = data.now - Date.now();
   startLines = null; POINTED = null; VIEW = null; hinted = null; flagged = false; resignAsked = false; chosen = null; DRAFT = null; RANKS = null;
-  note(""); rebuild(); buttons(); draw();
+  closeReview(); note(""); rebuild(); buttons(); draw();
 }
-var switching = false;
+var SHOWN = null, switching = false;
 function switchGame(b, name, args, said) {
   if (switching) return;
   switching = true;
@@ -1335,15 +1408,36 @@ function playOn(b) {
   }, function (e) { tell(String(e && e.message || e), true); return resync().catch(function () {}); }).then(function () { busy = false; draw(); return advance(); });
 }
 function training(b) {
-  return switchGame(b, "card_chess_new", function () { return { game_id: GAME, training: true, pass: PASS }; }, function () { return "A training game. You play " + S.person_colour + "."; });
+  return switchGame(b, "card_chess_new", function () { return leaving({ training: true }); }, function () { return "A training game. You play " + S.person_colour + "."; });
 }
+function leaving(args) { return Object.assign({ game_id: GAME, pass: PASS }, SHOWN ? { shown_at: SHOWN } : {}, args); }
 function newGame(b) {
-  return switchGame(b, "card_chess_new", function () { return { game_id: GAME, pass: PASS }; }, function () { return "A new game. You play " + S.person_colour + "."; });
+  if (switching || SETUP) return;
+  var box = $("cb-new"), level = $("cb-new-level"), train = $("cb-new-training"), draft = $("cb-new-draft"), mine = PROGRESS ? PROGRESS.level : levelOf(S.rating);
+  $("cb-new-levels").hidden = !LEVELS.length;
+  level.innerHTML = [{ name: "Automatic", rating: PROGRESS ? PROGRESS.rating : "" }].concat(LEVELS).map(function (l) {
+    return '<option value="' + esc(l.name) + '"' + (l.name === mine ? " selected" : "") + ">" + esc(l.name + (l.rating ? " · " + l.rating : "")) + "</option>";
+  }).join("");
+  train.checked = !!S.training; draft.checked = !!S.draft;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise(function (done) {
+    box.onclose = function () {
+      if (box.returnValue !== "start") { done(); return; }
+      done(switchGame(b, "card_chess_new", function () {
+        return leaving(Object.assign({ training: train.checked, draft: draft.checked }, LEVELS.length ? { level: level.value } : {}));
+      }, function () { return (S.training ? "A training game" : "A new game") + ". You play " + S.person_colour + "."; }));
+    };
+  });
 }
+$("cb-new-training").addEventListener("change", function () { if (!this.checked) $("cb-new-draft").checked = false; });
+$("cb-new-draft").addEventListener("change", function () { if (this.checked) $("cb-new-training").checked = true; });
+$("cb-new-start").addEventListener("click", function () { $("cb-new").close("start"); });
+$("cb-new-cancel").addEventListener("click", function () { $("cb-new").close(); });
 function backToGame(b) {
-  return switchGame(b, "card_chess_open", function () { return { game_id: GAME, pass: PASS }; }, function () { return S.moves.length ? "Your game, where you left it." : "A new game. You play " + S.person_colour + "."; });
+  return switchGame(b, "card_chess_open", function () { return leaving({}); }, function () { return S.moves.length ? "Your game, where you left it." : "A new game. You play " + S.person_colour + "."; });
 }
-var resignAsked = false, resignTimer = null;
+var REVIEWED = false, resignAsked = false, resignTimer = null;
 function armed(b, on) {
   resignAsked = on;
   clearTimeout(resignTimer);
@@ -1450,6 +1544,9 @@ onResult(function (given, meta) {
   if (!data.game) { failed($("fk-body"), new Error("{{product}} gave the card no game. Ask Claude to show the chess card again.")); return; }
   clearTimeout(waitShown);
   begin(data); SETUP = null; settingUp(false); draw();
+  if (typeof data.now === "number") SHOWN = data.now;
+  REVIEWED = !!(data.review && data.review.length);
+  if (REVIEWED) reviewOf(data.review);
   var old = typeof data.now === "number" && Math.abs(Date.now() - data.now) >= STALE_MS, current = old ? refresh(data.now) : Promise.resolve();
   setInterval(tick, 250);
   Promise.all([startEngine(), current]).then(advance, function (e) { tell(String(e && e.message || e), true); });
