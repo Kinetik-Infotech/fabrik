@@ -4257,11 +4257,12 @@ for (const p of ["setup", "docs/guides", "plugins/fabrik/cards"]) cpSync(process
     // deno-lint-ignore no-explicit-any
     const hashes = Object.fromEntries(copyBuild.functions(`${work}/setup`).map((f: any) => [f.name, functionHash(f)]));
     Deno.writeTextFileSync(`${folder}/${PROJECT_FILE}`, JSON.stringify({ ref: "abcdefghijklmnopqrst", name: "fabrik", functions: hashes }));
-    const checked = await update(["--check"], folder, upgradeAs(ownerToken), { setup: `${work}/setup` });
+    const plugin = () => Promise.resolve({ installed: "1.0.0", newest: "1.0.0", behind: false });
+    const checked = await update(["--check"], folder, upgradeAs(ownerToken), { plugin, setup: `${work}/setup` });
     const said: string[] = [];
     let asked = false;
-    const applied = await update(["--apply"], folder, upgradeAs(ownerToken), { setup: `${work}/setup`, say: (l: string) => said.push(l), askHidden: () => { asked = true; return Promise.resolve(""); } });
-    const after = await update(["--check"], folder, upgradeAs(ownerToken), { setup: `${work}/setup` });
+    const applied = await update(["--apply"], folder, upgradeAs(ownerToken), { plugin, setup: `${work}/setup`, say: (l: string) => said.push(l), askHidden: () => { asked = true; return Promise.resolve(""); } });
+    const after = await update(["--check"], folder, upgradeAs(ownerToken), { plugin, setup: `${work}/setup` });
     const [stored] = await sql`select serial, body = ${bundleText} as same from fabrik_private.served_content order by serial desc limit 1`;
     check("fabrik update --check lists the new content serial and no function; --apply sends it with no token and no deploy, saying its serial; the check after finds nothing behind",
       checked.ok && checked.content === serial && checked.functions.length === 0 && applied.ok && !asked && applied.deployed.length === 0
