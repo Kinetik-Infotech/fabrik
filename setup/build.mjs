@@ -34,7 +34,7 @@ export const FUNCTIONS = [
   { name: "source-alert", verify_jwt: false, files: ["index.ts"] },
   { name: "source-query", verify_jwt: true, files: ["index.ts", "query.ts"] },
   { name: "calendar-feed", verify_jwt: false, files: ["index.ts"], shared: ICAL },
-  { name: "booking", verify_jwt: false, files: ["index.ts", "slots.ts"], shared: ICAL },
+  { name: "booking", verify_jwt: false, files: ["index.ts", "confirm.ts", "slots.ts"], shared: ICAL },
   { name: "poker-seat", verify_jwt: false, files: ["index.ts"] },
   { name: "chess-engine", verify_jwt: false, files: ["index.ts", "files.ts"], shared: ["engine-serve.ts"] },
   { name: "poker-engine", verify_jwt: false, files: ["index.ts", "files.ts"], shared: ["engine-serve.ts"] },

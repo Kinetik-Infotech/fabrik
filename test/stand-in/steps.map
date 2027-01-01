@@ -34,6 +34,7 @@ setup/upgrades/0089-project-health.*               versions upgrades setup-flow 
 setup/upgrades/0090-repeat-only.*                  versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0091-calendar-approval.*                versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0092-booking-page.*                  versions upgrades setup-flow fabrik-apps booking calendar
+setup/upgrades/0093-booking-confirmations.*         versions upgrades setup-flow fabrik-apps booking booking-emails send-later
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary
@@ -82,8 +83,8 @@ setup/functions/source-alert/*                      versions keep-current setup-
 setup/functions/source-watch/*                      versions keep-current setup-flow
 setup/functions/source-pull/*                       versions sources setup-flow
 setup/functions/source-query/*                      versions fabrik-apps setup-flow copies
-setup/functions/send-later/*                       versions send-later setup-flow
-setup/functions/booking/*                           versions booking setup-flow
+setup/functions/send-later/*                       versions send-later booking-emails setup-flow
+setup/functions/booking/*                           versions booking booking-emails setup-flow
 setup/functions/calendar-feed/*                     versions calendar setup-flow
 setup/functions/chess-engine/*                      versions chess chess-lessons setup-flow
 setup/functions/poker-engine/*                      versions poker setup-flow
@@ -128,12 +129,12 @@ test/stand-in/find-by-source.sql                    maxy-import
 test/stand-in/cards/*                               fabrik-apps
 test/stand-in/mail-send.ts                          mail
 test/stand-in/slack.ts                              slack
-test/stand-in/fake-smtp.ts                          mail send-later
+test/stand-in/fake-smtp.ts                          mail send-later booking-emails
 test/stand-in/fake-windsor.ts                       send-later
 test/stand-in/send-later.ts                         send-later
 test/stand-in/alerts.ts                             alerts
 test/stand-in/project-health.ts                     project-health
-test/stand-in/fake-imap.ts                          mail keep-current send-later
+test/stand-in/fake-imap.ts                          mail keep-current send-later booking-emails
 test/stand-in/*                                     file-named
 test/fixtures/*                                     none
 plugins/fabrik/__tests__/widgets/*                  versions fabrik-apps public-agent

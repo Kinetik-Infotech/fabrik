@@ -121,7 +121,7 @@
       });
       return out;
     };
-    return new Blob([["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//fabrik//booking//EN", "BEGIN:VEVENT", "UID:" + asked.key + "@fabrik", "DTSTAMP:" + stamp(new Date().toISOString()),
+    return new Blob([["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//fabrik//booking//EN", "BEGIN:VEVENT", "UID:" + (b.uid || asked.key + "@fabrik"), "DTSTAMP:" + stamp(new Date().toISOString()),
       "DTSTART:" + stamp(b.start), "DTEND:" + stamp(b.end), "SUMMARY:" + text(b.title)].concat(b.location ? ["LOCATION:" + text(b.location)] : [])
       .concat(["END:VEVENT", "END:VCALENDAR", ""]).map(fold).join("\r\n")], { type: "text/calendar" });
   }
@@ -131,7 +131,7 @@
     at("form").hidden = true;
     at("intro").hidden = true;
     say("");
-    at("done-when").textContent = when(b.start) + ", " + zone.replace(/_/g, " ") + " time.";
+    at("done-when").textContent = when(b.start) + ", " + zone.replace(/_/g, " ") + " time." + (b.emailed ? " A confirmation is on its way to " + asked.email.trim() + "." : "");
     at("file").href = URL.createObjectURL(calendarFile(b));
     at("done").hidden = false;
     at("done-title").focus();
@@ -142,7 +142,7 @@
     if (sending) return;
     var token = widget !== null && window.turnstile ? window.turnstile.getResponse(widget) : "";
     if (!token) { say("Wait a moment for the check that you're a person, then press Book again.", true); return; }
-    var f = at("form"), body = { page: page, start: start, name: f.elements.name.value, email: f.elements.email.value, note: f.elements.note.value, company: f.elements.company.value, turnstile_token: token };
+    var f = at("form"), body = { page: page, start: start, name: f.elements.name.value, email: f.elements.email.value, note: f.elements.note.value, company: f.elements.company.value, zone: zone, turnstile_token: token };
     if (!asked || asked.start !== start || asked.email !== body.email) asked = { start: start, email: body.email, key: crypto.randomUUID() };
     body.key = asked.key;
     sending = true;

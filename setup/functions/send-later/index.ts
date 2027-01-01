@@ -6,7 +6,7 @@ import { compose, filed, isUncertain, secretName, send, withPassword } from "../
 export const LIMITS = { sends: 20, emailMs: 90_000, postMs: 20_000 };
 
 type Email = { mailbox: string; from: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; signature?: string | null;
-  signature_html?: string | null };
+  signature_html?: string | null; invitation?: { method: string; content: string } };
 type Taken = { send_id: string; person: string; content: Email & Post };
 type Ending = { outcome: "sent" | "partly" | "failed" | "uncertain"; problem?: string };
 
@@ -69,7 +69,8 @@ async function sendEmail(sql: postgres.Sql, person: string, email: Email): Promi
   let box: Mailbox | undefined;
   try {
     box = await mailboxOf(sql, person, email);
-    const m = await compose(box, { to: email.to, cc: email.cc, bcc: email.bcc, subject: email.subject, body: email.text });
+    const m = await compose(box, { to: email.to, cc: email.cc, bcc: email.bcc, subject: email.subject, body: email.text }, null,
+      () => Promise.resolve({ files: [], invite: email.invitation ? { ...email.invitation, attendees: email.to } : null }));
     const { rejected } = await send(box, m.raw, m.envelope);
     const copy = await filed(box, m.raw, m.messageId);
     const unfiled = copy.startsWith("sent, but") ? `It was ${copy}.` : undefined;
