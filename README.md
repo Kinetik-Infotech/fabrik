@@ -99,7 +99,9 @@ Getting started sets the brand from who fabrik is for. Your own life gives Beagl
 
 ## Updating fabrik
 
-Setup leaves a copy of fabrik's code in `~/fabrik-code`. Keep it: running setup again from it is how your project gets fabrik's newest version. In a Terminal tab, run:
+Open fabrik in Claude's Code tab, and ask Claude to update it. It checks the fabrik plugin on your computer against the newest release, and your project against the plugin. Once you approve, it updates both.
+
+You can also run setup again, from the copy of fabrik's code setup left in `~/fabrik-code`. In a Terminal tab, run:
 
 ```sh
 cd ~/fabrik-code && git fetch origin && git checkout -B main origin/main

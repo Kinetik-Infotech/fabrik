@@ -11,7 +11,7 @@ import { createTools as pageTools, TOOLS as PAGE_TOOLS } from "./lib/pages.mjs";
 import { readBrand, readProjectBrand } from "./lib/brand.mjs";
 import { readActor } from "./lib/actor-file.mjs";
 import { setup, SETUP_USAGE } from "./setup.mjs";
-import { update, UPDATE_USAGE } from "./update.mjs";
+import { update, updatedWords, UPDATE_USAGE } from "./update.mjs";
 import { connectorSettings, CONNECTOR_SETTINGS_USAGE } from "./connector-settings.mjs";
 import { importMaxy, reportLines, LABEL_MAP, REPORT_FILE } from "./lib/import-maxy.mjs";
 import { exportFolder, fetchExport } from "./lib/maxy-ssh.mjs";
@@ -598,7 +598,7 @@ if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(resolve(pro
     catch (err) { out = { ok: false, problem: err instanceof Error ? err.message : String(err) }; }
     if (process.argv[3] === "--forget") process.stdout.write(`${out.ok ? out.said : `fabrik update stopped: ${out.problem}`}\n`);
     else if (!apply) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
-    else process.stdout.write(`${out.ok ? `fabrik is up to date.${out.deployed.length || out.applied.length || out.content ? "" : " Nothing needed changing."}` : `The update stopped: ${out.problem}`}\n`);
+    else process.stdout.write(`${out.ok ? updatedWords(out) : `The update stopped: ${out.problem}`}\n`);
     if (out.ok === false) process.exitCode = 1;
   } else if (process.argv[2] === "upgrade") {
     let out;

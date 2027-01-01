@@ -194,3 +194,21 @@ test("no hook keeps the Browser pane's local pages from Claude", () => {
   for (const event of APP_TOOL_EVENTS)
     for (const { matcher = "" } of hooks[event] ?? []) assert.ok(!keepsPages(matcher), `${event}: ${matcher}`);
 });
+
+test("fabrik's hooks let the agent run every command the update skill gives it", () => {
+  const skill = readFileSync(join(HOOKS, "..", "skills", "update", "SKILL.md"), "utf8");
+  const commands = [...skill.matchAll(/```(?:sh|powershell)\n([\s\S]*?)```/g)].flatMap(block => block[1].trim().split("\n"));
+  for (const command of ["claude plugin marketplace update fabrik", "claude plugin update fabrik@fabrik", "rm -rf ~/.claude/plugins/marketplaces/fabrik",
+    'Remove-Item -Recurse -Force "$HOME\\.claude\\plugins\\marketplaces\\fabrik"']) assert.ok(commands.includes(command), command);
+  assert.ok(commands.some(command => command.endsWith("update --check")) && commands.some(command => command.endsWith("update --apply")));
+  const config = JSON.parse(readFileSync(join(HOOKS, "hooks.json"), "utf8"));
+  for (const tool_name of ["Bash", "PowerShell"]) {
+    const files = config.hooks.PreToolUse.filter(entry => new RegExp(`^(${entry.matcher})$`).test(tool_name)).flatMap(entry => entry.hooks.map(hook => /hooks\/([\w-]+\.mjs)/.exec(hook.command)[1]));
+    assert.deepEqual(files, ["login-guard.mjs"]);
+    for (const command of new Set(commands)) {
+      const out = runGuard({ tool_name, agent_type: "fabrik:assistant", tool_input: { command } });
+      assert.equal(out.status, 0, out.stderr);
+      assert.equal(out.stdout, "", `${tool_name} ${command}`);
+    }
+  }
+});
