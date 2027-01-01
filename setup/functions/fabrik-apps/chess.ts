@@ -360,7 +360,7 @@ async function saveGame(ctx: Ctx, id: string, reason: string, change: (g: GameRe
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-async function newRecord(ctx: Ctx, title: string, type: string, state: ChessState, reason: string, from?: Record<string, unknown>): Promise<GameRecord | string> {
+async function newRecord(ctx: Ctx, title: string, type: string, state: ChessState, reason: string, from?: CameFrom[]): Promise<GameRecord | string> {
   const scope = await privateScope(ctx);
   if (typeof scope === "string") return scope;
   let saved: any;
@@ -700,7 +700,7 @@ async function cardData(ctx: Ctx, g: GameRecord, progress?: Progress) {
     ...(progress ? { progress: progressView(progress, 0) } : {}) };
 }
 
-async function newGame(ctx: Ctx, o: { progress?: Progress; rating?: number; colour?: "white" | "black" | "random"; minutes?: number; increment_s?: number; training?: boolean; draft?: boolean; from?: Record<string, unknown> }): Promise<{ g: GameRecord; progress: Progress } | string> {
+async function newGame(ctx: Ctx, o: { progress?: Progress; rating?: number; colour?: "white" | "black" | "random"; minutes?: number; increment_s?: number; training?: boolean; draft?: boolean; from?: CameFrom[] }): Promise<{ g: GameRecord; progress: Progress } | string> {
   let progress = o.progress;
   if (!progress) { const p = await progressOf(ctx, "The person's first chess game", undefined, true); if (typeof p === "string") return p; progress = p; }
   const rating = o.rating ?? ratingFor(progress);
@@ -894,19 +894,21 @@ async function movesAfter(ctx: Ctx, id: string, after: number, seconds: number, 
     await new Promise((r) => setTimeout(r, WAIT_READ_MS));
   }
 }
+const sameMate = (a: number, b: number) => Math.min(a, b) >= MATE_CP / 2 || Math.max(a, b) <= -MATE_CP / 2;
 export function reviewPlies(s: ChessState): number[] {
   const you: "w" | "b" = s.person_colour === "white" ? "w" : "b";
   const drops = s.moves.flatMap((m, i) => {
     const best = s.moves[i - 1]?.lines?.[0];
-    return isClaudes(m) || !best || !scored(m) ? [] : [{ ply: m.ply, mark: m.mark, drop: cpFor(best, you) - cpFor(m, you) }];
+    return isClaudes(m) || !best || !scored(m) ? [] : [{ ply: m.ply, mark: m.mark, drop: sameMate(cpFor(best, you), cpFor(m, you)) ? 0 : cpFor(best, you) - cpFor(m, you) }];
   }).sort((a, b) => b.drop - a.drop);
   return drops.filter((x, i) => x.mark || (i === 0 && x.drop >= GOOD_ANSWER_CP)).slice(0, REVIEW_MOST).map((x) => x.ply).sort((a, b) => a - b);
 }
 function reviewAct(s: ChessState): string {
+  if (!s.moves.length) return "Say how the game ended. No move was played, so there is nothing to review.";
   const plies = s.kind === "game" ? reviewPlies(s) : [];
   return "Say how the game ended. Then review it at once, without being asked. " + (plies.length
     ? `Call show_chess with this game_id and review [${plies.join(", ")}], the moves that cost the person most. Add the ply of any other move your review talks about. The card shows the board at each. Write the review below it, as the chess skill's section 8 says.`
-    : "No move of theirs cost much: say so, and give one thing to practise.");
+    : "No move of theirs cost much: say so, and give one thing to practise.") + " Review a game once: if you have reviewed this one already, don't do it again.";
 }
 export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: Draft | null) {
   const fresh = s.moves.slice(Math.min(after, s.moves.length)), offer = offerStands(s), thinking = thinkLeft(s, now);
@@ -1675,18 +1677,17 @@ async function cardMoved(ctx: Ctx, g: GameRecord, first: number, said: string, p
 const shownArg = z.number().int().min(0).optional();
 const storedFrom = z.object({ game_id: gameIdArg, at: z.number().int().min(0), shown_at: shownArg });
 type CameFrom = z.infer<typeof storedFrom>;
-const cameFrom = (from: string, shownAt?: number): CameFrom => ({ game_id: from, at: Date.now(), ...(shownAt === undefined ? {} : { shown_at: shownAt }) });
+const FROM_KEPT = 10;
+const linksOf = (g?: GameRecord): CameFrom[] => z.array(storedFrom).safeParse(g?.payload?.properties?.chess_from).data ?? [];
+const cameFrom = (from: string, shownAt?: number, to?: GameRecord): CameFrom[] =>
+  [...linksOf(to), { game_id: from, at: Date.now(), ...(shownAt === undefined ? {} : { shown_at: shownAt }) }].slice(-FROM_KEPT);
 async function goneOnTo(ctx: Ctx, from: GameRecord, shownAt: number, review = false): Promise<GameRecord | null> {
   const scope = await privateScope(ctx);
   if (typeof scope === "string") return null;
-  const links: { g: GameRecord; from: CameFrom }[] = [];
-  for (const g of await newestRead(ctx, scope)) {
-    const link = storedFrom.safeParse(g.payload?.properties?.chess_from);
-    if (link.success) links.push({ g, from: link.data });
-  }
+  const links = (await newestRead(ctx, scope)).flatMap((g) => linksOf(g).map((from) => ({ g, from })));
   let at = shownAt, g = from;
   for (let i = 0; i <= links.length; i++) {
-    const next = links.filter((x) => x.from.game_id === g.record_id && x.from.at > at && !(review && i === 0 && x.from.shown_at !== shownAt)).sort((a, b) => b.from.at - a.from.at)[0];
+    const next = links.filter((x) => x.from.at > at && ((i === 0 && x.from.shown_at === shownAt) || (x.from.game_id === g.record_id && !(review && i === 0)))).sort((a, b) => b.from.at - a.from.at)[0];
     if (!next) break;
     g = next.g; at = next.from.at;
   }
@@ -1729,8 +1730,8 @@ const cardOpen = appTool([CARD], {
     const newest = await newestGame(ctx, "game");
     if (typeof newest === "string") return refused(newest);
     if (newest && newest.chess.status === "playing") {
-      const from = a.game_id && a.game_id !== newest.record_id ? cameFrom(a.game_id, a.shown_at) : null;
-      const kept = from ? await saveGame(ctx, newest.record_id, "The person went back to this game on the chess card", (g) => g.chess, () => ({ chess_from: from })) : null;
+      const from = a.game_id && a.game_id !== newest.record_id ? a.game_id : null;
+      const kept = from ? await saveGame(ctx, newest.record_id, "The person went back to this game on the chess card", (g) => g.chess, (g) => ({ chess_from: cameFrom(from, a.shown_at, g) })) : null;
       return cardMoved(ctx, kept && typeof kept !== "string" ? kept.game : newest, first, `The game "${newest.title}", game_id ${newest.record_id}.`);
     }
     const made = await newGame(ctx, a.game_id ? { from: cameFrom(a.game_id, a.shown_at) } : {});

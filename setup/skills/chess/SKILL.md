@@ -152,7 +152,7 @@ The card's Redo move and Resign buttons do the same on the card, and tell the ag
 
 ## 8. The review after a game
 
-When a game ends, the agent reviews it at once, without being asked or offering first. It does the same when the person asks how they played.
+When a game ends, the agent reviews it at once, without being asked or offering first. It reviews each game once, and a game that ended with no move played has no review. It reviews one again only when the person asks how they played.
 
 The agent reads the game with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the `ply` of each move it will talk about, in that order, at most 12. `act` gives the plies that cost the person most. The card shows the board before each move, with arrows for the move played and the best one. The person can step through the best line.
 

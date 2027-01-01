@@ -785,6 +785,16 @@ try {
     typeof onceLeft?.game_id === "string" && wentOn?.moved_on?.game_id === onceLeft.game_id && wentOn.moved_on.game?.moves?.length === 0 && typeof wentOn.moved_on.version_number === "number"
       && shownSince?.moved_on === undefined && plainPoll?.moved_on === undefined && neverLeft?.count === 0 && neverLeft.moved_on === undefined && openedFrom?.game_id === onceLeft.game_id && backReopened?.moved_on?.game_id === onceLeft.game_id,
     { left: onceLeft?.game_id, reopened: wentOn?.moved_on?.game_id, shownSince: shownSince?.moved_on?.game_id, plain: plainPoll?.moved_on, never: neverLeft?.moved_on?.game_id, openedFrom: openedFrom?.game_id, back: backReopened?.moved_on?.game_id });
+  const stillWentOn = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: shownAt }, ranOut));
+  const farCard = Date.now() - 30_000;
+  const farOn = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, many games on", reason: "Chess stand-in", fields: { summary: "A planted game", standing: "observed", type: "Chess game",
+    properties: { chess_from: [{ game_id: crypto.randomUUID(), at: farCard + 1000, shown_at: farCard }], chess: { version: 1, kind: "game", rating: 1200, person_colour: "white", start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", status: "resigned", result: "0-1", moves: [], side_lines: [], hints: [] } } } }))?.record_id;
+  const farReopened = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: farCard }, ranOut));
+  check("Back to my game from a second game keeps the first game's way on to it, and a card whose games between are no longer among the newest goes on to the last game started from it",
+    stillWentOn?.moved_on?.game_id === onceLeft?.game_id && typeof farOn === "string" && farReopened?.moved_on?.game_id === farOn,
+    { still: stillWentOn?.moved_on?.game_id, wanted: onceLeft?.game_id, farOn, far: farReopened?.moved_on?.game_id });
+  const unplayed = v(await call("chess_wait", { game_id: farOn, after_ply: 0, seconds: 1 }));
+  check("a game that ended with no move played is told as ended, with no review asked for", /^Say how the game ended\./.test(unplayed?.act ?? "") && !/Then review it|show_chess/.test(unplayed.act), { act: unplayed?.act });
 
   const levelNow = v(await call("chess_progress", {}))?.level, chosenLevel = levelNow === "Club" ? "Casual" : "Club", cardShown = Date.now();
   const chosenGame = v(await button("card_chess_new", { game_id: lowId, level: chosenLevel, training: true, draft: true, shown_at: cardShown }, ranOut));
@@ -808,6 +818,12 @@ try {
     /^Say how the game ended\. Then review it at once, without being asked\./.test(endedTold?.act ?? "") && !/offer to review/.test(endedTold.act)
       && JSON.stringify(reviewPlies({ person_colour: "white", moves: costly })) === "[3,5]" && JSON.stringify(reviewPlies({ person_colour: "white", moves: plain })) === "[3]" && reviewPlies({ person_colour: "white", moves: plain.slice(0, 2) }).length === 0,
     { act: endedTold?.act, costly: reviewPlies({ person_colour: "white", moves: costly }), plain: reviewPlies({ person_colour: "white", moves: plain }) });
+  const mateMove = (ply: number, mate: number, best: number) => ({ ...costedMove(ply, 0, 0), score_cp: undefined, mate, lines: [{ uci: ["a7a6"], mate: best }] });
+  const mated = { ...costedMove(3, 100_000, 0), lines: [] }, letGo = costedMove(3, 300, 300);
+  const matePlies = { slower: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), mateMove(3, 3, 3)] }), other: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 2, 2), mated] }),
+    letGo: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), letGo] }) };
+  check("the review leaves out a move that gives checkmate another way and one that only mates more slowly, keeps one that let a forced mate go, and is asked for once",
+    JSON.stringify(matePlies) === JSON.stringify({ slower: [], other: [], letGo: [3] }) && /if you have reviewed this one already, don't do it again\.$/.test(endedTold?.act ?? ""), { matePlies, act: endedTold?.act });
   const fromReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown, review: true }, ranOut));
   const otherReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown - 1, review: true }, ranOut));
   check("a review card opened again goes on to the game started from it, and stays on its review when another card started the game",

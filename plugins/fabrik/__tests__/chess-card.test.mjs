@@ -824,14 +824,16 @@ const reviewable = () => ({ kind: "game", status: "resigned", result: "0-1", per
   ["d2d3", "d3", -500, ["f6h5"], "missed"], ["g7g6", "g6", 0, ["h5f3"]], ["h5g6", "Qxg6", -700, ["h7g6"], "blunder"], ["f7g6", "fxg6", -700, ["g1f3"]],
 ].map(([uci, san, cp, line, mark], i) => { const score = cp === null ? { mate: 1 } : { score_cp: cp }; return { ply: i + 1, uci, san, by: i % 2 ? "claude" : "person", ...score, lines: [{ uci: line, ...score }], ...(mark ? { mark } : {}) }; }) });
 const AROUND = "8 7 6 5 4 3 2 1 a b c d e f g h", STEPS = "Back Next move Start again";
-const reviewCard = (review, steps) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
-    call: function (tool, args) { if (tool === "card_chess_new") calls.push(args); if (tool !== "card_chess_poll") return new Promise(function () {});
-      return Promise.resolve({ structuredContent: { count: 10, version_number: 3, status: "resigned", result: "0-1", now: Date.now(), claude_turn: null, moves: ${JSON.stringify(reviewable().moves)}.slice(args.since_ply) } }); } };`, `${shownOn}
+const reviewCard = (review, steps, { game = reviewable(), progress = { level: "Casual", rating: 800 } } = {}) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+    call: function (tool, args) { if (tool === "card_chess_new") calls.push(args);
+      if (tool === "card_chess_progress") return Promise.resolve({ structuredContent: { progress: { level: "Automatic", rating: 784, plays_at: "Casual", won: 1, lost: 2, drawn: 0, games: [] } } });
+      if (tool !== "card_chess_poll") return new Promise(function () {});
+      return Promise.resolve({ structuredContent: { count: ${game.moves.length}, version_number: 3, status: ${JSON.stringify(game.status)}, result: ${JSON.stringify(game.result)}, now: Date.now(), claude_turn: null, moves: ${JSON.stringify(game.moves)}.slice(args.since_ply) } }); } };`, `${shownOn}
     function button(label) { return [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === label; })[0]; }
     function moments() { return [].slice.call(document.querySelectorAll(".cb-moments li")).map(function (li) { return { said: li.innerText.replace(/\\s+/g, " ").trim(), pieces: li.querySelectorAll(".cb-pc").length, arrows: [].slice.call(li.querySelectorAll(".cb-arrows g")).map(function (g) { return g.getAttribute("class") || "best"; }) }; }); }
     function play() { return document.querySelector(".cb-play").offsetHeight > 0; }
     var shown = Date.now();
-    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(reviewable())}, now: shown, review: ${JSON.stringify(review)}, progress: { level: "Casual", rating: 800 },
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, now: shown, review: ${JSON.stringify(review)}, progress: ${JSON.stringify(progress)},
       levels: [{ name: "Casual", rating: 900 }, { name: "Club", rating: 1400 }] } } });
     ${steps}`);
 
@@ -867,6 +869,48 @@ test("Review the game on the real card shows a board for the turning point and e
   assert.deepEqual([ran.moments, ran.play], [[`1. Move 4, mate in 1 Turning point, missed chance You played: pawn to d3 You missed: queen takes f7 ${AROUND} Your turn ${STEPS}`, `2. Move 5, 7.0 pawns lost Blunder You played: queen takes g6 Best: queen to f3 ${AROUND} Your turn ${STEPS}`], true]);
   assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn], [[true, "Casual", true, true], [false, false], [true, true]]);
   assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
+});
+
+test("Dashboard and Help open above a review on the real card with no large board, and the card, showing the review, doesn't ask Claude for it again", { skip: !BROWSER }, async () => {
+  const steps = `function seen(id) { var el = document.getElementById(id); return el.offsetHeight > 0; }
+    function look() { return [seen("cb-note") && text("cb-note").slice(0, 24), seen("cb-board"), moments().length]; }
+    var out = [look()]; button("Help").click(); out.push(look());
+    button("Dashboard").click();
+    when(function () { return /Rating 784/.test(text("cb-note") || "") && reports.length > 1; }, function () {
+      out.push(look()); document.querySelector("#cb-note .cb-note-head button").click(); out.push(look());
+      document.getElementById("cb-review-close") && document.getElementById("cb-review-close").click(); button("Review the game").click();
+      when(function () { return /Review the game was done/.test(reports[reports.length - 1]); }, function () { done({ out: out, told: reports[reports.length - 1] }); }); });`;
+  const [review, over] = await Promise.all([reviewCard([7], steps), reviewCard(undefined, steps)]);
+  assert.deepEqual(review.out, [[false, false, 1], ["How to play Close Drag a", false, 1], ["Your progress Close Rati", false, 1], [false, false, 1]]);
+  assert.match(review.told, /The game is over\. Position line: /);
+  assert.match(over.told, /The game is over\. If you haven't reviewed it, review it now without being asked/);
+});
+
+test("the real card's review never says a move that mates missed one: another checkmate says so, a slower mate is called slower, and neither is the turning point", { skip: !BROWSER }, async () => {
+  const start_fen = "7k/5ppp/8/8/8/8/5PPP/RR4K1 b - - 0 1", scored = (ply, uci, san, by, score, line) => ({ ply, uci, san, by, ...score, lines: line ? [{ uci: line, ...score }] : [] });
+  const opened = scored(1, "h8g8", "Kg8", "claude", { mate: 1 }, ["b1b8"]);
+  const other = { ...reviewable(), start_fen, status: "checkmate", result: "1-0", moves: [opened, scored(2, "a1a8", "Ra8#", "person", { score_cp: 100000 })] };
+  const slow = { ...reviewable(), start_fen, result: "1-0", moves: [opened, scored(2, "h2h3", "h3", "person", { mate: 3 }, ["f7f6"])] };
+  const steps = `var first = moments().map(function (m) { return [m.said.split(" 8 7 6")[0], m.arrows]; }); document.getElementById("cb-review-close").click(); button("Review the game").click();
+    when(function () { return text("cb-review"); }, function () { done({ first: first, own: text("cb-review") }); });`;
+  const [mated, slower] = await Promise.all([reviewCard([2], steps, { game: other }), reviewCard([2], steps, { game: slow })]);
+  assert.deepEqual(mated.first, [["1. Move 1 You played: rook to a8 It was checkmate.", ["played"]]]);
+  assert.deepEqual(slower.first, [["1. Move 1, a slower mate You played: pawn to h3 Best: rook to b8", ["best", "played"]]]);
+  for (const own of [mated.own, slower.own]) assert.match(own, /with 0 blunders and 0 missed chances\. You kept within half a pawn of my best move all game\.$/);
+});
+
+test("New game on a real card with no progress yet reads it first, so the level kept is filled in, and its box opens near the top of a long card", { skip: !BROWSER }, async () => {
+  const ran = await reviewCard(undefined, `document.body.style.minHeight = "4000px"; button("New game").click();
+    when(function () { return document.getElementById("cb-new").open; }, function () {
+      var seen = { level: document.getElementById("cb-new-level").value, top: document.getElementById("cb-new").getBoundingClientRect().top }; button("Start").click();
+      when(function () { return calls.length; }, function () { seen.sent = calls[0].level; done(seen); }); });`, { progress: null });
+  assert.deepEqual(ran, { level: "Automatic", top: 72, sent: "Automatic" });
+});
+
+test("Explain on the real card names each arrow by the colour it is drawn in", { skip: !BROWSER }, async () => {
+  const ran = await reviewCard(undefined, `document.querySelector(".cb-explain").click(); done({ note: text("cb-note"), arrows: [].slice.call(document.querySelectorAll("#cb-board .cb-arrows g, .cb-left .cb-arrows g")).map(function (g) { return g.getAttribute("class") || "best"; }).filter(function (c, i, all) { return all.indexOf(c) === i; }) });`);
+  assert.match(ran.note, /The green arrow is the best move; the dashed orange arrow, the move played\.$/);
+  assert.deepEqual(ran.arrows, ["best", "played"]);
 });
 
 test("the real card keeps its settings, Dashboard and Help in a menu that opens from its button, in a game and after one, and closes at a choice, a press outside or Escape", { skip: !BROWSER }, async () => {
