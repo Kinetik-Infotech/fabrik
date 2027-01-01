@@ -2,7 +2,7 @@
 
 # Updates, and running setup again
 
-<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look; update fails; can't update; is fabrik up to date; old plugin; address may belong to somebody else -->
+<!-- Also called: update fabrik; upgrade; new version; latest release; reinstall; run setup; brand; Beagle; change the look; update fails; can't update; newest release; old plugin; address may belong to somebody else -->
 
 
 fabrik updates on one approval. A new release reaches your computer as the fabrik plugin, usually when Claude starts. When you next open a Code session in your `fabrik` folder, Claude says what the update brings and asks whether to update. Approve it, and Claude brings your project up to the new release. It applies fabrik's database upgrades and deploys fabrik's hosted functions that changed, then tells you what's new.
