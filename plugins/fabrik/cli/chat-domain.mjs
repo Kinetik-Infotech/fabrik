@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 
 export const API = "https://api.cloudflare.com/client/v4";
 export const KEEP = "pages.dev";
-export const CHAT = { kept: "chat", sub: "chat", it: "the chat", one: "a chat", pages: "chat pages", command: "chat-page" };
-export const BOOKING = { kept: "booking", sub: "book", it: "the booking page", one: "a booking page", pages: "booking pages", command: "booking-page" };
+export const CHAT = { kept: "chat", sub: "chat", it: "the chat", one: "a chat", pages: "chat pages", command: "chat-page", project: ref => `fabrik-chat-${ref}` };
+export const BOOKING = { kept: "booking", sub: "book", it: "the booking page", one: "a booking page", pages: "booking pages", command: "booking-page", project: ref => `fabrik-booking-${ref}`, neverOn: CHAT, staysOnPages: true };
 export const choiceFile = (ref, home = homedir(), site = CHAT) => join(home, ".config", "fabrik", site.kept, `${ref}.json`);
 export const workerFolder = (ref, home = homedir(), site = CHAT) => join(home, ".config", "fabrik", site.kept, `${ref}-worker`);
 export const COMPATIBILITY_DATE = "2026-11-01";
@@ -192,12 +192,27 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
   }
   if (host === null) { keepChoice(ref, null, home, site); return `https://${pagesHost}`; }
 
+  const domainsOf = name => `/accounts/${enc(accountId)}/pages/projects/${enc(name)}/domains`;
+  if (site.neverOn) {
+    const other = site.neverOn;
+    const there = readChoice(ref, home, other) === host ? { ok: true } : await cf(`${domainsOf(other.project(ref))}/${enc(host)}`);
+    if (there.ok) throw new Error(`${host} is the address of your ${other.pages}. Choose another address with --domain, such as --domain ${site.sub}.${host.slice(host.indexOf(".") + 1)}.`);
+    if (!missing(there)) throw new DomainNotReady(`Cloudflare didn't say whether ${host} is on your ${other.pages}: ${said(there.errors)}`);
+  }
+
   const refused = why => { forgetChoice(ref, home, site); return new DomainNotReady(why); };
   const zone = zoneOf(host, zones);
-  const pages = `/accounts/${enc(accountId)}/pages/projects/${enc(project)}/domains`;
+  const pages = domainsOf(project);
   const onPages = `${pages}/${enc(host)}`;
   let got = await cf(onPages);
   if (!got.ok && !missing(got)) throw new DomainNotReady(`Cloudflare didn't say whether ${host} is on your ${site.pages}: ${said(got.errors)}`);
+  if (site.staysOnPages && got.ok && got.result?.status === "active") {
+    const known = readChoice(ref, home, site) === host;
+    keepChoice(ref, host, home, site);
+    say(`${host} is ready.`);
+    if (!known) say(turnstile(host, pagesHost, site));
+    return `https://${host}`;
+  }
 
   if (zone?.type === "full") {
     const released = got.ok;

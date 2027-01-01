@@ -825,12 +825,31 @@ try {
   check("booking-page refuses the chat's address, leaves the chat on it, and gives the pages at pages.dev",
     takenBooking === "https://fabrik-booking-qrstuvwxyzabcdefghij.pages.dev" && workerDomains.get("chat.joinery.example")?.service === worker
       && bookingSaid.some((l) => l.startsWith(`chat.joinery.example is already the address of the Worker ${worker} on Cloudflare. Choose another address with --domain.`)), { takenBooking, bookingSaid });
+  const ownChat = await putUpBooking("chat.joinery.example");
+  check("booking-page refuses this fabrik's own chat address before it asks Cloudflare about it, and keeps the booking address it had",
+    ownChat === "stopped: chat.joinery.example is the address of your chat pages. Choose another address with --domain, such as --domain book.joinery.example."
+      && await keptBooking() === "book.joinery.example" && bookedAt.size === 0 && !cfCalls.some((c) => !c.startsWith("GET")), { ownChat, cfCalls });
+  customDomains.set("talk.joinery.example", { project: worker, asked: 3 });
+  dnsRecords.add("talk.joinery.example");
+  const pagesChat = await putUpBooking("talk.joinery.example");
+  check("booking-page refuses an address the chat's Pages project has that this computer doesn't know of, and never asks for its DNS record to be deleted",
+    pagesChat.startsWith("stopped: talk.joinery.example is the address of your chat pages.") && customDomains.get("talk.joinery.example")?.project === worker
+      && !bookingSaid.some((l) => l.includes("Delete the record")) && !cfCalls.some((c) => !c.startsWith("GET")), { pagesChat, bookingSaid, cfCalls });
   customDomains.set("visits.joinery.example", { project: bookingWorker, asked: 3 });
   dnsRecords.add("visits.joinery.example");
   const byHand = await putUpBooking("visits.joinery.example");
-  check("an address added to the Pages project by hand stays up there when its DNS record is in the way, and each page's address is saved at it",
-    byHand === "https://visits.joinery.example" && customDomains.get("visits.joinery.example")?.project === bookingWorker && bookedAt.get("intro-call") === "https://visits.joinery.example/intro-call/"
-      && bookingSaid.some((l) => l.includes("so the booking page stays up there.")), { byHand, bookingSaid });
+  const byHandCalls = [...cfCalls], byHandSaid = [...bookingSaid], byHandAt = bookedAt.get("intro-call");
+  const byHandAgain = await putUpBooking();
+  check("an active address added to the Pages project by hand is never taken off it, each page's address is saved at it, and its host is named for Turnstile on the first run alone",
+    byHand === "https://visits.joinery.example" && byHandAgain === byHand && customDomains.get("visits.joinery.example")?.project === bookingWorker
+      && byHandAt === "https://visits.joinery.example/intro-call/" && bookedAt.get("intro-call") === byHandAt
+      && ![...byHandCalls, ...cfCalls].some((c) => !c.startsWith("GET")) && byHandSaid.filter((l) => l.includes("Turnstile")).length === 1
+      && !bookingSaid.some((l) => l.includes("Turnstile")), { byHand, byHandAgain, byHandCalls, byHandSaid, cfCalls, bookingSaid });
+  customDomains.set("visits.joinery.example", { project: bookingWorker, asked: 0 });
+  const notActive = await putUpBooking("visits.joinery.example");
+  check("an address on the Pages project that isn't active yet goes back there when its DNS record is in the way",
+    notActive === "https://visits.joinery.example" && customDomains.get("visits.joinery.example")?.project === bookingWorker && bookedAt.get("intro-call") === "https://visits.joinery.example/intro-call/"
+      && bookingSaid.some((l) => l.includes("so the booking page stays up there.")), { notActive, bookingSaid });
   const plainBooking = await putUpBooking("pages.dev");
   check("booking-page --domain pages.dev keeps the pages.dev address and names its host for Turnstile",
     plainBooking === `https://${bookingWorker}.pages.dev` && await keptBooking() === null

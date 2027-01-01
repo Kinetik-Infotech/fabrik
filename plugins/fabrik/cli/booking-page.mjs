@@ -11,7 +11,7 @@ import { publishPage, WRANGLER } from "./sign-in-page.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SOURCE = resolve(HERE, "..", "booking");
 export const bookingFolder = (ref, home = homedir()) => join(home, ".config", "fabrik", "booking", ref);
-export const bookingProject = ref => `fabrik-booking-${ref}`;
+export const bookingProject = BOOKING.project;
 
 const SLUG = /^[a-z0-9-]{1,40}$/;
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
