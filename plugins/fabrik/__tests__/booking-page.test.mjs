@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import vm from "node:vm";
 import { bookingFolder, bookingPage, buildBookingPages } from "../cli/booking-page.mjs";
 import { bookingPageCommand } from "../cli/fabrik.mjs";
 
@@ -66,4 +67,53 @@ test("the introduction and the title run the full width of the page", t => {
 test("--domain needs a value, and --build-only takes none", async () => {
   assert.match((await bookingPageCommand(["--domain"])).problem, /--domain needs a value/);
   assert.match((await bookingPageCommand(["--domain", "book.example.com", "--build-only"])).problem, /puts nothing up, so it takes no --domain/);
+});
+
+const SCRIPT = readFileSync(new URL("../booking/booking.js", import.meta.url), "utf8");
+const START = "2027-02-01T10:00:00.000Z";
+const settle = () => new Promise(r => setTimeout(r, 5));
+
+async function bookOnPage(answer, zone = "Asia/Tokyo") {
+  const parts = {}, posted = [], made = { file: null };
+  const element = () => ({ listeners: {}, style: {}, attributes: {}, children: [], hidden: false, textContent: "",
+    addEventListener(name, work) { this.listeners[name] = work; }, setAttribute(name, value) { this.attributes[name] = value; },
+    appendChild(child) { this.children.push(child); }, focus() {} });
+  const at = id => parts[id] ??= element();
+  at("form").elements = Object.fromEntries(["name", "email", "note", "company"].map(k => [k, { value: "" }]));
+  Object.assign(at("form").elements, { name: { value: "Ada" }, email: { value: " ada@customer.example " }, note: { value: "Hello" } });
+  const window = { turnstile: { render: () => 1, getResponse: () => "token", reset() {} } };
+  const DateTimeFormat = () => ({ resolvedOptions: () => ({ timeZone: zone }) });
+  vm.runInNewContext(SCRIPT, { window, Intl: { DateTimeFormat }, TextEncoder, Blob, setTimeout, crypto: { randomUUID: () => "11111111-2222-4333-8444-555555555555" },
+    URL: { createObjectURL: blob => { made.file = blob; return "blob:x"; } },
+    document: { currentScript: { getAttribute: name => name === "data-page" ? "tasting" : ADDRESS }, getElementById: at, createElement: element, head: element() },
+    fetch: async (url, options) => {
+      if (options) posted.push(JSON.parse(options.body));
+      const body = options ? { booked: true, title: "Cake tasting", location: null, start: START, end: "2027-02-01T11:00:00.000Z", ...answer }
+        : { title: "Cake tasting", minutes: 60, sitekey: "x", slots: [START] };
+      return { ok: true, status: 200, json: async () => body };
+    } });
+  await settle();
+  at("times").children.at(-1).listeners.click();
+  at("form").listeners.submit({ preventDefault() {} });
+  await settle();
+  return { posted, done: at("done-when").textContent, file: await made.file.text() };
+}
+
+test("the page sends the visitor's zone with the booking", async () => {
+  const { posted } = await bookOnPage({ uid: "one@fabrik", emailed: true });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].zone, "Asia/Tokyo");
+  assert.equal(posted[0].email, " ada@customer.example ");
+});
+
+test("the page says a confirmation is on its way only when one is", async () => {
+  assert.match((await bookOnPage({ uid: "one@fabrik", emailed: true })).done, /Asia\/Tokyo time\. A confirmation is on its way to ada@customer\.example\.$/);
+  assert.match((await bookOnPage({ uid: "one@fabrik", emailed: false })).done, /Asia\/Tokyo time\.$/);
+});
+
+test("the calendar file has the uid of the event in fabrik, and one of its own when the answer gives none", async () => {
+  const { file } = await bookOnPage({ uid: "one@fabrik", emailed: true });
+  assert.match(file, /\r\nUID:one@fabrik\r\n/);
+  assert.match(file, /\r\nDTSTART:20270201T100000Z\r\nDTEND:20270201T110000Z\r\nSUMMARY:Cake tasting\r\n/);
+  assert.match((await bookOnPage({})).file, /\r\nUID:11111111-2222-4333-8444-555555555555@fabrik\r\n/);
 });

@@ -85,8 +85,15 @@ The page needs two Turnstile keys, the same ones the website chat uses. [Website
 Visitors see your open times only. They never see your events. You choose the days and hours, how long a booking lasts and the gap around each event. You also choose how much notice you need, and how far ahead people can book.
 
 - The page checks only the calendars you name, as fabrik holds them. An event you add in another app closes its time only once fabrik has copied it. Add that calendar's feed so fabrik keeps it current.
-- fabrik doesn't email the visitor. The page confirms the time, and gives them a file to add it to their own calendar.
+- The page confirms the time, and gives the visitor a file to add it to their own calendar. It sends no email until you turn confirmations on.
 - A visitor can't change or cancel a booking on the page. They contact you, and you ask Claude to move or cancel the event.
 - Your business keeps the name, email address and note each visitor gives, so your website's privacy notice should say so.
+
+To have fabrik email each visitor, ask Claude to send booking confirmations, and name the mailbox to send from. That mailbox needs sending set up, as [Email](10-email.md) explains. You can also give Claude the link to your video call. fabrik then sends two emails for each booking, straight after it is made:
+
+- The visitor gets the time in their own time zone, the place, the video link and a calendar invitation. Only this email gives the link, never the page.
+- Your mailbox gets the visitor's name, email address, note and time.
+
+You approve this once, for the page. fabrik then emails anyone who books, without asking you about each one. The visitor's email never repeats the name or note they typed. When an email doesn't go, the booking stays in your calendar and fabrik adds a task for you. fabrik sends nothing when you move or cancel a booking, so ask Claude to draft that email.
 
 To stop taking bookings, ask Claude to turn the page off. Bookings already made stay in your calendar.
