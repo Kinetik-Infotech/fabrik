@@ -20,6 +20,7 @@ export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0
 export const LOWEST_RATING = 400, HIGHEST_RATING = 3190;
 export const GOOD_ANSWER_CP = 50;
 const NEWEST_READ = 10;
+const REVIEW_MOST = 12;
 const SAVE_TRIES = 8;
 const ANOTHER_SAVE = /stale|changed by another save/i;
 const afterAnotherSave = () => new Promise((r) => setTimeout(r, 40 + Math.random() * 200));
@@ -716,7 +717,6 @@ const boardSaid = (s: ChessState) => {
   return `The board now: white has ${b.white.join(", ")}; black has ${b.black.join(", ")}. Taken from white: ${b.taken_from_white.join(", ") || "nothing"}. Taken from black: ${b.taken_from_black.join(", ") || "nothing"}.${b.last_move ? ` The last move: ${b.last_move}.` : ""}`;
 };
 
-const REVIEW_MOST = 12;
 const showChess = tool({
   name: "show_chess",
   description: SKILL + "Show the chess card, where the person plays chess against you, Claude, at their level. A chess engine on the card, " +
@@ -726,7 +726,7 @@ const showChess = tool({
     "The person plays white unless colour says otherwise. A new game has a chess clock of 15 minutes each, plus 10 seconds a move. " +
     "minutes and increment_s set another, and minutes 0 plays untimed. training true gives a training game: no clock, you coach the person as they play, " +
     "and it doesn't count towards their rating. draft true gives a training game in draft mode: each move the person makes is a draft, which the card ranks and you explain, and it is played once they confirm it. " +
-    "review with game_id shows a finished game's review in place of the board: a small board for each move your review talks about, with the move played and the best one drawn on it. " +
+    "review with game_id shows a finished game's review in place of the board: a small board for each move your review talks about, with the move played and the best one drawn on it, and the best line to step through. Use it for every review, without being asked. " +
     "A side whose time runs out loses. Games are kept in the person's private scope. Say in one line what the card shows, then wait for the person's move or question.",
   input: z.object({
     level: z.enum(LEVEL_CHOICES).optional().describe("The person's level, when they name one: kept for later games too, as chess_progress keeps it."),
@@ -752,7 +752,7 @@ const showChess = tool({
       const last = g.chess.moves.length, plies = [...new Set(a.review)], wrong = plies.filter((ply) => ply > last);
       if (wrong.length) return refused(`The game has ${last} moves, so it has no ply ${wrong.join(" or ")}. Read each move's ply with chess_game.`);
       const said = plies.map((ply) => `${Math.ceil(ply / 2)}, ${isClaudes(g.chess.moves[ply - 1]) ? "your" : "their"} ${spokenMove(g.chess.moves[ply - 1].san)}`).join("; ");
-      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", with the move played in grey and the best move in green: move ${said}. Write your review below it, in the same order, naming each move by its number.`, undefined, plies);
+      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", with the move played as a dashed orange arrow and the best move as a green one. The person can step through the best line on each board. The moves: ${said}. Write your review below it, in the same order, naming each move by its number.`, undefined, plies);
     }
     try {
       let progress: Progress | undefined;
@@ -894,6 +894,20 @@ async function movesAfter(ctx: Ctx, id: string, after: number, seconds: number, 
     await new Promise((r) => setTimeout(r, WAIT_READ_MS));
   }
 }
+export function reviewPlies(s: ChessState): number[] {
+  const you: "w" | "b" = s.person_colour === "white" ? "w" : "b";
+  const drops = s.moves.flatMap((m, i) => {
+    const best = s.moves[i - 1]?.lines?.[0];
+    return isClaudes(m) || !best || !scored(m) ? [] : [{ ply: m.ply, mark: m.mark, drop: cpFor(best, you) - cpFor(m, you) }];
+  }).sort((a, b) => b.drop - a.drop);
+  return drops.filter((x, i) => x.mark || (i === 0 && x.drop >= GOOD_ANSWER_CP)).slice(0, REVIEW_MOST).map((x) => x.ply).sort((a, b) => a - b);
+}
+function reviewAct(s: ChessState): string {
+  const plies = s.kind === "game" ? reviewPlies(s) : [];
+  return "Say how the game ended. Then review it at once, without being asked. " + (plies.length
+    ? `Call show_chess with this game_id and review [${plies.join(", ")}], the moves that cost the person most. Add the ply of any other move your review talks about. The card shows the board at each. Write the review below it, as the chess skill's section 8 says.`
+    : "No move of theirs cost much: say so, and give one thing to practise.");
+}
 export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: Draft | null) {
   const fresh = s.moves.slice(Math.min(after, s.moves.length)), offer = offerStands(s), thinking = thinkLeft(s, now);
   const say = fresh.map((m) => isClaudes(m) ? `I played ${spokenMove(m.san)}.` : `You played ${spokenMove(m.san)}.`);
@@ -901,7 +915,7 @@ export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: D
   const drafted = draft?.graded && !finished(s) ? draftView(draft, s) : null;
   if (drafted) say.push(`You drafted ${drafted.move}, and haven't played it.`);
   const replied = isClaudes(fresh[fresh.length - 1]), coaching = replied || offer ? coachingOf(s) : null;
-  const moved = finished(s) ? "Say how the game ended, and offer to review it."
+  const moved = finished(s) ? reviewAct(s)
     : offer ? OFFER_ACT
     : s.training && replied ? !coaching ? OPEN_ACT : s.draft ? CONFIRMED_ACT : COACH_ACT
     : fresh.length ? "Say the moves aloud, yours in the first person."

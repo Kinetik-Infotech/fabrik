@@ -796,9 +796,18 @@ try {
   const reviewShown = await call("show_chess", { game_id: lowId, review: [2, 1, 2] });
   const reviewsRefused = [await call("show_chess", { review: [1] }), await call("show_chess", { game_id: lowId, review: [3] }), await call("show_chess", { game_id: countedGame?.game_id, review: [1] })];
   check("show_chess with review opens a finished game with the plies to show, once each in the order given; with no game, a ply past the end or a game in play it is refused",
-    JSON.stringify(reviewShown._meta?.card_data?.review) === "[2,1]" && reviewShown._meta.card_data.game_id === lowId && /move 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
+    JSON.stringify(reviewShown._meta?.card_data?.review) === "[2,1]" && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
       && reviewsRefused.every((r) => r.isError === true) && /Give game_id with review/.test(textOf(reviewsRefused[0])) && /has 2 moves, so it has no ply 3/.test(textOf(reviewsRefused[1])) && /Only a finished game's review/.test(textOf(reviewsRefused[2])),
     { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
+  const endedTold = v(await call("chess_wait", { game_id: lowId, after_ply: 0, seconds: 1 }));
+  const { reviewPlies } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  const scoredMove = (ply: number, score_cp: number, best: number, mark?: string) => ({ ply, uci: "a2a3", san: "a3", by: ply % 2 ? "person" : "claude", score_cp, lines: [{ uci: ["a7a6"], score_cp: best }], ...(mark ? { mark } : {}) });
+  const costly = [scoredMove(1, 20, 20), scoredMove(2, 20, 20), scoredMove(3, -280, 20, "mistake"), scoredMove(4, 20, 400), scoredMove(5, 300, 20, "missed"), scoredMove(6, 20, 20), scoredMove(7, 10, 20)];
+  const plain = [scoredMove(1, 20, 20), scoredMove(2, 20, 200), scoredMove(3, 60, 20)];
+  check("chess_wait on a finished game says to review it at once, unasked; the plies it gives are the person's marked moves, or the one that cost most, in the game's order",
+    /^Say how the game ended\. Then review it at once, without being asked\./.test(endedTold?.act ?? "") && !/offer to review/.test(endedTold.act)
+      && JSON.stringify(reviewPlies({ person_colour: "white", moves: costly })) === "[3,5]" && JSON.stringify(reviewPlies({ person_colour: "white", moves: plain })) === "[3]" && reviewPlies({ person_colour: "white", moves: plain.slice(0, 2) }).length === 0,
+    { act: endedTold?.act, costly: reviewPlies({ person_colour: "white", moves: costly }), plain: reviewPlies({ person_colour: "white", moves: plain }) });
   const fromReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown, review: true }, ranOut));
   const otherReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown - 1, review: true }, ranOut));
   check("a review card opened again goes on to the game started from it, and stays on its review when another card started the game",

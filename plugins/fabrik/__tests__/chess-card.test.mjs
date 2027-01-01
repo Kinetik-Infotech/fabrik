@@ -358,7 +358,7 @@ function pressed(steps, { newMs = 800, saveMs = 0, game = inPlay() } = {}) {
     function button(label) { return [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === label; })[0]; }
     function text(id) { var el = document.getElementById(id); return el ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
     function seen(label) { var b = button(label); return { busy: !!b && b.disabled && b.classList.contains("is-busy"), armed: !!b && b.classList.contains("is-armed"), state: text("cb-state"), said: text("fk-said"),
-      note: (text("cb-note") || "").slice(0, 60), calls: calls.slice(), asks: asks.slice(), told: (reports[reports.length - 1] || "").slice(0, 120) }; }
+      menu: document.getElementById("fk-acts").offsetHeight > 0, note: (text("cb-note") || "").slice(0, 60), calls: calls.slice(), asks: asks.slice(), told: (reports[reports.length - 1] || "").slice(0, 120) }; }
     setTimeout(function () {
       heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: ${JSON.stringify(game ? { game_id: "g1", version_number: 3, game, progress } : {})} } });
       ${JSON.stringify(steps)}.forEach(function (step) {
@@ -383,6 +383,7 @@ test("New game on the real card asks for the settings first, starts at Start, sh
 
 test("Dashboard and Help draw on the real card, Resign turns red and ends the game at its second press, and none of them sends to the chat", { skip: !BROWSER }, () => {
   const [reading, progress, help, armed, resigned] = pressed([["Dashboard", 50], ["Dashboard", 600], ["Help", 50], ["Resign", 50], ["Resign", 100, "Review the game"]]);
+  assert.deepEqual([reading.menu, resigned.menu], [false, false], "the menu is shut in a game and once it ends");
   assert.deepEqual([reading.busy, reading.note, reading.calls], [true, "Your progress Close Reading your progress…", ["card_chess_progress"]]);
   assert.deepEqual([progress.busy, progress.note], [false, "Your progress Close Rating 784 Automatic: your next game is "]);
   assert.match(progress.told, /^On the chess card, Dashboard was done: The card shows the person's chess progress: rating 784/);
@@ -822,6 +823,7 @@ const reviewable = () => ({ kind: "game", status: "resigned", result: "0-1", per
   ["e2e4", "e4", 30, ["e7e5"]], ["e7e5", "e5", 30, ["g1f3"]], ["f1c4", "Bc4", 10, ["g8f6"]], ["b8c6", "Nc6", 20, ["g1f3"]], ["d1h5", "Qh5", -20, ["g7g6"]], ["g8f6", "Nf6", null, ["h5f7"]],
   ["d2d3", "d3", -500, ["f6h5"], "missed"], ["g7g6", "g6", 0, ["h5f3"]], ["h5g6", "Qxg6", -700, ["h7g6"], "blunder"], ["f7g6", "fxg6", -700, ["g1f3"]],
 ].map(([uci, san, cp, line, mark], i) => { const score = cp === null ? { mate: 1 } : { score_cp: cp }; return { ply: i + 1, uci, san, by: i % 2 ? "claude" : "person", ...score, lines: [{ uci: line, ...score }], ...(mark ? { mark } : {}) }; }) });
+const AROUND = "8 7 6 5 4 3 2 1 a b c d e f g h", STEPS = "Back Next move Start again";
 const reviewCard = (review, steps) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
     call: function (tool, args) { if (tool === "card_chess_new") calls.push(args); if (tool !== "card_chess_poll") return new Promise(function () {});
       return Promise.resolve({ structuredContent: { count: 10, version_number: 3, status: "resigned", result: "0-1", now: Date.now(), claude_turn: null, moves: ${JSON.stringify(reviewable().moves)}.slice(args.since_ply) } }); } };`, `${shownOn}
@@ -833,17 +835,21 @@ const reviewCard = (review, steps) => playedBy(`var heard = {}, reports = [], ca
       levels: [{ name: "Casual", rating: 900 }, { name: "Club", rating: 1400 }] } } });
     ${steps}`);
 
-test("a review on the real card shows a board for each move it is given, in order, and a press shows that position on the large board", { skip: !BROWSER }, async () => {
+test("a review on the real card shows a board for each move it is given, in order, and steps through the best line with the move bordered", { skip: !BROWSER }, async () => {
   const ran = await reviewCard([9, 6, 7], `var first = { moments: moments(), play: play() };
-    document.querySelectorAll(".cb-mini")[2].click();
-    done({ first: first, play: play(), note: text("cb-note"), left: moments().length, board: document.querySelector('[data-sq="h5"]').getAttribute("aria-label") });`);
+    var li = document.querySelectorAll(".cb-moments li")[2], acts = li.querySelectorAll(".cb-steps button"), off = function () { return [].slice.call(acts).map(function (b) { return b.disabled; }); };
+    function look() { return { said: li.querySelector(".cb-said").textContent, off: off(), arrows: moments()[2].arrows, squares: [].slice.call(li.querySelectorAll(".cb-mini i.from, .cb-mini i.to")).map(function (i) { return [i.className.trim(), [].indexOf.call(i.parentNode.querySelectorAll("i"), i), getComputedStyle(i).boxShadow !== "none"]; }) }; }
+    acts[1].click(); var next = look(); acts[2].click(); var again = look();
+    document.getElementById("cb-review-close").click();
+    done({ first: first, next: next, again: again, play: play(), left: moments().length });`);
   assert.deepEqual(ran.first, { play: false, moments: [
-    { said: "Move 5 Blunder You played queen takes g6. Queen to f3 was 7.0 pawns better.", pieces: 32, arrows: ["best", "played"] },
-    { said: "Move 3 I played knight to f6. Pawn to g6 stopped a forced mate.", pieces: 32, arrows: ["best", "played"] },
-    { said: "Move 4 Missed chance You played pawn to d3. Queen takes f7 was mate in 1.", pieces: 32, arrows: ["best", "played"] },
+    { said: `1. Move 5, 7.0 pawns lost Blunder You played: queen takes g6 Best: queen to f3 ${AROUND} Your turn ${STEPS}`, pieces: 32, arrows: ["best", "played"] },
+    { said: `2. Move 3, allowed a forced mate I played: knight to f6 Best: pawn to g6 ${AROUND} My turn ${STEPS}`, pieces: 32, arrows: ["best", "played"] },
+    { said: `3. Move 4, mate in 1 Missed chance You played: pawn to d3 You missed: queen takes f7 ${AROUND} Your turn ${STEPS}`, pieces: 32, arrows: ["best", "played"] },
   ] });
-  assert.deepEqual([ran.play, ran.left, ran.board], [true, 3, "h5 white q"]);
-  assert.match(ran.note, /^Move 4 Back to the game Move 4: You played pawn to d3, a missed chance\./);
+  assert.deepEqual(ran.next, { said: "You: queen takes f7, checkmate", off: [false, true, false], arrows: [], squares: [["to", 13, true], ["from", 31, true]] });
+  assert.deepEqual(ran.again, { said: "Your turn", off: [true, false, true], arrows: ["best", "played"], squares: [] });
+  assert.deepEqual([ran.play, ran.left], [true, 0]);
 });
 
 test("Review the game on the real card shows a board for the turning point and each marked move, and New game is filled in from the last game", { skip: !BROWSER }, async () => {
@@ -858,9 +864,21 @@ test("Review the game on the real card shows a board for the turning point and e
       level.value = "Club"; button("Start").click();
       when(function () { return calls.length; }, function () { seen.sent = Object.assign({}, calls[0], { shown_at: calls[0].shown_at === shown }); done(seen); });
     });`);
-  assert.deepEqual([ran.moments, ran.play], [["Move 4 Turning point, missed chance You played pawn to d3. Queen takes f7 was mate in 1.", "Move 5 Blunder You played queen takes g6. Queen to f3 was 7.0 pawns better."], true]);
+  assert.deepEqual([ran.moments, ran.play], [[`1. Move 4, mate in 1 Turning point, missed chance You played: pawn to d3 You missed: queen takes f7 ${AROUND} Your turn ${STEPS}`, `2. Move 5, 7.0 pawns lost Blunder You played: queen takes g6 Best: queen to f3 ${AROUND} Your turn ${STEPS}`], true]);
   assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn], [[true, "Casual", true, true], [false, false], [true, true]]);
   assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
+});
+
+test("the real card keeps its settings, Dashboard and Help in a menu that opens from its button, in a game and after one, and closes at a choice, a press outside or Escape", { skip: !BROWSER }, async () => {
+  const steps = `var menu = document.getElementById("fk-acts"), burger = document.getElementById("cb-burger"), out = [];
+    function see() { out.push([menu.offsetHeight > 0, burger.getAttribute("aria-expanded")]); }
+    var labels = [].slice.call(menu.querySelectorAll("button")).map(function (b) { return b.textContent.trim(); }), icons = [].slice.call(menu.querySelectorAll("button")).every(function (b) { return b.querySelector("svg"); });
+    see(); burger.click(); see(); button("Help").click(); see();
+    burger.click(); document.getElementById("cb-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); see();
+    burger.click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); see();
+    done({ labels: labels, icons: icons, out: out, focused: document.activeElement === burger });`;
+  const over = await reviewCard(undefined, steps), shut = [false, "false"];
+  assert.deepEqual(over, { labels: ["Review the game", "New game", "Training", "Draft", "Hide the score", "Dashboard", "Help"], icons: true, out: [shut, [true, "true"], shut, shut, shut], focused: true });
 });
 
 test("the material a better move keeps is counted where the first exchange ends, not where the engine's line stops", () => {

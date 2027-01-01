@@ -39,8 +39,8 @@
 .cb-arrows line { stroke: var(--cb-point); stroke-width: .22; stroke-linecap: round; }
 .cb-arrows path { fill: var(--cb-point); }
 .cb-arrows g { opacity: .9; }
-.cb-arrows g.played line { stroke: var(--muted); }
-.cb-arrows g.played path { fill: var(--muted); }
+.cb-arrows g.played line { stroke: light-dark(#C8562B, #F08A5D); stroke-dasharray: .28 .16; stroke-linecap: butt; }
+.cb-arrows g.played path { fill: light-dark(#C8562B, #F08A5D); }
 .cb-arrows g { animation: cb-arrow-in 300ms ease-out both; }
 @keyframes cb-arrow-in { from { opacity: 0; } to { opacity: .9; } }
 @keyframes cb-point-in { 0% { opacity: 0; transform: scale(.6); } 100% { opacity: 1; transform: scale(1); } }
@@ -92,19 +92,39 @@
 .cb-pc [stroke="#000"], .cb-pc [style*="stroke:#000000"] { stroke: var(--cb-k) !important; }
 .cb-pc [stroke="#fff"], .cb-pc [style*="stroke:#ffffff"] { stroke: var(--cb-w) !important; }
 .cb-side { display: grid; gap: 10px; }
-.cb-mini { --cb-move: light-dark(#E3A82B, #F0BE4C); --cb-point: light-dark(#1F9D6B, #45D19A); position: relative; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr));
-  width: 100%; aspect-ratio: 1; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--cb-light); cursor: pointer; }
-.cb-mini:hover, .cb-mini[aria-current="true"] { box-shadow: 0 0 0 2px var(--cb-point); }
+.cb-shot { --cb-point: light-dark(#1F9D6B, #45D19A); display: grid; grid-template: "l b" auto ". f" 18px / 16px minmax(0, 1fr); }
+.cb-mini { --cb-move: light-dark(#E3A82B, #F0BE4C); grid-area: b; position: relative; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr));
+  aspect-ratio: 1; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--cb-light); }
+.cb-mini i.from { box-shadow: inset 0 0 0 2px var(--cb-move); }
+.cb-mini i.to { background: color-mix(in srgb, var(--cb-move) 22%, var(--cb-light)); box-shadow: inset 0 0 0 2px var(--cb-move); }
+.cb-mini i.dark.to { background: color-mix(in srgb, var(--cb-move) 22%, var(--cb-dark)); }
 .cb-mini i { display: grid; place-items: center; min-width: 0; min-height: 0; }
 .cb-mini i.dark { background: var(--cb-dark); }
-.cb-mini .cb-pc { cursor: pointer; }
+.cb-mini .cb-pc { cursor: default; }
 .cb-mini .cb-arrows { z-index: 2; }
 .cb-mini .cb-arrows g { animation: none; }
 .cb-review { display: grid; gap: 10px; }
 .cb-review[hidden] { display: none; }
 .cb-review p { margin: 0; }
-.cb-moments { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 18px 14px; }
-.cb-moments li { display: grid; align-content: start; gap: 8px; font-size: 14px; line-height: 1.45; }
+.cb-moments { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px; }
+.cb-moments li { display: grid; align-content: start; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius, 8px); font-size: 14px; line-height: 1.45; }
+.cb-moments h4 { margin: 0; font: 600 16px/1.3 var(--fk-heading-font); }
+.cb-moments .cb-mark { margin-left: 0; }
+.cb-moments .cb-said { min-height: 1.45em; color: var(--muted); }
+.cb-steps { display: grid; grid-template-columns: repeat(3, auto); gap: 6px; }
+.cb-steps .fk-btn { padding: 0 6px; white-space: nowrap; }
+.cb-key { display: flex; gap: 18px; font-size: 14px; }
+.cb-key span { display: inline-flex; align-items: center; gap: 8px; }
+.cb-key span::before { content: ""; width: 26px; border-top: 4px solid light-dark(#1F9D6B, #45D19A); }
+.cb-key .played::before { border-top: 4px dashed light-dark(#C8562B, #F08A5D); }
+.cb > .fk-head { padding-right: 52px; }
+.cb-burger { position: absolute; right: 0; top: 8px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--fg); cursor: pointer; }
+.cb-burger:hover, .cb-burger[aria-expanded="true"] { background: var(--soft); }
+.cb-burger svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.cb > .cb-menu { position: absolute; top: 72px; right: 24px; z-index: 30; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 220px; margin: 6px 0 0; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+.cb > .cb-menu[hidden] { display: none; }
+.cb-menu .fk-btn, .cb-menu .fk-btn.main { justify-content: flex-start; gap: 12px; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--fg); font-size: 15px; font-weight: 500; }
+.cb-menu .fk-btn:hover, .cb-menu .fk-btn:focus-visible { background: var(--soft); opacity: 1; }
 .cb.reviewing .cb-play { display: none; }
 .cb-new { box-sizing: border-box; width: min(340px, calc(100% - 32px)); padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: light-dark(#FFFFFF, #2B2B2E); color: var(--fg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
 .cb-new::backdrop { background: rgba(0, 0, 0, .35); }
@@ -138,7 +158,6 @@
   .cb-acts .fk-btn .fk-ic.small { width: 24px; height: 24px; }
 }
 .cb-acts:empty { display: none; }
-.cb-more[aria-expanded="true"] { background: color-mix(in srgb, var(--cb-pick, currentColor) 12%, transparent); }
 .cb-state { margin: 0; font: 600 17px/1.3 var(--fk-heading-font); }
 .cb-question { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
 .cb-note { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius, 8px); font-size: 14px; line-height: 1.45; }
@@ -187,7 +206,8 @@
 @media (prefers-reduced-motion: reduce) { .cb-clock.low.run { animation: none; } }
 </style>
 <section class="fk wide cb" id="cb">
-  <div class="fk-head"><h2 id="cb-title">Chess</h2></div>
+  <div class="fk-head"><h2 id="cb-title">Chess</h2><button type="button" class="cb-burger" id="cb-burger" title="Menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false" aria-controls="fk-acts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7H20M4 12H20M4 17H20"/></svg></button></div>
+  <div class="fk-acts cb-menu" id="fk-acts" hidden></div>
   <p class="fk-sub" id="cb-sub">A game against Claude.</p>
   <div class="cb-levels" id="cb-levels" role="menu" hidden></div>
   <div class="fk-stack" id="fk-body">
@@ -226,7 +246,6 @@
     <div class="cb-review" id="cb-review" hidden></div>
     <div class="cb-acts" id="cb-acts"></div>
   </div>
-  <div class="fk-acts" id="fk-acts"></div>
   <p class="fk-said" id="fk-said" aria-live="polite"></p>
   <dialog class="cb-new" id="cb-new" aria-labelledby="cb-new-title">
     <h3 id="cb-new-title">New game</h3>
@@ -603,7 +622,7 @@ function told() {
   var side = { w: [], b: [] };
   board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) side[p.color].push(PIECE_NAMES[p.type] + " " + p.square); }); });
   return ["The board now, after " + counted(S.moves.length, "move") + ". White: " + side.w.join(", ") + ". Black: " + side.b.join(", ") + ". Taken from White: " + named(lostBy("w")) + ". Taken from Black: " + named(lostBy("b")) + ".",
-    over() ? "The game is over." : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
+    over() ? "The game is over." + (S.kind === "game" ? " If you haven't reviewed it, review it now without being asked: read it with chess_game, then call show_chess with review." : "") : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
     "Position line: " + positionLine()].join(" ");
 }
 function notify(action, done, said, ids) { return reported(action, done, said + (S.kind === "game" ? " " + told() : ""), Object.assign({ game_id: GAME }, ids)); }
@@ -844,7 +863,7 @@ function draftMode(b) {
   var on = !S.draft;
   return claimed().then(function () { return keepDraft({ on: on }); }).then(function () {
     if (!on) DRAFT = null;
-    $("fk-acts").hidden = true;
+    openMenu(false);
     tell(on ? "Draft mode is on." : "Draft mode is off.");
     buttons();
     notify(b.textContent.trim(), true, on ? "Draft mode is on: each move the person makes is a draft, which the card ranks, until they confirm it." : "Draft mode is off: moves are played as they are made.");
@@ -1230,7 +1249,6 @@ function explainMove(ply) {
   var arrows = [{ uci: m.uci, cls: "played" }];
   if (best && best.uci[0] !== m.uci) arrows.unshift({ uci: best.uci[0] });
   VIEW = { board: b, arrows: arrows };
-  $("cb").classList.remove("reviewing");
   drawBoard();
   note("Move " + Math.ceil(ply / 2), "<p>" + esc(text) + "</p>" + (arrows.length > 1 ? "<p>The green arrow is the best move; the grey arrow, the move played.</p>" : ""));
   notify("Explain a move", true, text, { ply: ply });
@@ -1252,49 +1270,63 @@ function strayed() {
   });
   return out;
 }
-function miniBoard(b, arrows) {
-  var flip = S.person_colour === "black", html = "";
-  for (var r = 0; r < 8; r++) for (var f = 0; f < 8; f++) {
-    var rank = flip ? r + 1 : 8 - r, file = flip ? 7 - f : f, p = b.get(FILES[file] + rank);
-    html += "<i" + ((file + rank) % 2 === 1 ? ' class="dark"' : "") + ">" + (p ? '<span class="cb-pc">' + (PIECES[p.color + p.type.toUpperCase()] || "") + "</span>" : "") + "</i>";
+function miniBoard(b, arrows, last) {
+  var flip = S.person_colour === "black", html = "", files = "", ranks = "";
+  for (var r = 0; r < 8; r++) {
+    ranks += "<span>" + (flip ? r + 1 : 8 - r) + "</span>"; files += "<span>" + FILES[flip ? 7 - r : r] + "</span>";
+    for (var f = 0; f < 8; f++) {
+      var rank = flip ? r + 1 : 8 - r, file = flip ? 7 - f : f, sq = FILES[file] + rank, p = b.get(sq);
+      html += '<i class="' + ((file + rank) % 2 === 1 ? "dark" : "") + (last && last.slice(0, 2) === sq ? " from" : last && last.slice(2, 4) === sq ? " to" : "") + '">' + (p ? '<span class="cb-pc">' + (PIECES[p.color + p.type.toUpperCase()] || "") + "</span>" : "") + "</i>";
+    }
   }
-  return html + arrowsSvg(flip, arrows);
+  return '<div class="cb-ranks left" aria-hidden="true">' + ranks + '</div><div class="cb-mini" role="img" aria-label="' + esc(boardSaid(b)) + '">' + html + arrowsSvg(flip, arrows) + '</div><div class="cb-files bottom" aria-hidden="true">' + files + "</div>";
 }
-function momentSaid(m, b, best) {
-  var colour = b.turn(), yours = !isClaudes(m), said = (yours ? "You" : "I") + " played " + uciSaid(b, m.uci) + ".";
-  if (!best || (m.score_cp === undefined && m.mate === undefined)) return said;
-  if (best.uci[0] === m.uci) return said + " It was the best move.";
-  var move = uciSaid(b, best.uci[0]).replace(/, check(mate)?$/, ""), a = cpFor(best, colour), c = cpFor(m, colour), pawns = (Math.round((a - c) / 10) / 10).toFixed(1);
-  move = move.charAt(0).toUpperCase() + move.slice(1);
-  if (a >= MATE_CP / 2) return said + " " + move + " was " + (best.mate ? "mate in " + Math.abs(best.mate) : "a forced mate") + ".";
-  if (c <= -MATE_CP / 2) return said + " " + move + (a <= -MATE_CP / 2 ? " held out longer." : " stopped a forced mate.");
-  return said + " " + move + (a - c < 10 ? " was as good." : " was " + pawns + (pawns === "1.0" ? " pawn" : " pawns") + " better.");
+function boardSaid(b) { return ["w", "b"].map(function (c) { return (c === "w" ? "White: " : "Black: ") + b.board().flat().filter(function (p) { return p && p.color === c; }).map(function (p) { return PIECE_NAMES[p.type] + " " + p.square; }).join(", "); }).join(". "); }
+function momentOf(m, label, said) {
+  var b = boardBefore(m.ply), best = (linesBefore(m.ply) || [])[0], colour = b.turn(), yours = !isClaudes(m), scored = best && (m.score_cp !== undefined || m.mate !== undefined), cost = "";
+  var bare = function (uci) { return uciSaid(b, uci).replace(/, check(mate)?$/, ""); }, same = best && best.uci[0] === m.uci;
+  if (scored && !same) {
+    var a = cpFor(best, colour), c = cpFor(m, colour), pawns = (Math.round((a - c) / 10) / 10).toFixed(1);
+    cost = a >= MATE_CP / 2 ? best.mate ? "mate in " + Math.abs(best.mate) : "a forced mate" : c <= -MATE_CP / 2 ? a <= -MATE_CP / 2 ? "" : "allowed a forced mate" : a - c < 10 ? "" : pawns + (pawns === "1.0" ? " pawn" : " pawns") + " lost";
+  }
+  return { ply: m.ply, fen: b.fen(), line: best ? best.uci : [], best: same ? "" : best ? best.uci[0] : "", played: m.uci, step: 0, mark: m.mark, label: label || "",
+    title: "Move " + Math.ceil(m.ply / 2) + (cost ? ", " + cost : ""), lines: said ? [said] : [(yours ? "You played: " : "I played: ") + bare(m.uci)].concat(same ? ["It was the best move."] : best ? [(scored && cpFor(best, colour) >= MATE_CP / 2 && yours ? "You missed: " : "Best: ") + bare(best.uci[0])] : []) };
 }
-function momentRow(m, label, said) {
-  var b = boardBefore(m.ply), best = (linesBefore(m.ply) || [])[0], arrows = [{ uci: m.uci, cls: "played" }], move = "Move " + Math.ceil(m.ply / 2);
-  if (best && best.uci[0] !== m.uci) arrows.unshift({ uci: best.uci[0] });
-  return '<li><button type="button" class="cb-mini" data-show="' + m.ply + '" title="Show on the board" aria-label="' + move + ', show on the board">' + miniBoard(b, arrows) + "</button><div><b>" + move + "</b> " +
-    (label ? '<b class="cb-mark ' + esc(m.mark || "missed") + '">' + esc(label) + "</b>" : "") + "<p>" + esc(said || momentSaid(m, b, best)) + "</p></div></li>";
+function drawMoment(li, x) {
+  var b = new Chess(x.fen), said = (b.turn() === "w") === (S.person_colour === "white") ? "Your turn" : "My turn";
+  for (var i = 0; i < x.step; i++) {
+    var yours = (b.turn() === "w") === (S.person_colour === "white"), m = moved(b, x.line[i]);
+    said = (yours ? "You: " : "Me: ") + spoken(m.san);
+  }
+  li.querySelector(".cb-shot").innerHTML = x.step ? miniBoard(b, [], x.line[x.step - 1]) : miniBoard(b, (x.best ? [{ uci: x.best }] : []).concat({ uci: x.played, cls: "played" }));
+  li.querySelector(".cb-said").textContent = said;
+  var acts = li.querySelectorAll(".cb-steps button");
+  if (!acts.length) return;
+  acts[0].disabled = acts[2].disabled = !x.step; acts[1].disabled = x.step >= x.line.length;
 }
 function drawReview(head, rows, own) {
-  var el = $("cb-review"), list = function (items) { return '<ul class="cb-moments">' + items.join("") + "</ul>"; };
+  var el = $("cb-review"), all = rows.concat(own), list = function (items, from) {
+    return '<ul class="cb-moments">' + items.map(function (x, i) {
+      return "<li><h4>" + (i + 1 + from) + ". " + esc(x.title) + "</h4>" + (x.label ? '<div><b class="cb-mark ' + esc(x.mark || "missed") + '">' + esc(x.label) + "</b></div>" : "") + "<div>" + x.lines.map(function (t) { return "<p>" + esc(t) + "</p>"; }).join("") + "</div>" +
+        '<div class="cb-shot"></div><p class="cb-said" aria-live="polite"></p>' + (x.line.length ? '<div class="cb-steps"><button type="button" class="fk-btn small">Back</button><button type="button" class="fk-btn small">Next move</button><button type="button" class="fk-btn small">Start again</button></div>' : "") + "</li>";
+    }).join("") + "</ul>";
+  };
   el.innerHTML = '<div class="cb-note-head"><span>Review</span><button type="button" class="fk-btn small" id="cb-review-close">Close</button></div>' + (head ? "<p>" + esc(head) + "</p>" : "") +
-    (rows.length ? "<p>Green is the best move. Grey is the move played.</p>" + list(rows) : "") + (own.length ? "<p><b>Where I played my own way</b></p>" + list(own) : "");
+    (all.length ? '<div class="cb-key"><span class="played">Played</span><span>Best</span></div>' : "") + (rows.length ? list(rows, 0) : "") + (own.length ? "<p><b>Where I played my own way</b></p>" + list(own, rows.length) : "");
   el.hidden = false;
   $("cb-review-close").addEventListener("click", closeReview);
-  var shows = [].slice.call(el.querySelectorAll("[data-show]"));
-  shows.forEach(function (b) {
-    b.addEventListener("click", function () {
-      shows.forEach(function (x) { x.removeAttribute("aria-current"); });
-      b.setAttribute("aria-current", "true");
-      explainMove(Number(b.getAttribute("data-show")));
-      $("cb-board").scrollIntoView({ block: "nearest" });
-    });
+  [].slice.call(el.querySelectorAll(".cb-moments li")).forEach(function (li, i) {
+    var x = all[i], acts = li.querySelectorAll(".cb-steps button"), to = function (step) { return function () { x.step = step(); drawMoment(li, x); }; };
+    drawMoment(li, x);
+    if (!acts.length) return;
+    acts[0].addEventListener("click", to(function () { return x.step - 1; }));
+    acts[1].addEventListener("click", to(function () { return x.step + 1; }));
+    acts[2].addEventListener("click", to(function () { return 0; }));
   });
 }
 function closeReview() { $("cb-review").hidden = true; $("cb-review").innerHTML = ""; $("cb").classList.remove("reviewing"); }
 function reviewOf(plies) {
-  var rows = plies.map(function (ply) { return S.moves[ply - 1]; }).filter(Boolean).map(function (m) { return momentRow(m, m.mark ? MARKS[m.mark] : ""); });
+  var rows = plies.map(function (ply) { return S.moves[ply - 1]; }).filter(Boolean).map(function (m) { return momentOf(m, m.mark ? MARKS[m.mark] : ""); });
   if (!rows.length) return;
   drawReview("", rows, []);
   $("cb").classList.add("reviewing");
@@ -1323,8 +1355,7 @@ function reviewed() {
     return { ply: m.ply, said: said };
   }) : [];
   note("");
-  drawReview(head, rows.map(function (x) { return momentRow(x.m, x.said); }), own.map(function (x) { return momentRow(S.moves[x.ply - 1], "", x.said); }));
-  $("fk-acts").hidden = !over();
+  drawReview(head, rows.map(function (x) { return momentOf(x.m, x.said); }), own.map(function (x) { return momentOf(S.moves[x.ply - 1], "", x.said); }));
   notify("Review the game", true, head + (rows.length ? " The card lists " + rows.map(function (x) { return x.said.toLowerCase() + " at move " + Math.ceil(x.m.ply / 2) + ", " + x.m.san; }).join("; ") + "." : "") +
     (own.length ? " Where Claude played its own way: " + own.map(function (x) { return "Move " + Math.ceil(x.ply / 2) + ": " + x.said; }).join(" ") : ""), { game_id: GAME });
 }
@@ -1394,7 +1425,7 @@ function switchGame(b, name, args, said) {
   return setUp(claimed().then(function () { return read(name, args()); })).then(function (r) {
     if (r.pass) PASS = r.pass;
     begin(r);
-    $("fk-acts").hidden = true;
+    openMenu(false);
     tell(said(r));
     notify(b.textContent.trim(), true, "The card " + (name === "card_chess_new" ? "started a new " + (S.training ? "training " : "") + "game" + (S.draft ? " in draft mode" : "") : "opened the game in play") + ", game_id " + r.game_id +
       ": the person plays " + S.person_colour + ", " + counted(S.moves.length, "move") + " played.");
@@ -1490,7 +1521,7 @@ var buttonsOver = null, buttonsChoosing = false, buttonsDraft = "";
 function buttons() {
   if ($("fk-said").textContent === RESIGN_AGAIN) tell("");
   buttonsOver = over(); buttonsChoosing = choosing(); buttonsDraft = draftKey(); resignAsked = false; clearTimeout(resignTimer);
-  var row = $("cb-acts"), menu = $("fk-acts");
+  var row = $("cb-acts");
   row.innerHTML = "";
   var play = S.kind === "lesson" ? [
     { label: "Next lesson", icon: "plus", ask: "Give me my next chess lesson." },
@@ -1514,26 +1545,20 @@ function buttons() {
     if (a.king) b.insertAdjacentHTML("afterbegin", '<span class="cb-fallen" aria-hidden="true">' + (PIECES.wK || "") + "</span>");
     row.appendChild(b);
   });
-  if (!buttonsOver) {
-    var more = actButton({ label: "More", icon: "dashboard", press: function (b) {
-      menu.hidden = !menu.hidden;
-      b.setAttribute("aria-expanded", String(!menu.hidden));
-    } });
-    more.classList.add("cb-more");
-    more.title = "More";
-    more.setAttribute("aria-expanded", "false");
-    more.setAttribute("aria-controls", "fk-acts");
-    row.appendChild(more);
-  }
   actions(S.kind === "lesson" ? [] : [
-    { label: "Review the game", icon: "note", press: review, main: buttonsOver },
+    { label: "Review the game", icon: "note", press: review },
     { label: "New game", icon: "plus", press: newGame },
     { label: "Training", icon: "clue", press: training },
     { label: drafting() ? "Stop drafting" : "Draft", icon: "note", press: draftMode },
     { label: SHOW_SCORE ? "Hide the score" : "Show the score", icon: SHOW_SCORE ? "close" : "search", press: function () { keepShowScore(!SHOW_SCORE); buttons(); draw(); } },
   ]);
-  menu.hidden = !buttonsOver;
+  openMenu(false);
 }
+function openMenu(on) { $("fk-acts").hidden = !on; $("cb-burger").setAttribute("aria-expanded", String(on)); }
+$("cb-burger").addEventListener("click", function () { openMenu($("fk-acts").hidden); });
+$("fk-acts").addEventListener("click", function (e) { if (e.target.closest("button")) openMenu(false); });
+document.addEventListener("pointerdown", function (e) { if (e.target.closest && !e.target.closest("#fk-acts, #cb-burger")) openMenu(false); });
+document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("fk-acts").hidden) { openMenu(false); $("cb-burger").focus(); } });
 
 footer({ dashboard: openDashboard, help: openHelp });
 onResult(function (given, meta) {

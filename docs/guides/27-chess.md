@@ -24,19 +24,19 @@ In a game with a clock, Claude takes time over its moves too, up to about a minu
 
 ### Training games
 
-Ask for a training game, such as "Let's play a training game", or press More, then Training. It has no clock, and it doesn't count towards your rating or your games won and lost.
+Ask for a training game, such as "Let's play a training game", or choose Training in the card's menu, at its top right. It has no clock, and it doesn't count towards your rating or your games won and lost.
 
 Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude tells you before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
 
 ### Draft mode
 
-In a training game, press More, then Draft, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft starts a training game in draft mode.
+In a training game, choose Draft in the card's menu, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft starts a training game in draft mode.
 
 Within a second or two the card grades the draft as best, good, an inaccuracy, a mistake or a blunder. It says what the move costs against the best one, and where it stands among your legal moves, such as "3rd of 31". A mistake or a blunder is marked in red on the board.
 
 The card then lists up to three better moves you could have made, each with its score and why it is better than yours. A green arrow shows the best of them. Grey arrows show Claude's strongest answers to your move, up to three, and the card lists each with the score it leads to. Claude then explains your move, the better ones and each answer in words.
 
-Press Confirm to play the draft, and Claude answers at once. To try something else, move another piece, or press Change. You can also say a move to draft it, and say "play it" to confirm. Press More, then Stop drafting, to play as before.
+Press Confirm to play the draft, and Claude answers at once. To try something else, move another piece, or press Change. You can also say a move to draft it, and say "play it" to confirm. Choose Stop drafting in the menu to play as before.
 
 ## 2. Your level
 
@@ -68,7 +68,7 @@ A pawn that reaches the last rank becomes a queen. To make it another piece, say
 
 The pieces Claude has taken from you are above the board, and the pieces you have taken are below it. A number such as +3 beside them says how many points of pieces that side is ahead.
 
-The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the line beside the clocks says it in words, such as "You're slightly ahead +0.7". The number is in pawns, from your side. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, press More, then Hide the score.
+The bar beside the board shows who is ahead, from the engine's score of each position. It fills towards your side as you get ahead, and the line beside the clocks says it in words, such as "You're slightly ahead +0.7". The number is in pawns, from your side. Press the question mark under the bar, Explain the score. The card says who is ahead and why: each side's material, and what the rest of the score comes from. To play without the score, choose Hide the score in the menu.
 
 When Claude talks about squares or moves, the card lights those squares up in green, and draws each move as an arrow. The light goes when the next move is played, or after a minute.
 
@@ -86,15 +86,15 @@ Press Resign to end the game. The button turns red, and a second press within fi
 
 ## 6. After a game
 
-Press Review the game. The card shows a small board for the move where the game turned and for each move it marked. A green arrow shows the best move there, and a grey one the move played. Press a small board to see it on the large one.
+Claude reviews each game when it ends. It shows a small board for each move it talks about, and gives you one thing to practise. A green arrow shows the best move there, and a dashed orange one the move played. Press Next move to step through the best line.
 
-Ask Claude how you played. Claude shows the board for each move it talks about, and gives you one thing to practise.
+Choose Review the game in the card's menu to see the same boards on the card, for the move where the game turned and each move it marked.
 
-Press New game to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
+Choose New game in the menu to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
 Training starts a training game at once. In a lesson, Back to my game opens the game you have in play, or a new one.
 
-Press Dashboard to see your rating, your results and your last five games on the card. Press Help to see how to play.
+Choose Dashboard to see your rating, your results and your last five games on the card. Choose Help to see how to play.
 
 ## 7. Claude's notes on you
 
