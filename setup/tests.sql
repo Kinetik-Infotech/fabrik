@@ -1,4 +1,4 @@
--- fabrik_tests 1.27.0
+-- fabrik_tests 1.28.0
 
 drop schema if exists fabrik_tests cascade;
 create schema fabrik_tests;
@@ -201,7 +201,7 @@ begin
   v2:=fabrik_tests.fabrik_save_version(request);
   if v2->>'version_number'<>'2' then raise exception 'FAIL version sequence'; end if;
   denied:=false;
-  begin perform fabrik_tests.fabrik_save_version(request||jsonb_build_object('scope_id',_scope,'request_id',gen_random_uuid())); exception when serialization_failure then denied:=true; end;
+  begin perform fabrik_tests.fabrik_save_version(request||jsonb_build_object('scope_id',_scope,'request_id',gen_random_uuid())); exception when sqlstate 'PT409' then denied:=true; end;
   if not denied then raise exception 'FAIL stale version accepted'; end if;
   request:=request||jsonb_build_object('scope_id',_scope,'request_id',gen_random_uuid(),'expected_previous_version_id',v2->>'version_id');
   denied:=false;
@@ -5062,6 +5062,19 @@ begin
  end;
 end $ownset$;
 
+create function fabrik_tests.suite_46_refusal_codes() returns void language plpgsql set search_path = pg_catalog as $codes$
+declare raising text;
+begin
+ select string_agg(n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')',', ' order by 1) into raising
+ from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where (n.nspname like 'fabrik%' or n.nspname='file_search')
+  and p.oid<>'fabrik_tests.suite_46_refusal_codes()'::regprocedure
+  and (p.prosrc ~* $re$errcode\s*=\s*'?\s*(40[0-9a-z]{3}|transaction_rollback|transaction_integrity_constraint_violation|serialization_failure|statement_completion_unknown|deadlock_detected)$re$
+   or p.prosrc ~* $re$raise\s+(\w+\s+)?sqlstate\s+'40$re$
+   or p.prosrc ~* $re$raise\s+(\w+\s+)?(transaction_rollback|transaction_integrity_constraint_violation|serialization_failure|statement_completion_unknown|deadlock_detected)\M$re$);
+ if raising is not null then raise exception 'FAIL refusal codes: these functions raise a class 40 code: %',raising; end if;
+end $codes$;
+
 create function fabrik_tests.part_list() returns table(part int, suites text[]) language sql immutable set search_path = pg_catalog, public, extensions, fabrik, fabrik_private, fabrik_storage, storage, auth, file_search, fabrik_tests as $parts$
  values
   (1,array['suite_01_smoke','suite_02_saves_and_approvals','suite_03_completion','suite_05_date']),
@@ -5071,7 +5084,7 @@ create function fabrik_tests.part_list() returns table(part int, suites text[]) 
   (3,array['suite_23_task_functions','suite_35_refusal_log','suite_41_mailbox','suite_42_logins','suite_44_vault','suite_45_recovery_holders']),
   (4,array['suite_24_record_move','suite_25_scope_rename','suite_26_own_records','suite_27_scope_delete',
    'suite_28_advisors','suite_29_owners','suite_31_links_through_state','suite_33_permission_checks','suite_34_private_scopes','suite_36_access_templates',
-   'suite_37_administration_scope','suite_38_second_factor','suite_39_graph_reader','suite_40_private_sessions','suite_43_own_records_set'])
+   'suite_37_administration_scope','suite_38_second_factor','suite_39_graph_reader','suite_40_private_sessions','suite_43_own_records_set','suite_46_refusal_codes'])
 $parts$;
 
 create function fabrik_tests.parts() returns jsonb language sql stable set search_path = pg_catalog, public, extensions, fabrik, fabrik_private, fabrik_storage, storage, auth, file_search, fabrik_tests as $parts$
@@ -5131,4 +5144,4 @@ end $run$;
 
 revoke execute on all functions in schema fabrik_tests from public, anon, authenticated, service_role;
 
-comment on function fabrik_tests.run() is 'fabrik_tests 1.27.0';
+comment on function fabrik_tests.run() is 'fabrik_tests 1.28.0';

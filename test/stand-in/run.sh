@@ -787,10 +787,10 @@ side -U postgres -c "$agent" -c "begin; select side.save('First of two'); select
 sleep 1
 side -U postgres -c "$agent" -c "select side.save('Second of two');" >"$WORK/out" 2>&1
 wait
-grep -q "ERROR:  40001: This record was changed by another save. Read it again, then save again." "$WORK/out" \
+grep -q "ERROR:  PT409: This record was changed by another save. Read it again, then save again." "$WORK/out" \
   || { echo "FAIL the second of two saves at once was not refused"; cat "$WORK/out"; exit 1; }
 grep -q "COMMIT" "$WORK/first" || { echo "FAIL the first of two saves at once was not kept"; cat "$WORK/first"; exit 1; }
-echo "ok - of two saves of one record at once, the first is kept and the second is refused with 40001"
+echo "ok - of two saves of one record at once, the first is kept and the second is refused with PT409"
 waiton() { side -U postgres -q -c "do \$w\$ declare t timestamptz:=clock_timestamp(); begin while not ($1) loop
   if clock_timestamp()-t>interval '20 s' then raise exception 'FAIL $2'; end if; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$w\$;"; }
 waited_save() {
@@ -806,12 +806,12 @@ waited_save() {
   wait $waiting
   wait $hold || { echo "FAIL the hold on lock $1 failed"; cat "$WORK/hold"; exit 1; }
   grep -qx " 2" "$WORK/first" || { echo "FAIL the save beside a save waiting for lock $1 was not kept"; cat "$WORK/first"; exit 1; }
-  grep -q "ERROR:  40001: This record was changed by another save. Read it again, then save again." "$WORK/out" \
+  grep -q "ERROR:  PT409: This record was changed by another save. Read it again, then save again." "$WORK/out" \
     || { echo "FAIL a save that waited for lock $1 after its version check was kept over the save before it"; cat "$WORK/out"; exit 1; }
 }
 waited_save 31002 plan1 "side.save_parent('plan1','plan2')"
 waited_save 31003 plan2 "side.save('Later finish','plan2','{\"forecast_finish_at\":\"2026-10-19T17:00:00Z\"}')"
-echo "ok - a save that has checked its version and waits, for the parent lock or the finish lock, is refused with 40001 once another save of the record is kept"
+echo "ok - a save that has checked its version and waits, for the parent lock or the finish lock, is refused with PT409 once another save of the record is kept"
 side -U postgres -c "$agent" -c "begin; select side.save_parent('plan1','plan2'); select pg_sleep(3); commit;" >"$WORK/first" 2>&1 &
 sleep 1
 side -U postgres -c "$agent" -c "select side.save_parent('plan2','plan1');" >"$WORK/out" 2>&1
