@@ -203,24 +203,32 @@ When the person asks what Claude has noted about them, the agent calls `chess_pr
 
 ## 11. Lessons
 
-fabrik has four lessons. Each sets up a position on the card, and the person plays it out to the end against Claude. `chess_progress` gives them in `lessons`, each with whether it is `open`, `passed` or `due`, and how many the person has won `in_a_row`.
+Each lesson sets up a position on the card, and the person plays it out against Claude. `chess_progress` gives the lessons in `lessons`, each with its `group`, whether it is `open`, `passed` or `due`, and how many the person has passed `in_a_row`. A lesson of puzzles also has `tried` and `right` of its `set` of ten.
 
-| Lesson | The position | Passed by |
-|---|---|---|
-| `own-games`, Win from ahead | One of the person's own games, from the move they were winning. It was lost or drawn, or took long to win | Winning it |
-| `two-rooks`, Two rooks | Two rooks and a king against a king | Three checkmates in a row |
-| `queen-and-king`, Queen and king | A queen and a king against a king | Three checkmates in a row |
-| `rook-and-king`, Rook and king | A rook and a king against a king | Three checkmates in a row |
+| Group | Lessons | What the person does | Passed by |
+|---|---|---|---|
+| Your games | `own-games` | Wins one of their own games from the move they were winning | Winning it |
+| Checkmates | `two-rooks`, `queen-and-king`, `rook-and-king` | Checkmates a lone king | Three in a row |
+| Pawn endings | `queening`, `opposition`, `passed-pawn` | Queens a pawn. Half of `opposition` is a draw to hold for 25 moves | Three in a row |
+| Rook endings | `rook-in-front`, `rook-behind` | Wins with a rook and pawn, or holds a rook ending for 25 moves | Three in a row |
+| Development | `development-white`, `development-black` | Plays ten opening moves: every knight and bishop out, castled, a pawn on or beside the centre, and under a pawn given away | Two in a row |
+| Tactics | `forks`, `pins`, `skewers`, `discovered-attacks`, `hanging-pieces` | Finds the moves of ten puzzles | Eight of ten |
+| Mating patterns | `back-rank-mate`, `smothered-mate`, `mate-in-two`, `mate-in-three` | Gives checkmate in ten puzzles | Eight of ten |
+| Planning | `open-files`, `weak-squares`, `good-and-bad`, `trades` | Plays eight moves to a plan, giving away under a pawn | Two in a row |
 
-fabrik knows the fewest moves each checkmate needs. One counts when it takes at most half as many moves again, with no hint, no move taken back and no draft mode. Any other ending starts the count again. A passed lesson is due again after 2, 7 and 21 days, and a missed one the next day. A lesson has no clock, and never changes the person's rating.
+fabrik knows the fewest moves each checkmate needs. One counts when it takes at most half as many moves again. No lesson counts with a hint, a move taken back or draft mode, except Win from ahead. Any other ending starts the count again. A passed lesson is due again after 2, 7 and 21 days, and a missed one the next day. A lesson has no clock, and never changes the person's rating.
+
+A development lesson uses the openings the person meets most, or common ones until they have played enough. Claude plays that opening's usual moves. A puzzle is near the person's puzzle level, which moves with each answer. It ends at the first wrong move, and the card then has Answer, which plays the right moves on the board. Any checkmate is right where the puzzle ends in one.
 
 The person starts a lesson themselves. Lessons in the card's menu lists them. After a game, the card has a button with the recommended lesson's name. The agent starts one only when they ask it to, with `show_chess` and `lesson`. In one, Claude plays at full strength, except in the person's own game, where it plays at that game's level.
 
 - **Agent:** in a lesson, it listens as section 4 says, and:
   1. At the start, gives the goal and the idea, in two or three sentences of its own. It names no move.
-  2. After each move, says in a sentence what the person's move did for the goal, then says its own move. `lesson` gives the goal, the idea and the moves made so far.
+  2. After each move, says in a sentence what the person's move did for the goal, then says its own move. `lesson` gives the goal, the idea and the moves made so far. In a development or planning lesson, `so_far` gives what is done and what has been given away.
   3. Names a move for the person to play only when they ask for a hint. It then says that this try no longer counts.
   4. At the end, says how it went, from `lesson.outcome`: the person's moves beside the fewest possible. `counts` says whether it counts towards passing the lesson. When it doesn't, the agent says in a sentence what cost them, from the moves `chess_game` gives.
+  5. In a planning lesson, keeps `plan_to_keep_back` to itself until the end, or until the person asks for the plan. At the end it gives the plan and says how the person's moves followed it.
+  6. In a puzzle, gives the idea before the first one of a set alone. After a right move it says so in a few words. When the person misses, it says what the right move does, from `lesson.answer`, and why theirs doesn't work.
 - **Evidence:** the lesson's record, and `lessons` in `chess_progress`.
 
 The agent doesn't review a lesson with `show_chess`, and saves no notes from one. Next and Again on the card set up another position, or the same one again. Back to my game, in the card's menu, opens the person's game.
@@ -232,7 +240,7 @@ The agent assesses how the person plays from their finished games. It does so af
 - **Agent:**
   1. Calls `chess_progress` with `assess` true. `assessment` covers the last 20 finished games. Its parts are the opening, tactics, the middle of the game, the ending, and finishing from a won position. It also gives the three games that cost the most.
   2. Reads with `chess_game` at most three of those games, and of the ones in `finishing.not_won`.
-  3. Chooses up to three lessons that are `open`. Wins and draws thrown away come first, then the part of the game that gives the most pawns away.
+  3. Chooses up to three lessons that are `open`. Wins and draws thrown away come first, then the part of the game that gives the most pawns away. An opening that costs pawns points to a development lesson, and `opening.met_most` names the openings. Blunders point to `hanging-pieces` or the tactic they missed. Costly moves in the middle of the game with no blunder point to a planning lesson.
   4. Writes one sentence of reason for each, to the person. It names what happened in a game it read, such as "You were a rook up on 2 October, and took 20 moves to mate."
   5. Calls `chess_progress` with `recommend`, each lesson with its `reason` and the `game_id` the reason comes from. It doesn't ask first. The card then shows them.
   6. Tells the person in two or three sentences what they do well, and what to work on and why.
@@ -240,13 +248,13 @@ The agent assesses how the person plays from their finished games. It does so af
 
 With `too_few` true, fewer than three finished games have figures. The agent says it has too little to go on yet. It recommends the first open lesson the person hasn't passed, with no `game_id`. A game has no figures when under half of the person's moves in it were scored, as when the card was closed.
 
-The agent never recommends a lesson fabrik doesn't have. Some weaknesses have no lesson, such as losing on time or missing forks. It says those in words, and may offer a lesson of one move from section 13.
+The agent never recommends a lesson fabrik doesn't have. Some weaknesses have no lesson, such as losing on time. It says those in words, and may offer a lesson of one move from section 13.
 
 ## 13. Lessons of one move
 
 For a topic fabrik has no lesson for, the agent sets one position and one question, such as "White to move and win the queen". The person answers with one move, and the card judges it with the engine. The answer is `best` when it is the engine's best move. It is `good` when it loses half a pawn or less against the best, and `wrong` otherwise.
 
-- **Person:** asks to learn a topic, such as "Teach me forks".
+- **Person:** asks to learn a topic, such as "Teach me en passant".
 - **Agent:**
   1. Writes a legal position for that topic, as FEN, with the person to move. It checks the position against the topic: the fork, pin or mate it teaches is there.
   2. Calls `chess_lesson` with `topic`, `fen`, `question` and `accept`. `accept` is `best` when one move solves it, and `good` when several moves do.
@@ -260,11 +268,8 @@ The topics that suit one move are these:
 
 - The rules: check, checkmate, stalemate, castling, en passant and promotion.
 - Piece values: pawn 1, knight 3, bishop 3, rook 5 and queen 9, and trades.
-- Opening principles, and the named openings from `chess_opening`.
-- Tactics: forks, pins, skewers and discovered attacks.
-- Mating patterns: the back-rank mate and the smothered mate.
-- Planning: weak squares, open files, and a good piece against a bad one.
-- Pawn and rook endings.
+- The ideas behind a named opening, from `chess_opening`.
+- A tactic or mating pattern of section 11, when the person wants one position explained rather than ten to solve.
 
 ## 14. Training games
 

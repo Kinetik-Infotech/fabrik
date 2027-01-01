@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENGINE_FOLDER, ENGINE_TS, made as madeEngine } from "../cards/make-chess.ts";
@@ -55,20 +55,20 @@ test("make-engines.ts makes the committed files.ts of the chess-engine and poker
   assert.deepEqual(ENGINES.map((e) => e.to.split("/").slice(-2).join("/")), ["chess-engine/files.ts", "poker-engine/files.ts"]);
   for (const e of ENGINES) {
     const text = readFileSync(e.to, "utf8");
-    assert.equal(madeFiles(e.folder, e.files, e.notice), text);
+    assert.equal(madeFiles(e.folders, e.files, e.notice), text);
     for (const name of e.files) {
       const kept = new RegExp(`^  ${JSON.stringify(name).replace(/[.]/g, "\\.")}: "([A-Za-z0-9+/=]+)",$`, "m").exec(text)?.[1];
-      assert.ok(kept && Buffer.from(kept, "base64").equals(readFileSync(join(e.folder, name))), name);
+      assert.ok(kept && Buffer.from(kept, "base64").equals(readFileSync(e.folders.map((f) => join(f, name)).find(existsSync))), name);
     }
   }
 });
 
 test("make-engines.ts refuses an engine when one byte of its WebAssembly changes", (t) => {
   const [chess, poker] = ENGINES;
-  const dir = copyOf(t, poker.folder);
+  const dir = copyOf(t, poker.folders[0]);
   flipOneByte(join(dir, "poker_engine_bg.wasm"));
-  assert.throws(() => madeFiles(dir, poker.files, poker.notice), /poker_engine_bg\.wasm does not match SHA256SUMS/);
-  const other = copyOf(t, chess.folder);
+  assert.throws(() => madeFiles([dir], poker.files, poker.notice), /poker_engine_bg\.wasm does not match SHA256SUMS/);
+  const other = copyOf(t, chess.folders[0]);
   flipOneByte(join(other, "stockfish-19-lite-single.wasm"));
-  assert.throws(() => madeFiles(other, chess.files, chess.notice), /stockfish-19-lite-single\.wasm does not match SHA256SUMS/);
+  assert.throws(() => madeFiles([other], chess.files, chess.notice), /stockfish-19-lite-single\.wasm does not match SHA256SUMS/);
 });

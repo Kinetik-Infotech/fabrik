@@ -50,6 +50,7 @@ test/stand-in/release.mjs                           versions
 scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
 setup/functions/_shared/vendor/chess*               versions chess fabrik-apps setup-flow
 setup/functions/_shared/vendor/stockfish*           versions chess fabrik-apps setup-flow
+setup/functions/_shared/vendor/lichess-puzzles/*     versions chess chess-lessons setup-flow
 setup/functions/_shared/vendor/rs_poker*            versions poker fabrik-apps setup-flow
 setup/functions/_shared/vendor/qrcode*              versions poker fabrik-apps setup-flow
 setup/functions/_shared/ical/*                      versions calendar keep-current fabrik-apps slack setup-flow copies
@@ -62,6 +63,8 @@ setup/functions/_shared/*                           versions file-search sources
 setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker fabrik-apps setup-flow
 setup/functions/fabrik-apps/chess-lessons.ts        versions chess-lessons fabrik-apps setup-flow
 setup/functions/fabrik-apps/chess-endings.ts        versions chess-lessons fabrik-apps setup-flow
+setup/functions/fabrik-apps/chess-positions.ts      versions chess-lessons fabrik-apps setup-flow
+setup/functions/fabrik-apps/chess-puzzles.ts        versions chess-lessons fabrik-apps setup-flow
 setup/functions/fabrik-apps/chess*                 versions chess chess-lessons fabrik-apps setup-flow
 setup/functions/fabrik-apps/poker*                 versions poker fabrik-apps setup-flow
 setup/functions/fabrik-apps/social*                versions send-later fabrik-apps setup-flow
@@ -80,7 +83,7 @@ setup/functions/source-pull/*                       versions sources setup-flow
 setup/functions/source-query/*                      versions fabrik-apps setup-flow copies
 setup/functions/send-later/*                       versions send-later setup-flow
 setup/functions/calendar-feed/*                     versions calendar setup-flow
-setup/functions/chess-engine/*                      versions chess setup-flow
+setup/functions/chess-engine/*                      versions chess chess-lessons setup-flow
 setup/functions/poker-engine/*                      versions poker setup-flow
 setup/functions/poker-seat/*                        versions poker setup-flow
 setup/functions/*                                   versions fabrik-apps setup-flow
@@ -139,6 +142,8 @@ plugins/fabrik/cards/make-chess.ts                  versions chess fabrik-apps
 plugins/fabrik/cards/make-engines.ts                versions chess poker
 plugins/fabrik/cards/make-openings.ts               versions chess fabrik-apps
 plugins/fabrik/cards/make-endings.ts                versions chess-lessons
+plugins/fabrik/cards/make-positions.ts              versions chess-lessons
+plugins/fabrik/cards/make-puzzles.ts                versions chess chess-lessons
 plugins/fabrik/cards/chess*                         versions chess fabrik-apps
 plugins/fabrik/cards/poker*                         versions poker fabrik-apps
 plugins/fabrik/cards/social-setup*                  versions send-later fabrik-apps

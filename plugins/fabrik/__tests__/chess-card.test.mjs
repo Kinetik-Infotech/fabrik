@@ -16,9 +16,9 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
-  const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
+  const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0], /\nvar SHORT =[^\n]*\n/.exec(html)[0],
     ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "draftSync", "poll"].map(take),
-    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound", "drafting", "mostMoves"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
+    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound", "drafting", "mostMoves", "puzzle", "toDo"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
   const sandbox = {
@@ -1144,7 +1144,7 @@ test("a position's lines come from the last depth the engine finished, best firs
 const LESSONS = [["own-games", "Win from ahead", "Your games", 1], ["two-rooks", "Two rooks", "Checkmates", 3], ["queen-and-king", "Queen and king", "Checkmates", 3], ["rook-and-king", "Rook and king", "Checkmates", 3]]
   .map(([lesson, name, group, needs]) => ({ lesson, name, group, needs, in_a_row: 0, passed: false, due: false, open: true }));
 const withLessons = (changes = {}, recommended = []) => ({ level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784, won: 1, lost: 2, drawn: 0, games: [], recommended, lessons: LESSONS.map((l) => ({ ...l, ...changes[l.lesson] })) });
-const rookLesson = (more = {}) => ({ kind: "game", status: "playing", person_colour: "white", rating: 3190, training: true, start_fen: "8/8/1R6/1K6/8/8/4k3/8 w - - 0 1", side_lines: [], hints: [], moves: [], drill: { lesson: "rook-and-king", name: "Rook and king", position: "x", least: 13 }, ...more });
+const rookLesson = (more = {}) => ({ kind: "game", status: "playing", person_colour: "white", rating: 3190, training: true, start_fen: "8/8/1R6/1K6/8/8/4k3/8 w - - 0 1", side_lines: [], hints: [], moves: [], drill: { lesson: "rook-and-king", name: "Rook and king", position: "x", least: 13, says: "Checkmate in 20 moves" }, ...more });
 const lessonCard = (game, steps, { progress = withLessons(), polled = {}, answers = {} } = {}) => playedBy(`var heard = {}, reports = [], calls = [], asks = [], polled = ${JSON.stringify(polled)}; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function (t) { asks.push(t); return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
     call: function (tool, args) { if (tool === "card_chess_engine") return new Promise(function () {});
       if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: Object.assign({ count: ${game.moves.length}, version_number: 3, status: ${JSON.stringify(game.status)}, result: ${JSON.stringify(game.result)}, now: Date.now(), claude_turn: null, moves: [] }, args.lessons ? polled : {}) });
@@ -1189,6 +1189,37 @@ test("a lesson that ends on the real card gives the person's moves beside the fe
     lessonCard(ended("slow", 31), steps("Again"), { answers: { card_chess_lesson: next } })]);
   assert.deepEqual(won, { state: "Checkmate. 15 moves. Fewest possible: 13.", count: "Passed", row: ["Next, main", "Again"], sent: ["card_chess_lesson", false, false], told: true, asks: [] });
   assert.deepEqual(slow, { state: "Checkmate, over 20 moves. 31 moves. Fewest possible: 13.", count: "0 of 3 in a row", row: ["Next, main", "Again"], sent: ["card_chess_lesson", true, false], told: true, asks: [] });
+});
+
+const FORK = ["g7h6", "e5f7", "h6g7", "f7d8"], FORK_START = "3r4/6k1/6pR/1b2Np2/8/1P1p4/P2K1PP1/8 b - - 0 1", FORK_AT = "3r4/8/6pk/1b2Np2/8/1P1p4/P2K1PP1/8 w - - 0 2";
+const forkPuzzle = (more = {}, drill = {}) => rookLesson({ start_fen: FORK_START, moves: [{ ply: 1, uci: FORK[0], san: "Kxh6", by: "claude", fen_after: FORK_AT }],
+  drill: { lesson: "forks", name: "Forks", position: "p", line: FORK, rating: 800, says: "Find the best moves", ...drill }, ...more });
+const inSet = (more) => { const p = withLessons(); return { ...p, lessons: [...p.lessons, { lesson: "forks", name: "Forks", group: "Tactics", needs: 1, in_a_row: 0, passed: false, due: false, open: true, set: 10, tried: 2, right: 1, ...more }] }; };
+
+test("in a puzzle the real card counts the set, offers no take-back, and plays Claude's answer before the engine has loaded", { skip: !BROWSER }, async () => {
+  const saved = { version_number: 4, count: 2, status: "playing", now: 0, drill: { ...forkPuzzle().drill, reply: FORK[2] } };
+  const ran = await lessonCard(forkPuzzle(), `var seen = { sub: text("cb-sub"), count: text("cb-count-moves"), right: text("cb-count-row"), row: row() };
+    ["e5", "f7"].forEach(function (q) { var e = document.querySelector('[data-sq="' + q + '"]'), r = e.getBoundingClientRect(); ["pointerdown", "pointerup"].forEach(function (n) { e.dispatchEvent(new PointerEvent(n, { bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0, pointerId: 1, isPrimary: true })); }); });
+    when(function () { return calls.filter(function (c) { return c[0] === "card_chess_reply"; }).length; }, function () { seen.sent = calls.map(function (c) { return [c[0], c[1].uci || (c[1].move || {}).uci]; }); done(seen); });`, { progress: inSet({}), answers: { card_chess_save: saved } });
+  assert.deepEqual(ran, { sub: "Find the best moves", count: "Puzzle 3 of 10", right: "1 right", row: ["Hint, main", "Resign"], sent: [["card_chess_save", "e5f7"], ["card_chess_reply", "h6g7"]] });
+});
+
+test("after a wrong move in a puzzle the real card says the right one, and Answer plays it on the board and brings the game back", { skip: !BROWSER }, async () => {
+  const moves = [...forkPuzzle().moves, { ply: 2, uci: "a2a3", san: "a3", by: "person", score_cp: -500, lines: [], fen_after: "3r4/8/6pk/1b2Np2/8/PP1p4/3K1PP1/8 b - - 0 2" }];
+  const missed = forkPuzzle({ status: "done", moves }, { outcome: { passed: false, moves: 1, why: "missed" }, answer: FORK.slice(1), answer_from: FORK_AT });
+  const ran = await lessonCard(missed, `var at = function (q) { return document.querySelector('[data-sq="' + q + '"]').getAttribute("aria-label"); }, seen = { state: text("cb-state"), count: text("cb-count-moves"), row: row() };
+    button("Answer").click();
+    when(function () { return /d8/.test(text("cb-note")); }, function () { seen.answer = [].slice.call(document.querySelectorAll("#cb-note p")).map(function (p) { return p.textContent; }).join(""); seen.shown = [at("d8"), at("a2")]; button("Back to the game").click(); seen.back = [at("d8"), at("a3")]; done(seen); });`, { progress: inSet({ tried: 3 }) });
+  assert.deepEqual(ran, { state: "Not that move. It was knight to f7, check.", count: "Puzzle 3 of 10", row: ["Next, main", "Again", "Answer"],
+    answer: "Knight to f7, check. King to g7. Knight takes d8.", shown: ["d8 white n", "a2 white p"], back: ["d8 black r", "a3 white p"] });
+});
+
+test("when a development or planning lesson ends the card says what was missing, and an ending says what became of the pawn", () => {
+  const ended = (drill, more = {}) => /The lesson is over\. (.*?) It (?:counts|doesn't count as a pass)\./.exec(cardParts({ ...afterE4(), status: "done", training: true, drill, ...more }).told())?.[1];
+  const played = { lesson: "development-white", goal: "play", target: 10 }, win = { lesson: "queening", goal: "win" };
+  assert.deepEqual([ended({ ...played, outcome: { passed: false, moves: 10, why: "short", missed: ["pieces", "castled"], lost_cp: 0 } }), ended({ ...played, outcome: { passed: true, moves: 10, why: "played" } }),
+    ended({ ...win, outcome: { passed: true, moves: 9, why: "won" } }), ended({ ...win, outcome: { passed: false, moves: 9, why: "drawn" } }), ended({ lesson: "rook-behind", goal: "hold", target: 25, outcome: { passed: true, moves: 25, why: "held" } })],
+  ["Not yet: a knight or bishop is still at home, you haven't castled.", "Well played.", "The pawn queens. 9 moves.", "The pawn is lost: a draw.", "You held the draw. 25 moves."]);
 });
 
 test("once Claude has assessed a finished game, the real card shows a button with the lesson's name, and a press starts that lesson", { skip: !BROWSER }, async () => {

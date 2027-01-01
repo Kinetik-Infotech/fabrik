@@ -3,6 +3,8 @@ import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17"
 import { Chess } from "../../setup/functions/_shared/vendor/chess.js-1.4.0/chess.js";
 import { ENDINGS_TS, made, positionsOf, solved } from "../../plugins/fabrik/cards/make-endings.ts";
 import { ENDINGS } from "../../setup/functions/fabrik-apps/chess-endings.ts";
+import { answerEngine } from "../../setup/functions/_shared/engine-serve.ts";
+import { FILES as ENGINE_FILES } from "../../setup/functions/chess-engine/files.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const sql = postgres(DB, { max: 4, prepare: false, onnotice() {} });
@@ -16,7 +18,9 @@ const { publicKey, privateKey } = await generateKeyPair("ES256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "stand-in", alg: "ES256", use: "sig" };
 const tokenOf = (user: string) => new SignJWT({ role: "authenticated", aal: "aal1" })
   .setProtectedHeader({ alg: "ES256", kid: "stand-in" }).setSubject(user).setIssuedAt().setExpirationTime("10m").sign(privateKey);
+const SERVICE_KEY = "stand-in-service-key";
 const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
+  if (new URL(req.url).pathname.startsWith("/functions/v1/chess-engine/")) return answerEngine(req, ENGINE_FILES, SERVICE_KEY);
   let claims: { sub?: string; aal?: string };
   try { claims = (await jwtVerify((req.headers.get("Authorization") ?? "").replace(/^Bearer /, ""), publicKey)).payload; }
   catch { return Response.json({ code: "PGRST301", message: "JWT could not be verified" }, { status: 401 }); }
@@ -45,7 +49,7 @@ const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
   }
 });
 for (const [k, x] of Object.entries({ SUPABASE_URL: `http://127.0.0.1:${api.addr.port}`, SUPABASE_PUBLISHABLE_KEY: "publishable-key", SUPABASE_ANON_KEY: "publishable-key",
-  SUPABASE_JWKS: JSON.stringify({ keys: [jwk] }), SUPABASE_FUNCTION_SLUG: "fabrik-apps", SUPABASE_DB_URL: DB })) Deno.env.set(k, x);
+  SUPABASE_JWKS: JSON.stringify({ keys: [jwk] }), SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, SUPABASE_FUNCTION_SLUG: "fabrik-apps", SUPABASE_DB_URL: DB })) Deno.env.set(k, x);
 
 let handler: ((req: Request) => Promise<Response>) | undefined;
 const serve = Deno.serve;
@@ -153,6 +157,132 @@ const THROWN_AWAY: Ply[] = [
 const STALEMATED: Ply[] = [
   ["e2e3", 20], ["a7a5", 20], ["d1h5", 0], ["a8a6", 100], ["h5a5", 100], ["h7h5", 100], ["h2h4", 100], ["a6h6", 100], ["a5c7", 100], ["f7f6", 400],
   ["c7d7", 400], ["e8f7", 500], ["d7b7", 500], ["d8d3", 900], ["b7b8", 900], ["d3h7", 1200], ["b8c8", 1200], ["f7g6", 1500]];
+const open = async (lesson: string) => {
+  const r = await call("show_chess", { lesson }), data = r._meta?.card_data;
+  if (!data) throw new Error(textOf(r));
+  pass = r._meta.pass;
+  return { id: data.game_id as string, game: data.game, text: textOf(r) };
+};
+const moved = (fen: string, uci: string) => { const b = new Chess(fen); b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); return b; };
+async function answered(id: string, ply: number, uci: string): Promise<Any> {
+  let reply = await card("card_chess_reply", { game_id: id, ply, uci });
+  const think = v(reply)?.count < ply ? v(reply)?.claude_turn?.think_ms ?? 0 : 0;
+  if (think) { skipped += think; reply = await card("card_chess_reply", { game_id: id, ply }); }
+  const made = v(reply)?.moves?.find((m: Any) => m.ply === ply);
+  if (!made) throw new Error(`Claude played nothing at ply ${ply}: ${textOf(reply)}`);
+  return made;
+}
+async function puzzle(at: Any, id: string, miss: boolean): Promise<Any> {
+  const line = at.drill.line as string[];
+  let last: Any, b = moved(at.start_fen, line[0]);
+  for (let ply = 2; ply <= line.length; ply += 2) {
+    const wrong = miss ? ucis(b).find((u) => u !== line[ply - 1].slice(0, 4) && after(b, u, () => !b.isGameOver())) : undefined;
+    last = await play(id, ply, wrong ?? line[ply - 1], "person", { score_cp: 300 }, "a2a3");
+    if (last.isError) throw new Error(textOf(last));
+    if (wrong) return last;
+    b = moved(b.fen(), line[ply - 1]);
+    if (ply === line.length) return last;
+    const reply = await answered(id, ply + 1, ucis(b).find((u) => u !== line[ply].slice(0, 4)) ?? line[ply]);
+    if (reply.uci !== line[ply]) throw new Error(`The puzzle's answer is ${line[ply]}, and Claude played ${reply.uci}`);
+    b = moved(b.fen(), line[ply]);
+  }
+  return last;
+}
+async function playedLessons() {
+  const { PLANS, PLAYED_ENDINGS } = await import("../../setup/functions/fabrik-apps/chess-positions.ts");
+  const { endReached, outcomeOf } = await import("../../setup/functions/fabrik-apps/chess-lessons.ts"), { OPENINGS } = await import("../../setup/functions/fabrik-apps/chess-openings.ts");
+  const maker = await import("../../plugins/fabrik/cards/make-positions.ts"), puzzles = await import("../../plugins/fabrik/cards/make-puzzles.ts");
+  const turns = (rows: [string, ...unknown[]][]) => rows.filter(([fen]) => fen.includes(" w ")).length;
+  check("chess-positions.ts is what make-positions.ts writes, and its king and pawn positions are the ones its table gives",
+    Deno.readTextFileSync(maker.POSITIONS_TS) === maker.made(PLAYED_ENDINGS as Any, PLANS as Any) && Object.entries(maker.pawnEndings()).every(([l, rows]) => same(rows, PLAYED_ENDINGS[l])), maker.POSITIONS_TS);
+  check("each ending lesson holds 60 different legal positions, half of them as white",
+    same(Object.keys(PLAYED_ENDINGS).sort(), ["opposition", "passed-pawn", "queening", "rook-behind", "rook-in-front"]) &&
+      Object.values(PLAYED_ENDINGS).every((rows) => rows.length === 60 && new Set(rows.map((x) => x[0])).size === 60 && turns(rows) === 30 && rows.every(([fen]) => !new Chess(fen).isGameOver())), Object.entries(PLAYED_ENDINGS).map(([l, rows]) => [l, rows.length, turns(rows)]));
+  const untrue = Object.entries(PLANS).flatMap(([l, rows]) => rows.filter(([fen, , uci, plan]) => maker.planAt(l, fen, uci) !== plan).map(([fen]) => `${l} ${fen}`));
+  check("each planning lesson holds ten positions, and each plan is true of its own", same(Object.keys(PLANS).sort(), ["good-and-bad", "open-files", "trades", "weak-squares"]) && Object.values(PLANS).every((r) => r.length === 10) && !untrue.length, untrue);
+  const shipped = JSON.parse(Deno.readTextFileSync(`${puzzles.PUZZLES_FOLDER}${puzzles.PUZZLES_FILE}`)) as Record<string, Any[]>;
+  const unsound = Object.entries(shipped).flatMap(([l, rows]) => rows.filter((r) => !puzzles.sound(l, r) || r.length !== 4 || r[3] < 400 || r[3] >= 2200).map((r) => `${l} ${r[0]}`));
+  check("each tactics lesson ships 558 puzzles whose moves are legal, and end in checkmate in a mating lesson, and chess-puzzles.ts pins their file",
+    Object.keys(shipped).length === 9 && Object.values(shipped).every((r) => r.length === 558) && !unsound.length && Deno.readTextFileSync(puzzles.PUZZLES_TS) === puzzles.made(), unsound.slice(0, 5));
+
+  const first = await open("forks");
+  SHOW("a puzzle", first.text);
+  check("a puzzle opens with Claude's move on the board, and the agent is given the idea and never the answer",
+    first.game.moves.length === 1 && first.game.moves[0].by === "claude" && first.game.drill.says === "Find the best moves" && /The idea: One piece attacks two/.test(first.text) && !first.text.includes(first.game.drill.line[1]), first.text);
+  const wrong = v(await puzzle(first.game, first.id, true)), after1 = lessonIn(wrong.progress, "forks");
+  const readEnd = v(await call("chess_wait", { game_id: first.id, after_ply: 1, seconds: 1 }));
+  SHOW("a wrong move", { drill: wrong.drill, after1, readEnd });
+  check("a wrong move ends the puzzle, and the card and the agent are given the right moves",
+    wrong.status === "done" && wrong.drill.outcome.why === "missed" && same(wrong.drill.answer, first.game.drill.line.slice(1)) && wrong.drill.answer_from === first.game.moves[0].fen_after && after1.tried === 1 && after1.right === 0 && !!readEnd.lesson.answer, { wrong, readEnd });
+  const retry = v(await card("card_chess_lesson", { game_id: first.id, again: true })), redone = v(await puzzle(retry.game, retry.game_id, false));
+  check("the same puzzle again can be solved, and doesn't count towards the set", redone.drill.outcome.why === "solved" && lessonIn(redone.progress, "forks").tried === 1 && lessonIn(redone.progress, "forks").right === 0, redone);
+  let id = retry.game_id as string, last: Any;
+  const seen = new Set<string>([first.game.start_fen]), ratings: number[] = [first.game.drill.rating];
+  for (let n = 2; n <= 10; n++) {
+    const at = v(await card("card_chess_lesson", { game_id: id }));
+    id = at.game_id; seen.add(at.game.start_fen); ratings.push(at.game.drill.rating);
+    if (n === 2) {
+      const back = await card("card_chess_take_back", { game_id: id }), spoken = await call("chess_move", { game_id: id, take_back: true });
+      check("a move in a puzzle can't be taken back", back.isError && spoken.isError && /puzzle/.test(textOf(back)), { back, spoken });
+    }
+    last = v(await puzzle(at.game, id, n === 2));
+  }
+  const set = lessonIn(last.progress, "forks"), nextDay = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  SHOW("a set", { set, ratings });
+  check("eight right of ten different puzzles pass the set, the two misses bring it back the next day, and the puzzles get harder as they are solved",
+    seen.size === 10 && set.passed && set.last_set === 8 && set.tried === 0 && set.due_at === nextDay && ratings[9] > ratings[2], { set, ratings });
+
+  const pawn = await open("queening"), b = new Chess(pawn.game.start_fen), you = b.turn(), table = maker.pawnTable();
+  const winning = () => {
+    const men = b.board().flat().filter(Boolean) as Any[], at = (type: string, mine: boolean) => { const m = men.find((p) => p.type === type && (p.color === you) === mine); return m ? sq(m.square) ^ (you === "w" ? 0 : 56) : -1; };
+    return at("q", true) >= 0 ? !b.isGameOver() && ucis(b).every((u) => after(b, u, () => b.board().flat().some((p: Any) => p?.type === "q"))) : table.black(at("k", true), at("p", true), at("k", false));
+  };
+  let queened: Any;
+  for (let ply = 1; ply < 60; ply++) {
+    const all = b.moves({ verbose: true }) as Any[], mine = b.turn() === you;
+    const m = mine ? all.find((x) => { if (x.promotion && x.promotion !== "q") return false; b.move(x); const ok = winning(); b.undo(); return ok && (x.promotion || x.piece === "p"); }) ?? all.find((x) => { b.move(x); const ok = !x.promotion && winning(); b.undo(); return ok; }) : all[0];
+    b.move(m);
+    const r = await play(pawn.id, ply, m.from + m.to + (m.promotion ?? ""), mine ? "person" : "claude", { score_cp: you === "w" ? 900 : -900 }, "a2a3");
+    if (r.isError) throw new Error(textOf(r));
+    queened = v(r);
+    if (m.promotion) break;
+  }
+  SHOW("queened", { drill: queened.drill, fen: b.fen() });
+  check("a pawn ending ends as soon as the pawn queens safely, and counts one of the three", queened.status === "done" && queened.drill.outcome.why === "won" && lessonIn(queened.progress, "queening").in_a_row === 1, queened);
+
+  const state = (more: Any) => ({ version: 1, kind: "game", rating: 3190, person_colour: "white", start_fen: "x", status: "playing", side_lines: [], hints: [], training: true, ...more }) as Any;
+  const shuffled = (n: number, fen: string, cp: number) => Array.from({ length: n }, (_, i) => ({ ply: i + 1, uci: "a1a2", san: "Ra2", by: i % 2 ? "claude" : "person", score_cp: cp, lines: [], fen_after: fen }));
+  const ends = (drill: Any, moves: Any[]) => { const s = state({ drill, moves }); return endReached(s) ? outcomeOf({ ...s, status: "done" }).why : null; };
+  const hold = { lesson: "rook-behind", position: "x", goal: "hold", target: 25 }, win = { lesson: "queening", position: "x", goal: "win" };
+  const withPawn = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1", bareKings = "4k3/8/8/8/8/8/8/4K3 b - - 0 1";
+  const endings = [ends(hold, shuffled(47, withPawn, 0)), ends(hold, shuffled(49, withPawn, 0)), ends(hold, shuffled(49, withPawn, -700)), ends(win, shuffled(5, withPawn, 900)), ends(win, shuffled(5, bareKings, 0)), ends(win, shuffled(5, bareKings, -700))];
+  check("a draw is held at the 25th move and not before, and a lesson to win ends when the pawn is gone", same(endings, [null, "held", "lost", null, "drawn", "lost"]), endings);
+
+  const book = new Set((OPENINGS as Any[]).map((o) => o[2].split(" ").slice(0, 2).join(" ")));
+  const developed = async (order: string[]) => {
+    const at = await open("development-white"), g = new Chess(at.game.start_fen), plan = [...order];
+    for (let ply = 1; ply < 20; ply++) {
+      const legal = ucis(g);
+      const uci = ply % 2 ? plan.splice(Math.max(0, plan.findIndex((u) => legal.includes(u))), 1)[0] : (await answered(at.id, ply, legal[0])).uci;
+      g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: "q" });
+      if (ply % 2) { const r = await play(at.id, ply, uci, "person", { score_cp: 20 }, "a2a3"); if (r.isError) throw new Error(`${uci} ${g.fen()}: ${textOf(r)}`); if (ply === 19) return { end: v(r), first: g.history().slice(0, 2).join(" "), says: at.game.drill.says }; }
+      else if (ply === 2) { const so = v(await call("chess_wait", { game_id: at.id, after_ply: 0, seconds: 1 })); check("in a development lesson the agent has what is done so far", so.lesson.so_far.knights_and_bishops_out === 0 && so.lesson.so_far.castled === false, so.lesson); }
+    }
+    throw new Error("The lesson did not end");
+  };
+  const well = await developed(["e2e3", "g1f3", "f1e2", "e1g1", "b2b3", "c1b2", "d2d3", "b1d2", "h2h3", "a2a3", "g2g3", "c2c3", "f1e1", "a1c1", "d1c2"]);
+  const badly = await developed(["a2a3", "h2h3", "b2b3", "g2g3", "a1a2", "a2a1", "h1h2", "h2h1", "a3a4", "h3h4", "f2f3", "b3b4", "g3g4", "a1a2", "h1h2"]);
+  SHOW("development", { well, badly });
+  check("ten developing moves pass a try, ten that develop nothing don't, and the lesson says what is missing",
+    well.end.drill.outcome.why === "played" && well.end.drill.outcome.moves === 10 && badly.end.drill.outcome.why === "short" && same(badly.end.drill.outcome.missed.slice(0, 2), ["pieces", "castled"]), { well, badly });
+  check("Claude opens with a move of a named opening, whatever move the card suggests", [well, badly].every((x) => [...book].some((l) => l === x.first)), [well.first, badly.first]);
+
+  const plan = await open("trades"), row = PLANS.trades.find(([fen]) => fen === plan.game.start_fen)!;
+  check("a planning lesson gives the agent the plan to keep back", plan.text.includes(row[3]) && /keep back/.test(plan.text) && plan.game.drill.says === "8 moves: find the plan" && !JSON.stringify(plan.game.drill).includes(row[3]), plan.text);
+  const quit = v(await card("card_chess_save", { game_id: plan.id, resign: true })), over = v(await call("chess_game", { game_id: plan.id }));
+  SHOW("a plan", { text: plan.text, over: over.lesson });
+  check("once it is over the agent has the plan to tell", quit.drill.outcome.why === "stopped" && over.lesson.plan === row[3] && !over.lesson.plan_to_keep_back, over.lesson);
+}
 const SHORT: Ply[] = [["d2d4", 20], ["d7d5", 20], ["d1d3", -40], ["g8f6", -40], ["c1f4", -40], ["e7e6", -40]];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const lessonIn = (p: Any, id: string) => p.lessons.find((l: Any) => l.lesson === id);
@@ -173,8 +303,8 @@ try {
     !wrong.length && Object.values(ENDINGS).every((r) => r.length === 150 && new Set(r.map((x) => x[0])).size === 150), wrong);
 
   const unplayed = await call("chess_progress", { assess: true });
-  check("with no game played, the assessment says there are too few games, and only the checkmates are open",
-    v(unplayed).assessment.too_few === true && same(v(unplayed).lessons.filter((l: Any) => l.open).map((l: Any) => l.lesson), ["two-rooks", "queen-and-king", "rook-and-king"]), v(unplayed));
+  check("with no game played, the assessment says there are too few games, and every lesson is open but the one from their own games",
+    v(unplayed).assessment.too_few === true && v(unplayed).lessons.length === 24 && same(v(unplayed).lessons.filter((l: Any) => !l.open).map((l: Any) => l.lesson), ["own-games"]), v(unplayed));
   const early = await call("chess_progress", { recommend: [{ lesson: "rook-and-king", reason: "A good first checkmate to learn." }] });
   check("with too few games a lesson is recommended without a game", v(early)?.recommended?.[0]?.lesson === "rook-and-king", early);
 
@@ -187,7 +317,8 @@ try {
   const a = assessed.assessment;
   check("the assessment's figures are the ones worked out by hand from the three games' scores", same(a, {
     games: 3, games_with_figures: 3,
-    opening: { pawns_lost_a_game: 0.6, castled_in: 1, pieces_out_a_game: 1.7, queen_early_in: 2 },
+    opening: { pawns_lost_a_game: 0.6, castled_in: 1, pieces_out_a_game: 1.7, queen_early_in: 2,
+      met_most: [{ opening: "Amazon Attack", as: "white", games: 2, pawns_lost_a_game: 0.6 }, { opening: "Italian Game", as: "white", games: 1, pawns_lost_a_game: 0.7 }] },
     tactics: { blunders_a_game: 0.3, missed_chances_a_game: 0 },
     middle: { pawns_lost_a_game: 0.3, slow_moves_a_game: 0.3 },
     ending: { games_reached: 0, pawns_lost_a_game: null },
@@ -208,7 +339,7 @@ try {
     bareCard.lessons.find((l: Any) => l.lesson === "own-games").open === false && same(filled.assessment, a), { bareCard, filled });
 
   const refusals = await Promise.all([
-    [{ lesson: "forks", reason: "You missed a fork in a game." }], [{ lesson: "own-games", reason: "You were winning and it was lost.", game_id: crypto.randomUUID() }],
+    [{ lesson: "castling", reason: "You left your king in the centre." }], [{ lesson: "own-games", reason: "You were winning and it was lost.", game_id: crypto.randomUUID() }],
     [{ lesson: "own-games", reason: "You were winning and it was lost." }], [1, 2].map(() => ({ lesson: "own-games", reason: "You were winning and it was lost.", game_id: lost.id })),
   ].map((recommend) => call("chess_progress", { recommend })));
   SHOW("refusals", refusals.map(textOf));
@@ -322,7 +453,7 @@ try {
   let practised = withLesson(withPlayed(NO_LESSONS, "own-games", wonId), crypto.randomUUID(), { lesson: "own-games", position: wonId, outcome: { passed: true, moves: 3, why: "won" } }, "2027-03-01");
   for (const fen of positionsOfRook) practised = withPlayed(practised, "rook-and-king", fen);
   for (const [fen] of ENDINGS["queen-and-king"]) practised = withPlayed(practised, "queen-and-king", fen);
-  const drawn = Array.from({ length: 150 }, (_, i) => nextPosition("rook-and-king", practised, i / 150)!.fen);
+  const drawn = Array.from({ length: 150 }, (_, i) => nextPosition("rook-and-king", practised, [], i / 150)!.fen);
   check("practice at one lesson never brings back another lesson's last 20 positions, or the person's own game already won",
     !drawn.some((fen) => positionsOfRook.includes(fen)) && !ownGames([{ game_id: wonId, date: "2027-03-01", result: "lost", figures: won }], practised).length, { repeats: drawn.filter((fen) => positionsOfRook.includes(fen)).length, kept: practised.played.length });
 
@@ -330,6 +461,8 @@ try {
   const manyUnscored = { ...FIRST_PROGRESS, games: [...Array.from({ length: 3 }, () => listed(ended)), ...Array.from({ length: 20 }, () => listed(null))] };
   const noGame = withRecommended(manyUnscored, [{ lesson: "rook-and-king", reason: "A good first checkmate to learn." }]);
   check("when the assessment says there are too few games, a lesson is recommended without a game", assessmentOf(manyUnscored.games).too_few === true && typeof noGame !== "string", noGame);
+
+  await playedLessons();
 
   const tools = (await ask("tools/list", {})).tools, topic = tools.find((t: Any) => t.name === "chess_lesson").inputSchema.properties.topic.description;
   const skill = Deno.readTextFileSync(new URL("../../setup/skills/chess/SKILL.md", import.meta.url)), section = /section (\d+)/.exec(topic)?.[1];

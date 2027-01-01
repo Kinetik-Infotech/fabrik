@@ -118,14 +118,21 @@ The card then shows a button with the lesson's name. Press it, and the board is 
 
 To pick one yourself, choose Lessons in the card's menu. Claude's recommendations come first, each with its reason. Then come the lessons due again, and the rest. A tick marks each one you have passed.
 
-- **Win from ahead:** a position from one of your own games that you were winning. Win it this time.
-- **Two rooks**, **Queen and king**, and **Rook and king:** checkmate a lone king.
+There are lessons for each part of the game:
 
-A checkmate lesson shows how many moves you have, and counts yours. At the end it shows your moves beside the fewest possible. Checkmate three times in a row to pass, each from a new position, without a hint or taking a move back. A passed lesson comes back after 2, 7 and 21 days, and a missed one the next day.
+- **Development:** play ten good opening moves as White or as Black, in the openings you meet most.
+- **Tactics and mating patterns:** find the best moves in ten puzzles, such as forks, pins or a mate in two.
+- **Planning:** play eight moves to a plan, such as taking an open file or trading when you are ahead.
+- **Endings:** queen a pawn, win with a rook and pawn, or hold a draw.
+- **Checkmates, and Win from ahead:** checkmate a lone king, or win a position from one of your own games.
+
+Each lesson shows its goal and counts your moves. Pass an ending or a checkmate three times in a row, and a development or planning lesson twice. Each time it's a new position. A hint or a move taken back means that try doesn't count.
+
+A set of puzzles passes with eight right of ten. The puzzles get harder as you get them right. After a wrong move, press Answer to watch the right moves on the board. A passed lesson comes back after 2, 7 and 21 days, and a missed one the next day.
 
 Press Next for another lesson, or Again for the same position. Back to my game, in the menu, opens your game. Lessons have no clock, and your rating stays as it is.
 
-You can also ask Claude to teach you a topic, such as "Teach me forks". The card shows a position and a question, such as "White to move and win the queen". Answer with one move. When it's wrong, Claude shows the best line and why it works, then sets the same idea in a new position.
+You can also ask Claude to teach you a topic, such as "Teach me en passant". The card shows a position and a question, such as "White to move and take en passant". Answer with one move. When it's wrong, Claude shows the best line and why it works, then sets the same idea in a new position.
 
 ## 9. Where it works
 

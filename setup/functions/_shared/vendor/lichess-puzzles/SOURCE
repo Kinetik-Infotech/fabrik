@@ -1,0 +1,8 @@
+Chess puzzles, chosen from Lichess's puzzle database, which is in the public domain under CC0 1.0, in COPYING.txt
+beside this file.
+
+puzzles.json holds 558 puzzles for each of nine lessons, chosen from https://database.lichess.org/lichess_db_puzzle.csv.zst
+as published on 1 December 2026, by plugins/fabrik/cards/make-puzzles.ts. Each is rated from 400 to 2,200, was played
+at least 500 times and has a popularity of 90 or more. Each row is fabrik's own id, the position as FEN, the moves and
+the rating. The first move is the other side's. Lichess's own ids and the links to the games are left out.
+SHA256SUMS pins each file.
