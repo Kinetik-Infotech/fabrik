@@ -62,7 +62,7 @@ The levels are Beginner, Casual, Club, Strong, Expert and Master, and Automatic.
 
 - **Person:** asks to play harder or easier, names a level, or asks how they are doing.
 - **Agent:**
-  1. Calls `chess_progress` with `level` to set the level. The game in play moves to it only while no move has been played in it, as `game_in_play` shows; otherwise the next game is played there. The person can also choose the level on the card, from the level beside "You play white against Claude at".
+  1. Calls `chess_progress` with `level` to set the level. The game in play moves to it only while no move has been played in it, as `game_in_play` shows; otherwise the next game is played there. The person can also choose the level on the card, under Level in the card's menu.
   2. Calls `chess_progress` without `level` to read the person's progress. It gives their rating, the level they play at, and their games won, lost and drawn. It also gives their last games, with the rating after each.
   3. Coaches from it, such as "you have climbed from Casual to Club over your last 12 games". It never gives a rating or a count the tool did not give.
 - **Evidence:** the Chess progress record.
@@ -172,7 +172,7 @@ Then the agent saves its notes on the person, as section 9 says, except after a 
 
 The card's Review the game shows a small board for the turning point and each marked move, from the same scores. For an older game, it adds Where I played my own way, from the same moves as `claude_play`. Each small board steps through the best line with Next move. Explain beside a marked move shows its position on the large board, with the best move there. Explain the score says who is ahead, each side's material and what the rest of the score comes from. The card tells the agent what it showed, and the agent answers any question about it from `chess_game`'s lines.
 
-New game on the card asks for the level, training and draft first, filled in from the last game, and Start starts it. Training starts a training game at once, and Draft starts one from a game that counts. Back to my game, in a lesson, opens the game in play. A new game keeps the clock of the game the card showed, and after a training game it has the usual one.
+New game on the card asks for the level, training and draft first, filled in from the last game, and Start starts it. Training and Draft in the card's menu open the same box, set for a training game or one in draft mode. In a training game, Draft switches draft mode at once. Back to my game, in a lesson, opens the game in play. A new game keeps the clock of the game the card showed, and after a training game it has the usual one.
 
 From then on, each chess tool given the old `game_id` answers from the game on the card, and `moved_on` gives its `game_id`. The agent uses that one from then on. For an old game that has ended, or a lesson, `chess_game` still gives the old one, and `on_the_card` gives the board of the game on the card. `chess_point` lights up nothing when it is given an old game still in play: the agent reads the new board first. A move the person makes on another card that still shows the old game makes that game the one on the card again. When the person asks to go back to a game they left, the agent calls `show_chess` with its `game_id` and `reopen` true.
 
@@ -254,9 +254,9 @@ The agent uses plain words, and explains a chess term the first time it says one
 
 In draft mode each move the person makes in a training game is a draft. It shows on the card, but it isn't played until they confirm it, and Claude doesn't answer it. The card grades the draft within a second or two. It marks a mistake or a blunder in red, and draws Claude's strongest answers as arrows. It lists up to three better moves, each with its score and why it is better. A green arrow shows the best of them. The draft's box takes the place of the card's list of moves, and shows the last move played. The list, with Explain beside each marked move, comes back when draft mode is turned off or the game ends.
 
-- **Person:** asks for draft mode, or presses Draft in the card's menu.
+- **Person:** asks for draft mode, or turns on Draft in the card's menu.
 - **Agent:**
-  1. Calls `show_chess` with `draft` true. It opens the training game in play with draft mode on, or starts one. In a training game already open, it calls `chess_move` with `draft_mode` true. `draft_mode` false turns it off, as the card's Stop drafting does.
+  1. Calls `show_chess` with `draft` true. It opens the training game in play with draft mode on, or starts one. In a training game already open, it calls `chess_move` with `draft_mode` true. `draft_mode` false turns it off, as turning Draft off in the card's menu does.
   2. Listens as section 4 says. Each drafted move comes as `draft`, with no move played. It gives the `move`, its `grade`, its `cost` against the best move, its `rank` among the `legal_moves`, `better_moves` and `my_replies`. A grade is `best`, `good`, `poor`, `mistake` or `blunder`. `my_replies` are Claude's strongest answers, each with the score it leads to. `better_moves` holds up to three moves that score higher than the draft, best first. Each has the `moves` that follow it, its `score` and how much it is `better_by`.
   3. With `chess_wait`, passes the `id` of the last `draft` it was given as `draft_id`, so each draft is given once. A draft has an `id` once the card has graded it. When `show_chess` opens a game where a graded draft stands, its answer gives that `draft` and its `id`.
   4. Explains the draft in plain words: what the move does, its grade, what it costs and where it ranks. It says a mistake or a blunder plainly, and what it loses. Then it says what each answer in `my_replies` does, since those answers decide the grade, and shows them with `chess_point`.

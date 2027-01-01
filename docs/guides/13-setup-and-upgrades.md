@@ -43,7 +43,7 @@ Their first update deploys each of fabrik's hosted functions once, since nothing
 
 Until then, Claude can't tell from that folder whether your project runs the newest functions, and says so when they ask. They can ask for the update at any time. It needs a Supabase token, or a Supabase CLI login, from an account with access to your project, as "What the update needs" says. Invite them to your Supabase organization first. Later updates deploy only what changed.
 
-The fabrik plugin on a computer may be older than the newest release, or older than your project. Nothing in your project then changes until the plugin is updated. An older plugin's functions would replace the newer ones your project runs. This holds in every administrator's folder, yours too.
+The fabrik plugin on a computer may be older than the newest release, or older than your project. Nothing in your project then changes until the plugin is updated. An older plugin's functions would replace the newer ones your project runs. This holds in every administrator's folder, yours too. When the plugin is older than the newest release, Claude offers the update, and updates the plugin first once you approve it.
 
 ## Updates when Claude starts
 

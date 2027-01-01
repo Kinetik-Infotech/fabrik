@@ -394,9 +394,9 @@ test("Dashboard and Help draw on the real card, Resign turns red and ends the ga
 });
 
 test("a button drawn again on the real card while its press is at work stays busy, and Resign's line goes when the buttons are drawn again", { skip: !BROWSER }, () => {
-  const [, drawnAgain] = pressed([["New game", 50], ["Start", 20], ["Hide the score", 50, "New game"]]).slice(1);
+  const [, drawnAgain] = pressed([["New game", 50], ["Start", 20], ["Show score", 50, "New game"]]).slice(1);
   assert.deepEqual([drawnAgain.busy, drawnAgain.calls], [true, ["card_chess_new"]]);
-  const [asked, disarmed] = pressed([["Resign", 50], ["Hide the score", 50, "Resign"]]);
+  const [asked, disarmed] = pressed([["Resign", 50], ["Show score", 50, "Resign"]]);
   assert.deepEqual([asked.armed, asked.said], [true, "Press Resign again to end the game."]);
   assert.deepEqual([disarmed.armed, disarmed.said, disarmed.calls], [false, "", []]);
 });
@@ -796,7 +796,7 @@ test("in draft mode on the real card the draft's box stands in the place of the 
         boxes(); click("Change");
         when(function () { return !text("cb-draft") && !G.draft; }, function () {
           document.getElementById("cb-burger").click();
-          [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === "Stop drafting"; })[0].click();
+          document.getElementById("cb-set-draft").click();
           when(function () { return text("cb-movebox"); }, function () { boxes(); done(); });
         });
       });
@@ -917,14 +917,15 @@ test("Review the game on the real card shows a board for the turning point and e
       var seen = { moments: moments().map(function (m) { return m.said; }), play: play() };
       button("New game").click();
       var level = document.getElementById("cb-new-level"), train = document.getElementById("cb-new-training"), draft = document.getElementById("cb-new-draft");
-      seen.filled = [document.getElementById("cb-new").open, level.value, train.checked, draft.checked];
-      train.click(); seen.trainingOff = [train.checked, draft.checked];
-      draft.click(); seen.draftOn = [train.checked, draft.checked];
-      level.value = "Club"; button("Start").click();
+      function on(b) { return b.getAttribute("aria-checked") === "true"; }
+      seen.filled = [document.getElementById("cb-new").open, level.querySelector("small").textContent, on(train), on(draft)];
+      train.click(); seen.trainingOff = [on(train), on(draft)];
+      draft.click(); seen.draftOn = [on(train), on(draft)];
+      level.click(); document.querySelector('#cb-new-levels [data-level="Club"]').click(); seen.picked = [level.querySelector("small").textContent, document.getElementById("cb-new-levels").offsetHeight]; button("Start").click();
       when(function () { return calls.length; }, function () { seen.sent = Object.assign({}, calls[0], { shown_at: calls[0].shown_at === shown }); done(seen); });
     });`);
   assert.deepEqual([ran.moments, ran.play], [[`1. Move 4, mate in 1 Turning point, missed chance You played: pawn to d3 You missed: queen takes f7 ${AROUND} Your turn ${STEPS}`, `2. Move 5, 7.0 pawns lost Blunder You played: queen takes g6 Best: queen to f3 ${AROUND} Your turn ${STEPS}`], true]);
-  assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn], [[true, "Casual", true, true], [false, false], [true, true]]);
+  assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn, ran.picked], [[true, "Casual", true, true], [false, false], [true, true], ["Club", 0]]);
   assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
 });
 
@@ -1013,7 +1014,7 @@ test("the real card's review never says a move that mates missed one: another ch
 test("New game on a real card with no progress yet reads it first, so the level kept is filled in, and its box opens near the top of a long card", { skip: !BROWSER }, async () => {
   const ran = await reviewCard(undefined, `document.body.style.minHeight = "4000px"; button("New game").click();
     when(function () { return document.getElementById("cb-new").open; }, function () {
-      var seen = { level: document.getElementById("cb-new-level").value, top: document.getElementById("cb-new").getBoundingClientRect().top }; button("Start").click();
+      var seen = { level: document.querySelector("#cb-new-level small").textContent, top: document.getElementById("cb-new").getBoundingClientRect().top }; button("Start").click();
       when(function () { return calls.length; }, function () { seen.sent = calls[0].level; done(seen); }); });`, { progress: null });
   assert.deepEqual(ran, { level: "Automatic", top: 72, sent: "Automatic" });
 });
@@ -1025,15 +1026,50 @@ test("Explain on the real card names each arrow by the colour it is drawn in", {
 });
 
 test("the real card keeps its settings, Dashboard and Help in a menu that opens from its button, in a game and after one, and closes at a choice, a press outside or Escape", { skip: !BROWSER }, async () => {
-  const steps = `var menu = document.getElementById("fk-acts"), burger = document.getElementById("cb-burger"), out = [];
+  const steps = `var menu = document.getElementById("cb-menu"), acts = menu.querySelectorAll("#fk-acts button"), burger = document.getElementById("cb-burger"), out = [];
     function see() { out.push([menu.offsetHeight > 0, burger.getAttribute("aria-expanded")]); }
-    var labels = [].slice.call(menu.querySelectorAll("button")).map(function (b) { return b.textContent.trim(); }), icons = [].slice.call(menu.querySelectorAll("button")).every(function (b) { return b.querySelector("svg"); });
+    var labels = [].slice.call(acts).map(function (b) { return b.textContent.trim(); }), icons = [].slice.call(acts).every(function (b) { return b.querySelector("svg"); });
     see(); burger.click(); see(); button("Help").click(); see();
     burger.click(); document.getElementById("cb-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); see();
     burger.click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); see();
     done({ labels: labels, icons: icons, out: out, focused: document.activeElement === burger });`;
   const over = await reviewCard(undefined, steps), shut = [false, "false"];
-  assert.deepEqual(over, { labels: ["Review the game", "New game", "Training", "Draft", "Hide the score", "Dashboard", "Help"], icons: true, out: [shut, [true, "true"], shut, shut, shut], focused: true });
+  assert.deepEqual(over, { labels: ["New game", "Review the game", "Dashboard", "Help"], icons: true, out: [shut, [true, "true"], shut, shut, shut], focused: true });
+});
+
+const settingsCard = (game, steps, progress = { level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784 }) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+    call: function (tool, args) { if (tool === "card_chess_engine") return new Promise(function () {});
+      if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: { count: ${game.moves.length}, version_number: 3, status: ${JSON.stringify(game.status)}, now: Date.now(), claude_turn: null, moves: ${JSON.stringify(game.moves)}.slice(args.since_ply) } });
+      calls.push([tool, args]);
+      if (tool === "card_chess_level") return Promise.resolve({ structuredContent: { progress: { level: args.level, rating: 784, plays_at: args.level, next_game_rating: 1400 } } });
+      if (tool === "card_chess_draft") return Promise.resolve({ structuredContent: { version_number: 4, count: ${game.moves.length}, draft_mode: args.on, draft: null } });
+      return new Promise(function () {}); } };`, `${shownOn}
+    function el(id) { return document.getElementById(id); }
+    function set() { return ["cb-set-training", "cb-set-draft", "cb-set-score"].map(function (id) { return el(id).getAttribute("aria-checked"); }); }
+    function list() { return [].slice.call(document.querySelectorAll("#cb-levels button")).map(function (b) { return b.innerText.replace(/\\s+/g, " ").trim(); }); }
+    function esc() { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return [el("cb-levels").offsetHeight > 0, el("cb-menu").offsetHeight > 0, document.activeElement.id]; }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, now: Date.now(), progress: ${JSON.stringify(progress)}, levels: [{ name: "Casual", rating: 900 }, { name: "Club", rating: 1400 }] } } });
+    ${steps}`);
+
+test("the real card shows no line about the mode in a game, and its menu holds the level, training, draft and the score as settings", { skip: !BROWSER }, async () => {
+  const ran = await settingsCard({ ...inPlay(), rating: 1400 }, `var seen = { line: el("cb-sub").offsetHeight }; el("cb-burger").click();
+    seen.level = el("cb-set-level").innerText.replace(/\\s+/g, " ").trim(); seen.set = set(); el("cb-set-score").click(); seen.score = [set()[2], el("cb-menu").offsetHeight > 0];
+    el("cb-set-level").click(); seen.about = document.querySelector("#cb-levels p").textContent; seen.list = list(); seen.esc = [esc(), esc()];
+    el("cb-burger").click(); el("cb-set-level").click(); document.querySelector('#cb-levels [data-level="Club"]').click();
+    when(function () { return /next game/.test(text("fk-said")); }, function () {
+      seen.said = text("fk-said"); seen.shut = el("cb-menu").offsetHeight; seen.kept = el("cb-set-level").querySelector("small").textContent; seen.calls = calls; done(seen); });`);
+  assert.deepEqual(ran, { line: 0, level: "Level Automatic", set: ["false", "false", "true"], score: ["false", true], about: "This game is at Club.", list: ["Automatic 784 ✓", "Casual 900", "Club 1400"],
+    esc: [[false, true, "cb-set-level"], [false, false, "cb-burger"]], said: "Your next game is at Club.", shut: 0, kept: "Club", calls: [["card_chess_level", { game_id: "g1", level: "Club", pass: "p" }]] });
+});
+
+test("Training and Draft in the real card's menu open New game filled in for a game that counts, and Draft switches at once in a training game", { skip: !BROWSER }, async () => {
+  const box = `function box() { return [el("cb-new").open, el("cb-new-training").getAttribute("aria-checked"), el("cb-new-draft").getAttribute("aria-checked")]; }`;
+  const [counts, training] = await Promise.all([settingsCard(inPlay(), `${box} var seen = {}; el("cb-burger").click(); el("cb-set-training").click(); seen.training = box(); el("cb-new-cancel").click(); seen.cancelled = [box()[0], set()[0], calls.length];
+      el("cb-burger").click(); el("cb-set-draft").click(); seen.draft = box(); el("cb-new-start").click(); when(function () { return calls.length; }, function () { seen.sent = [calls[0][0], calls[0][1].training, calls[0][1].draft, calls[0][1].level]; done(seen); });`),
+    settingsCard({ ...inPlay(), training: true, draft: false }, `${box} el("cb-burger").click(); el("cb-set-draft").click(); var at = set()[1];
+      when(function () { return /Draft mode is on/.test(text("fk-said")); }, function () { done({ at: at, box: box()[0], open: el("cb-menu").offsetHeight > 0, sent: [calls[0][0], calls[0][1].on] }); });`)]);
+  assert.deepEqual(counts, { training: [true, "true", "false"], cancelled: [false, "false", 0], draft: [true, "true", "true"], sent: ["card_chess_new", true, true, "Automatic"] });
+  assert.deepEqual(training, { at: "true", box: false, open: true, sent: ["card_chess_draft", true] });
 });
 
 test("the material a better move keeps is counted where the first exchange ends, not where the engine's line stops", () => {
