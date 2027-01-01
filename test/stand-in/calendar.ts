@@ -186,7 +186,8 @@ try {
     ["fabrik_events_import", [rota, [{ uid: "agent-1@shop.example", summary: "Agent's import", dtstart: "2026-12-11T13:00:00Z", dtend: "2026-12-11T14:00:00Z" }]], true],
     ["fabrik_calendar_save", [{ name: "Agent's calendar", scope: "cal_team" }], true],
     ["fabrik_calendar_save", [{ calendar: rota, colour: "#112233" }], true],
-    ["fabrik_calendar_feed", [rota, true], false]];
+    ["fabrik_calendar_feed", [rota, true], false],
+    ["fabrik_calendar_feed", [rota, false], false]];
   const stateBefore = await calendarState();
   const approvalAnswers: { fn: string; preview: boolean | null; refused: string }[] = [];
   for (const [fn, args, previews] of calendarWrites) {
@@ -195,7 +196,7 @@ try {
   }
   const unsaid = await refusedWith(callAs(keptAgent, "fabrik_event_save", calendarWrites[0][1][0], null));
   const stateAfter = await calendarState();
-  check("an actor whose every save needs a person's approval previews each calendar change and makes none, nor turns a feed on",
+  check("an actor whose every save needs a person's approval previews each calendar change and makes none, nor turns a feed on or off",
     approvalAnswers.every((x) => x.preview !== false && /needs a person's approval/.test(x.refused)) && /needs a person's approval/.test(unsaid) && stateBefore === stateAfter,
     { approvalAnswers, unsaid, stateBefore, stateAfter });
   const feedByAgent = async (needsApproval: boolean) => {

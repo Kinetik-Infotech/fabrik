@@ -13610,7 +13610,7 @@ declare a fabrik.actor; cal fabrik.calendar; token text; m text; c text;
 begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  if p_on is null then raise exception 'Say whether the feed is on or off' using errcode='22023'; end if;
- if p_on and a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. A person turns the feed on' using errcode='42501'; end if;
+ if a.requires_human_approval then raise exception 'Every save by this actor needs a person''s approval. A person turns the feed on or off' using errcode='42501'; end if;
  if nullif(btrim(coalesce(p_calendar,'')),'') is null then raise exception 'Name the calendar whose feed this is' using errcode='22023'; end if;
  if not p_on then
   cal:=fabrik_private.calendar_named(p_calendar,false);
