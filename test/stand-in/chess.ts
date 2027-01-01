@@ -819,9 +819,9 @@ try {
       && JSON.stringify(reviewPlies({ person_colour: "white", moves: costly })) === "[3,5]" && JSON.stringify(reviewPlies({ person_colour: "white", moves: plain })) === "[3]" && reviewPlies({ person_colour: "white", moves: plain.slice(0, 2) }).length === 0,
     { act: endedTold?.act, costly: reviewPlies({ person_colour: "white", moves: costly }), plain: reviewPlies({ person_colour: "white", moves: plain }) });
   const mateMove = (ply: number, mate: number, best: number) => ({ ...costedMove(ply, 0, 0), score_cp: undefined, mate, lines: [{ uci: ["a7a6"], mate: best }] });
-  const mated = { ...costedMove(3, 100_000, 0), lines: [] }, letGo = costedMove(3, 300, 300);
-  const matePlies = { slower: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), mateMove(3, 3, 3)] }), other: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 2, 2), mated] }),
-    letGo: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), letGo] }) };
+  const matedAt3 = { ...costedMove(3, 100_000, 0), lines: [] }, mateLetGo = costedMove(3, 300, 300);
+  const matePlies = { slower: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), mateMove(3, 3, 3)] }), other: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 2, 2), matedAt3] }),
+    letGo: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), mateLetGo] }) };
   check("the review leaves out a move that gives checkmate another way and one that only mates more slowly, keeps one that let a forced mate go, and is asked for once",
     JSON.stringify(matePlies) === JSON.stringify({ slower: [], other: [], letGo: [3] }) && /if you have reviewed this one already, don't do it again\.$/.test(endedTold?.act ?? ""), { matePlies, act: endedTold?.act });
   const fromReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown, review: true }, ranOut));
