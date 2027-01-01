@@ -1,13 +1,13 @@
 ---
 name: chess
-description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, training games with coaching and no clock, draft mode where each move is ranked and explained before it is played, the review after a game, chess lessons and named openings. Covers the connector's chess tools and the chess card.
+description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, training games with coaching and no clock, draft mode where each move is ranked and explained before it is played, the review after a game, what the person should work on, chess lessons and named openings. Covers the connector's chess tools and the chess card.
 ---
 
 # Chess
 
 The chess card is a board the person plays on against Claude. A chess engine runs on the card, in the person's own browser, and no fabrik server plays chess. After each move of the person's, the engine finds Claude's move at the game's level, and the card plays it on the board by itself. The agent never enters it. Separately, at full strength, the engine scores every position and finds its three best lines. The card saves each move, with that score and those lines, to the game's record.
 
-Each game and each lesson is a record in the person's private scope, titled Chess game or Chess lesson with its date. Only the person reads it. One more record there, Chess progress, keeps the person's level, their rating and the count of games won, lost and drawn. It lists the last 500 finished games, and holds Claude's notes on how the person plays.
+Each game and each lesson is a record in the person's private scope, titled Chess game or Chess lesson with its date. Only the person reads it. One more record there, Chess progress, keeps the person's level, their rating and the count of games won, lost and drawn. It lists the last 500 finished games, and holds Claude's notes on how the person plays. It also holds the lessons Claude recommends, and how the person has done in each lesson.
 
 The agent is Claude, the person's opponent, and Claude's moves are its own. It says them, explains them and answers for them in the first person: "I played knight to f6 to hit your pawn", "I missed that". A saved score or line is its own too: "my best move there was knight to f6".
 
@@ -17,7 +17,7 @@ The agent is told the board after every move, with the pieces taken from each si
 
 Each `board` has `line`, the position line: every piece's square, whose move it is, and which side is the person's. The line is worded as the agent says it to the person: `(you)` marks the person's side, and `(me)` the agent's. `chess_move` and `chess_wait` give the line again at the end of `act`. The listener and the card give it in their text, where it starts with `Position after`.
 
-While a game is in play, the agent ends every reply with the position line from the latest board. That covers a reply after a move and an answer to a question between moves. The agent copies the line exactly, on a line of its own, and never writes it from memory. When the game ends, the reply that says so ends with the line. Later replies about that game leave it out, and so does a reply about a lesson.
+While a game is in play, the agent ends every reply with the position line from the latest board. That covers a reply after a move and an answer to a question between moves. The agent copies the line exactly, on a line of its own, and never writes it from memory. When the game ends, the reply that says so ends with the line. Later replies about that game leave it out, and so does a reply about a lesson of one move. A lesson that is played out has the line, as a game does.
 
 On a voice call in Claude's desktop app, a voice assistant speaks with the person, and it reads the agent's replies. The position line is the only board it has.
 
@@ -160,15 +160,15 @@ The agent reads the game with `chess_game`. For a finished game, it then calls `
 
 The card shows the board before one move at a time, with the agent's words beside it. Arrows show the move played and the best one, and the person picks a move at the top. Replay plays the best line on the board, with each step's sentence as a subtitle. The computer's own voice reads each subtitle aloud, and the Sound button turns it off. Back and Next move step through the line by hand, with the same sentences. Open game shows the game's own card.
 
-In its reply, the agent says how the game ended and gives the one thing to practise. It doesn't repeat the words on the card, and never describes a position the card doesn't show. On a voice call it says the words aloud too. The review gives three things, the first two on the card.
+In its reply, the agent says how the game ended and what to work on. It doesn't repeat the words on the card, and never describes a position the card doesn't show. On a voice call it says the words aloud too. The review gives three things, the first two on the card.
 
 1. The marked moves: each blunder and missed chance, what the engine's best line was, and what it would have won or saved.
 2. The turning point: the move after which the score moved most for good, read from the saved scores.
-3. One thing to practise, taken from the topic map below, such as forks when a fork was missed twice.
+3. What to work on, with the lesson for it, as section 12 says. After a training game, it is one thing to practise, in words.
 
 In an older game, Claude chose its own moves. Its `claude_play` lists each that differed from the engine's and cost half a pawn or more, and each played against a habit. Each gives `engine_move`, `reason`, `against`, `cost` and `punished`: whether the person's next move found the answer. The agent says each one plainly.
 
-Then the agent saves its notes on the person, as section 9 says, except after a training game. The agent doesn't offer to start another game. New game on the card starts one, and the agent starts one only when the person asks for it.
+Then the agent saves its notes on the person, as section 9 says, and assesses how they play, as section 12 says. It does neither after a training game. The agent doesn't offer to start another game. New game on the card starts one, and the agent starts one only when the person asks for it.
 
 The card's Review the game shows a small board for the turning point and each marked move, from the same scores. For an older game, it adds Where I played my own way, from the same moves as `claude_play`. Each small board steps through the best line with Next move. Explain beside a marked move shows its position on the large board, with the best move there. Explain the score says who is ahead, each side's material and what the rest of the score comes from. The card tells the agent what it showed, and the agent answers any question about it from `chess_game`'s lines.
 
@@ -203,37 +203,68 @@ When the person asks what Claude has noted about them, the agent calls `chess_pr
 
 ## 11. Lessons
 
-A lesson is one position and one question, such as "White to move and win the queen". The person answers with one move. The card judges it with the engine. The answer is `best` when it is the engine's best move, `good` when it loses half a pawn or less against the best, and `wrong` otherwise.
+fabrik has four lessons. Each sets up a position on the card, and the person plays it out to the end against Claude. `chess_progress` gives them in `lessons`, each with whether it is `open`, `passed` or `due`, and how many the person has won `in_a_row`.
 
-- **Person:** asks for a lesson, or to learn something about chess.
+| Lesson | The position | Passed by |
+|---|---|---|
+| `own-games`, Win from ahead | One of the person's own games, from the move they were winning. It was lost or drawn, or took long to win | Winning it |
+| `two-rooks`, Two rooks | Two rooks and a king against a king | Three checkmates in a row |
+| `queen-and-king`, Queen and king | A queen and a king against a king | Three checkmates in a row |
+| `rook-and-king`, Rook and king | A rook and a king against a king | Three checkmates in a row |
+
+fabrik knows the fewest moves each checkmate needs. One counts when it takes at most half as many moves again, with no hint, no move taken back and no draft mode. Any other ending starts the count again. A passed lesson is due again after 2, 7 and 21 days, and a missed one the next day. A lesson has no clock, and never changes the person's rating.
+
+The person starts a lesson themselves. Lessons in the card's menu lists them. After a game, the card has a button with the recommended lesson's name. The agent starts one only when they ask it to, with `show_chess` and `lesson`. In one, Claude plays at full strength, except in the person's own game, where it plays at that game's level.
+
+- **Agent:** in a lesson, it listens as section 4 says, and:
+  1. At the start, gives the goal and the idea, in two or three sentences of its own. It names no move.
+  2. After each move, says in a sentence what the person's move did for the goal, then says its own move. `lesson` gives the goal, the idea and the moves made so far.
+  3. Names a move for the person to play only when they ask for a hint. It then says that this try no longer counts.
+  4. At the end, says how it went, from `lesson.outcome`: the person's moves beside the fewest possible. When it wasn't passed, it says in a sentence what cost them, from the moves `chess_game` gives.
+- **Evidence:** the lesson's record, and `lessons` in `chess_progress`.
+
+The agent doesn't review a lesson with `show_chess`, and saves no notes from one. Next and Again on the card set up another position, or the same one again. Back to my game, in the card's menu, opens the person's game.
+
+## 12. What to work on
+
+The agent assesses how the person plays from their finished games. It does so after each review of a game that counts, and whenever the person asks what to work on. fabrik works out the figures, and the agent makes the judgement.
+
 - **Agent:**
-  1. Chooses the topic, as section 12 says.
-  2. Writes a legal position for that topic, as FEN, with the person to move. It checks the position against the topic: the fork, pin or mate it teaches is there.
-  3. Calls `chess_lesson` with `topic`, `fen`, `question` and `accept`. `accept` is `best` when one move solves it, and `good` when several moves do.
-  4. Explains the idea in two or three sentences, and waits for the answer.
-  5. Reads the answer with `chess_game`: `lesson.answer.judged`, and the lines from the position. When the answer is `wrong`, shows the best line and why it works, then offers the same idea in a new position.
+  1. Calls `chess_progress` with `assess` true. `assessment` covers the last 20 finished games. Its parts are the opening, tactics, the middle of the game, the ending, and finishing from a won position. It also gives the three games that cost the most.
+  2. Reads with `chess_game` at most three of those games, and of the ones in `finishing.not_won`.
+  3. Chooses up to three lessons that are `open`. Wins and draws thrown away come first, then the part of the game that gives the most pawns away.
+  4. Writes one sentence of reason for each, to the person. It names what happened in a game it read, such as "You were a rook up on 2 October, and took 20 moves to mate."
+  5. Calls `chess_progress` with `recommend`, each lesson with its `reason` and the `game_id` the reason comes from. It doesn't ask first. The card then shows them.
+  6. Tells the person in two or three sentences what they do well, and what to work on and why.
+- **Evidence:** `recommended` and `assessed_at` in `chess_progress`.
+
+With `too_few` true, fewer than three finished games have figures. The agent says it has too little to go on yet. It recommends the first open lesson the person hasn't passed, with no `game_id`. A game has no figures when under half of the person's moves in it were scored, as when the card was closed.
+
+The agent never recommends a lesson fabrik doesn't have. Some weaknesses have no lesson, such as losing on time or missing forks. It says those in words, and may offer a lesson of one move from section 13.
+
+## 13. Lessons of one move
+
+For a topic fabrik has no lesson for, the agent sets one position and one question, such as "White to move and win the queen". The person answers with one move, and the card judges it with the engine. The answer is `best` when it is the engine's best move. It is `good` when it loses half a pawn or less against the best, and `wrong` otherwise.
+
+- **Person:** asks to learn a topic, such as "Teach me forks".
+- **Agent:**
+  1. Writes a legal position for that topic, as FEN, with the person to move. It checks the position against the topic: the fork, pin or mate it teaches is there.
+  2. Calls `chess_lesson` with `topic`, `fen`, `question` and `accept`. `accept` is `best` when one move solves it, and `good` when several moves do.
+  3. Explains the idea in two or three sentences, and waits for the answer.
+  4. Reads the answer with `chess_game`: `lesson.answer.judged`, and the lines from the position. When the answer is `wrong`, shows the best line and why it works, then offers the same idea in a new position.
 - **Evidence:** the lesson's record, and its answer in `chess_game`.
 
-The person may answer by voice. `chess_move` plays the answer, and the card judges it when it is open.
+The person may answer by voice. `chess_move` plays the answer, and the card judges it when it is open. Next lesson on the card opens one of section 11's lessons.
 
-## 12. Choosing a lesson
+The topics that suit one move are these:
 
-The agent reads the person's chess records with `list_records`, `kind` `evidence` and `title` `Chess`, and reads the newest few with `chess_game`. It chooses the first topic below that the person most needs and hasn't passed. A topic is passed when two lessons on it were answered `best` or `good`. A topic is needed when the person's games show its mistakes: missed forks, a hanging piece, an endgame lost from a winning score.
-
-A person who asks for a topic gets that topic.
-
-## 13. The topic map
-
-In this order for a beginner:
-
-1. The rules: how each piece moves, check, checkmate, stalemate, castling, en passant and promotion.
-2. Piece values: pawn 1, knight 3, bishop 3, rook 5, queen 9, and trades.
-3. Opening principles: the centre, developing the knights and bishops, castling early, not moving one piece twice.
-4. Named openings and defences, from `chess_opening`: the Italian Game, the Ruy Lopez, the Sicilian Defence, the French Defence, the Caro-Kann Defence and the Queen's Gambit.
-5. Tactics: forks, pins, skewers and discovered attacks.
-6. Checkmate patterns: the back-rank mate, the smothered mate, mate with a queen and king, and mate with a rook and king.
-7. Planning: weak squares, open files, pawn structure and a good piece against a bad one.
-8. Endgames: king and pawn against king, the opposition, rook endgames and the active king.
+- The rules: check, checkmate, stalemate, castling, en passant and promotion.
+- Piece values: pawn 1, knight 3, bishop 3, rook 5 and queen 9, and trades.
+- Opening principles, and the named openings from `chess_opening`.
+- Tactics: forks, pins, skewers and discovered attacks.
+- Mating patterns: the back-rank mate and the smothered mate.
+- Planning: weak squares, open files, and a good piece against a bad one.
+- Pawn and rook endings.
 
 ## 14. Training games
 

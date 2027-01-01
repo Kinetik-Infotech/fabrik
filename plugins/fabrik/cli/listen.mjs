@@ -53,7 +53,7 @@ export function chessSaid(got, back = false) {
   const { board, clock, coaching } = got;
   return [`Chess: ${[back ? "Moves were taken back." : "", got.say].filter(Boolean).join(" ") || `${board.last_move ?? "No move is played yet"}.`}`, `White: ${board.white.join(", ")}.`, `Black: ${board.black.join(", ")}.`,
     `Taken from White: ${took(board.taken_from_white)}. Taken from Black: ${took(board.taken_from_black)}.`, ...board.rows, `   ${board.files}`,
-    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(got.draft ? [`draft: ${JSON.stringify(got.draft)}`] : []), ...(board.line && !got.act?.includes(board.line) ? [`Position line: ${board.line}`] : []), ...(got.act ? [got.act] : [])].join("\n");
+    [got.advantage, clock?.said].filter(Boolean).join(" "), ...(got.lesson ? [`lesson: ${JSON.stringify(got.lesson)}`] : []), ...(coaching ? [`coaching: ${JSON.stringify(coaching)}`] : []), ...(got.draft ? [`draft: ${JSON.stringify(got.draft)}`] : []), ...(board.line && !got.act?.includes(board.line) ? [`Position line: ${board.line}`] : []), ...(got.act ? [got.act] : [])].join("\n");
 }
 
 export function pokerWaits(game, seen) {
@@ -95,7 +95,7 @@ export const VOICE_UNSURE_MS = 14 * 1000;
 const UNSURE = "You may have said this already, after chess_move. If so, say nothing.\n";
 
 const STILL_AFTER = "This listener is still running, and reads the next game when the person starts one on the card. Then end your turn.";
-const wentOn = id => `Chess: the person went on to another game on the card, game_id ${id}. Use that game_id from now on, never the last one. This listener now reads that game, so start no other. Say nothing about it, and end your turn.`;
+const wentOn = (id, lesson) => `Chess: the person went on to another game on the card, game_id ${id}. Use that game_id from now on, never the last one. This listener now reads that game, so start no other. ${lesson ? `It is a lesson the person started. ${lesson} Then end your turn.` : "Say nothing about it, and end your turn."}`;
 const nextGame = record => record?.payload?.properties?.chess_next ?? null;
 
 async function listenChess({ id: firstId, known: given, sides: givenSides, ended, call, connector, say, now, sleep, limit }) {
@@ -126,7 +126,7 @@ async function listenChess({ id: firstId, known: given, sides: givenSides, ended
         const was = told.get(next.game_id);
         id = next.game_id; known = was?.known ?? next.moves ?? 0; sides = was?.sides ?? 0; givenSides = was?.sides; drafted = was?.drafted ?? null; given = undefined;
         over = false; version = null; news = null; said = null; voice = null; unsure = ""; lines = Infinity; playedAt = now(); failedAt = null;
-        say(wentOn(id));
+        say(wentOn(id, next.lesson));
         continue;
       }
       if (!next) left.clear();
