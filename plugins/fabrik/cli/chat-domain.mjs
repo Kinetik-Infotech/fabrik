@@ -6,8 +6,10 @@ import { dirname, join } from "node:path";
 
 export const API = "https://api.cloudflare.com/client/v4";
 export const KEEP = "pages.dev";
-export const choiceFile = (ref, home = homedir()) => join(home, ".config", "fabrik", "chat", `${ref}.json`);
-export const workerFolder = (ref, home = homedir()) => join(home, ".config", "fabrik", "chat", `${ref}-worker`);
+export const CHAT = { kept: "chat", sub: "chat", it: "the chat", one: "a chat", pages: "chat pages", command: "chat-page", project: ref => `fabrik-chat-${ref}` };
+export const BOOKING = { kept: "booking", sub: "book", it: "the booking page", one: "a booking page", pages: "booking pages", command: "booking-page", project: ref => `fabrik-booking-${ref}`, neverOn: CHAT, staysOnPages: true };
+export const choiceFile = (ref, home = homedir(), site = CHAT) => join(home, ".config", "fabrik", site.kept, `${ref}.json`);
+export const workerFolder = (ref, home = homedir(), site = CHAT) => join(home, ".config", "fabrik", site.kept, `${ref}-worker`);
 export const COMPATIBILITY_DATE = "2026-11-01";
 
 const HOST = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -16,21 +18,21 @@ const message = err => err instanceof Error ? err.message : String(err);
 const bare = answer => String(answer ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
 const enc = encodeURIComponent;
 
-export function readChoice(ref, home = homedir()) {
+export function readChoice(ref, home = homedir(), site = CHAT) {
   try {
-    const host = JSON.parse(readFileSync(choiceFile(ref, home), "utf8")).host;
+    const host = JSON.parse(readFileSync(choiceFile(ref, home, site), "utf8")).host;
     return host === null || (typeof host === "string" && HOST.test(host)) ? host : undefined;
   } catch { return undefined; }
 }
-export function keepChoice(ref, host, home = homedir()) {
-  const file = choiceFile(ref, home);
+export function keepChoice(ref, host, home = homedir(), site = CHAT) {
+  const file = choiceFile(ref, home, site);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, `${JSON.stringify({ host })}\n`, { mode: 0o600 });
 }
-const forgetChoice = (ref, home) => rmSync(choiceFile(ref, home), { force: true });
+const forgetChoice = (ref, home, site) => rmSync(choiceFile(ref, home, site), { force: true });
 
-export function writeWorkerConfig({ ref, name, accountId, folder, home = homedir() }) {
-  const dir = workerFolder(ref, home);
+export function writeWorkerConfig({ ref, name, accountId, folder, home = homedir(), site = CHAT }) {
+  const dir = workerFolder(ref, home, site);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, "wrangler.json");
   const config = { name, ...(accountId ? { account_id: accountId } : {}), compatibility_date: COMPATIBILITY_DATE,
@@ -88,20 +90,20 @@ async function domainOf(host, zones, isDomain) {
   return labels.slice(1).join(".");
 }
 
-export async function checkHost(answer, zones, isDomain = defaultIsDomain) {
+export async function checkHost(answer, zones, isDomain = defaultIsDomain, site = CHAT) {
   const host = bare(answer);
-  if (!HOST.test(host)) return { problem: `${answer} is not an address such as chat.example.com.` };
+  if (!HOST.test(host)) return { problem: `${answer} is not an address such as ${site.sub}.example.com.` };
   if (zones.some(z => z.name === host) || await isDomain(host))
-    return { problem: `fabrik puts the chat on a subdomain, such as chat.${host}, so your website at ${host} stays as it is.` };
+    return { problem: `fabrik puts ${site.it} on a subdomain, such as ${site.sub}.${host}, so your website at ${host} stays as it is.` };
   return { host };
 }
 
-async function askHost({ zones, pagesHost, ask, say, isDomain }) {
+async function askHost({ zones, pagesHost, ask, say, isDomain, site }) {
   zones.forEach((z, i) => say(`${i + 1}. ${z.name}`));
   for (;;) {
     const answer = (await ask(zones.length
-      ? `Which domain is the chat for? Type its number, or another domain. Press Return to keep ${pagesHost}: `
-      : `Which domain is the chat for, such as example.com? Press Return to keep ${pagesHost}: `)).trim().toLowerCase();
+      ? `Which domain is ${site.it} for? Type its number, or another domain. Press Return to keep ${pagesHost}: `
+      : `Which domain is ${site.it} for, such as example.com? Press Return to keep ${pagesHost}: `)).trim().toLowerCase();
     if (!answer || answer === KEEP) return null;
     const n = Number(answer);
     const domain = Number.isInteger(n) ? zones[n - 1]?.name : bare(answer);
@@ -110,15 +112,15 @@ async function askHost({ zones, pagesHost, ask, say, isDomain }) {
     const isHost = !zones.some(z => z.name === domain) && (zoneOf(domain, zones) !== null
       || (parent.includes(".") && !await isDomain(domain) && await isDomain(parent)));
     if (isHost) {
-      const checked = await checkHost(domain, zones, isDomain);
+      const checked = await checkHost(domain, zones, isDomain, site);
       if (checked.host) return checked.host;
       say(checked.problem);
       continue;
     }
     for (;;) {
-      const sub = (await ask(`Which subdomain of ${domain}? Press Return for chat: `)).trim().toLowerCase() || "chat";
-      if (!LABEL.test(sub)) { say(`${sub} is not a subdomain such as chat or help.`); continue; }
-      const checked = await checkHost(`${sub}.${domain}`, zones, isDomain);
+      const sub = (await ask(`Which subdomain of ${domain}? Press Return for ${site.sub}: `)).trim().toLowerCase() || site.sub;
+      if (!LABEL.test(sub)) { say(`${sub} is not a subdomain such as ${site.sub} or help.`); continue; }
+      const checked = await checkHost(`${sub}.${domain}`, zones, isDomain, site);
       if (checked.host) return checked.host;
       say(checked.problem);
     }
@@ -157,15 +159,15 @@ export const reachWith = ({ address = cloudflareAddress, request = https.request
 };
 const defaultReach = reachWith();
 const defaultPause = ms => new Promise(done => setTimeout(done, ms));
-const turnstile = (host, pagesHost) =>
-  `Add ${host} under Hostname management in the Turnstile widget, beside ${pagesHost}, or the chat can't check visitors there.`;
-const notFinished = (host, tries, every, it) => {
+const turnstile = (host, pagesHost, site) =>
+  `Add ${host} under Hostname management in the Turnstile widget, beside ${pagesHost}, or ${site.it} can't check visitors there.`;
+const notFinished = (host, tries, every, it, site) => {
   const minutes = Math.max(1, Math.round(tries * every / 60_000));
   return new DomainNotReady(`Cloudflare hasn't finished setting up ${host} after ${minutes === 1 ? "a minute" : `${minutes} minutes`}. ` +
-    `${it}Run chat-page again later, and it carries on from here.`);
+    `${it}Run ${site.command} again later, and it carries on from here.`);
 };
 
-export async function ownDomain({ ref, project, pagesHost, accountId, token, given, folder, deploy }, {
+export async function ownDomain({ ref, project, pagesHost, accountId, token, given, folder, deploy, site = CHAT }, {
   ask, say, home = homedir(), api = API, every = 10_000, tries = 90, pause = defaultPause, resolve = dnsAnswers,
   reach = defaultReach, isDomain = defaultIsDomain, onCloudflare = defaultOnCloudflare,
 } = {}) {
@@ -175,27 +177,42 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
   if (given !== undefined) {
     if (given.trim().toLowerCase() === KEEP) host = null;
     else {
-      const checked = await checkHost(given, zones, isDomain);
+      const checked = await checkHost(given, zones, isDomain, site);
       if (checked.problem) throw new Error(checked.problem);
       host = checked.host;
     }
   } else {
-    host = readChoice(ref, home);
+    host = readChoice(ref, home, site);
     if (host === undefined) {
-      try { host = await askHost({ zones, pagesHost, ask, say, isDomain }); }
+      try { host = await askHost({ zones, pagesHost, ask, say, isDomain, site }); }
       catch (err) {
-        throw new Error(`${message(err)} Name the chat's address with --domain, such as --domain chat.${zones[0]?.name ?? "example.com"}, or --domain ${KEEP} to keep ${pagesHost}.`);
+        throw new Error(`${message(err)} Name ${site.it}'s address with --domain, such as --domain ${site.sub}.${zones[0]?.name ?? "example.com"}, or --domain ${KEEP} to keep ${pagesHost}.`);
       }
     }
   }
-  if (host === null) { keepChoice(ref, null, home); return `https://${pagesHost}`; }
+  if (host === null) { keepChoice(ref, null, home, site); return `https://${pagesHost}`; }
 
-  const refused = why => { forgetChoice(ref, home); return new DomainNotReady(why); };
+  const domainsOf = name => `/accounts/${enc(accountId)}/pages/projects/${enc(name)}/domains`;
+  if (site.neverOn) {
+    const other = site.neverOn;
+    const there = readChoice(ref, home, other) === host ? { ok: true } : await cf(`${domainsOf(other.project(ref))}/${enc(host)}`);
+    if (there.ok) throw new Error(`${host} is the address of your ${other.pages}. Choose another address with --domain, such as --domain ${site.sub}.${host.slice(host.indexOf(".") + 1)}.`);
+    if (!missing(there)) throw new DomainNotReady(`Cloudflare didn't say whether ${host} is on your ${other.pages}: ${said(there.errors)}`);
+  }
+
+  const refused = why => { forgetChoice(ref, home, site); return new DomainNotReady(why); };
   const zone = zoneOf(host, zones);
-  const pages = `/accounts/${enc(accountId)}/pages/projects/${enc(project)}/domains`;
+  const pages = domainsOf(project);
   const onPages = `${pages}/${enc(host)}`;
   let got = await cf(onPages);
-  if (!got.ok && !missing(got)) throw new DomainNotReady(`Cloudflare didn't say whether ${host} is on your chat pages: ${said(got.errors)}`);
+  if (!got.ok && !missing(got)) throw new DomainNotReady(`Cloudflare didn't say whether ${host} is on your ${site.pages}: ${said(got.errors)}`);
+  if (site.staysOnPages && got.ok && got.result?.status === "active") {
+    const known = readChoice(ref, home, site) === host;
+    keepChoice(ref, host, home, site);
+    say(`${host} is ready.`);
+    if (!known) say(turnstile(host, pagesHost, site));
+    return `https://${host}`;
+  }
 
   if (zone?.type === "full") {
     const released = got.ok;
@@ -203,8 +220,8 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
       if (released) {
         const back = await cf(pages, { method: "POST", body: { name: host } });
         if (back.ok) {
-          keepChoice(ref, host, home);
-          const err = new DomainNotReady(`${why} fabrik put ${host} back on your chat pages on Pages, so the chat stays up there.`);
+          keepChoice(ref, host, home, site);
+          const err = new DomainNotReady(`${why} fabrik put ${host} back on your ${site.pages} on Pages, so ${site.it} stays up there.`);
           err.site = `https://${host}`;
           return err;
         }
@@ -212,20 +229,20 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
       return refused(why);
     };
     const name = host.slice(0, -(zone.name.length + 1));
-    const record = `${host} already has a DNS record, so Cloudflare can't make the one the chat needs. Delete the record named ${name} on Cloudflare's DNS page for ${zone.name}, https://dash.cloudflare.com/${accountId}/${zone.name}/dns/records.`;
+    const record = `${host} already has a DNS record, so Cloudflare can't make the one ${site.it} needs. Delete the record named ${name} on Cloudflare's DNS page for ${zone.name}, https://dash.cloudflare.com/${accountId}/${zone.name}/dns/records.`;
     if (released) {
       got = await cf(onPages, { method: "DELETE" });
-      if (!got.ok) throw new DomainNotReady(`Cloudflare didn't take ${host} off your chat pages on Pages: ${said(got.errors)}`);
-      say(`Took ${host} off your chat pages on Pages, so the chat pages' Worker can have it.`);
+      if (!got.ok) throw new DomainNotReady(`Cloudflare didn't take ${host} off your ${site.pages} on Pages: ${said(got.errors)}`);
+      say(`Took ${host} off your ${site.pages} on Pages, so the ${site.pages}' Worker can have it.`);
     }
-    try { deploy(writeWorkerConfig({ ref, name: project, accountId, folder, home }), "your chat pages' Worker"); }
+    try { deploy(writeWorkerConfig({ ref, name: project, accountId, folder, home, site }), `your ${site.pages}' Worker`); }
     catch (err) { throw await putBack(message(err)); }
     const domains = `/accounts/${enc(accountId)}/workers/scripts/${enc(project)}/domains`;
     const origins = [{ hostname: host, zone_name: zone.name }];
     let held;
     for (;;) {
       got = await cf(`${domains}/changeset?replace_state=true`, { method: "POST", body: origins });
-      if (!got.ok) throw await putBack(`Cloudflare didn't say whether ${host} can be your chat pages' address: ${said(got.errors)}`);
+      if (!got.ok) throw await putBack(`Cloudflare didn't say whether ${host} can be your ${site.pages}' address: ${said(got.errors)}`);
       const change = got.result ?? {};
       const taken = (change.updated ?? []).find(d => d.modified);
       if (taken) {
@@ -234,41 +251,41 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
       }
       held = (change.updated ?? []).some(d => d.hostname === host);
       if (!(change.conflicting ?? []).length) break;
-      if (released) throw await putBack(`${record} Then run chat-page again: the chat is off line from when the record goes until then.`);
-      keepChoice(ref, host, home);
+      if (released) throw await putBack(`${record} Then run ${site.command} again: ${site.it} is off line from when the record goes until then.`);
+      keepChoice(ref, host, home, site);
       say(record);
       try { await ask(`Press Return once the record named ${name} is deleted: `); }
-      catch { throw new DomainNotReady(`${host} still has its DNS record. Once it's deleted, run chat-page again.`); }
+      catch { throw new DomainNotReady(`${host} still has its DNS record. Once it's deleted, run ${site.command} again.`); }
     }
     if (!held) {
       got = await cf(`${domains}/records`, { method: "PUT", body: { override_scope: true, override_existing_origin: false, override_existing_dns_record: false, origins } });
       if (!got.ok) throw await putBack(got.errors.some(e => e.code === 100117 || /externally managed DNS/i.test(e.message ?? ""))
-        ? `${record} Then run chat-page again: the chat is off line from when the record goes until then.`
-        : `Cloudflare didn't make ${host} your chat pages' address: ${said(got.errors)}`);
+        ? `${record} Then run ${site.command} again: ${site.it} is off line from when the record goes until then.`
+        : `Cloudflare didn't make ${host} your ${site.pages}' address: ${said(got.errors)}`);
       say(`Cloudflare is making the DNS record and certificate for ${host}.`);
     }
-    keepChoice(ref, host, home);
+    keepChoice(ref, host, home, site);
     for (let i = 0; i < tries; i++) {
       if (await reach(host)) {
         say(`${host} is ready.`);
-        if (!held) say(turnstile(host, pagesHost));
+        if (!held) say(turnstile(host, pagesHost, site));
         return `https://${host}`;
       }
       await pause(every);
     }
-    throw notFinished(host, tries, every, "");
+    throw notFinished(host, tries, every, "", site);
   }
 
   const domain = await domainOf(host, zones, isDomain);
   if (zones.length && await onCloudflare(domain))
-    throw refused(`${domain}'s DNS is on another Cloudflare account. Cloudflare keeps the chat's address only on the account that holds its domain, so a chat at ${host} would stop answering within minutes. Choose a domain on this account, or move ${domain} to this account first.`);
+    throw refused(`${domain}'s DNS is on another Cloudflare account. Cloudflare keeps ${site.it}'s address only on the account that holds its domain, so ${site.one} at ${host} would stop answering within minutes. Choose a domain on this account, or move ${domain} to this account first.`);
   const wasActive = got.ok && got.result?.status === "active";
   if (!got.ok) {
     got = await cf(pages, { method: "POST", body: { name: host } });
-    if (!got.ok) throw refused(`Cloudflare didn't add ${host} to your chat pages: ${said(got.errors)}`);
-    say(`Added ${host} to your chat pages on Cloudflare.`);
+    if (!got.ok) throw refused(`Cloudflare didn't add ${host} to your ${site.pages}: ${said(got.errors)}`);
+    say(`Added ${host} to your ${site.pages} on Cloudflare.`);
   }
-  keepChoice(ref, host, home);
+  keepChoice(ref, host, home, site);
   const record = `Name ${host.slice(0, -(domain.length + 1))}, type CNAME, target ${pagesHost}`;
   say(zones.length
     ? `Your domain's DNS isn't on this Cloudflare account. Add this record where you manage the DNS of ${domain}: ${record}. fabrik waits for it.`
@@ -279,7 +296,7 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
     const d = got.result ?? {};
     if (got.ok && d.status === "active") {
       say(`${host} is ready.`);
-      if (!wasActive) say(turnstile(host, pagesHost));
+      if (!wasActive) say(turnstile(host, pagesHost, site));
       return `https://${host}`;
     }
     if (got.ok && ["error", "blocked", "deactivated"].includes(d.status)) {
@@ -298,5 +315,5 @@ export async function ownDomain({ ref, project, pagesHost, accountId, token, giv
     if (!seen && await resolve(host, pagesHost, false)) { seen = true; say(`fabrik sees the CNAME record for ${host}.`); }
     await pause(every);
   }
-  throw notFinished(host, tries, every, `It says ${last ?? "nothing"}. `);
+  throw notFinished(host, tries, every, `It says ${last ?? "nothing"}. `, site);
 }

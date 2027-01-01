@@ -794,6 +794,69 @@ try {
   check("an address another Worker has isn't taken from it, and isn't kept",
     taken === "https://fabrik-chat-nopqrstuvwxyzabcdefg.pages.dev" && !kept("nopqrstuvwxyzabcdefg") && workerDomains.get("chat.smithjoinery.example")?.service === "fabrik-chat-ijklmnopqrstuvwxyzab"
       && takenSaid.some((l) => l.startsWith("chat.smithjoinery.example is already the address of the Worker fabrik-chat-ijklmnopqrstuvwxyzab on Cloudflare.")), { taken, takenSaid });
+  const { bookingPage } = await import(new URL("../../plugins/fabrik/cli/booking-page.mjs", import.meta.url).href);
+  const bookedAt = new Map<string, string>(), bookingSaid: string[] = [], bookingRef = "abcdefghijklmnopqrst", bookingWorker = `fabrik-booking-${bookingRef}`;
+  const putUpBooking = async (domain?: string, ref = bookingRef, ask: (q: string) => Promise<string> = options.ask) => {
+    cfCalls.length = 0; bookingSaid.length = 0; bookedAt.clear();
+    return await bookingPage({ ref, url: `https://${ref}.supabase.co`, readBrand: () => Promise.resolve(null), domain,
+      readPages: () => Promise.resolve([{ slug: "intro-call", title: "Intro call", minutes: 30, on: true }]),
+      saveAddress: (slug: string, address: string) => { bookedAt.set(slug, address); return Promise.resolve(); } },
+      { ...options, ask, say: (l: string) => bookingSaid.push(l) }).then((b: any) => b.site, (err: Error) => `stopped: ${err.message}`);
+  };
+  const keptBooking = async (ref = bookingRef) => JSON.parse(await Deno.readTextFile(`${home}/.config/fabrik/booking/${ref}.json`)).host;
+  const unasked = await putUpBooking();
+  check("fabrik booking-page with no address and no terminal lists the domains, stops, names --domain with book on the first one, and saves no address",
+    unasked === `stopped: This command needs an interactive terminal. Name the booking page's address with --domain, such as --domain book.joinery.example, or --domain pages.dev to keep ${bookingWorker}.pages.dev.`
+      && bookingSaid.includes("1. joinery.example") && bookedAt.size === 0, { unasked, bookingSaid });
+  const ownBooking = await putUpBooking("book.joinery.example");
+  const bookingWrangled = JSON.parse(await Deno.readTextFile(`${tools}/wrangler-state.json`)).workers;
+  check("fabrik booking-page --domain puts the pages up as the Worker fabrik-booking-<ref> at that address, saves each page's address there, and names the host for Turnstile once",
+    ownBooking === "https://book.joinery.example" && bookedAt.get("intro-call") === "https://book.joinery.example/intro-call/"
+      && bookingWrangled[bookingWorker]?.assets?.directory === `${home}/.config/fabrik/booking/${bookingRef}` && workerDomains.get("book.joinery.example")?.service === bookingWorker
+      && bookingSaid.filter((l) => l.includes("Turnstile")).join() === `Add book.joinery.example under Hostname management in the Turnstile widget, beside ${bookingWorker}.pages.dev, or the booking page can't check visitors there.`,
+    { ownBooking, bookedAt: [...bookedAt], bookingSaid });
+  check("the booking page's address is kept apart from the chat's, and the chat keeps its Worker and address",
+    await keptBooking() === "book.joinery.example" && JSON.parse(await Deno.readTextFile(`${home}/.config/fabrik/chat/${bookingRef}.json`)).host === "chat.joinery.example"
+      && bookingWrangled[worker]?.assets?.directory === built.folder && workerDomains.get("chat.joinery.example")?.service === worker, bookingWrangled);
+  const againBooking = await putUpBooking();
+  check("a later booking-page run uses the same address without asking, adds nothing, and says nothing of Turnstile",
+    againBooking === "https://book.joinery.example" && !cfCalls.some((c) => c.startsWith("PUT") || c.endsWith("/domains")) && !bookingSaid.some((l) => l.includes("Turnstile")), { againBooking, cfCalls, bookingSaid });
+  const takenBooking = await putUpBooking("chat.joinery.example", "qrstuvwxyzabcdefghij", (q) => q.startsWith("Type 'yes'") ? Promise.resolve("yes") : options.ask());
+  check("booking-page refuses the chat's address, leaves the chat on it, and gives the pages at pages.dev",
+    takenBooking === "https://fabrik-booking-qrstuvwxyzabcdefghij.pages.dev" && workerDomains.get("chat.joinery.example")?.service === worker
+      && bookingSaid.some((l) => l.startsWith(`chat.joinery.example is already the address of the Worker ${worker} on Cloudflare. Choose another address with --domain.`)), { takenBooking, bookingSaid });
+  const ownChat = await putUpBooking("chat.joinery.example");
+  check("booking-page refuses this fabrik's own chat address before it asks Cloudflare about it, and keeps the booking address it had",
+    ownChat === "stopped: chat.joinery.example is the address of your chat pages. Choose another address with --domain, such as --domain book.joinery.example."
+      && await keptBooking() === "book.joinery.example" && bookedAt.size === 0 && !cfCalls.some((c) => !c.startsWith("GET")), { ownChat, cfCalls });
+  customDomains.set("talk.joinery.example", { project: worker, asked: 3 });
+  dnsRecords.add("talk.joinery.example");
+  const pagesChat = await putUpBooking("talk.joinery.example");
+  check("booking-page refuses an address the chat's Pages project has that this computer doesn't know of, and never asks for its DNS record to be deleted",
+    pagesChat.startsWith("stopped: talk.joinery.example is the address of your chat pages.") && customDomains.get("talk.joinery.example")?.project === worker
+      && !bookingSaid.some((l) => l.includes("Delete the record")) && !cfCalls.some((c) => !c.startsWith("GET")), { pagesChat, bookingSaid, cfCalls });
+  customDomains.set("visits.joinery.example", { project: bookingWorker, asked: 3 });
+  dnsRecords.add("visits.joinery.example");
+  const byHand = await putUpBooking("visits.joinery.example");
+  const byHandCalls = [...cfCalls], byHandSaid = [...bookingSaid], byHandAt = bookedAt.get("intro-call");
+  const byHandAgain = await putUpBooking();
+  check("an active address added to the Pages project by hand is never taken off it, each page's address is saved at it, and its host is named for Turnstile on the first run alone",
+    byHand === "https://visits.joinery.example" && byHandAgain === byHand && customDomains.get("visits.joinery.example")?.project === bookingWorker
+      && byHandAt === "https://visits.joinery.example/intro-call/" && bookedAt.get("intro-call") === byHandAt
+      && ![...byHandCalls, ...cfCalls].some((c) => !c.startsWith("GET")) && byHandSaid.filter((l) => l.includes("Turnstile")).length === 1
+      && !bookingSaid.some((l) => l.includes("Turnstile")), { byHand, byHandAgain, byHandCalls, byHandSaid, cfCalls, bookingSaid });
+  customDomains.set("visits.joinery.example", { project: bookingWorker, asked: 0 });
+  const notActive = await putUpBooking("visits.joinery.example");
+  check("an address on the Pages project that isn't active yet goes back there when its DNS record is in the way",
+    notActive === "https://visits.joinery.example" && customDomains.get("visits.joinery.example")?.project === bookingWorker && bookedAt.get("intro-call") === "https://visits.joinery.example/intro-call/"
+      && bookingSaid.some((l) => l.includes("so the booking page stays up there.")), { notActive, bookingSaid });
+  const plainBooking = await putUpBooking("pages.dev");
+  check("booking-page --domain pages.dev keeps the pages.dev address and names its host for Turnstile",
+    plainBooking === `https://${bookingWorker}.pages.dev` && await keptBooking() === null
+      && bookingSaid.some((l) => l === `Add ${bookingWorker}.pages.dev to your Turnstile widget's hostnames in Cloudflare, or the pages' check won't load.`), { plainBooking, bookingSaid });
+  const apexBooking = await putUpBooking("joinery.example");
+  check("booking-page refuses a domain itself", apexBooking === "stopped: fabrik puts the booking page on a subdomain, such as book.joinery.example, so your website at joinery.example stays as it is.", apexBooking);
+
   const { dnsAnswers: chatDns } = await import(new URL("../../plugins/fabrik/cli/chat-domain.mjs", import.meta.url).href);
   const wildcard = { resolveCname: () => Promise.reject(new Error("ENODATA")), resolve4: () => Promise.resolve(["192.0.2.1"]) };
   check("an address record alone counts as the chat's DNS only where Cloudflare runs the DNS, never as the CNAME record",

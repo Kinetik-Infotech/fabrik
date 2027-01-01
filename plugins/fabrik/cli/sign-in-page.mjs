@@ -74,7 +74,7 @@ export async function publishPage({ ref, name, folder, what }, { ask, say, wrang
   let me = whoami();
   const lacking = () => Array.isArray(me.tokenPermissions) ? SCOPES.filter(s => !me.tokenPermissions.includes(s)) : [];
   if (!me.loggedIn || lacking().length) {
-    say(me.loggedIn ? "fabrik needs Cloudflare's permission to read your domains and put your chat pages on them. A browser window opens for Cloudflare. Allow Wrangler, then come back here."
+    say(me.loggedIn ? `fabrik needs Cloudflare's permission to read your domains and put your ${what === "booking pages" ? what : "chat pages"} on them. A browser window opens for Cloudflare. Allow Wrangler, then come back here.`
       : "A browser window opens for Cloudflare. Sign in, or make a free account, and allow Wrangler. Then come back here.");
     run(["login", "--scopes", ...SCOPES], { terminal: true });
     me = whoami();
