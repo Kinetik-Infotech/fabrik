@@ -757,6 +757,38 @@ step_stored_checks() {
     grep -q "ERROR:  PASS: part $part of $parts passed" "$WORK/out" || exit 1
     part=$((part+1))
   done
+  psql -U postgres -v ON_ERROR_STOP=1 -q >"$WORK/out" 2>&1 <<'SQL' || { echo "FAIL the refusal codes check"; cat "$WORK/out"; exit 1; }
+begin;
+create function fabrik_private.spelt_01() returns void language plpgsql as $f$ begin raise exception 'x' using errcode='40001'; end $f$;
+create function fabrik_private.spelt_02() returns void language plpgsql as $f$ begin raise exception 'x' using ERRCODE = '40P01'; end $f$;
+create function fabrik_private.spelt_03() returns void language plpgsql as $f$ begin raise exception 'x' using errcode:='40001'; end $f$;
+create function fabrik_private.spelt_04() returns void language plpgsql as $f$ begin raise exception 'x' using errcode := 'serialization_failure'; end $f$;
+create function fabrik_private.spelt_05() returns void language plpgsql as $f$ begin raise exception sqlstate '40001' using message='x'; end $f$;
+create function fabrik_private.spelt_06() returns void language plpgsql as $f$ begin raise sqlstate '40003'; end $f$;
+create function fabrik_private.spelt_07() returns void language plpgsql as $f$ begin raise serialization_failure; end $f$;
+create function fabrik_private.spelt_08() returns void language plpgsql as $f$ begin raise exception deadlock_detected using message='x'; end $f$;
+create function fabrik_private.spelt_09() returns void language plpgsql as $f$ begin raise exception 'x' using errcode=E'40001'; end $f$;
+create function fabrik_private.spelt_10() returns void language plpgsql as $f$ begin raise exception 'x' using errcode=$c$40002$c$; end $f$;
+create function file_search.spelt_11() returns void language plpgsql as $f$ begin raise exception 'x' using message='y', errcode
+ =
+ 'transaction_rollback'; end $f$;
+create function fabrik_private.kept_01() returns void language plpgsql as $f$ begin perform 1; exception when serialization_failure then null; when sqlstate '40P01' then null; end $f$;
+create function fabrik_private.kept_02() returns void language plpgsql as $f$ begin raise exception 'x' using errcode='PT409'; end $f$;
+create function fabrik_private.kept_03() returns void language plpgsql as $f$ begin raise exception 'sqlstate 40001' using errcode='23514'; end $f$;
+do $d$
+declare said text:=''; n int;
+begin
+ begin perform fabrik_tests.suite_46_refusal_codes(); exception when others then said:=sqlerrm; end;
+ for n in 1..11 loop
+  if said !~ ('\.spelt_'||to_char(n,'FM00')||'\(') then raise exception 'FAIL suite 46 passes over spelling %: %',n,said; end if;
+ end loop;
+ if said ~ 'kept_' then raise exception 'FAIL suite 46 names a function that raises no class 40 code: %',said; end if;
+end $d$;
+rollback;
+SQL
+  psql -U postgres -v ON_ERROR_STOP=1 -q -c "select fabrik_tests.suite_46_refusal_codes();" >"$WORK/out" 2>&1 \
+    || { echo "FAIL suite 46 fails on the build"; cat "$WORK/out"; exit 1; }
+  echo "ok - suite 46 names a function that raises a class 40 code in each of 11 spellings, and none that only catches one"
   psql -U postgres -c "select pg_advisory_lock(19483,31001), pg_sleep(3);" >/dev/null 2>&1 &
   sleep 1
   psql -U postgres -c "select fabrik_tests.run(1);" >"$WORK/out" 2>&1

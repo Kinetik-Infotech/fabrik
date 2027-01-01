@@ -5069,8 +5069,8 @@ begin
  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where (n.nspname like 'fabrik%' or n.nspname='file_search')
   and p.oid<>'fabrik_tests.suite_46_refusal_codes()'::regprocedure
-  and (p.prosrc ~* $re$errcode\s*=\s*'?\s*(40[0-9a-z]{3}|transaction_rollback|transaction_integrity_constraint_violation|serialization_failure|statement_completion_unknown|deadlock_detected)$re$
-   or p.prosrc ~* $re$raise\s+(\w+\s+)?sqlstate\s+'40$re$
+  and (p.prosrc ~* $re$errcode\s*:?=\s*((e|u&)?'|\$\w*\$)?\s*(40[0-9a-z]{3}|transaction_rollback|transaction_integrity_constraint_violation|serialization_failure|statement_completion_unknown|deadlock_detected)$re$
+   or p.prosrc ~* $re$raise\s+(\w+\s+)?sqlstate\s+((e|u&)?'|\$\w*\$)40$re$
    or p.prosrc ~* $re$raise\s+(\w+\s+)?(transaction_rollback|transaction_integrity_constraint_violation|serialization_failure|statement_completion_unknown|deadlock_detected)\M$re$);
  if raising is not null then raise exception 'FAIL refusal codes: these functions raise a class 40 code: %',raising; end if;
 end $codes$;
