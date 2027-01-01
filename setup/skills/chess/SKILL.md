@@ -112,7 +112,7 @@ A pawn that reaches the last rank becomes a queen on the card. To promote to ano
 
 It also gives each move in SAN and who made it: `person`, `claude`, `claude_for_person` or `engine`. An `engine` move is Claude's too, in an older game. It gives the score after each move, from white's side, in pawns or as mate in n. It gives the engine's three best lines from there. It gives each move's mark, `blunder` or `missed`, the opening's name, whose turn it is, the status and the result.
 
-The card marks a move as a blunder when it loses 3 pawns or more of the score. It marks a missed chance when the move loses 2 pawns or more, or misses a mate the engine found.
+The card marks a move as a blunder when it loses 3 pawns or more of the score. It marks a missed chance when the move loses 2 pawns or more, or misses a mate the engine found. It never marks the engine's own best move, or a move that gives checkmate.
 
 While a game is in play, `chess_game` leaves out the lines of the position the person is about to move in. That way it never hands them the answer. An earlier move's lines stop at that position too. It also leaves out the lines of each position Claude moved in. Once the game is over, it gives them all.
 

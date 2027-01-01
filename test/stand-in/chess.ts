@@ -1045,6 +1045,14 @@ try {
     backHeard === null && endHeard === "This listener stopped. You have said how the chess game ended, so say nothing about it."
       && JSON.stringify(onRecord?.told) === JSON.stringify({ moves: 4, sides: 0, status: "playing" }), { backHeard, endHeard, told: onRecord?.told });
 
+  const mating = [...["e2e4", "f7f6", "d2d4", "g7g5"].map((uci, i) => ({ ply: i + 1, uci, san: "x", fen_after: "x", by: i % 2 ? "claude" : "person", score_cp: 500, lines: lines([["f7f6", "d2d4", "g7g5", "d1h5"][i]]) })),
+    { ply: 5, uci: "d1h5", san: "x", fen_after: "x", by: "person", score_cp: 100_000, lines: [], mark: "missed" }];
+  const wronglyMarked = await game(v(await planted("chess_pat", mating.map((m) => (m.ply === 3 ? { ...m, mark: "missed" } : m.ply === 1 ? { ...m, mark: "blunder" } : m)), { status: "checkmate", result: "1-0" }))?.record_id);
+  const otherMate = await game(v(await planted("chess_pat", mating.map((m) => (m.ply === 4 ? { ...m, lines: lines(["f1e2"]) } : m)), { status: "checkmate", result: "1-0" }))?.record_id);
+  check("a saved game whose checkmate or best move was marked a missed chance is read without that mark, and keeps its other marks",
+    JSON.stringify(wronglyMarked?.moves?.map((m: { mark?: string }) => m.mark ?? null)) === JSON.stringify(["blunder", null, null, null, null]) && otherMate?.moves?.[4]?.move === "Qh5#" && otherMate.moves[4].mark === undefined,
+    { wronglyMarked: wronglyMarked?.moves, otherMate: otherMate?.moves });
+
   const { CHESS_TOOLS } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   let previews = 0;
   const clashing = { person: "x", fabrik: { rpc: (fn: string) => {

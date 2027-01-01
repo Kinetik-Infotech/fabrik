@@ -108,7 +108,8 @@ function replayed(board: any, moves: z.infer<typeof storedMove>[], firstPly: num
   for (const [i, m] of moves.entries()) {
     const p = played(board, m.uci);
     if (typeof p === "string") return null;
-    out.push({ ...m, ply: firstPly + i, ...p });
+    const { mark, ...rest } = m, best = out[i - 1]?.lines?.[0]?.uci[0] === p.uci || board.isCheckmate();
+    out.push({ ...rest, ...(mark && !best ? { mark } : {}), ply: firstPly + i, ...p });
   }
   return out;
 }

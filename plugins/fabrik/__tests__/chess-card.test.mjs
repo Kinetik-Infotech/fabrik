@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { Chess } from "../../../setup/functions/_shared/vendor/chess.js-1.4.0/chess.js";
 import { readCards } from "../../../setup/build.mjs";
 
 const CHESS_HTML = new URL("../cards/chess.html", import.meta.url);
@@ -21,7 +22,7 @@ function cardParts(S) {
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
   const sandbox = {
-    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, noteStays: false, chosen: null, fresh: null, DRAFT: null, draftSaves: 0, drafts: [], ranksOf() {}, buttons() {},
+    S, calls, said, reports, clock: NOW, SKEW: 0, busy: false, SETUP: null, heardAt: NOW, startLines: [{ uci: ["e7e5"], score_cp: 30 }], GAME: "g1", PASS: "p", VERSION: 3, TAKE_BACKS: 0, document: { visibilityState: "visible" }, pointAt: () => false, drawBoard() {}, GOOD_CP: 50, MATE_CP: 100000, VIEW: null, noteStays: false, chosen: null, fresh: null, DRAFT: null, draftSaves: 0, drafts: [], ranksOf() {}, buttons() {},
     draftMove: (from, to, promotion, theirs) => { sandbox.drafts.push([from + to, theirs.id]); sandbox.DRAFT = { id: theirs.id, uci: from + to }; },
     board: { turn: () => (S.moves.length % 2 ? "b" : "w"), inCheck: () => false, fen: () => `fen after ${S.moves.length} moves`, move() {}, history: () => [{ color: "w", captured: "p" }, { color: "w", captured: "q" }, { color: "b" }], board: () => [[{ type: "k", color: "b", square: "e8" }], [{ type: "k", color: "w", square: "e1" }, { type: "p", color: "w", square: "e4" }]] },
     engineMove: (fen, rating) => { calls.push(["engineMove", fen, rating]); return Promise.resolve("e7e5"); },
@@ -373,7 +374,8 @@ function pressed(steps, { newMs = 800, saveMs = 0, game = inPlay() } = {}) {
 
 test("New game on the real card starts a game at its first press with one in play, shows the button busy meanwhile, and sends nothing to the chat", { skip: !BROWSER }, () => {
   const [waiting, started] = pressed([["New game", 50], ["New game", 1000, "Hint"]]);
-  assert.deepEqual([waiting.busy, waiting.calls, waiting.asks], [true, ["card_chess_new"], []]);
+  assert.deepEqual([waiting.busy, waiting.state, waiting.calls, waiting.asks], [true, "Setting up the board…", ["card_chess_new"], []]);
+  assert.equal(started.state, "Your move.");
   assert.deepEqual([started.calls, started.asks], [["card_chess_new"], []], "a second press while it starts asks for nothing more");
   assert.match(started.told, /^On the chess card, New game was done: The card started a new game, game_id g2/);
 });
@@ -711,4 +713,71 @@ test("the real card asks again for a move whose save fabrik never took; the scor
   const save = ["card_chess_save", null, "g1f3"];
   assert.deepEqual(seen.unsaved, { knight: "g1", saves: [save, save, save, save] });
   assert.deepEqual({ ...seen, unsaved: null }, { unsaved: null, kept: 3, knight: "g1", state: "Claude played pawn to e5. Your move.", said: "", moves: 2, tools: ["card_chess_save", "card_chess_save"], scores: [[true, 3, "g1f3", null]] });
+});
+
+const shownOn = `function text(id) { var el = document.getElementById(id); return el && !el.hidden ? el.innerText.replace(/\\s+/g, " ").trim() : null; }
+  function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 20); }
+  function done(out) { var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p); }`;
+
+test("on the real card neither of two moves that mate is marked, whichever the engine finds first", { skip: !BROWSER }, async () => {
+  const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
+  const mated = (from, to) => {
+    const game = { kind: "game", status: "playing", person_colour: "white", rating: 900, start_fen: "6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - - 0 1", side_lines: [], training: true, moves: [] };
+    const shell = `var heard = {}, saves = [], G = { moves: [], version: 3, over: false };
+      function ok(x) { return Promise.resolve({ structuredContent: Object.assign({ count: G.moves.length, version_number: G.version, status: G.over ? "checkmate" : "playing", result: G.over ? "1-0" : undefined, now: Date.now(), claude_turn: null }, x) }); }
+      window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function () { return Promise.resolve(true); },
+        call: function (tool, args) {
+          if (tool === "card_chess_engine") return ok({ part: 0, parts: 1, bytes: ${wasm.length}, wasm: ${JSON.stringify(wasm.toString("base64"))}, js: ${JSON.stringify(js)} });
+          if (tool === "card_chess_poll") return ok({ moves: G.moves.slice(args.since_ply) });
+          if (tool !== "card_chess_save") return new Promise(function () {});
+          saves.push(JSON.parse(JSON.stringify(args.move)));
+          G.version++; G.over = true;
+          G.moves[0] = Object.assign(G.moves[0] || { by: "person", san: "${to === "a8" ? "Ra8#" : "Rb8#"}" }, args.move);
+          return ok({ last: G.moves[0] }); } };`;
+    return playedBy(shell, `${shownOn}
+      function press(sq, type) { var r = document.querySelector('[data-sq="' + sq + '"]').getBoundingClientRect(), p = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, bubbles: true };
+        document.elementFromPoint(p.clientX, p.clientY).dispatchEvent(new PointerEvent(type, p)); }
+      heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, now: Date.now() } } });
+      when(function () { return text("cb-state") === "Your move." && !text("fk-said") && document.querySelector('[data-sq="a1"]'); }, function () {
+        press("${from}", "pointerdown"); press("${to}", "pointerup");
+        when(function () { return saves.length === 2 && /Game over/.test(text("cb-state")); }, function () { done({ saves: saves, state: text("cb-state"), marks: document.querySelectorAll(".cb-mark").length }); });
+      });`);
+  };
+  for (const ran of await Promise.all([mated("a1", "a8"), mated("b1", "b8")])) {
+    assert.deepEqual([ran.saves[1].score_cp, ran.saves[1].mark, ran.marks, ran.state], [100000, undefined, 0, "Game over. Checkmate. You won."], JSON.stringify(ran.saves));
+  }
+});
+
+test("a card opened again on an old board plays random legal moves until the game is read, then shows the game and tells Claude the board; a fresh one shows its game at once", { skip: !BROWSER }, async () => {
+  const old = inPlay(), now = [...old.moves, { ply: 3, uci: "g1f3", san: "Nf3", by: "person", score_cp: 20, lines: [{ uci: ["b8c6"], score_cp: 20 }] }, { ply: 4, uci: "b8c6", san: "Nc6", by: "claude", score_cp: 20, lines: [{ uci: ["f1c4"], score_cp: 20 }] }];
+  const opened = (age, moves) => playedBy(`var heard = {}, reports = [], answered = false; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+      call: function (tool, args) { if (tool !== "card_chess_poll") return new Promise(function () {});
+        return new Promise(function (done) { setTimeout(function () { answered = true; done({ structuredContent: { count: ${moves.length}, version_number: ${moves.length + 1}, status: "playing", now: Date.now(), claude_turn: null, moves: ${JSON.stringify(moves)}.slice(args.since_ply) } }); }, answered ? 20 : 3500); }); } };`, `${shownOn}
+    var seen = [], drawn = [], dice = 7;
+    Math.random = function () { dice = (dice * 16807) % 2147483647; return dice / 2147483647; };
+    function squares() { return [].slice.call(document.querySelectorAll("#cb-board [data-sq]")); }
+    function placed() { return squares().map(function (e) { var pc = e.querySelector("svg"); if (!pc) return 0; if (drawn.indexOf(pc.outerHTML) < 0) drawn.push(pc.outerHTML); return drawn.indexOf(pc.outerHTML) + 1; }); }
+    function look() { var at = placed(); if (!seen.length || String(seen[seen.length - 1][1]) !== String(at)) seen.push([text("cb-state"), at, document.querySelectorAll(".cb-sq.last").length]); }
+    function names() { var of = {}; squares().forEach(function (e, i) { var n = placed()[i]; if (n) { var w = e.getAttribute("aria-label").split(" "); of[n] = w[1] === "white" ? w[2].toUpperCase() : w[2]; } }); return of; }
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(old)}, now: Date.now() - ${age} } } });
+    look();
+    new MutationObserver(look).observe(document.getElementById("cb-board"), { childList: true });
+    when(function () { return answered && /Your move\\.$/.test(text("cb-state")); }, function () { look(); done({ seen: seen, names: names(), state: text("cb-state"), told: reports[reports.length - 1] || "", setting: document.getElementById("cb").classList.contains("setting") }); });`);
+  const [stale, fresh] = await Promise.all([opened(60_000, now), opened(0, old.moves)]);
+  const placement = (of, at) => Array.from({ length: 8 }, (_, r) => at.slice(r * 8, r * 8 + 8).map((n) => (n ? of[n] : "1")).join("").replace(/1+/g, (ones) => ones.length)).join("/");
+  const after = (moves) => { const b = new Chess(); moves.forEach((m) => b.move(m.san)); return b.fen().split(" ")[0]; };
+  const boards = stale.seen.map(([state, at, marked]) => [state, placement(stale.names, at), marked]);
+  const setting = boards.filter(([state]) => state === "Setting up the board…");
+  assert.ok(setting.length >= 3, JSON.stringify(boards));
+  assert.deepEqual([setting.length, boards.at(-1)[1]], [boards.length - 1, after(now)], "the old board is never shown");
+  for (const [i, [, at, marked]] of setting.entries()) {
+    assert.equal(marked, 0);
+    if (!i) continue;
+    const from = setting[i - 1][1], turn = i % 2 ? "b" : "w";
+    const next = ["-", ..."abcdefgh"].flatMap((f) => { try { return new Chess(`${from} ${turn} KQkq ${f === "-" ? "-" : f + (turn === "w" ? 6 : 3)} 0 9`).moves({ verbose: true }).map((m) => m.after.split(" ")[0]); } catch { return []; } });
+    assert.ok(next.includes(at), `${from} to ${at} is no legal move`);
+  }
+  assert.deepEqual([stale.state, stale.setting], ["Claude played knight to c6. Your move.", false]);
+  assert.match(stale.told, /Claude played knight to c6\. The board now, after 4 moves\./);
+  assert.deepEqual([fresh.seen.length, fresh.seen[0][0], placement(fresh.names, fresh.seen[0][1])], [1, "Claude played pawn to e5. Your move.", after(old.moves)]);
 });
