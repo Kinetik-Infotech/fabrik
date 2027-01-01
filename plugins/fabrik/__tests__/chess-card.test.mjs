@@ -461,7 +461,7 @@ test("on the real card a drafted move is ranked by the engine and not played, a 
       arrows: [].slice.call(document.querySelectorAll(".cb-arrows g")).map(function (g) { return g.getAttribute("class"); }).join(","),
       calls: calls.splice(0), played: G.moves.length, reports: reports.splice(0) }); }
     function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
-    function graded() { return /Blunder|Mistake|Inaccuracy|Good|Best/.test(text("cb-draft") || "") && calls.some(function (c) { return c[1].draft; }) && reports.length > 0; }
+    function graded() { return /Blunder|Mistake|Poor|Good|Best/.test(text("cb-draft") || "") && calls.some(function (c) { return c[1].draft; }) && reports.length > 0; }
     function drag(from, to) { press(from, "pointerdown"); press(to, "pointerup"); }
     heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, levels: [{ name: "Expert", rating: 2500 }], now: Date.now() } } });
     when(function () { return text("cb-state") === "Draft a move." && !text("fk-said") && document.querySelector('[data-sq="h5"]'); }, function () {
@@ -530,7 +530,7 @@ function draftCard(game, play, { clearMs = 0, engineRefusals = 0 } = {}) {
       arrows: [].slice.call(document.querySelectorAll(".cb-arrows g")).map(function (g) { return g.getAttribute("class"); }).join(","),
       calls: calls.splice(0), played: G.moves.length, reports: reports.splice(0) }); }
     function when(ready, then) { var timer = setInterval(function () { var is = false; try { is = ready(); } catch (e) { is = false; } if (is) { clearInterval(timer); then(); } }, 100); }
-    function graded() { return /Blunder|Mistake|Inaccuracy|Good|Best/.test(text("cb-draft") || "") && calls.some(function (c) { return c[1].draft; }) && reports.length > 0; }
+    function graded() { return /Blunder|Mistake|Poor|Good|Best/.test(text("cb-draft") || "") && calls.some(function (c) { return c[1].draft; }) && reports.length > 0; }
     function drag(from, to) { press(from, "pointerdown"); press(to, "pointerup"); }
     function tap(sq) { press(sq, "pointerdown"); press(sq, "pointerup"); }
     function done() { var p = document.createElement("p"); p.id = "out"; p.textContent = JSON.stringify(out); document.body.appendChild(p); }
@@ -573,9 +573,9 @@ test("on the real card a promotion that mates is drafted as the best move, a mov
   assert.deepEqual([mate.draft, mated.uci, mated.grade, mated.rank, mated.cost_cp, mate.marked, mate.arrows], ["Draft: pawn to a8, promoting to a queen, checkmate Best 1st of 7", "a7a8q", "best", 1, 0, "a7,a8", ""]);
   assert.match(slow.draft, /^Draft: king to b1 Mistake Misses a forced mate · \d(st|nd|rd|th) of 7 /);
   assert.deepEqual([missed.uci, missed.grade, missed.mark, missed.rank > 1, slow.marked, slow.arrows.split(",").slice(0, 2).join(",")], ["a1b1", "mistake", "missed", true, "a1!,b1!", "better,reply bad"]);
-  assert.match(slower.draft, /^Draft: rook to b6 (Good|Inaccuracy) A slower forced mate · \d+(st|nd|rd|th) of 31 /);
+  assert.match(slower.draft, /^Draft: rook to b6 (Good|Poor) A slower forced mate · \d+(st|nd|rd|th) of 31 /);
   assert.deepEqual([delayed.uci, delayed.grade !== "best", delayed.rank > 1, delayed.cost_cp > 0, slower.marked], ["b1b6", true, true, true, "b1,b6"]);
-  assert.match(slower.reports.at(-1), /The card grades it (good|inaccuracy): a slower forced mate, \d+(st|nd|rd|th) of 31 legal moves\./);
+  assert.match(slower.reports.at(-1), /The card grades it (good|poor): a slower forced mate, \d+(st|nd|rd|th) of 31 legal moves\./);
 });
 
 test("on the real card a draft dropped with Change stays dropped while fabrik is still saving that, and the next piece tapped is drafted", { skip: !BROWSER }, async () => {
@@ -802,7 +802,7 @@ test("in draft mode on the real card the draft's box stands in the place of the 
       });
     });`);
   assert.deepEqual(before, { box: "Claude's last move pawn to e5", moves: null, follows: "cb-draftbox" });
-  assert.match(drafted.box, /^Claude's last move pawn to e5 Draft: knight to f3 (Best|Good|Inaccuracy) /);
+  assert.match(drafted.box, /^Claude's last move pawn to e5 Draft: knight to f3 (Best|Good|Poor) /);
   assert.equal(drafted.moves, null);
   assert.equal(off.box, null);
   assert.match(off.moves, /^Moves \(2\) White Black 1\. e4 e5$/);

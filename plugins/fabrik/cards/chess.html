@@ -307,7 +307,7 @@ var engine = null, engineReady = null, engineQueue = Promise.resolve(), listener
 var SETUP = null, heardAt = Date.now();
 var DRAFT = null, RANKS = null, draftCalls = Promise.resolve(), draftSaves = 0;
 var RANK_MS = 1200;
-var GRADES = { best: "Best", good: "Good", inaccuracy: "Inaccuracy", mistake: "Mistake", blunder: "Blunder" };
+var GRADES = { best: "Best", good: "Good", inaccuracy: "Poor", mistake: "Mistake", blunder: "Blunder" };
 var GRADE_CLASS = { best: "fine", good: "fine", inaccuracy: "missed", mistake: "missed", blunder: "blunder" };
 
 function piecesOf(colour) { return colour === "white" ? "w" : "b"; }
