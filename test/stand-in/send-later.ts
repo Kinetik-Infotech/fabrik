@@ -200,7 +200,7 @@ try {
     smtp_host: "localhost", smtp_port: smtp.port, signature: "Harbour Office\nQuay Street" });
   if (said(setup) !== null) throw new Error(`The mailbox was not set up: ${said(setup)}`);
 
-  const first = EMAIL("Tide table", { at: local(Date.now() + 3 * MINUTE) });
+  const first = EMAIL("Tide table", { at: local(Date.now() + 4 * MINUTE) });
   const card = await openCard(ownerToken, "show_send_later", first);
   await until(() => card.text().includes("Tide table"), "the email", card.text);
   const cardText = card.text(), wholeText = card.doc.getElementById("sl-text").textContent;
@@ -436,7 +436,7 @@ try {
     accounts.accounts.length === 4 && accounts.accounts[0].network === "instagram" && accounts.accounts[0].account === ACCOUNT && accounts.accounts[1].name === "Harbour Office Page", accounts);
 
   const REEL = "A made-up tour of the quay.";
-  const POST = (caption: string, more: Record<string, unknown> = {}, post: Record<string, unknown> = {}) => ({ zone: ZONE, at: local(Date.now() + 3 * MINUTE),
+  const POST = (caption: string, more: Record<string, unknown> = {}, post: Record<string, unknown> = {}) => ({ zone: ZONE, at: local(Date.now() + 4 * MINUTE),
     post: { network: "instagram", account: ACCOUNT, action: "create_video_post", caption, files: [{ scope: "studio", path: "reels/quay tour.mp4" }], ...post }, ...more });
   const postRow = async (caption: string) => await sql`select * from fabrik_private.send_later where content ->> 'caption' = ${caption} order by approved_at nulls last`;
   const savePost = (shown: Answer, now = false) => press(ownerToken, "send-later", "send_later_save", { ...v(shown).args, now, pass: now ? shown?._meta?.pass_now : shown?._meta?.pass });

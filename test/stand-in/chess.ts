@@ -345,7 +345,7 @@ try {
   const unmoved = await game(id);
   check("chess_point refuses nothing to point at and the square i9, and the card's poll gives d4, f6 and the arrow f6 to d5, once each, with the game unchanged",
     noPoint.isError === true && badSquare.isError === true && pointed?.squares?.join(" ") === "d4 f6" && pointed?.arrows?.join(" ") === "f6d5"
-      && seen?.pointed?.squares?.join(" ") === "d4 f6" && seen?.pointed?.arrows?.join(" ") === "f6d5" && seen?.pointed?.age_s < 10 && typeof seen?.pointed?.id === "string"
+      && seen?.pointed?.squares?.join(" ") === "d4 f6" && seen?.pointed?.arrows?.join(" ") === "f6d5" && Math.abs(seen?.pointed?.age_s - skipped / 1000) < 10 && typeof seen?.pointed?.id === "string"
       && unmoved.moves.length === 2 && unmoved.turn === "person", { noPoint, badSquare, pointed, seen: seen?.pointed });
   const cleared = v(await call("chess_point", { game_id: id, clear: true }));
   const seenClear = v(await card("card_chess_poll", { game_id: id, since_ply: 2 }));

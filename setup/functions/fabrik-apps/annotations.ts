@@ -78,6 +78,8 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   event_create: { title: "Add an event to a calendar", effect: "save" },
   event_update: { title: "Change an event", effect: "save" },
   event_cancel: { title: "Cancel an event", effect: "save" },
+  booking_pages: { title: "List the booking pages", effect: "read" },
+  booking_page_save: { title: "Make or change a booking page", effect: "save" },
   calendar_save: { title: "Make or change a calendar", effect: "save" },
   calendar_import: { title: "Import events into a calendar", effect: "save" },
   show_calendar: { title: "Show the calendar card", effect: "read" },
