@@ -15,6 +15,7 @@ Your project records its own counters every 5 minutes, such as how many calls it
 - A query that waits for another, or runs for over 5 minutes.
 - A change that a program began and never finished.
 - Connections that are nearly used up.
+- Queries that the recordings aren't allowed to see.
 - Recordings that have stopped.
 
 Claude also gives the queries that took the most time in the last hour, where your project keeps query times.
@@ -29,4 +30,4 @@ A task on your computer runs only while the computer is awake and the Claude app
 
 The recordings hold no processor or memory figures, and they don't name the call being refused. The Supabase dashboard has both. Each error is under Logs, then Postgres.
 
-Claude never restarts your project. You do that in the dashboard, under Project Settings. A restart stops everything using the project for a minute or two.
+Claude never restarts your project. You do that in the dashboard, under Project Settings, then General. A restart stops everything using the project for a few minutes.

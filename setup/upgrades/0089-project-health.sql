@@ -23,11 +23,13 @@ grant select, insert, update, delete on fabrik_private.health_sample, fabrik_pri
 reset role;
 
 create or replace function fabrik_private.health_query_name(p_query text, p_normalised boolean default false) returns text
-language sql immutable set search_path=pg_catalog as $$
+language sql stable set search_path=pg_catalog as $$
  select coalesce(
-  (regexp_match(p_query, '"?\m(?:fabrik[a-z_]*|file_search)\M"?\."?([a-z_][a-z0-9_]*)"?\s*\('))[1],
+  (select f.m[2] from regexp_matches(p_query, '"?\m(fabrik[a-z_]*|file_search)\M"?\."?([a-z_][a-z0-9_]*)"?\s*\(', 'g') with ordinality f(m, nth)
+   where exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where p.proname=f.m[2]::name and n.nspname=f.m[1]::name)
+   order by f.nth limit 1),
   case when p_normalised and p_query ~* '^\s*(select|insert|update|delete|merge|with)\M'
-    and p_query !~ '''|--|/\*|\$[A-Za-z_]*\$|(^|[^A-Za-z0-9_$])[0-9]'
+    and p_query !~ '''|--|/\*|\$([^0-9]|$)|(^|[^A-Za-z0-9_$])[0-9]'
    then left(regexp_replace(p_query, '\s+', ' ', 'g'), 120)
    else lower(substring(p_query from '^\s*([A-Za-z]+)')) end)
 $$;
@@ -62,7 +64,7 @@ begin
   on conflict (one) do update set at=excluded.at, database_bytes=excluded.database_bytes, totals=excluded.totals, slowest=excluded.slowest;
 end $$;
 
-create or replace function fabrik_private.health_record(p_at timestamptz default null) returns jsonb
+create or replace function fabrik_private.health_record(p_at timestamptz default null, p_cap integer default null) returns jsonb
 language plpgsql set search_path=pg_catalog set "TimeZone" to 'UTC' as $$
 declare prev fabrik_private.health_sample; t timestamptz:=coalesce(p_at, clock_timestamp()); secs numeric; d record; s record; cap integer;
  cur jsonb; nums jsonb; found jsonb:='[]'; jobs jsonb:='[]'; refused numeric; was numeric; busy numeric; dead bigint; j jsonb;
@@ -78,7 +80,7 @@ begin
   busy:=round(greatest(d.active_time::numeric-(prev.counters->>'active_ms')::numeric, 0)/1000/secs, 2);
  end if;
 
- cap:=current_setting('max_connections')::integer;
+ cap:=coalesce(p_cap, current_setting('max_connections')::integer);
  select count(*) filter (where a.backend_type='client backend') as connections,
   count(*) filter (where a.mine and a.state='active') as active,
   count(*) filter (where a.mine and a.wait_event_type='Lock') as waiting,
@@ -105,6 +107,9 @@ begin
   end;
  end if;
 
+ if not pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') then
+  found:=found||jsonb_build_object('kind', 'queries_hidden', 'about', '',
+   'what', format('The role %s can''t see other roles'' queries, so waiting, long and slow ones are not recorded', current_user)); end if;
  was:=(prev.numbers->>'refused_per_second')::numeric;
  if refused>=0.5 and was>=0.5 then
   found:=found||jsonb_build_object('kind', 'refused_over_and_over', 'about', '',
@@ -132,7 +137,7 @@ begin
  perform fabrik_private.health_hour(t);
  return jsonb_build_object('at', t, 'numbers', nums, 'problems', found);
 end $$;
-revoke all on function fabrik_private.health_query_name(text, boolean), fabrik_private.health_hour(timestamptz), fabrik_private.health_record(timestamptz) from public, anon, authenticated, service_role;
+revoke all on function fabrik_private.health_query_name(text, boolean), fabrik_private.health_hour(timestamptz), fabrik_private.health_record(timestamptz, integer) from public, anon, authenticated, service_role;
 
 create or replace function fabrik.fabrik_project_health() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog set "TimeZone" to 'UTC' as $$

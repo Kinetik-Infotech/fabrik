@@ -116,6 +116,21 @@ check("a failure from before the last recording is not given again", !again.prob
 await root`delete from cron.job_run_details`;
 
 await clear();
+const [{ cap }] = await sql`select current_setting('max_connections')::int as cap`;
+const roomy = await record(), full = (await sql`select fabrik_private.health_record(null, 1) as r`)[0].r, spare = (await sql`select fabrik_private.health_record(null, 100000) as r`)[0].r;
+console.log(`   connections: ${JSON.stringify(full.problems)}`);
+check("a recording counts the connections against max_connections", roomy.numbers.max_connections === cap && roomy.numbers.connections >= 2, roomy);
+check("connections at 80% or more of the limit are connections_full, and below it are no problem",
+  kinds(full).join() === "connections_full" && full.problems[0].what === `${full.numbers.connections} of the 1 connections are in use` && !spare.problems.length, { full, spare });
+
+await root`revoke pg_monitor from postgres`;
+const blind = await record();
+await root`grant pg_monitor to postgres`;
+const seeing = await record();
+check("a recording that may not see other roles' queries says so as queries_hidden, and one that may does not",
+  kinds(blind).join() === "queries_hidden" && !kinds(seeing).includes("queries_hidden"), { blind, seeing });
+
+await clear();
 const holder = open(), waiter = open();
 let release = () => {};
 const held = new Promise<void>((done) => { release = done; });
@@ -143,16 +158,17 @@ await waited;
 await holder.end();
 await waiter.end();
 
-const secrets = ["select * from people where pin = 4921", "select $$made-up$$", "select $q$made-up$q$", "select E'it\\'s made-up'", "select 1 -- made-up", "select /* made-up */ x", "update people set name = 'made-up"];
+const secrets = ["select $a1$made-up$a1$", "select * from people where note = $é$made-up$é$", "select * from people where pin = 4921", "select $$made-up$$", "select $q$made-up$q$", "select E'it\\'s made-up'", "select 1 -- made-up", "select /* made-up */ x", "update people set name = 'made-up"];
 const kept = (await sql`select fabrik_private.health_query_name(q, n) as n from unnest(${secrets}::text[]) q, unnest(array[true, false]) n`).map((r) => r.n);
 check("a query whose text may hold a value is named by its first word alone", kept.every((n) => n === "select" || n === "update"), kept);
 const worded = (await sql`select fabrik_private.health_query_name('select * from  people where email = $1', n) as n from unnest(array[true, false]) with ordinality u(n, i) order by i`).map((r) => r.n);
 check("a query's wording is kept only from pg_stat_statements, once its values are placeholders", worded.join("|") === "select * from people where email = $1|select", worded);
 const names = (await sql`select fabrik_private.health_query_name(q) as n from unnest(array[
   'with pgrst_source as (select * from "fabrik"."fabrik_get_record"($1)) select 1', 'select fabrik_private.jobs_dispatch()',
+  'insert into fabrik.record(title) values (''fabrik.made_up(1)'')',
   'select * from people where email = ''someone@example.com''', 'alter role someone password ''made-up''', 'ROLLBACK', '']) with ordinality u(q, i) order by i`).map((r) => r.n);
-check("a query is named by its fabrik function, and any other by its first word", JSON.stringify(names) === JSON.stringify(
-  ["fabrik_get_record", "jobs_dispatch", "select", "alter", "rollback", null]), names);
+check("a query is named by a fabrik function that exists, and any other by its first word", JSON.stringify(names) === JSON.stringify(
+  ["fabrik_get_record", "jobs_dispatch", "insert", "select", "alter", "rollback", null]), names);
 
 await clear();
 await sql`delete from fabrik_private.health_hourly`;

@@ -26,18 +26,19 @@ When the call itself fails or times out, say that fabrik isn't answering. Ask th
 | `kind` | What it means | What to do |
 |---|---|---|
 | `refused_over_and_over` | One call is being refused and sent again without end | Find the error in the Postgres logs. Restarting the project stops it |
-| `job_failing` | A scheduled job's newest run failed | Find the job's error in the Postgres logs. Check fabrik is up to date |
+| `job_failing` | A scheduled job's newest run failed | Read the job's error in the Supabase dashboard, under Integrations, then Cron, in the job's own runs. Check fabrik is up to date |
 | `waiting_on_a_lock` | One query is waiting for another to finish | Check again in 5 minutes. A `left_open` beside it is the likely cause |
 | `long_running` | One query has run for over 5 minutes | See whether `slowest_last_hour` names it too |
 | `left_open` | A program began a change and never finished it | Close the program. Restarting the project also ends it |
-| `connections_full` | Over 80% of the connections are in use | Close programs connected straight to the database |
+| `connections_full` | 80% or more of the connections are in use | Close programs connected straight to the database |
+| `queries_hidden` | The recordings can't see other programs' queries, so they miss ones that wait or run long | In the dashboard's SQL Editor, run `grant pg_monitor to postgres`. If it is refused, ask Supabase's support |
 | `not_recorded` | The recordings stopped, or never began | Check the project isn't paused or restarting, and that its disk isn't full |
 
 The numbers don't say which call is being refused. `running` in `numbers` names what was running at that moment, and a failed call never appears in `slowest_last_hour`. The Postgres logs name the function and the error. The person opens them in the Supabase dashboard, under Logs, then Postgres.
 
 The recordings hold no processor or memory figures. The Supabase dashboard shows both.
 
-A restart stops everything using the project for a minute or two. The person does it, in the dashboard under Project Settings. Never restart a project, and never end a query, yourself.
+A restart stops everything using the project for a few minutes. The person does it, in the dashboard under Project Settings, then General. Never restart a project, and never end a query, yourself.
 
 ## 3. Check it every hour
 
