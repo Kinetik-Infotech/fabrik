@@ -54,3 +54,10 @@ test("--build-only builds the pages that are on, puts nothing up and saves no ad
   assert.deepEqual(saved, []);
   assert.match(said.join("\n"), /Built the booking page in fabrik's own look/);
 });
+
+test("the introduction and the title run the full width of the page", t => {
+  const folder = join(folderFor(t), "site");
+  buildBookingPages({ brand: null, address: ADDRESS, folder, pages: [PAGE] });
+  const page = readFileSync(join(folder, "tasting/index.html"), "utf8");
+  assert.doesNotMatch(page, /\dch\b|text-wrap/);
+});
