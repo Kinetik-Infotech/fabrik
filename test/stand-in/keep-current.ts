@@ -493,6 +493,16 @@ try {
   const tooBig = (await watch("calendar")).calendars?.[0];
   check("a feed of more events than fabrik copies is refused whole: no file is copied and its calendar stays as it was",
     tooBig?.ok === false && /holds more events than fabrik copies, so nothing was copied/.test(tooBig.problem) && uploads.length === calendarUploads && await inFeed() === heldBig, tooBig);
+  await sql`update fabrik_private.calendar_feed set last_checked = now() - interval '3 days' where label = 'work'`;
+  const fetchBefore = watchModule.seam.fetch;
+  const freshAtFetch: boolean[] = [];
+  watchModule.seam.fetch = async (...given: unknown[]) => {
+    freshAtFetch.push((await sql`select last_checked > now() - interval '1 hour' as fresh from fabrik_private.calendar_feed where label = 'work'`)[0].fresh);
+    return await (fetchBefore as (...a: unknown[]) => Promise<Response>)(...given);
+  };
+  await watch("calendar");
+  watchModule.seam.fetch = fetchBefore;
+  check("a feed is marked checked before it is fetched and read, so a run that dies part way moves it to the back", freshAtFetch.length === 1 && freshAtFetch[0] === true, freshAtFetch);
 
   const aborted = await realFeedFetch("https://calendar.example.test/feed.ics", { headers: {}, signal: AbortSignal.abort() }).then(() => "fetched", (e: Error) => e.message);
   check("source-watch's fetch passes its signal to the connection, so an aborted feed reaches nothing", aborted === "The calendar did not answer in time.", aborted);

@@ -13590,6 +13590,20 @@ begin
  perform fabrik_private.lock_writes(); a:=fabrik_private.current_actor();
  if p_on is null then raise exception 'Say whether the feed is on or off' using errcode='22023'; end if;
  if nullif(btrim(coalesce(p_calendar,'')),'') is null then raise exception 'Name the calendar whose feed this is' using errcode='22023'; end if;
+ if not p_on then
+  cal:=fabrik_private.calendar_named(p_calendar,false);
+  if fabrik_private.feed_kept(cal.imported_from) then
+   if cal.feed_token_hash is null then
+    return jsonb_build_object('calendar_id',cal.calendar_id,'name',cal.name,'feed_on',false,'token',null);
+   end if;
+   if a.authority_class<>'administrator' and cal.feed_by is distinct from a.actor_id then
+    raise exception 'The calendar "%" is a copy of a calendar feed, so an administrator or the person who turned its own feed on turns it off',cal.name using errcode='42501';
+   end if;
+   update fabrik.calendar set feed_token_hash=null,feed_by=null where calendar_id=cal.calendar_id;
+   insert into fabrik_private.calendar_change(calendar_id,change,actor_id) values(cal.calendar_id,'feed_off',a.actor_id);
+   return jsonb_build_object('calendar_id',cal.calendar_id,'name',cal.name,'feed_on',false,'token',null);
+  end if;
+ end if;
  cal:=fabrik_private.calendar_named(p_calendar,true);
  if p_on then
   token:=replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-','');
@@ -13655,6 +13669,19 @@ begin
 end $$;
 
 revoke all on function fabrik_private.calendar_feed_import(text,text,text,jsonb,text[]) from public, anon, authenticated, service_role;
+
+create or replace function fabrik_private.feed_takes_calendar() returns trigger
+language plpgsql security definer set search_path=pg_catalog as $$
+begin
+ with off as (update fabrik.calendar set feed_token_hash=null,feed_by=null where imported_from=new.source and feed_token_hash is not null returning calendar_id)
+ insert into fabrik_private.calendar_change(calendar_id,change,actor_id) select calendar_id,'feed_off',new.changed_by from off;
+ return new;
+end $$;
+revoke all on function fabrik_private.feed_takes_calendar() from public, anon, authenticated, service_role;
+drop trigger if exists feed_takes_calendar on fabrik_private.calendar_feed;
+create trigger feed_takes_calendar after insert or update of source on fabrik_private.calendar_feed
+ for each row execute function fabrik_private.feed_takes_calendar();
+update fabrik.calendar c set feed_token_hash=null,feed_by=null where c.feed_token_hash is not null and fabrik_private.feed_kept(c.imported_from);
 
 create or replace function fabrik_private.calendar_feed_read(p_hash text) returns jsonb
 language sql stable security definer set search_path=pg_catalog as $$

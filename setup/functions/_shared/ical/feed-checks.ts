@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { eventRows, MAX_FEED_EVENTS, MAX_FEED_ROWS } from "./feed.ts";
+import { eventRows, MAX_FEED_EVENTS, MAX_FEED_ROWS, MAX_FEED_WORK } from "./feed.ts";
 
 const WINDOW = { from: new Date("2026-11-04T00:00:00Z"), to: new Date("2027-12-04T00:00:00Z") };
 const event = (n: number, rule = "") => ["BEGIN:VEVENT", `UID:e${n}@example.test`, "DTSTAMP:20261101T000000Z", "DTSTART:20261201T090000Z",
@@ -28,4 +28,14 @@ Deno.test("a feed with more events than the event cap is refused before its walk
   assertEquals(got.events, 3);
   assertEquals(got.problems, ["the calendar holds more events than fabrik copies"]);
   assertEquals(MAX_FEED_EVENTS, 20_000);
+});
+
+Deno.test("a feed's series share one limit on work: many that cost much and give no row are refused as too large", () => {
+  const costly = Array.from({ length: 2000 }, (_, i) => event(i, "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"));
+  const got = eventRows(calendar(costly), WINDOW);
+  assertEquals(MAX_FEED_WORK, 1_000_000);
+  assertEquals(got.too_large, true);
+  assertEquals(got.rows.length, 0);
+  assertEquals(got.problems, ["the calendar holds more repeating events than fabrik copies"]);
+  assertEquals(eventRows(calendar(costly.slice(0, 200)), WINDOW).too_large, undefined);
 });

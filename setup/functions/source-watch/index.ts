@@ -462,6 +462,7 @@ async function importFeed(sql: postgres.Sql, f: Feed, scope: string, text: strin
 async function watchFeed(sql: postgres.Sql, f: Feed, fill: boolean) {
   const note = (fields: Record<string, unknown>) => sql`update fabrik_private.calendar_feed set ${sql(fields)}, last_checked = now() where label = ${f.label}`;
   try {
+    await sql`update fabrik_private.calendar_feed set last_checked = now() where label = ${f.label}`;
     const scope = await scopeOf(sql, f.source, "sources card", f.scope);
     const url = normaliseFeedUrl(f.address);
     if (feedUrlProblem(url)) throw new Refusal("The feed's address isn't an https:// address. Keep it again on the sources card.");

@@ -662,6 +662,23 @@ try {
     check("a feed's calendar is read by whoever reads its scope and changed by no one", fairs?.feed === true && fairs.changes === false && /copy of a calendar feed/.test(feedChange)
       && /copy of a calendar feed/.test(feedAdd) && /copy of a calendar feed/.test(feedCancel) && fairNow?.summary === "Trade fair" && fairNow.status !== "cancelled", { fairs, feedChange, feedAdd, feedCancel, fairNow });
     await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;
+    const ownFeed = await as(ann, "fabrik_calendar_feed", ["fairs", true]);
+    const ownFeedRow = async () => (await sql`select feed_token_hash as hash, feed_by as by from fabrik.calendar where imported_from = 'calendar_fairs'`)[0];
+    const ownFeedOn = await ownFeedRow();
+    await sql`insert into fabrik_private.calendar_feed(label, source, scope, secret_id, changed_by) select 'fairs', 'calendar_fairs', 'systems_fairs', gen_random_uuid(), ${h}::uuid`;
+    const ownFeedTaken = await ownFeedRow();
+    const ownFeedOffs = (await sql`select count(*)::int as n from fabrik_private.calendar_change g join fabrik.calendar c using (calendar_id) where c.imported_from = 'calendar_fairs' and g.change = 'feed_off'`)[0].n;
+    await sql`update fabrik.calendar set feed_token_hash = ${ownFeedOn.hash}, feed_by = ${ownFeedOn.by}::uuid where imported_from = 'calendar_fairs'`;
+    const ownFeedHidden = (await sql`select fabrik_private.calendar_feed_read(${ownFeedOn.hash}) as r`)[0].r;
+    const ownFeedOff = await as(ann, "fabrik_calendar_feed", ["fairs", false]);
+    const ownFeedCleared = await ownFeedRow();
+    await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;
+    const ownFeedAfter = (await sql`select fabrik_private.calendar_feed_read(${ownFeedOn.hash}) as r`)[0].r;
+    await sql`insert into fabrik_private.calendar_feed(label, source, scope, secret_id, changed_by) select 'fairs', 'calendar_fairs', 'systems_fairs', gen_random_uuid(), ${h}::uuid`;
+    check("a feed that takes a calendar over turns the calendar's own published feed off, and one still on is turned off while the feed is kept, so its address never works again",
+      typeof ownFeed?.token === "string" && typeof ownFeedOn?.hash === "string" && ownFeedTaken?.hash === null && ownFeedTaken.by === null && ownFeedOffs === 1 && ownFeedHidden === null
+        && ownFeedOff?.feed_on === false && ownFeedCleared?.hash === null && ownFeedAfter === null, { ownFeedTaken, ownFeedOffs, ownFeedHidden, ownFeedOff, ownFeedCleared, ownFeedAfter });
+    await sql`delete from fabrik_private.calendar_feed where label = 'fairs'`;
     const fairsLater = (await as(ann, "fabrik_calendars", [])).calendars.find((c: any) => c.imported_from === "calendar_fairs");
     check("a calendar whose feed was removed stays, and may be changed from then on", fairsLater?.feed === false && fairsLater.changes === true, fairsLater);
     const unused = await as(ann, "fabrik_calendar_save", [{ name: "Unused", scope: "cal_team", tzid: "Europe/London", reason: "Stand-in" }, false]);

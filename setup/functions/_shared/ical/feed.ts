@@ -1,6 +1,6 @@
 import { normaliseInstant, zoneNamed } from "./instant.ts";
 import { type IcalAttendee, type IcalDateTime, type IcalEvent, parseIcal } from "./parse.ts";
-import { civilOfDate, expandSeries } from "./recurrence.ts";
+import { civilOfDate, expandSeries, SPENT } from "./recurrence.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -8,6 +8,7 @@ export const MAX_FEED_BYTES = 12 * 1024 * 1024;
 const DESCRIPTION_CHARS = 64 * 1024;
 export const MAX_FEED_EVENTS = 20_000;
 export const MAX_FEED_ROWS = 50_000;
+export const MAX_FEED_WORK = 1_000_000;
 
 export function feedUrlProblem(raw: string): string | null {
   const url = raw.trim();
@@ -72,7 +73,7 @@ function instantOf(d: IcalDateTime, fallback: string): string | null {
   try { return normaliseInstant(d.isUtc ? `${iso}Z` : iso, zone); } catch { return null; }
 }
 
-export function eventRows(body: string, window: { from: Date; to: Date; zone?: string }, limits = { events: MAX_FEED_EVENTS, rows: MAX_FEED_ROWS }):
+export function eventRows(body: string, window: { from: Date; to: Date; zone?: string }, limits: { events: number; rows: number; work?: number } = { events: MAX_FEED_EVENTS, rows: MAX_FEED_ROWS }):
   { rows: EventRow[]; problems: string[]; events: number; too_large?: boolean } {
   const zone = window.zone ?? "UTC";
   const from = window.from.toISOString(), to = window.to.toISOString();
@@ -84,6 +85,7 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
   const changedDate = (e: IcalEvent) => civilOfDate(e.recurrenceId!, series.get(e.uid) ?? e, zone);
   const changed = new Set(parsed.events.filter((e) => e.recurrenceId).map((e) => `${e.uid}|${changedDate(e)}`));
   const rows: EventRow[] = [];
+  const work = { left: limits.work ?? MAX_FEED_WORK };
   for (const event of parsed.events) {
     const tz = zoneOf(event.start, zone);
     const startInstant = instantOf(event.start, zone);
@@ -94,7 +96,8 @@ export function eventRows(body: string, window: { from: Date; to: Date; zone?: s
     const endInstant = event.end ? instantOf(event.end, zone) : null;
     const span = lengthOf(event, Date.parse(startInstant), endInstant === null ? null : Date.parse(endInstant));
     const single = event.recurrenceId ? { ...event, rrule: null, rdates: [], exdates: [] } : event;
-    const got = expandSeries(single, { from, to, zone: tz });
+    const got = expandSeries(single, { from, to, zone: tz, work });
+    if (got.problem === SPENT) return tooLarge("repeating events");
     if (got.problem) {
       problems.push(`"${event.summary || event.uid}": ${got.problem}`);
       continue;
