@@ -90,7 +90,9 @@ Press Review the game. The card shows a small board for the move where the game 
 
 Ask Claude how you played. Claude shows the board for each move it talks about, and gives you one thing to practise.
 
-Press New game to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each. Training starts a training game at once. The card sends nothing to the chat. In a lesson, Back to my game opens the game you have in play, or a new one.
+Press New game to start another game. The card first asks for the level, and whether to play with training and draft mode, filled in from your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
+
+Training starts a training game at once. In a lesson, Back to my game opens the game you have in play, or a new one.
 
 Press Dashboard to see your rating, your results and your last five games on the card. Press Help to see how to play.
 

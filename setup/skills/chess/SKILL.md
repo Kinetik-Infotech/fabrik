@@ -152,7 +152,7 @@ The card's Redo move and Resign buttons do the same on the card, and tell the ag
 
 ## 8. The review after a game
 
-When a game ends, or the person asks how they played, the agent reads it with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`: the `ply` of each move it is about to talk about, in that order, at most 12. The card shows the board before each of them, with the move played in grey and the best one in green. The agent writes the review below the card, naming each move by its number on the card. It gives three things.
+When a game ends, or the person asks how they played, the agent reads it with `chess_game`. For a finished game, it then calls `show_chess` with `game_id` and `review`. `review` is the `ply` of each move it will talk about, in that order, at most 12. The card shows the board before each of them, with the move played in grey and the best one in green. The agent writes the review below the card, naming each move by its number on the card. It gives three things.
 
 1. The marked moves: each blunder and missed chance, what the engine's best line was, and what it would have won or saved.
 2. The turning point: the move after which the score moved most for good, read from the saved scores.
