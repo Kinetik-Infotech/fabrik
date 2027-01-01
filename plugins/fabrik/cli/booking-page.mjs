@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { brandLook, movingLogoHtml, productName } from "./lib/brand.mjs";
+import { BOOKING, DomainNotReady, ownDomain } from "./chat-domain.mjs";
 import { pageStyle, squarish } from "./chat-page.mjs";
 import { publishPage, WRANGLER } from "./sign-in-page.mjs";
 
@@ -58,7 +59,7 @@ export function buildBookingPages({ brand, address, folder, pages, project = "fa
   return ["index.html", ...pages.map(p => `${p.slug}/index.html`), "booking.js"];
 }
 
-export async function bookingPage({ ref, url, readBrand, readProjectBrand = async () => "fabrik", readPages, saveAddress, buildOnly = false }, { ask, say, wrangler = WRANGLER, home = homedir(), env = process.env } = {}) {
+export async function bookingPage({ ref, url, readBrand, readProjectBrand = async () => "fabrik", readPages, saveAddress, domain, buildOnly = false }, { ask, say, wrangler = WRANGLER, home = homedir(), env = process.env, domains = {} } = {}) {
   const read = async (what, work) => {
     try { return await work(); }
     catch (err) { throw new Error(`fabrik couldn't read ${what}, so the booking pages weren't put up: ${err instanceof Error ? err.message : err}`); }
@@ -71,12 +72,19 @@ export async function bookingPage({ ref, url, readBrand, readProjectBrand = asyn
   buildBookingPages({ brand, address: `${url}/functions/v1/booking`, folder, pages, project });
   say(`Built ${pages.length === 1 ? "the booking page" : `${pages.length} booking pages`} in ${brand ? `${brand.name || "the business"}'s brand` : `${productName(project)}'s own look, since ${productName(project)} holds no Brand record`}.`);
   if (buildOnly) return { site: null, pages: pages.map(p => ({ slug: p.slug, title: p.title, page: join(folder, p.slug, "index.html") })), folder };
-  const { site } = await publishPage({ ref, name: bookingProject(ref), folder, what: "booking pages" }, { ask, say, wrangler, home, env });
+  const up = await publishPage({ ref, name: bookingProject(ref), folder, what: "booking pages" }, { ask, say, wrangler, home, env });
+  const site = await ownDomain({ ref, project: bookingProject(ref), pagesHost: new URL(up.site).host, accountId: up.accountId, token: up.token, given: domain,
+    folder, deploy: up.deploy, site: BOOKING }, { ask, say, home, ...domains }).catch(err => {
+    if (!(err instanceof DomainNotReady)) throw err;
+    if (err.site) { say(err.message); return err.site; }
+    say(`${err.message} Meanwhile the pages are at ${up.site}.`);
+    return up.site;
+  });
   const put = pages.map(p => ({ slug: p.slug, title: p.title, page: `${site}/${p.slug}/` }));
   for (const p of put) {
     try { await saveAddress(p.slug, p.page); }
     catch (err) { say(`fabrik couldn't save the address of ${p.title}: ${err instanceof Error ? err.message : err}. Run booking-page again to save it.`); }
   }
-  say(`Add ${new URL(site).host} to your Turnstile widget's hostnames in Cloudflare, or the pages' check won't load.`);
+  if (site === up.site) say(`Add ${new URL(site).host} to your Turnstile widget's hostnames in Cloudflare, or the pages' check won't load.`);
   return { site, pages: put, folder };
 }

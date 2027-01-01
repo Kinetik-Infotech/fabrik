@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bookingFolder, bookingPage, buildBookingPages } from "../cli/booking-page.mjs";
+import { bookingPageCommand } from "../cli/fabrik.mjs";
 
 const ADDRESS = "https://x.example/functions/v1/booking";
 const PAGE = { slug: "tasting", title: "Cake & <tea>", minutes: 30, on: true };
@@ -60,4 +61,9 @@ test("the introduction and the title run the full width of the page", t => {
   buildBookingPages({ brand: null, address: ADDRESS, folder, pages: [PAGE] });
   const page = readFileSync(join(folder, "tasting/index.html"), "utf8");
   assert.doesNotMatch(page, /\dch\b|text-wrap/);
+});
+
+test("--domain needs a value, and --build-only takes none", async () => {
+  assert.match((await bookingPageCommand(["--domain"])).problem, /--domain needs a value/);
+  assert.match((await bookingPageCommand(["--domain", "book.example.com", "--build-only"])).problem, /puts nothing up, so it takes no --domain/);
 });

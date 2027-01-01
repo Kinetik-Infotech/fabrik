@@ -39,7 +39,7 @@ export const USAGE = `Usage: node fabrik.mjs setup [--folder <folder>] --email <
        node fabrik.mjs import maxy <export folder> [--project <ref> --email <email>] [--labels <label map>]
        node fabrik.mjs import maxy --ssh <user@computer> [--brand <install>] [--account <id>] [--project <ref> --email <email>]
        node fabrik.mjs chat-page [--domain <address>] [--project <ref> --email <email>]
-       node fabrik.mjs booking-page [--build-only] [--project <ref> --email <email>]
+       node fabrik.mjs booking-page [--domain <address> | --build-only] [--project <ref> --email <email>]
        node fabrik.mjs embed [--project <ref> --email <email>]
        node fabrik.mjs work [--project <ref> --email <email>]
        node fabrik.mjs listen chess|poker <game_id> [<moves>] [--project <ref> --email <email>]
@@ -85,8 +85,10 @@ It puts nothing up when fabrik's Cloudflare sign-in doesn't hold the Cloudflare 
 names both accounts.
 
 booking-page builds a page for each booking page that is on, in your brand, and a page that lists them. It puts them up on
-Cloudflare Pages, with the same Cloudflare sign-in as chat-page, and prints each page's address. --build-only builds them
-on this computer and puts nothing up. Run it again after you add a booking page, rename one, or turn one on.
+Cloudflare, with the same Cloudflare sign-in as chat-page, at an address on your own domain, such as book.example.com. It
+lists the domains on that Cloudflare account and asks which one, unless --domain names the address. --domain pages.dev keeps
+the pages.dev address. Later runs use the same address without asking. It prints each page's address. --build-only builds
+the pages on this computer and puts nothing up. Run it again after you add a booking page, rename one, or turn one on.
 
 embed makes file search's vectors on this computer, for the parts of files waiting for one in the scopes
 where you may open files and add or change them. The first run downloads the gte-small model and what runs it, once.
@@ -346,7 +348,10 @@ export async function chatPageCommand(argv, cwd = process.cwd(), home = homedir(
 }
 
 export async function bookingPageCommand(argv, cwd = process.cwd(), home = homedir(), say = () => {}, ask = askLine) {
-  const rest = argv.filter(a => a !== "--build-only");
+  const buildOnly = argv.includes("--build-only"), rest = argv.filter(a => a !== "--build-only"), at = rest.indexOf("--domain");
+  const [, domain] = at < 0 ? [] : rest.splice(at, 2);
+  if (at >= 0 && domain === undefined) return { ok: false, problem: "--domain needs a value." };
+  if (domain !== undefined && buildOnly) return { ok: false, problem: "--build-only puts nothing up, so it takes no --domain." };
   const { callTool, who } = signedInTools(rest, USAGE, cwd, home);
   const { url } = readSession(who.ref, who.email);
   const call = async (fn, args) => {
@@ -355,7 +360,7 @@ export async function bookingPageCommand(argv, cwd = process.cwd(), home = homed
     return out.result;
   };
   const { site, pages } = await bookingPage({ ref: who.ref, url, readBrand: () => readBrand(call, { strict: true, wait: 30_000 }), readProjectBrand: () => readProjectBrand(call),
-    readPages: async () => (await call("fabrik_booking_pages", {})).items, buildOnly: rest.length !== argv.length,
+    readPages: async () => (await call("fabrik_booking_pages", {})).items, buildOnly, domain,
     saveAddress: (slug, address) => call("fabrik_booking_page_address", { p_slug: slug, p_address: address }) }, { ask, say, home });
   return { ok: true, site, pages };
 }
