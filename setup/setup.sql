@@ -8368,7 +8368,7 @@ grant execute on function fabrik.fabrik_remove_login(uuid) to authenticated;
 set role fabrik_owner;
 create or replace function fabrik_private.delete_scope(p_scope uuid, p_executor uuid, p_reason text) returns jsonb
 language plpgsql volatile security definer set search_path=pg_catalog as $$
-declare s fabrik.scope; n bigint; k bigint; g jsonb; logins text;
+declare s fabrik.scope; n bigint; k bigint; g jsonb; logins text; calendars text;
 begin
  select * into s from fabrik.scope where scope_id=p_scope for update;
  select count(*), count(*) filter (where deleted_at is not null) into n, k from fabrik.record where scope_id=p_scope;
@@ -8380,6 +8380,11 @@ begin
  if logins is not null then
   raise exception 'The scope % holds the shared logins %; an administrator removes them on the Login card before the scope is deleted',s.display_name,logins using errcode='23503';
  end if;
+ select string_agg(c.name,', ' order by lower(c.name)) into calendars from fabrik.calendar c
+ where c.scope_id=p_scope and exists(select 1 from fabrik.calendar_event e where e.calendar_id=c.calendar_id);
+ if calendars is not null then
+  raise exception 'The scope % holds the calendar %, which has events; a scope is deleted only when it holds none',s.display_name,calendars using errcode='23503';
+ end if;
  select coalesce(jsonb_agg(jsonb_build_object('authorisation_id',z.authorisation_id,'mode',z.mode,
    'executor',fabrik_private.actor_name(z.executor_actor_id),'accountable_human',fabrik_private.actor_name(z.accountable_human_id),
    'allowed_actions',z.allowed_actions,'record_kinds',z.record_kinds,'issued_at',z.issued_at,'revoked_at',z.revoked_at) order by z.issued_at,z.authorisation_id),'[]'::jsonb)
@@ -8387,6 +8392,8 @@ begin
  perform set_config('fabrik.deleting_scope',p_scope::text,true);
  insert into fabrik.scope_deletion(scope_id,code,display_name,description,grants_removed,deleted_by_actor_id,reason,is_private)
  values (s.scope_id,s.code,s.display_name,s.description,g,p_executor,p_reason,s.is_private);
+ delete from fabrik_private.calendar_change h using fabrik.calendar c where c.calendar_id=h.calendar_id and c.scope_id=p_scope;
+ delete from fabrik.calendar where scope_id=p_scope;
  delete from fabrik.authorisation where scope_id=p_scope;
  perform fabrik_storage.delete_scope_bucket(s.code);
  delete from fabrik.scope where scope_id=p_scope;
@@ -11836,6 +11843,12 @@ begin
  end if;
  if coalesce(p_address,'') !~ '^https://[^[:space:]]+$' or length(p_address)>2000 then
   raise exception 'A calendar''s address starts with https://' using errcode='22023';
+ end if;
+ if not exists (select 1 from fabrik.scope s where s.code=p_scope and s.enabled and (s.code='systems' or s.code like 'systems\_%')) then
+  raise exception 'A feed''s copies go to the systems scope or a systems_<name> scope fabrik holds, and none has the code %', p_scope using errcode='22023';
+ end if;
+ if exists (select 1 from fabrik_private.sources() x where x.source='calendar_'||l and x.scope<>p_scope) then
+  raise exception 'The source calendar_% is in another scope: keep its feed in that scope', l using errcode='22023';
  end if;
  id:=fabrik_private.keep_watch_secret('calendar_feed_'||l, p_address, 'The private address of the calendar feed '||l||', kept from the sources card');
  insert into fabrik_private.calendar_feed(label, source, scope, secret_id, changed_by) values (l, 'calendar_'||l, p_scope, id, p_by)
@@ -16425,7 +16438,7 @@ notify pgrst, 'reload schema';
 
 create table if not exists fabrik_private.event_notice (
  actor_id uuid not null references fabrik.actor(actor_id),
- calendar_id uuid not null references fabrik.calendar(calendar_id),
+ calendar_id uuid not null references fabrik.calendar(calendar_id) on delete cascade,
  uid text not null,
  starts_at timestamptz not null,
  notified_at timestamptz not null default now(),

@@ -652,6 +652,17 @@ try {
     check("a feed of over 5,000 events keeps an event that began years ago and still repeats", blocks(early).length === 1, blocks(early).length);
     for (const uid of [...Object.values(monthly), swap, early, rounds, talk, weekly]) await sql`update fabrik.calendar_event set deleted_at = now() where uid = ${uid}`;
 
+    await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('cal_gone', 'Closing', 'Stand-in scope', ${h}::uuid), ('cal_kept', 'Keeping', 'Stand-in scope', ${h}::uuid)`;
+    for (const code of ["cal_gone", "cal_kept"]) await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${a}::uuid, (select scope_id from fabrik.scope where code=${code}),
+      array['activity','decision','evidence','model'], null::uuid, array['read','create','edit'], null::timestamptz, 'Calendar stand-in')`;
+    for (const [name, scope] of [["Empty one", "cal_gone"], ["Full one", "cal_kept"]]) await as(ann, "fabrik_calendar_save", [{ name, scope }, false]);
+    await as(ann, "fabrik_event_save", [{ calendar: "Full one", summary: "Kept", dtstart: "2027-01-05T10:00", dtend: "2027-01-05T11:00" }, false]);
+    await sql`insert into fabrik_private.event_notice(actor_id, calendar_id, uid, starts_at) select ${h}::uuid, calendar_id, 'gone@example.test', now() from fabrik.calendar where name = 'Empty one'`;
+    const dropScope = (code: string) => sql`select fabrik_private.delete_scope((select scope_id from fabrik.scope where code = ${code}), ${h}::uuid, 'Calendar check')`.then(() => "", (err: Error) => err.message);
+    const scopeGone = await dropScope("cal_gone"), scopeFull = await dropScope("cal_kept");
+    const fullStays = (await sql`select count(*)::int as n from fabrik.calendar_event e join fabrik.calendar c using (calendar_id) where c.name = 'Full one'`)[0].n;
+    check("a scope whose calendar has no events is deleted with it, and one whose calendar has events is not", scopeGone === "" && /holds the calendar Full one/.test(scopeFull) && fullStays === 1, { scopeGone, scopeFull, fullStays });
+
     const byWords = await as(ann, "fabrik_calendar_events", ["2026-12-01", "2027-01-01", null, "back office"]);
     await sql`insert into fabrik.scope(code, display_name, description, created_by) values ('systems_fairs', 'Fairs', 'Stand-in scope', ${h}::uuid)`;
     await sql`select fabrik_private.provision_grant(${h}::uuid, gen_random_uuid(), ${a}::uuid, (select scope_id from fabrik.scope where code='systems_fairs'),

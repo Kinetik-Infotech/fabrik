@@ -347,6 +347,17 @@ try {
   signedIn = ownerAuth;
   const kept = await admin({ action: "set_feed", label: "work", address: FEED, scope: "systems" });
   check("an administrator keeps a calendar feed, and the reply holds no address", kept.status === 200 && kept.body.source === "calendar_work" && !JSON.stringify(kept).includes(FEED), kept);
+  for (const [label, scope, why, reason] of [["work", "systems_payroll", "a scope other than its source's", /calendar_work is in another scope/],
+    ["home", "systems_nowhere", "a systems scope fabrik does not hold", /none has the code systems_nowhere/]] as const) {
+    const before = await sql`select label, scope from fabrik_private.calendar_feed order by label`;
+    const wrong = await admin({ action: "set_feed", label, address: FEED, scope });
+    const after = await sql`select label, scope from fabrik_private.calendar_feed order by label`;
+    check(`a calendar feed into ${why} is refused, and nothing is kept`, wrong.status !== 200 && reason.test(JSON.stringify(wrong.body))
+      && JSON.stringify(after) === JSON.stringify(before), { wrong, after });
+  }
+  const spare = await admin({ action: "set_feed", label: "spare", address: FEED, scope: "systems_payroll" });
+  check("a feed whose source has no record yet goes to any systems scope fabrik holds", spare.status === 200 && spare.body.scope === "systems_payroll", spare);
+  await admin({ action: "remove_feed", label: "spare" });
   const ICS = (board: boolean) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//stand-in//EN",
     ...(board ? ["BEGIN:VEVENT", "UID:board@example.test", "DTSTAMP:20261101T000000Z", "DTSTART:20261205T100000Z", "DTEND:20261205T110000Z", "SUMMARY:Board meeting", "END:VEVENT"] : []),
     "BEGIN:VEVENT", "UID:standup@example.test", "DTSTAMP:20261101T000000Z", "DTSTART;TZID=Europe/London:20261207T090000", "DTEND;TZID=Europe/London:20261207T091500",
