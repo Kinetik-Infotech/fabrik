@@ -204,7 +204,7 @@
 .cb-question { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
 .cb-note { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius, 8px); font-size: 14px; line-height: 1.45; }
 .cb-note p { margin: 0; }
-.cb-note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
+.cb-note-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
 .cb-note ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .cb-note .fk-btn, .cb-explain, .cb-note-head span { white-space: nowrap; }
 .cb-note li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -352,6 +352,7 @@ function replyDue() { var t = turnNow(); return !!t && !choosing() && Date.now()
 function choosing() { var t = turnNow(), last = S && S.moves[S.moves.length - 1]; return !!(t && S.training && !S.draft && last && last.mark && !isClaudes(last)); }
 function drafting() { return !!S && S.kind === "game" && !!S.training && !!S.draft && !over(); }
 function playedOut() { return !!(S && S.drill); }
+function puzzle() { return !!(S && S.drill && S.drill.line); }
 function advised() { return ADVISED || (PROGRESS && PROGRESS.recommended) || []; }
 function lessonNow() { return ((PROGRESS && PROGRESS.lessons) || []).filter(function (x) { return x.lesson === S.drill.lesson; })[0]; }
 function rebuild() {
@@ -423,7 +424,7 @@ function drawSettings() {
   var lesson = S.kind === "lesson";
   $("cb-sub").hidden = !lesson && !playedOut();
   if (lesson) $("cb-sub").textContent = "Find the best move.";
-  else if (playedOut()) $("cb-sub").textContent = S.drill.least ? "Checkmate in " + mostMoves() + " moves" : "Win this game";
+  else if (playedOut()) $("cb-sub").textContent = S.drill.says;
   $("cb-set").hidden = lesson;
   $("cb-set-level").hidden = !LEVELS.length;
   $("cb-set-level").querySelector("small").textContent = LEVELS.length ? levelPicked() : "";
@@ -631,7 +632,8 @@ function scoreAndSave(ply, uci, colour, isPerson) {
     var mark = isPerson && S.kind === "game" && !(playedOut() && cpFor(after.score, colour) >= WON_CP) ? markOf(before, uci, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
-    return saveMove(args, ply, uci).then(moveSaved(ply));
+    var ended = !over();
+    return saveMove(args, ply, uci).then(moveSaved(ply)).then(function () { if (ended && over()) shareBoard(); });
   });
 }
 function moveSaved(ply) {
@@ -701,25 +703,25 @@ function told() {
   var side = { w: [], b: [] };
   board.board().forEach(function (rank) { rank.forEach(function (p) { if (p) side[p.color].push(PIECE_NAMES[p.type] + " " + p.square); }); });
   return ["The board now, after " + counted(S.moves.length, "move") + ". White: " + side.w.join(", ") + ". Black: " + side.b.join(", ") + ". Taken from White: " + named(lostBy("w")) + ". Taken from Black: " + named(lostBy("b")) + ".",
-    over() && S.drill ? "The lesson is over. " + stateLine() + (S.drill.outcome ? S.drill.outcome.passed ? " It counts." : " It doesn't count as a pass." : "") : over() ? "The game is over." + (S.kind === "game" && !S.drill && S.moves.length && REVIEWED !== GAME ? " If you haven't reviewed it, review it now without being asked: read it with chess_game, then call show_chess with review." : "") : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
+    over() && S.drill ? "The lesson is over. " + stateLine() + (S.drill.outcome ? S.drill.outcome.passed ? S.drill.again ? " It doesn't count: it was the same " + (puzzle() ? "puzzle" : "position") + " again." : " It counts." : " It doesn't count as a pass." : "") : over() ? "The game is over." + (S.kind === "game" && !S.drill && S.moves.length && REVIEWED !== GAME ? " If you haven't reviewed it, review it now without being asked: read it with chess_game, then call show_chess with review." : "") : personToMove() ? "It is the person's move." : choosing() ? "The person chooses between taking the move back and playing on." : "Claude's move comes next.",
     "Position line: " + positionLine()].join(" ");
 }
 function notify(action, done, said, ids) { return reported(action, done, said + (S.kind === "game" ? " " + told() : ""), Object.assign({ game_id: GAME }, ids)); }
 function shareBoard(said) { if (S.kind === "game") reported("a move", true, [said || lastSaid(), told()].filter(Boolean).join(" "), { game_id: GAME }); }
 function step() {
   var last = S.moves[S.moves.length - 1];
-  if (!startLines && !over() && (!S.moves.length || (S.moves.length === 1 && !last.lines))) {
+  if (!startLines && !over() && !puzzle() && (!S.moves.length || (S.moves.length === 1 && !last.lines))) {
     tell("Claude is reading the position…", false, true);
     return analyse(S.start_fen).then(function (a) { startLines = a.lines; tell(""); return step(); });
   }
-  if (unscored(last)) {
+  if (unscored(last) && !(puzzle() && S.drill.reply && !isClaudes(last))) {
     var colour = isClaudes(last) ? (S.person_colour === "white" ? "b" : "w") : piecesOf(S.person_colour);
     return scoreAndSave(last.ply, last.uci, colour, !isClaudes(last)).then(step);
   }
   if (S.kind === "game" && !over() && !personToMove() && !choosing()) {
     var ply = S.moves.length + 1, asked = GAME, kept = !!turnNow();
     if (kept && !replyDue()) return Promise.resolve();
-    return (kept ? Promise.resolve() : engineMove(board.fen(), S.rating)).then(function (uci) {
+    return (kept ? Promise.resolve() : S.drill && S.drill.reply ? Promise.resolve(S.drill.reply) : engineMove(board.fen(), S.rating)).then(function (uci) {
       if (GAME !== asked || S.moves.length + 1 !== ply || (!kept && (!uci || uci === "(none)"))) return;
       return read("card_chess_reply", Object.assign({ game_id: GAME, ply: ply, pass: PASS }, kept ? {} : { uci: uci })).then(function (r) {
         return GAME === asked ? replied(r) : undefined;
@@ -1193,6 +1195,8 @@ $("cb-why").innerHTML = icon("help", true);
 $("cb-why").addEventListener("click", function () { explainScore(); });
 
 var ENDS = { checkmate: "Checkmate", stalemate: "Stalemate, a draw", draw: "A draw", resigned: "You resigned", time: "Time ran out" };
+var SHORT = { pieces: "a knight or bishop is still at home", castled: "you haven't castled", centre: "no pawn in the centre" };
+function toDo(o) { return o.missed.map(function (m) { return SHORT[m] || "you gave away " + (o.lost_cp / 100).toFixed(1) + " pawns"; }).join(", "); }
 function stateLine() {
   if (SETUP) return "Setting up the board…";
   if (S.kind === "lesson") {
@@ -1202,8 +1206,9 @@ function stateLine() {
   }
   if (over() && S.drill && S.drill.outcome) {
     var o = S.drill.outcome;
-    return ({ won: S.drill.least ? "Checkmate." : "You won.", slow: "Checkmate, over " + mostMoves() + " moves.", helped: "Checkmate, with help.", drawn: "A draw.", lost: "Claude won.", stopped: "Lesson stopped." })[o.why] +
-      (["won", "slow", "helped"].indexOf(o.why) < 0 ? "" : " " + counted(o.moves, "move") + "." + (S.drill.least ? " Fewest possible: " + S.drill.least + "." : ""));
+    return ({ won: S.drill.least ? "Checkmate." : S.drill.goal === "win" ? "The pawn queens." : "You won.", held: "You held the draw.", played: "Well played.", solved: "Right.", missed: "Not that move." + (S.drill.answer ? " It was " + uciSaid(new Chess(S.drill.answer_from), S.drill.answer[0]) + "." : ""), short: "Not yet: " + (o.missed ? toDo(o) : "") + ".", slow: "Checkmate, over " + mostMoves() + " moves.",
+      helped: S.drill.least ? "Checkmate, with help." : puzzle() ? "Right, with help." : "Done, with help.", drawn: S.status === "done" ? "The pawn is lost: a draw." : "A draw.", lost: S.status === "done" ? "Claude is winning." : "Claude won.", stopped: "Lesson stopped." })[o.why] +
+      (puzzle() || ["won", "held", "slow", "helped"].indexOf(o.why) < 0 ? "" : " " + counted(o.moves, "move") + "." + (S.drill.least ? " Fewest possible: " + S.drill.least + "." : ""));
   }
   if (over()) {
     var won = S.result === (S.person_colour === "white" ? "1-0" : "0-1");
@@ -1221,7 +1226,13 @@ function drawCount() {
   $("cb-count").hidden = !playedOut();
   if (!playedOut()) return;
   var mine = S.moves.filter(function (m) { return !isClaudes(m); }).length, l = lessonNow();
-  $("cb-count-moves").textContent = over() ? "" : "Move " + (mine + (personToMove() ? 1 : 0));
+  if (puzzle()) {
+    var done = over() && !!S.drill.outcome, whole = done && l && !l.tried;
+    $("cb-count-moves").textContent = !l || S.drill.again ? "" : "Puzzle " + (whole ? l.set : done ? l.tried : l.tried + 1) + " of " + l.set;
+    $("cb-count-row").textContent = !l || S.drill.again ? "" : whole ? l.last_set + " right" + (l.last_set >= 8 ? ", passed" : "") : l.tried ? l.right + " right" : "";
+    return;
+  }
+  $("cb-count-moves").textContent = over() ? "" : "Move " + (mine + (personToMove() ? 1 : 0)) + (S.drill.target ? " of " + S.drill.target : "");
   $("cb-count-row").textContent = !l || (over() && !S.drill.outcome) ? "" : l.passed ? "Passed" : l.needs > 1 ? l.in_a_row + " of " + l.needs + " in a row" : "";
 }
 function draftKey() { return (drafting() ? "on" : "") + (DRAFT ? DRAFT.uci : ""); }
@@ -1540,6 +1551,17 @@ function reviewed() {
     (own.length ? " Where Claude played its own way: " + own.map(function (x) { return "Move " + Math.ceil(x.ply / 2) + ": " + x.said; }).join(" ") : ""), { game_id: GAME });
 }
 var hinted = null;
+var ANSWER_STEP_MS = 1200;
+function showAnswer() {
+  var d = S.drill, b = new Chess(d.answer_from), asked = GAME, mine = showAnswer.now = {}, said = [];
+  (function next(i) {
+    if (GAME !== asked || showAnswer.now !== mine || (i && !VIEW)) return;
+    var uci = d.answer[i];
+    VIEW = { board: b, arrows: uci ? [{ uci: uci, cls: "better" }] : [] };
+    note("The answer", said.length ? "<p>" + esc(said.join(" ")) + "</p>" : ""); drawBoard();
+    if (uci) pause(ANSWER_STEP_MS).then(function () { if (!VIEW || VIEW.board !== b) return; var w = uciSaid(b, uci); said.push(w.charAt(0).toUpperCase() + w.slice(1) + "."); b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); next(i + 1); });
+  })(0);
+}
 function hint() {
   if (!S || over() || S.kind !== "game") return;
   if (busy || !personToMove()) { tell("Wait for my move first."); return; }
@@ -1669,7 +1691,7 @@ function listed(p) {
   var all = (p.lessons || []).filter(function (l) { return l.open; }), shown = {}, out = "";
   function row(l, why) {
     shown[l.lesson] = true;
-    var state = l.passed && !l.due ? "\u2713" : !l.passed && l.in_a_row ? l.in_a_row + " of " + l.needs : "";
+    var state = l.passed && !l.due && !l.tried ? "\u2713" : l.tried ? l.tried + " of " + l.set : !l.passed && l.in_a_row ? l.in_a_row + " of " + l.needs : "";
     return '<button type="button" data-lesson="' + esc(l.lesson) + '"><span>' + esc(l.name) + "</span><small" + (state === "\u2713" ? ' role="img" aria-label="Passed"' : "") + ">" + state + "</small>" + (why ? '<small class="why">' + esc(why) + "</small>" : "") + "</button>";
   }
   function group(title, rows) { if (rows.length) out += "<h4>" + esc(title) + "</h4>" + rows.join(""); }
@@ -1767,7 +1789,7 @@ function buttons() {
   ] : buttonsOver ? S.drill ? [
     { label: "Next", icon: "plus", press: function (b) { return startLesson(b, {}); } },
     { label: "Again", icon: "refresh", press: function (b) { return startLesson(b, { again: true }); } },
-  ] : advised().slice(0, 1).map(function (x) {
+  ].concat(S.drill.answer ? [{ label: "Answer", icon: "clue", press: showAnswer }] : []) : advised().slice(0, 1).map(function (x) {
     return { label: x.name, icon: "plus", press: function (b) { return startLesson(b, { lesson: x.lesson }); } };
   }) : DRAFT ? [
     { label: "Confirm", icon: "check", press: confirmDraft },
@@ -1780,7 +1802,7 @@ function buttons() {
     { label: "Hint", icon: "clue", press: hint },
     { label: "Redo move", icon: "undo", press: takeBack },
     { label: "Resign", king: true, press: resign },
-  ];
+  ].filter(function (a) { return !puzzle() || a.press !== takeBack; });
   if (play.length) Object.assign(play[0], { main: true });
   play.forEach(function (a) {
     var b = actButton(a);

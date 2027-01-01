@@ -25,11 +25,11 @@ async function fromSource(file: PinnedFile, source: Source): Promise<Uint8Array>
   return bytes;
 }
 
-export function engineSources(ownFunction: string, outside: string): Source[] {
+export function ownEngine(ownFunction: string): Source[] {
   const project = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const own: Source[] = project && key ? [{ at: `${project}/functions/v1/${ownFunction}/`, headers: { Authorization: `Bearer ${key}` }, ms: OWN_MS }] : [];
-  return [...own, { at: outside, ms: OUTSIDE_MS }];
+  return project && key ? [{ at: `${project}/functions/v1/${ownFunction}/`, headers: { Authorization: `Bearer ${key}` }, ms: OWN_MS }] : [];
 }
+export const engineSources = (ownFunction: string, outside: string): Source[] => [...ownEngine(ownFunction), { at: outside, ms: OUTSIDE_MS }];
 
 export async function pinnedFile(file: PinnedFile, sources: Source[]): Promise<Uint8Array> {
   let problem: unknown = new Error(`${file.name} has no source`);

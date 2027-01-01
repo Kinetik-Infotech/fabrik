@@ -121,7 +121,7 @@ export const ENDINGS = [
   { lesson: "rook-and-king", pieces: ["r"] as Piece[] },
 ];
 
-function dice(seed: number) {
+export function dice(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;

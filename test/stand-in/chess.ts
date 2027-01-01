@@ -130,7 +130,7 @@ try {
   check("chess-engine.ts and chess-openings.ts are what make-chess.ts and make-openings.ts write",
     Deno.readTextFileSync(ENGINE_TS) === engineMade() && Deno.readTextFileSync(OPENINGS_TS) === openingsMade(), { ENGINE_TS, OPENINGS_TS });
   check("each engine function's files.ts is what make-engines.ts writes from the vendored files",
-    ENGINES.length === 2 && ENGINES.every((e) => Deno.readTextFileSync(e.to) === madeFiles(e.folder, e.files, e.notice)), ENGINES.map((e) => e.to));
+    ENGINES.length === 2 && ENGINES.every((e) => Deno.readTextFileSync(e.to) === madeFiles(e.folders, e.files, e.notice)), ENGINES.map((e) => e.to));
 
   const admin = crypto.randomUUID(), pat = crypto.randomUUID(), lee = crypto.randomUUID();
   await sql`insert into auth.users(id, email) values (${admin}, 'owner@chess.example'), (${pat}, 'pat@chess.example'), (${lee}, 'lee@chess.example')`;
