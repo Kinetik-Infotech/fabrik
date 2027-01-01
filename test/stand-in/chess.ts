@@ -774,6 +774,62 @@ try {
       && cardFresh.game?.clock?.increment_s === 5 && cardFresh.game?.moves?.length === 0 && typeof cardFresh?.pass === "string" && cardOpened?.game_id === cardFresh.game_id,
     { cardFresh: { id: cardFresh?.game_id, colour: cardFresh?.game?.person_colour, clock: cardFresh?.game?.clock }, cardOpened: cardOpened?.game_id });
 
+  const shownAt = Date.now() - 60_000, onceLeft = v(await button("card_chess_new", { game_id: cardFresh?.game_id }, ranOut));
+  const wentOn = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: shownAt }, ranOut));
+  const shownSince = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: Date.now() + 1000 }, ranOut));
+  const plainPoll = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0 }, ranOut));
+  const neverLeft = v(await button("card_chess_poll", { game_id: onceLeft?.game_id, since_ply: 0, shown_at: shownAt }, ranOut));
+  const openedFrom = v(await button("card_chess_open", { game_id: backId }, ranOut));
+  const backReopened = v(await button("card_chess_poll", { game_id: backId, since_ply: 0, shown_at: shownAt }, ranOut));
+  check("a card opened again on a game New game or Back to my game left is given the last game it went on to, through each one between; a card shown since, one that left no game, and a usual poll are given none",
+    typeof onceLeft?.game_id === "string" && wentOn?.moved_on?.game_id === onceLeft.game_id && wentOn.moved_on.game?.moves?.length === 0 && typeof wentOn.moved_on.version_number === "number"
+      && shownSince?.moved_on === undefined && plainPoll?.moved_on === undefined && neverLeft?.count === 0 && neverLeft.moved_on === undefined && openedFrom?.game_id === onceLeft.game_id && backReopened?.moved_on?.game_id === onceLeft.game_id,
+    { left: onceLeft?.game_id, reopened: wentOn?.moved_on?.game_id, shownSince: shownSince?.moved_on?.game_id, plain: plainPoll?.moved_on, never: neverLeft?.moved_on?.game_id, openedFrom: openedFrom?.game_id, back: backReopened?.moved_on?.game_id });
+  const stillWentOn = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: shownAt }, ranOut));
+  const farCard = Date.now() - 30_000;
+  const farOn = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, many games on", reason: "Chess stand-in", fields: { summary: "A planted game", standing: "observed", type: "Chess game",
+    properties: { chess_from: [{ game_id: crypto.randomUUID(), at: Date.now(), shown_at: farCard }], chess: { version: 1, kind: "game", rating: 1200, person_colour: "white", start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", status: "resigned", result: "0-1", moves: [], side_lines: [], hints: [] } } } }))?.record_id;
+  const farReopened = v(await button("card_chess_poll", { game_id: blackId, since_ply: 0, shown_at: farCard }, ranOut));
+  check("Back to my game from a second game keeps the first game's way on to it, and a card whose games between are no longer among the newest goes on to the last game started from it",
+    stillWentOn?.moved_on?.game_id === onceLeft?.game_id && typeof farOn === "string" && farReopened?.moved_on?.game_id === farOn,
+    { still: stillWentOn?.moved_on?.game_id, wanted: onceLeft?.game_id, farOn, far: farReopened?.moved_on?.game_id });
+  const unplayed = v(await call("chess_wait", { game_id: farOn, after_ply: 0, seconds: 1 }));
+  check("a game that ended with no move played is told as ended, with no review asked for", /^Say how the game ended\./.test(unplayed?.act ?? "") && !/Then review it|show_chess/.test(unplayed.act), { act: unplayed?.act });
+
+  const levelNow = v(await call("chess_progress", {}))?.level, chosenLevel = levelNow === "Club" ? "Casual" : "Club", cardShown = Date.now();
+  const chosenGame = v(await button("card_chess_new", { game_id: lowId, level: chosenLevel, training: true, draft: true, shown_at: cardShown }, ranOut));
+  await button("card_chess_save", { game_id: chosenGame?.game_id, resign: true }, ranOut);
+  const countedGame = v(await button("card_chess_new", { game_id: chosenGame?.game_id, level: levelNow, training: false, draft: false }, ranOut));
+  check("New game with the settings chosen on the card starts a game at that level, in training and draft mode, and keeps the level; the next one, with both off, counts and has a clock",
+    chosenGame?.progress?.level === chosenLevel && chosenGame.game?.training === true && chosenGame.game.draft === true && chosenGame.game.clock === undefined && chosenGame.game.rating === chosenGame.progress.next_game_rating
+      && countedGame?.progress?.level === levelNow && countedGame.game?.training === undefined && countedGame.game.draft === undefined && countedGame.game.clock?.base_s === 900, { chosenGame, countedGame });
+  const reviewShown = await call("show_chess", { game_id: lowId, review: [2, 1, 2] });
+  const reviewsRefused = [await call("show_chess", { review: [1] }), await call("show_chess", { game_id: lowId, review: [3] }), await call("show_chess", { game_id: countedGame?.game_id, review: [1] })];
+  check("show_chess with review opens a finished game with the plies to show, once each in the order given; with no game, a ply past the end or a game in play it is refused",
+    JSON.stringify(reviewShown._meta?.card_data?.review) === "[2,1]" && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
+      && reviewsRefused.every((r) => r.isError === true) && /Give game_id with review/.test(textOf(reviewsRefused[0])) && /has 2 moves, so it has no ply 3/.test(textOf(reviewsRefused[1])) && /Only a finished game's review/.test(textOf(reviewsRefused[2])),
+    { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
+  const endedTold = v(await call("chess_wait", { game_id: lowId, after_ply: 0, seconds: 1 }));
+  const { reviewPlies } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
+  const costedMove = (ply: number, score_cp: number, best: number, mark?: string) => ({ ply, uci: "a2a3", san: "a3", by: ply % 2 ? "person" : "claude", score_cp, lines: [{ uci: ["a7a6"], score_cp: best }], ...(mark ? { mark } : {}) });
+  const costly = [costedMove(1, 20, 20), costedMove(2, 20, 20), costedMove(3, -280, 20, "mistake"), costedMove(4, 20, 400), costedMove(5, 300, 20, "missed"), costedMove(6, 20, 20), costedMove(7, 10, 20)];
+  const plain = [costedMove(1, 20, 20), costedMove(2, 20, 200), costedMove(3, 60, 20)];
+  check("chess_wait on a finished game says to review it at once, unasked; the plies it gives are the person's marked moves, or the one that cost most, in the game's order",
+    /^Say how the game ended\. Then review it at once, without being asked\./.test(endedTold?.act ?? "") && !/offer to review/.test(endedTold.act)
+      && JSON.stringify(reviewPlies({ person_colour: "white", moves: costly })) === "[3,5]" && JSON.stringify(reviewPlies({ person_colour: "white", moves: plain })) === "[3]" && reviewPlies({ person_colour: "white", moves: plain.slice(0, 2) }).length === 0,
+    { act: endedTold?.act, costly: reviewPlies({ person_colour: "white", moves: costly }), plain: reviewPlies({ person_colour: "white", moves: plain }) });
+  const mateMove = (ply: number, mate: number, best: number) => ({ ...costedMove(ply, 0, 0), score_cp: undefined, mate, lines: [{ uci: ["a7a6"], mate: best }] });
+  const matedAt3 = { ...costedMove(3, 100_000, 0), lines: [] }, mateLetGo = costedMove(3, 300, 300);
+  const matePlies = { slower: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), mateMove(3, 3, 3)] }), other: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 2, 2), matedAt3] }),
+    letGo: reviewPlies({ person_colour: "white", moves: [costedMove(1, 20, 20), mateMove(2, 1, 1), mateLetGo] }) };
+  check("the review leaves out a move that gives checkmate another way and one that only mates more slowly, keeps one that let a forced mate go, and is asked for once",
+    JSON.stringify(matePlies) === JSON.stringify({ slower: [], other: [], letGo: [3] }) && /if you have reviewed this one already, don't do it again\./.test(endedTold?.act ?? ""), { matePlies, act: endedTold?.act });
+  const fromReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown, review: true }, ranOut));
+  const otherReview = v(await button("card_chess_poll", { game_id: lowId, since_ply: 0, shown_at: cardShown - 1, review: true }, ranOut));
+  check("a review card opened again goes on to the game started from it, and stays on its review when another card started the game",
+    typeof countedGame?.game_id === "string" && fromReview?.moved_on?.game_id === countedGame.game_id && otherReview?.count === 2 && otherReview.moved_on === undefined,
+    { from: fromReview?.moved_on?.game_id, other: otherReview?.moved_on?.game_id });
+
   const { thinkMs, newClock: clockOf, THINK_MOST_MS, LEVELS: levels, START_FEN: startFen } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const clear9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 200 }, { uci: ["g7g6"], score_cp: 300 }];
   const open9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 100 }, { uci: ["g7g6"], score_cp: 200 }];
@@ -887,10 +943,13 @@ try {
   check("show_chess with draft starts a training game in draft mode, with no clock, and tells Claude each move is a draft",
     drafty._meta?.card_data?.game?.training === true && drafty._meta.card_data.game.draft === true && drafty._meta.card_data.game.clock === undefined
       && /Draft mode is on: each move the person makes is a draft\./.test(textOf(drafty)), textOf(drafty));
-  const slip = { grade: "inaccuracy", score_cp: -60, lines: lines(["e7e5", "e2e4"], ["d7d5"]), cost_cp: 90, rank: 17, of: 20 };
+  const slip = { grade: "inaccuracy", score_cp: -60, lines: lines(["e7e5", "e2e4"], ["d7d5"]), cost_cp: 90, rank: 17, of: 20, better: [{ uci: ["e2e4", "e7e5", "g1f3"], score_cp: 30 }, { uci: ["d2d4"], score_cp: 25 }] };
   const kept = v(await card("card_chess_draft", { game_id: did, draft: { ply: 1, uci: "f2f3", ...slip } }));
   const draftTold = v(await call("chess_wait", { game_id: did, after_ply: 0 }));
   const draftAgain = v(await call("chess_wait", { game_id: did, after_ply: 0, seconds: 1, draft_id: kept?.draft?.id }));
+  check("a drafted move comes with the better moves, each with the moves after it, its score and how much better it is, and Claude is told to explain why",
+    JSON.stringify(draftTold?.draft?.better_moves) === JSON.stringify([{ move: "pawn to e4", moves: ["e4", "e5", "Nf3"], score: "+0.30", better_by: "0.9 pawns" }, { move: "pawn to d4", moves: ["d4"], score: "+0.25", better_by: "0.9 pawns" }])
+      && /name each move in draft\.better_moves, best first, and explain why it is better than theirs/.test(draftTold.act) && !/Don't name the best move/.test(draftTold.act), { draft: draftTold?.draft, act: draftTold?.act });
   const draftRead = await game(did), draftPolled = v(await card("card_chess_poll", { game_id: did, since_ply: 0 }));
   const draftHeard = await listened("chess", did, 6000);
   check("a move drafted on the card isn't played: chess_wait gives it once, with its grade, cost, rank and Claude's answers, and what to do about it",
@@ -1044,6 +1103,14 @@ try {
   check("the listener doesn't repeat a take-back or a resignation chess_move told Claude, and the game keeps that Claude was told of a play-on after the card scores the answer",
     backHeard === null && endHeard === "This listener stopped. You have said how the chess game ended, so say nothing about it."
       && JSON.stringify(onRecord?.told) === JSON.stringify({ moves: 4, sides: 0, status: "playing" }), { backHeard, endHeard, told: onRecord?.told });
+
+  const mating = [...["e2e4", "f7f6", "d2d4", "g7g5"].map((uci, i) => ({ ply: i + 1, uci, san: "x", fen_after: "x", by: i % 2 ? "claude" : "person", score_cp: 500, lines: lines([["f7f6", "d2d4", "g7g5", "d1h5"][i]]) })),
+    { ply: 5, uci: "d1h5", san: "x", fen_after: "x", by: "person", score_cp: 100_000, lines: [], mark: "missed" }];
+  const wronglyMarked = await game(v(await planted("chess_pat", mating.map((m) => (m.ply === 3 ? { ...m, mark: "missed" } : m.ply === 1 ? { ...m, mark: "blunder" } : m)), { status: "checkmate", result: "1-0" }))?.record_id);
+  const otherMate = await game(v(await planted("chess_pat", mating.map((m) => (m.ply === 4 ? { ...m, lines: lines(["f1e2"]) } : m)), { status: "checkmate", result: "1-0" }))?.record_id);
+  check("a saved game whose checkmate or best move was marked a missed chance is read without that mark, and keeps its other marks",
+    JSON.stringify(wronglyMarked?.moves?.map((m: { mark?: string }) => m.mark ?? null)) === JSON.stringify(["blunder", null, null, null, null]) && otherMate?.moves?.[4]?.move === "Qh5#" && otherMate.moves[4].mark === undefined,
+    { wronglyMarked: wronglyMarked?.moves, otherMate: otherMate?.moves });
 
   const { CHESS_TOOLS } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   let previews = 0;
