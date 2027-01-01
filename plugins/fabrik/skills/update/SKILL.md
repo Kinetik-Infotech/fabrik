@@ -7,7 +7,7 @@ description: Use at the start of a session for an administrator, when the person
 
 A new fabrik release usually reaches the computer when Claude starts, as the fabrik plugin. The person's project catches up only when an administrator approves the update. This skill finds whether the plugin or the project is behind, offers the update, and applies it. One approval covers both.
 
-The agent runs every command here itself, the plugin's update included. The person does only what the agent can't: restart Claude, reconnect fabrik when a connector tool changed, and paste a Supabase token when section 4 needs one.
+The agent runs every command here itself, the plugin's update included. The person does only what the agent can't. They restart Claude, reconnect fabrik when a connector tool changed, and paste a Supabase token when section 4 needs one.
 
 This skill runs only as fabrik's assistant, `fabrik:assistant`, in a folder signed in as an administrator. That is the folder setup was run in, which holds `.fabrik-setup-project.json`, or the folder another administrator made by joining. Never run setup in a joined folder: it would put the sign-in page up on that computer's Cloudflare account and move everyone's sign-in there. Run the fabrik command as the assistant's "The connector's tools" says:
 
