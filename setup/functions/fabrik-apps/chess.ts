@@ -298,12 +298,19 @@ export async function readGame(ctx: Ctx, id: string, own?: { scope_id: string },
   return { record_id: r.record_id, version_id: r.version_id, version_number: r.version_number, title: r.title, payload: r.payload, chess };
 }
 
+async function newestItems(ctx: Ctx, scope: { scope_id: string }): Promise<{ record_id: string }[]> {
+  return (await rpcOf(ctx, "fabrik_find_records", { p_kind: "evidence", p_scope_id: scope.scope_id, p_title: "Chess", p_cutoff: null, p_cursor: null, p_limit: NEWEST_READ }))?.items ?? [];
+}
+async function newestRead(ctx: Ctx, scope: Exclude<Awaited<ReturnType<typeof privateScope>>, string>): Promise<GameRecord[]> {
+  const read = await Promise.all((await newestItems(ctx, scope)).map((item) => readGame(ctx, item.record_id, scope)));
+  return read.filter((g): g is GameRecord => typeof g !== "string");
+}
+
 async function newestGame(ctx: Ctx, kind?: "game" | "lesson", training = false): Promise<GameRecord | string | null> {
   const scope = await privateScope(ctx);
   if (typeof scope === "string") return scope;
-  const found = await rpcOf(ctx, "fabrik_find_records", { p_kind: "evidence", p_scope_id: scope.scope_id, p_title: "Chess", p_cutoff: null, p_cursor: null, p_limit: NEWEST_READ });
   let newest: GameRecord | null = null;
-  for (const item of found?.items ?? []) {
+  for (const item of await newestItems(ctx, scope)) {
     const g = await readGame(ctx, item.record_id, scope);
     if (typeof g === "string" || (kind && g.chess.kind !== kind) || (training && !g.chess.training)) continue;
     newest ??= g;
@@ -352,14 +359,14 @@ async function saveGame(ctx: Ctx, id: string, reason: string, change: (g: GameRe
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-async function newRecord(ctx: Ctx, title: string, type: string, state: ChessState, reason: string): Promise<GameRecord | string> {
+async function newRecord(ctx: Ctx, title: string, type: string, state: ChessState, reason: string, from?: Record<string, unknown>): Promise<GameRecord | string> {
   const scope = await privateScope(ctx);
   if (typeof scope === "string") return scope;
   let saved: any;
   try {
     saved = await rpcOf(ctx, "fabrik_add_record", {
       p_scope: scope.scope_id, p_kind: "evidence", p_title: title, p_reason: reason,
-      p_fields: { summary: summaryOf(state), standing: "observed", type, properties: { chess: state } }, p_parent: null, p_preview: false,
+      p_fields: { summary: summaryOf(state), standing: "observed", type, properties: { chess: state, ...(from ? { chess_from: from } : {}) } }, p_parent: null, p_preview: false,
     });
   } catch (err) { return (err as Error).message; }
   return readGame(ctx, saved.record_id);
@@ -692,7 +699,7 @@ async function cardData(ctx: Ctx, g: GameRecord, progress?: Progress) {
     ...(progress ? { progress: progressView(progress, 0) } : {}) };
 }
 
-async function newGame(ctx: Ctx, o: { progress?: Progress; rating?: number; colour?: "white" | "black" | "random"; minutes?: number; increment_s?: number; training?: boolean; draft?: boolean }): Promise<{ g: GameRecord; progress: Progress } | string> {
+async function newGame(ctx: Ctx, o: { progress?: Progress; rating?: number; colour?: "white" | "black" | "random"; minutes?: number; increment_s?: number; training?: boolean; draft?: boolean; from?: Record<string, unknown> }): Promise<{ g: GameRecord; progress: Progress } | string> {
   let progress = o.progress;
   if (!progress) { const p = await progressOf(ctx, "The person's first chess game", undefined, true); if (typeof p === "string") return p; progress = p; }
   const rating = o.rating ?? ratingFor(progress);
@@ -700,7 +707,7 @@ async function newGame(ctx: Ctx, o: { progress?: Progress; rating?: number; colo
   const minutes = o.training ? 0 : o.minutes ?? CLOCK_MINUTES;
   const state: ChessState = { version: 1, kind: "game", rating, person_colour: colour, start_fen: START_FEN, status: "playing", moves: [], side_lines: [], hints: [], ...(o.training ? { training: true } : {}), ...(o.training && o.draft ? { draft: true } : {}),
     ...(minutes > 0 ? { clock: newClock(minutes, o.increment_s ?? CLOCK_INCREMENT_S) } : {}) };
-  const g = await newRecord(ctx, `Chess ${o.training ? "training " : ""}game, ${today()}, at ${levelOf(rating)}`, "Chess game", state, "A new chess game, started with show_chess");
+  const g = await newRecord(ctx, `Chess ${o.training ? "training " : ""}game, ${today()}, at ${levelOf(rating)}`, "Chess game", state, o.from ? "A new chess game, started on the chess card" : "A new chess game, started with show_chess", o.from);
   return typeof g === "string" ? g : { g, progress };
 }
 
@@ -1652,20 +1659,22 @@ async function cardMoved(ctx: Ctx, g: GameRecord, first: number, said: string, p
 }
 
 const shownArg = z.number().int().min(0).optional();
-const storedNext = z.object({ game_id: gameIdArg, at: z.number().int().min(0), shown_at: shownArg });
-const NEXT_MOST = 30;
-async function leftFor(ctx: Ctx, from: string, to: GameRecord, shownAt?: number): Promise<void> {
-  if (from === to.record_id) return;
-  await saveGame(ctx, from, "The person went on to another game on the chess card", (g) => g.chess, () => ({ chess_next: { game_id: to.record_id, at: Date.now(), ...(shownAt === undefined ? {} : { shown_at: shownAt }) } }));
-}
+const storedFrom = z.object({ game_id: gameIdArg, at: z.number().int().min(0), shown_at: shownArg });
+type CameFrom = z.infer<typeof storedFrom>;
+const cameFrom = (from: string, shownAt?: number): CameFrom => ({ game_id: from, at: Date.now(), ...(shownAt === undefined ? {} : { shown_at: shownAt }) });
 async function goneOnTo(ctx: Ctx, from: GameRecord, shownAt: number, review = false): Promise<GameRecord | null> {
+  const scope = await privateScope(ctx);
+  if (typeof scope === "string") return null;
+  const links: { g: GameRecord; from: CameFrom }[] = [];
+  for (const g of await newestRead(ctx, scope)) {
+    const link = storedFrom.safeParse(g.payload?.properties?.chess_from);
+    if (link.success) links.push({ g, from: link.data });
+  }
   let at = shownAt, g = from;
-  for (let i = 0; i < NEXT_MOST; i++) {
-    const next = storedNext.safeParse(g.payload?.properties?.chess_next);
-    if (!next.success || next.data.at <= at || (review && i === 0 && next.data.shown_at !== shownAt)) break;
-    const then = await readGame(ctx, next.data.game_id);
-    if (typeof then === "string") break;
-    g = then; at = next.data.at;
+  for (let i = 0; i <= links.length; i++) {
+    const next = links.filter((x) => x.from.game_id === g.record_id && x.from.at > at && !(review && i === 0 && x.from.shown_at !== shownAt)).sort((a, b) => b.from.at - a.from.at)[0];
+    if (!next) break;
+    g = next.g; at = next.from.at;
   }
   return g.record_id === from.record_id ? null : g;
 }
@@ -1690,9 +1699,8 @@ const cardNew = appTool([CARD], {
         progress = set;
       } catch (err) { return refused((err as Error).message); }
     }
-    const made = await newGame(ctx, { progress, training: a.training || a.draft, draft: a.draft, colour: c?.person_colour, minutes: timed ? c.clock ? Math.round(c.clock.base_s / 60) : 0 : undefined, increment_s: c?.clock?.increment_s });
+    const made = await newGame(ctx, { progress, from: cameFrom(a.game_id, a.shown_at), training: a.training || a.draft, draft: a.draft, colour: c?.person_colour, minutes: timed ? c.clock ? Math.round(c.clock.base_s / 60) : 0 : undefined, increment_s: c?.clock?.increment_s });
     if (typeof made === "string") return refused(made);
-    await leftFor(ctx, a.game_id, made.g, a.shown_at);
     return cardMoved(ctx, made.g, first, `A new game, "${made.g.title}", game_id ${made.g.record_id}.`, made.progress);
   },
 });
@@ -1707,12 +1715,12 @@ const cardOpen = appTool([CARD], {
     const newest = await newestGame(ctx, "game");
     if (typeof newest === "string") return refused(newest);
     if (newest && newest.chess.status === "playing") {
-      if (a.game_id) await leftFor(ctx, a.game_id, newest, a.shown_at);
-      return cardMoved(ctx, newest, first, `The game "${newest.title}", game_id ${newest.record_id}.`);
+      const from = a.game_id && a.game_id !== newest.record_id ? cameFrom(a.game_id, a.shown_at) : null;
+      const kept = from ? await saveGame(ctx, newest.record_id, "The person went back to this game on the chess card", (g) => g.chess, () => ({ chess_from: from })) : null;
+      return cardMoved(ctx, kept && typeof kept !== "string" ? kept.game : newest, first, `The game "${newest.title}", game_id ${newest.record_id}.`);
     }
-    const made = await newGame(ctx, {});
+    const made = await newGame(ctx, a.game_id ? { from: cameFrom(a.game_id, a.shown_at) } : {});
     if (typeof made === "string") return refused(made);
-    if (a.game_id) await leftFor(ctx, a.game_id, made.g, a.shown_at);
     return cardMoved(ctx, made.g, first, `A new game, "${made.g.title}", game_id ${made.g.record_id}.`, made.progress);
   },
 });

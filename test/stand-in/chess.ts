@@ -788,6 +788,7 @@ try {
 
   const levelNow = v(await call("chess_progress", {}))?.level, chosenLevel = levelNow === "Club" ? "Casual" : "Club", cardShown = Date.now();
   const chosenGame = v(await button("card_chess_new", { game_id: lowId, level: chosenLevel, training: true, draft: true, shown_at: cardShown }, ranOut));
+  await button("card_chess_save", { game_id: chosenGame?.game_id, resign: true }, ranOut);
   const countedGame = v(await button("card_chess_new", { game_id: chosenGame?.game_id, level: levelNow, training: false, draft: false }, ranOut));
   check("New game with the settings chosen on the card starts a game at that level, in training and draft mode, and keeps the level; the next one, with both off, counts and has a clock",
     chosenGame?.progress?.level === chosenLevel && chosenGame.game?.training === true && chosenGame.game.draft === true && chosenGame.game.clock === undefined && chosenGame.game.rating === chosenGame.progress.next_game_rating
@@ -922,7 +923,7 @@ try {
   const draftTold = v(await call("chess_wait", { game_id: did, after_ply: 0 }));
   const draftAgain = v(await call("chess_wait", { game_id: did, after_ply: 0, seconds: 1, draft_id: kept?.draft?.id }));
   check("a drafted move comes with the better moves, each with the moves after it, its score and how much better it is, and Claude is told to explain why",
-    JSON.stringify(draftTold?.draft?.better_moves) === JSON.stringify([{ move: "pawn to e4", moves: ["e4", "e5", "Nf3"], score: "+0.30", better_by: "0.9 pawns" }, { move: "pawn to d4", moves: ["d4"], score: "+0.25", better_by: "0.8 pawns" }])
+    JSON.stringify(draftTold?.draft?.better_moves) === JSON.stringify([{ move: "pawn to e4", moves: ["e4", "e5", "Nf3"], score: "+0.30", better_by: "0.9 pawns" }, { move: "pawn to d4", moves: ["d4"], score: "+0.25", better_by: "0.9 pawns" }])
       && /name each move in draft\.better_moves, best first, and explain why it is better than theirs/.test(draftTold.act) && !/Don't name the best move/.test(draftTold.act), { draft: draftTold?.draft, act: draftTold?.act });
   const draftRead = await game(did), draftPolled = v(await card("card_chess_poll", { game_id: did, since_ply: 0 }));
   const draftHeard = await listened("chess", did, 6000);

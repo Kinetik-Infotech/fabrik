@@ -1419,11 +1419,11 @@ function newGame(b) {
     return '<option value="' + esc(l.name) + '"' + (l.name === mine ? " selected" : "") + ">" + esc(l.name + (l.rating ? " · " + l.rating : "")) + "</option>";
   }).join("");
   train.checked = !!S.training; draft.checked = !!S.draft;
-  box.returnValue = "";
   box.showModal();
   return new Promise(function (done) {
-    box.onclose = function () {
-      if (box.returnValue !== "start") { done(); return; }
+    box.oncancel = $("cb-new-cancel").onclick = function () { box.close(); done(); };
+    $("cb-new-start").onclick = function () {
+      box.close();
       done(switchGame(b, "card_chess_new", function () {
         return leaving(Object.assign({ training: train.checked, draft: draft.checked }, LEVELS.length ? { level: level.value } : {}));
       }, function () { return (S.training ? "A training game" : "A new game") + ". You play " + S.person_colour + "."; }));
@@ -1432,8 +1432,6 @@ function newGame(b) {
 }
 $("cb-new-training").addEventListener("change", function () { if (!this.checked) $("cb-new-draft").checked = false; });
 $("cb-new-draft").addEventListener("change", function () { if (this.checked) $("cb-new-training").checked = true; });
-$("cb-new-start").addEventListener("click", function () { $("cb-new").close("start"); });
-$("cb-new-cancel").addEventListener("click", function () { $("cb-new").close(); });
 function backToGame(b) {
   return switchGame(b, "card_chess_open", function () { return leaving({}); }, function () { return S.moves.length ? "Your game, where you left it." : "A new game. You play " + S.person_colour + "."; });
 }
