@@ -446,7 +446,7 @@ try {
   check("guide given topic, an argument it does not take, refuses, naming topic as not taken and about as what it takes",
     guideWrongName.body?.result?.isError === true && /topic/.test(wrongName) && /about/.test(wrongName), guideWrongName.body);
   const SKILL_NAMES = ["alerts", "board", "brand", "business", "calendar", "chess", "connections", "design", "getting-started", "graph", "interview", "linkedin-import", "mtd",
-    "notion-import", "objectives", "obsidian-import", "outstanding", "pictures", "poker", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
+    "notion-import", "objectives", "obsidian-import", "outstanding", "pictures", "poker", "project-health", "projects", "public-agent", "purpose", "records", "reference", "slack", "sources", "substack-import", "support", "writing", "x-import"];
   const URIS = SKILL_NAMES.map((n) => `skill://fabrik/${n}/SKILL.md`);
   const { SKILLS: SKILL_FILES } = await import("../../setup/functions/fabrik-apps/skills.ts");
   const skillsList = await mcp(outsiderToken, "skills/list");

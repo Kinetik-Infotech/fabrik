@@ -30,6 +30,7 @@ setup/upgrades/0085-alerts.*                       versions upgrades setup-flow 
 setup/upgrades/0086-coming-events.*                versions upgrades setup-flow fabrik-apps calendar
 setup/upgrades/0087-calendar-fixes.*               versions upgrades setup-flow fabrik-apps calendar keep-current
 setup/upgrades/0088-stale-save-code.*              versions upgrades setup-flow fabrik-apps saves-side-by-side stored-checks poker
+setup/upgrades/0089-project-health.*               versions upgrades setup-flow fabrik-apps project-health
 setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
 setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
 setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary
@@ -122,6 +123,7 @@ test/stand-in/fake-smtp.ts                          mail send-later
 test/stand-in/fake-windsor.ts                       send-later
 test/stand-in/send-later.ts                         send-later
 test/stand-in/alerts.ts                             alerts
+test/stand-in/project-health.ts                     project-health
 test/stand-in/fake-imap.ts                          mail keep-current send-later
 test/stand-in/*                                     file-named
 test/fixtures/*                                     none
