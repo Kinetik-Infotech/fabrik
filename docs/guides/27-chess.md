@@ -100,7 +100,7 @@ Choose Review the game in the game card's menu to see small boards there. They c
 
 Choose New game in the menu to start another game. It first shows the level, Training and Draft, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
-Training starts a training game at once. In a lesson, Back to my game opens the game you have in play, or a new one.
+In a lesson, Back to my game opens the game you have in play, or a new one.
 
 Choose Dashboard to see your rating, your results and your last five games on the card. Choose Help to see how to play.
 

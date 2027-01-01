@@ -246,7 +246,7 @@
 <section class="fk wide cb" id="cb">
   <div class="fk-head"><h2 id="cb-title">Chess</h2><button type="button" class="cb-burger" id="cb-burger" title="Menu" aria-label="Menu" aria-haspopup="true" aria-expanded="false" aria-controls="cb-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7H20M4 12H20M4 17H20"/></svg></button></div>
   <div class="cb-menu" id="cb-menu" hidden>
-    <div class="cb-set" id="cb-set">
+    <div class="cb-set" id="cb-set" hidden>
       <button type="button" id="cb-set-level" aria-haspopup="menu" aria-expanded="false" aria-controls="cb-levels"><span>Level</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L16 12L9 19"/></svg></button>
       <button type="button" id="cb-set-training" role="switch" aria-checked="false"><span>Training</span><i></i></button>
       <button type="button" id="cb-set-draft" role="switch" aria-checked="false"><span>Draft</span><i></i></button>
@@ -417,7 +417,17 @@ function openLevels(row, menu, on, mine, about) {
   if (on) drawLevels(menu, mine, about);
   menu.hidden = !on;
   row.setAttribute("aria-expanded", String(on));
+  if (on) (menu.querySelector('[aria-checked="true"]') || menu.querySelector("button")).focus();
 }
+[["cb-levels", "cb-set-level"], ["cb-new-levels", "cb-new-level"]].forEach(function (x) {
+  $(x[0]).addEventListener("keydown", function (e) {
+    if (e.key === "Tab") { closeLevels(); $(x[1]).focus(); return; }
+    var all = [].slice.call(this.querySelectorAll("button")), at = all.indexOf(document.activeElement);
+    var to = { ArrowDown: (at + 1) % all.length, ArrowUp: (at + all.length - 1) % all.length, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); all[to].focus();
+  });
+});
 function closeLevels() { openLevels($("cb-set-level"), $("cb-levels"), false); openLevels($("cb-new-level"), $("cb-new-levels"), false); }
 $("cb-set-level").addEventListener("click", function () {
   var mine = levelPicked(), at = levelOf(S.rating), kept = !!mine && !over() && S.moves.length && at !== (mine === "Automatic" ? PROGRESS.plays_at : mine);
@@ -433,7 +443,7 @@ $("cb-levels").addEventListener("click", function (e) {
   var b = e.target.closest ? e.target.closest("[data-level]") : null;
   if (!b) return;
   var level = b.dataset.level, asked = GAME;
-  openMenu(false);
+  openMenu(false); $("cb-burger").focus();
   tell("Setting the level…", false, true);
   read("card_chess_level", { game_id: GAME, level: level, pass: PASS }).then(function (r) {
     PROGRESS = r.progress;
@@ -905,15 +915,16 @@ function draftSync(r) {
   draw();
 }
 function draftMode(b) {
+  if (b.hasAttribute("aria-busy")) return;
   var on = !S.draft;
   switched(b.id, on);
-  b.disabled = true;
+  b.setAttribute("aria-busy", "true");
   return claimed().then(function () { return keepDraft({ on: on }); }).then(function () {
     if (!on) DRAFT = null;
     tell(on ? "Draft mode is on." : "Draft mode is off.");
     buttons();
     notify("Draft", true, on ? "Draft mode is on: each move the person makes is a draft, which the card ranks, until they confirm it." : "Draft mode is off: moves are played as they are made.");
-  }, function (e) { tell(String(e && e.message || e), true); }).then(function () { b.disabled = false; busy = false; draw(); return advance(); });
+  }, function (e) { tell(String(e && e.message || e), true); }).then(function () { b.removeAttribute("aria-busy"); busy = false; draw(); return advance(); });
 }
 function resync(shownAt) {
   var asked = GAME, held = S.moves[S.moves.length - 1];
@@ -1152,7 +1163,7 @@ function drawScore() {
   $("cb-eval-fill").style.height = a.share.toFixed(1) + "%";
   var pawns = a.cp === null ? 0 : Math.round(Math.abs(a.cp) / 10) / 10, most = a.cp === null || pawns >= 10;
   $("cb-score").textContent = (!most && !pawns ? "" : (a.cp === null ? a.who === "you" : a.cp > 0) ? "+" : "−") + (most ? "10" : pawns.toFixed(1));
-  $("cb-score").setAttribute("aria-label", "Score: " + a.word + (a.cp === null ? "" : ", " + (a.cp < 0 ? "minus " : "") + pawns.toFixed(1) + " pawns from your side"));
+  $("cb-score").setAttribute("aria-label", "Score: " + a.word + (a.cp === null ? "" : ", " + (pawns && a.cp < 0 ? "minus " : "") + (most ? "10 or more" : pawns.toFixed(1)) + " pawns from your side"));
 }
 $("cb-why").innerHTML = icon("help", true);
 $("cb-why").addEventListener("click", function () { explainScore(); });
@@ -1586,6 +1597,7 @@ function askNew(b, asked) {
   $("cb-new-level").hidden = !NEW_LEVEL;
   $("cb-new-level").querySelector("small").textContent = NEW_LEVEL || "";
   switched("cb-new-training", want.training); switched("cb-new-draft", want.draft);
+  box.onclose = function () { $("cb-burger").focus(); };
   box.showModal();
   return new Promise(function (done) {
     $("cb-new-cancel").onclick = function () { box.close(); done(); };
@@ -1694,15 +1706,17 @@ function buttons() {
     if (a.king) b.insertAdjacentHTML("afterbegin", '<span class="cb-fallen" aria-hidden="true">' + (PIECES.wK || "") + "</span>");
     row.appendChild(b);
   });
+  var held = document.activeElement && document.activeElement.closest("#fk-acts [data-act]");
   actions(S.kind === "lesson" ? [] : [
     { label: "New game", icon: "plus", press: function (b) { return newGame(b); } },
     { label: "Review the game", icon: "note", press: review },
   ]);
+  if (held) [].slice.call(document.querySelectorAll("#fk-acts [data-act]")).forEach(function (b) { if (b.textContent === held.textContent) b.focus(); });
 }
 function openMenu(on) { closeLevels(); $("cb-menu").hidden = !on; $("cb-burger").setAttribute("aria-expanded", String(on)); }
 $("cb-burger").addEventListener("click", function () {
   openMenu($("cb-menu").hidden);
-  if (!PROGRESS && !$("cb-menu").hidden) read("card_chess_progress", { pass: PASS }).then(function (r) { PROGRESS = r.progress; drawSettings(); }, function () {});
+  if (S && !PROGRESS && !$("cb-menu").hidden) read("card_chess_progress", { pass: PASS }).then(function (r) { PROGRESS = r.progress; drawSettings(); }, function () {});
 });
 $("fk-acts").addEventListener("click", function (e) { if (e.target.closest("button")) openMenu(false); });
 document.addEventListener("pointerdown", function (e) { if (e.target.closest && !e.target.closest("#cb-menu, #cb-burger")) openMenu(false); });

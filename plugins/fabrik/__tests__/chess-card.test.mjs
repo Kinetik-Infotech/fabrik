@@ -197,6 +197,8 @@ test("the chess guide and skill say Claude's moves are its own, come by themselv
   assert.match(guide, /Claude is told the whole board after every move/);
   assert.match(guide, /In a game with a clock, Claude takes time over its moves too/);
   assert.match(guide, /After a training game, a game that counts has 15 minutes each/);
+  for (const words of [guide, skill]) assert.doesNotMatch(words, /starts a training game at once/);
+  assert.match(guide, /New game opens with Training set, and Start begins it/);
   assert.match(skill, /Then the agent saves its notes on the person, as section 9 says, except after a training game/);
 });
 
@@ -1075,10 +1077,36 @@ test("Training and Draft in the real card's menu open New game filled in for a g
 test("the real card gives the score as one number above its bar, from the person's side, and stops at 10 so a forced mate is never told", { skip: !BROWSER }, async () => {
   const scored = (score, colour = "white") => ({ ...inPlay(), person_colour: colour, moves: inPlay().moves.map(({ score_cp, ...m }) => ({ ...m, ...score })) });
   const look = `var n = el("cb-score").getBoundingClientRect(), bar = el("cb-eval").getBoundingClientRect(), board = el("cb-board").getBoundingClientRect();
-    done({ score: text("cb-score"), above: n.bottom <= bar.top && n.top >= 0 && n.left >= 0 && n.right <= board.left, level: Math.abs(bar.top - board.top) <= 1, aside: /ahead|Level/.test(document.querySelector(".cb-side").innerText) });`;
+    done({ score: text("cb-score"), heard: el("cb-score").getAttribute("aria-label"), above: n.bottom <= bar.top && n.top >= 0 && n.left >= 0 && n.right <= board.left, level: Math.abs(bar.top - board.top) <= 1, aside: /ahead|Level/.test(document.querySelector(".cb-side").innerText) });`;
   const shown = await Promise.all([[{ score_cp: 67 }], [{ score_cp: 67 }, "black"], [{ score_cp: -3 }], [{ score_cp: -1240 }], [{ mate: 2 }]].map(([score, colour]) => settingsCard(scored(score, colour), look)));
   assert.deepEqual(shown.map((s) => s.score), ["+0.7", "−0.7", "0.0", "−10", "+10"]);
+  assert.deepEqual(shown.map((s) => s.heard), ["Score: You're slightly ahead, 0.7 pawns from your side", "Score: Claude is slightly ahead, minus 0.7 pawns from your side", "Score: Level, 0.0 pawns from your side", "Score: Claude is winning, minus 10 or more pawns from your side", "Score: You're winning"]);
   for (const s of shown) assert.deepEqual([s.above, s.level, s.aside], [true, true, false]);
+});
+
+test("the real card's menu holds no settings until it has a game, nor after an error, and pressing it then fails nothing", { skip: !BROWSER }, async () => {
+  const ran = await playedBy(`var heard = {}, errors = [], calls = []; window.addEventListener("error", function (e) { errors.push(e.message); });
+    window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function () { return Promise.resolve(true); }, call: function (tool) { calls.push(tool); return new Promise(function () {}); } };`, `${shownOn}
+    function menu() { document.getElementById("cb-burger").click(); var shown = text("cb-menu"); [].slice.call(document.querySelectorAll("#cb-set button")).filter(function (b) { return b.offsetHeight; }).forEach(function (b) { b.click(); }); document.getElementById("cb-burger").click(); return shown; }
+    when(function () { return heard["ui/notifications/tool-result"] && text("cb-state"); }, function () {
+      var early = menu(); heard["ui/notifications/tool-result"]({ isError: true, content: [{ type: "text", text: "Sign in again." }] }); done([early, menu(), errors, calls]); });`);
+  assert.deepEqual(ran, ["Dashboard Help", "Dashboard Help", [], []]);
+});
+
+test("the real card's level lists take the focus and the arrow keys, and no choice, close or redraw in the menu or New game loses the focus", { skip: !BROWSER }, async () => {
+  const keys = `function at() { var a = document.activeElement; return a.id || a.dataset.level || a.textContent.trim(); }
+    function key(k) { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); return at(); }
+    function walk(row, list) { el(row).focus(); el(row).click(); return [at(), key("ArrowDown"), key("End"), key("ArrowDown"), key("ArrowUp"), key("Home"), key("Tab"), el(list).offsetHeight]; }`;
+  const [counts, training] = await Promise.all([settingsCard(inPlay(), `${keys} var seen = {}; el("cb-burger").click(); seen.menu = walk("cb-set-level", "cb-levels");
+      var fresh = document.querySelector("#fk-acts button"); fresh.focus(); el("cb-set-score").click(); seen.redrawn = [document.activeElement.textContent.trim(), fresh.isConnected];
+      el("cb-set-level").click(); document.querySelector('#cb-levels [data-level="Club"]').click(); seen.chosen = at();
+      el("cb-burger").click(); el("cb-set-training").focus(); el("cb-set-training").click(); seen.box = walk("cb-new-level", "cb-new-levels"); el("cb-new-cancel").focus(); el("cb-new-cancel").click();
+      when(function () { return at() === "cb-burger"; }, function () { seen.closed = el("cb-new").open; done(seen); }); setTimeout(function () { seen.closed = at(); done(seen); }, 3000);`),
+    settingsCard({ ...inPlay(), training: true, draft: false }, `${keys} el("cb-burger").click(); el("cb-set-draft").focus(); el("cb-set-draft").click(); el("cb-set-draft").click(); var during = at();
+      when(function () { return /Draft mode is on/.test(text("fk-said")); }, function () { done([during, at(), calls.length]); });`)]);
+  const walked = (row) => ["Automatic", "Casual", "Club", "Automatic", "Club", "Automatic", row, 0];
+  assert.deepEqual(counts, { menu: walked("cb-set-level"), redrawn: ["New game", false], chosen: "cb-burger", box: walked("cb-new-level"), closed: false });
+  assert.deepEqual(training, ["cb-set-draft", "cb-set-draft", 1]);
 });
 
 test("the material a better move keeps is counted where the first exchange ends, not where the engine's line stops", () => {
