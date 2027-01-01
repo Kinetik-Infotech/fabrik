@@ -809,6 +809,15 @@ try {
     JSON.stringify(reviewShown._meta?.card_data?.review) === '[{"ply":2,"words":"My pawn meets yours."},{"ply":1}]' && /Don't repeat those words in your reply/.test(textOf(reviewShown)) && reviewShown._meta.card_data.game_id === lowId && /The moves: 1, your pawn to e5; 1, their pawn to e4\./.test(textOf(reviewShown))
       && reviewsRefused.every((r) => r.isError === true) && /Give game_id with review/.test(textOf(reviewsRefused[0])) && /has 2 moves, so it has no ply 3/.test(textOf(reviewsRefused[1])) && /Only a finished game's review/.test(textOf(reviewsRefused[2])),
     { review: reviewShown._meta?.card_data?.review, text: textOf(reviewShown), refused: reviewsRefused.map(textOf) });
+  const narrated = v(await tool(patToken, "save_record", { scope: "chess_pat", kind: "evidence", title: "Chess game, narrated", reason: "Chess stand-in", fields: { summary: "A planted game", standing: "observed", type: "Chess game",
+    properties: { chess: { version: 1, kind: "game", rating: 1200, person_colour: "black", start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", status: "resigned", result: "1-0", side_lines: [], hints: [], moves: [
+      { ply: 1, uci: "e2e4", san: "e4", by: "claude", score_cp: 30, lines: [{ uci: ["e7e5", "g1f3", "b8c6"], score_cp: 30 }] }, { ply: 2, uci: "a7a6", san: "a6", by: "person", score_cp: 60, lines: [{ uci: ["d2d4"], score_cp: 60 }] }] } } } }))?.record_id;
+  const stepsOf = (...moves: string[]) => call("show_chess", { game_id: narrated, review: [{ ply: 2, words: "Your pawn gave me the centre.", steps: moves.map((move) => ({ move, words: `About ${move}.` })) }] });
+  const stepped = await stepsOf("e5", "Nf3"), stepsRefused = [await stepsOf("e5", "Nc3"), await stepsOf("e5", "Nf3", "Nc6", "Bb5"), await call("show_chess", { game_id: narrated, review: [{ ply: 1, words: "I opened.", steps: [{ move: "e4", words: "My pawn." }] }] })];
+  check("show_chess gives the card the sentence for each step of a move's best line, and refuses steps that leave that line, run past it, or narrate a move with no saved line",
+    JSON.stringify(stepped._meta?.card_data?.review) === '[{"ply":2,"words":"Your pawn gave me the centre.","steps":["About e5.","About Nf3."]}]'
+      && stepsRefused.every((r) => r.isError === true) && stepsRefused.slice(0, 2).every((r) => /At ply 2 the best line is e5 Nf3 Nc6\./.test(textOf(r))) && /Ply 1 has no saved best line/.test(textOf(stepsRefused[2])),
+    { narrated, review: stepped._meta?.card_data?.review, text: textOf(stepped), refused: stepsRefused.map(textOf) });
   const endedTold = v(await call("chess_wait", { game_id: lowId, after_ply: 0, seconds: 1 }));
   const { reviewPlies } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const costedMove = (ply: number, score_cp: number, best: number, mark?: string) => ({ ply, uci: "a2a3", san: "a3", by: ply % 2 ? "person" : "claude", score_cp, lines: [{ uci: ["a7a6"], score_cp: best }], ...(mark ? { mark } : {}) });

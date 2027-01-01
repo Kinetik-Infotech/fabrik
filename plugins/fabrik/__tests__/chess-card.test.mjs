@@ -869,7 +869,7 @@ const reviewable = () => ({ kind: "game", status: "resigned", result: "0-1", per
   ["e2e4", "e4", 30, ["e7e5"]], ["e7e5", "e5", 30, ["g1f3"]], ["f1c4", "Bc4", 10, ["g8f6"]], ["b8c6", "Nc6", 20, ["g1f3"]], ["d1h5", "Qh5", -20, ["g7g6"]], ["g8f6", "Nf6", null, ["h5f7"]],
   ["d2d3", "d3", -500, ["f6h5"], "missed"], ["g7g6", "g6", 0, ["h5f3"]], ["h5g6", "Qxg6", -700, ["h7g6"], "blunder"], ["f7g6", "fxg6", -700, ["g1f3"]],
 ].map(([uci, san, cp, line, mark], i) => { const score = cp === null ? { mate: 1 } : { score_cp: cp }; return { ply: i + 1, uci, san, by: i % 2 ? "claude" : "person", ...score, lines: [{ uci: line, ...score }], ...(mark ? { mark } : {}) }; }) });
-const AROUND = "8 7 6 5 4 3 2 1 a b c d e f g h", STEPS = "Back Next move Start again";
+const AROUND = "8 7 6 5 4 3 2 1 a b c d e f g h", STEPS = "Back Next move Start again", TURN_STEPS = "Replay Back Next move";
 const reviewCard = (review, steps, { game = reviewable(), progress = { level: "Casual", rating: 800 } } = {}) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
     call: function (tool, args) { if (tool === "card_chess_new") calls.push(args);
       if (tool === "card_chess_progress") return Promise.resolve({ structuredContent: { progress: { level: "Automatic", rating: 784, plays_at: "Casual", won: 1, lost: 2, drawn: 0, games: [] } } });
@@ -894,19 +894,19 @@ test("a review on the real card shows one board at a time with Claude's words be
     button("Move 3, mine").click(); seen.push(turn()); button("Move 4").click(); seen.push(turn());
     function look() { var t = document.querySelector(".cb-turn"); return { said: t.querySelector(".cb-said").innerText, off: [].slice.call(t.querySelectorAll(".cb-steps button")).map(function (b) { return b.disabled; }), arrows: turn().arrows,
       squares: [].slice.call(t.querySelectorAll(".cb-mini i.from, .cb-mini i.to")).map(function (i) { return [i.className.trim(), [].indexOf.call(i.parentNode.querySelectorAll("i"), i), getComputedStyle(i).boxShadow !== "none"]; }) }; }
-    button("Next move").click(); next = look(); button("Start again").click(); again = look();
+    button("Next move").click(); next = look(); button("Back").click(); again = look();
     var whole = play(); button("Open game").click();
     done({ tall: [tall1, tall2], side: side, seen: seen, next: next, again: again, play: [whole, play()], left: turn() });`);
   const around = `Move 5 Move 3, mine Move 4 Open game ${AROUND}`;
   assert.ok(ran.tall.every((h) => h > 200 && h <= 280), JSON.stringify(ran.tall));
   assert.equal(ran.side, true);
   assert.deepEqual(ran.seen, [
-    { said: `${around} Blunder 7.0 pawns lost queen takes g6 queen to f3 ${words(1)} ${STEPS}`, pieces: 32, arrows: ["best", "played"], words: words(1) },
-    { said: `${around} Allowed a forced mate knight to f6 pawn to g6 ${words(2)} ${STEPS}`, pieces: 32, arrows: ["best", "played"], words: words(2) },
-    { said: `${around} Missed chance Mate in 1 pawn to d3 queen takes f7 ${STEPS}`, pieces: 32, arrows: ["best", "played"], words: "" },
+    { said: `${around} Blunder 7.0 pawns lost queen takes g6 queen to f3 ${words(1)} ${TURN_STEPS}`, pieces: 32, arrows: ["best", "played"], words: words(1) },
+    { said: `${around} Allowed a forced mate knight to f6 pawn to g6 ${words(2)} ${TURN_STEPS}`, pieces: 32, arrows: ["best", "played"], words: words(2) },
+    { said: `${around} Missed chance Mate in 1 pawn to d3 queen takes f7 ${TURN_STEPS}`, pieces: 32, arrows: ["best", "played"], words: "" },
   ]);
-  assert.deepEqual(ran.next, { said: "You: queen takes f7, checkmate", off: [false, true, false], arrows: [], squares: [["to", 13, true], ["from", 31, true]] });
-  assert.deepEqual([ran.again.off, ran.again.arrows, ran.again.squares], [[true, false, true], ["best", "played"], []]);
+  assert.deepEqual(ran.next, { said: "You: queen takes f7, checkmate", off: [false, false, true, false], arrows: [], squares: [["to", 13, true], ["from", 31, true]] });
+  assert.deepEqual([ran.again.off, ran.again.arrows, ran.again.squares], [[false, true, false, false], ["best", "played"], []]);
   assert.deepEqual([ran.play, ran.left], [[false, true], null]);
 });
 
@@ -925,6 +925,36 @@ test("Review the game on the real card shows a board for the turning point and e
   assert.deepEqual([ran.moments, ran.play], [[`1. Move 4, mate in 1 Turning point, missed chance You played: pawn to d3 You missed: queen takes f7 ${AROUND} Your turn ${STEPS}`, `2. Move 5, 7.0 pawns lost Blunder You played: queen takes g6 Best: queen to f3 ${AROUND} Your turn ${STEPS}`], true]);
   assert.deepEqual([ran.filled, ran.trainingOff, ran.draftOn], [[true, "Casual", true, true], [false, false], [true, true]]);
   assert.deepEqual(ran.sent, { game_id: "g1", pass: "p", shown_at: true, level: "Club", training: true, draft: true });
+});
+
+const stubVoice = (ends) => `var spoken = []; window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+    Object.defineProperty(window, "speechSynthesis", { value: { getVoices: function () { return [{ name: "Zarvox", lang: "en-US", localService: true, default: true }, { name: "Far", lang: "en-GB", localService: false }, { name: "Near", lang: "en-GB", localService: true }]; },
+      cancel: function () {}, speak: function (u) { spoken.push((u.voice && u.voice.name) + ": " + u.text); setTimeout(function () { ${ends} }, 50); } } });`;
+const narratable = () => { const g = reviewable(); g.moves[7].lines = [{ uci: ["h5f3", "f8g7", "g1e2", "e8g8"], score_cp: 0 }]; return g; };
+const NARRATED = [{ ply: 9, words: "You took on g6.", steps: ["Queen to f3 is safe.", "Bishop to g7 guards my knight."] }, { ply: 7 }];
+
+test("Replay on the real card plays each step of the best line, its sentence on the card and read by a voice kept on the computer, and stops at the last step, on Stop, and when the card moves on", { skip: !BROWSER }, async () => {
+  const ran = await reviewCard(NARRATED, `${turnOf} ${stubVoice("u.onstart(); u.onend();")}
+    function at() { return [document.querySelector(".cb-said").textContent, turn().words, document.querySelector(".cb-replay").textContent]; }
+    var seen = [], last = "", timer = setInterval(function () { var now = JSON.stringify(at()); if (now !== last) { last = now; seen.push(JSON.parse(now)); } }, 20);
+    document.querySelector(".cb-replay").click();
+    when(function () { return seen.length > 2 && document.querySelector(".cb-replay").textContent === "Replay"; }, function () { clearInterval(timer);
+      var whole = spoken.splice(0); document.querySelector(".cb-replay").click(); document.querySelector(".cb-replay").click(); var stopped = spoken.splice(0);
+      button("Move 4").click(); document.querySelector(".cb-replay").click(); button("Move 5").click();
+      setTimeout(function () { done({ seen: seen, whole: whole, stopped: stopped, left: spoken, end: at() }); }, 900); });`, { game: narratable() });
+  const lines = ["You took on g6.", "Queen to f3 is safe.", "Bishop to g7 guards my knight."];
+  assert.deepEqual(ran.seen.slice(0, 3), [["Your turn", lines[0], "Stop"], ["You: queen to f3", lines[1], "Stop"], ["Me: bishop to g7", lines[2], "Stop"]]);
+  assert.deepEqual(ran.whole, lines.map((l) => `Near: ${l}`));
+  assert.deepEqual([ran.stopped, ran.left, ran.end], [[`Near: ${lines[0]}`], ["Near: The best move was queen takes f7."], ["Your turn", lines[0], "Replay"]]);
+});
+
+test("a replay with its sound off, or with a voice that never starts, keeps each subtitle up long enough to read", { skip: !BROWSER }, async () => {
+  const steps = (off) => `${turnOf} ${stubVoice("u.onend();")} var from = Date.now(); ${off ? 'document.querySelector(".cb-sound").click();' : ""} document.querySelector(".cb-replay").click();
+    when(function () { return turn().words === "Queen to f3 is safe."; }, function () { done({ ms: Date.now() - from, spoken: spoken.length, sound: document.querySelector(".cb-sound").getAttribute("aria-pressed") }); });`;
+  const [quiet, silent] = await Promise.all([reviewCard(NARRATED, steps(true), { game: narratable() }), reviewCard(NARRATED, steps(false), { game: narratable() })]);
+  assert.ok(quiet.ms >= 2100 && silent.ms >= 2100, JSON.stringify([quiet, silent]));
+  assert.deepEqual([quiet.spoken, quiet.sound, silent.sound], [0, "false", "true"]);
+  assert.ok(silent.spoken >= 1);
 });
 
 test("Open game on a real card that shows a review brings back the game with its menu, Dashboard and Help, and the card doesn't ask Claude for the review again", { skip: !BROWSER }, async () => {

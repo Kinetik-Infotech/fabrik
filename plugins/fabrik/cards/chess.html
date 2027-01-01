@@ -141,6 +141,10 @@
 .cb-told .cb-said, .stepping .cb-told .cb-key { display: none; }
 .stepping .cb-told .cb-said { display: block; }
 .cb-told .cb-words { overflow-y: auto; overflow-wrap: anywhere; }
+.cb-told .cb-steps { grid-template-columns: repeat(3, 1fr) 34px; }
+.cb-told .cb-sound { padding: 0; }
+.cb-sound svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cb-sound[aria-pressed="true"] .off, .cb-sound[aria-pressed="false"] .on { display: none; }
 @container (min-width: 520px) {
   .cb-turn { grid-template: "shot pick" auto "shot told" minmax(0, 1fr) / 242px minmax(0, 1fr); gap: 8px 16px; height: 242px; }
   .cb-turn .cb-shot { grid-template-rows: auto 16px; }
@@ -1339,9 +1343,10 @@ function drawMoment(li, x) {
   li.querySelector(".cb-shot").innerHTML = x.step ? miniBoard(b, [], x.line[x.step - 1]) : miniBoard(b, (x.best ? [{ uci: x.best }] : []).concat({ uci: x.played, cls: "played" }));
   li.querySelector(".cb-said").textContent = said;
   li.classList.toggle("stepping", x.step > 0);
-  var acts = li.querySelectorAll(".cb-steps button");
-  if (!acts.length) return;
-  acts[0].disabled = acts[2].disabled = !x.step; acts[1].disabled = x.step >= x.line.length;
+  li.querySelectorAll(".cb-steps button").forEach(function (b) {
+    if (/^(Back|Start again)$/.test(b.textContent)) b.disabled = !x.step;
+    if (b.textContent === "Next move") b.disabled = x.step >= x.line.length;
+  });
 }
 function drawReview(head, rows, own) {
   var el = $("cb-review"), all = rows.concat(own), list = function (items, from) {
@@ -1363,14 +1368,69 @@ function drawReview(head, rows, own) {
     acts[2].addEventListener("click", to(function () { return 0; }));
   });
 }
-function closeReview() { $("cb-review").hidden = true; $("cb-review").innerHTML = ""; $("cb").classList.remove("reviewing"); }
+function closeReview() { stopReplay(); $("cb-review").hidden = true; $("cb-review").innerHTML = ""; $("cb").classList.remove("reviewing"); }
 function reviewOf(given) {
-  var rows = given.filter(function (g) { return S.moves[g.ply - 1]; }).map(function (g) { var m = S.moves[g.ply - 1]; return Object.assign(momentOf(m, m.mark ? MARKS[m.mark] : ""), { words: g.words || "" }); });
+  var rows = given.filter(function (g) { return S.moves[g.ply - 1]; }).map(function (g) { var m = S.moves[g.ply - 1]; return Object.assign(momentOf(m, m.mark ? MARKS[m.mark] : ""), { words: g.words || "", steps: g.steps || [] }); });
   if (!rows.length) return;
   drawTurn(rows, 0);
   $("cb").classList.add("reviewing");
 }
+var SOUND = true, PLAYING = null, SPOKEN = null, SLIDE_MS = 700;
+var NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Eddy|Flo|Fred|Good News|Grandma|Grandpa|Jester|Junior|Kathy|Organ|Ralph|Reed|Rocko|Sandy|Shelley|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/;
+function voiceOf() {
+  var score = function (v) { return (/premium|enhanced|natural/i.test(v.name) ? 4 : 0) + (v.default ? 2 : 0) + (/^en[-_]GB/i.test(v.lang) ? 1 : 0); };
+  return speechSynthesis.getVoices().filter(function (v) { return v.localService && /^en/i.test(v.lang) && !NOVELTY.test(v.name); }).sort(function (a, b) { return score(b) - score(a); })[0] || null;
+}
+function hush() { SPOKEN = null; if (window.speechSynthesis) speechSynthesis.cancel(); }
+function say(text) {
+  var ms = Math.max(2200, 900 + text.length * 62);
+  return new Promise(function (done) {
+    if (!SOUND || !window.speechSynthesis || !window.SpeechSynthesisUtterance) { setTimeout(done, ms); return; }
+    var u = SPOKEN = new SpeechSynthesisUtterance(text), voice = voiceOf(), started = false;
+    u.lang = voice ? voice.lang : "en-GB"; if (voice) u.voice = voice;
+    u.onstart = function () { started = true; };
+    u.onend = function () { setTimeout(done, started ? 400 : ms); };
+    u.onerror = function () { setTimeout(done, ms); };
+    setTimeout(function () { if (!started && SPOKEN === u) { hush(); setTimeout(done, ms - 2000); } }, 2000);
+    setTimeout(done, ms * 3);
+    speechSynthesis.speak(u);
+  });
+}
+function captionOf(x) { return x.step ? x.steps[x.step - 1] || "" : x.words; }
+function drawStep(root, x, step) {
+  var on = step === x.step + 1;
+  x.step = step; drawMoment(root, x);
+  root.querySelector(".cb-words").textContent = captionOf(x);
+  root.querySelector(".cb-words").scrollTop = 0;
+  var from = root.querySelector(".cb-mini i.from"), pc = root.querySelector(".cb-mini i.to .cb-pc");
+  if (!on || !from || !pc || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var a = from.getBoundingClientRect(), b = pc.parentNode.getBoundingClientRect();
+  pc.style.zIndex = 3;
+  pc.animate([{ transform: "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px)" }, { transform: "none" }], { duration: SLIDE_MS, easing: "ease-in-out" });
+}
+function stopReplay() {
+  if (!PLAYING) return;
+  PLAYING = null; hush();
+  var b = $("cb-review").querySelector(".cb-replay");
+  if (b) b.textContent = "Replay";
+}
+function replay(root, x) {
+  var mine = PLAYING = {}, last = Math.min(x.steps.length || 6, x.line.length);
+  root.querySelector(".cb-replay").textContent = "Stop";
+  var next = function (step) {
+    if (PLAYING !== mine) return;
+    if (step > last) { stopReplay(); return; }
+    drawStep(root, x, step);
+    var text = captionOf(x) || (step ? root.querySelector(".cb-said").textContent.replace(/^You: /, "You play ").replace(/^Me: /, "I play ") : x.moves[1] ? "The best move was " + x.moves[1] : (x.yours ? "You" : "I") + " played " + x.moves[0]) + ".";
+    root.querySelector(".cb-words").textContent = text;
+    say(text).then(function () { next(step + 1); });
+  };
+  next(0);
+}
+document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") stopReplay(); });
+window.addEventListener("pagehide", stopReplay);
 function drawTurn(rows, at) {
+  stopReplay();
   var el = $("cb-review"), x = rows[at], cost = x.cost ? x.cost.charAt(0).toUpperCase() + x.cost.slice(1) : x.mates ? "Checkmate" : x.same ? "The best move" : "";
   el.innerHTML = '<div class="cb-turn"><div class="cb-pick"><div class="cb-tabs" role="tablist" aria-label="Moves reviewed">' + rows.map(function (y, i) {
     return '<button type="button" class="fk-btn small" role="tab" aria-selected="' + (i === at) + '">Move ' + Math.ceil(y.ply / 2) + (y.yours ? "" : ", mine") + "</button>";
@@ -1378,13 +1438,19 @@ function drawTurn(rows, at) {
     '<div class="cb-cost">' + (x.label ? '<b class="cb-mark ' + esc(x.mark) + '">' + esc(x.label) + "</b>" : "") + "<span>" + esc(cost) + "</span></div>" +
     '<div><div class="cb-key"><span class="played">' + esc(x.moves[0]) + "</span>" + (x.moves[1] ? "<span>" + esc(x.moves[1]) + "</span>" : "") + '</div><p class="cb-said" aria-live="polite"></p></div>' +
     '<p class="cb-words" tabindex="0">' + esc(x.words) + "</p>" +
-    (x.line.length ? '<div class="cb-steps"><button type="button" class="fk-btn small">Back</button><button type="button" class="fk-btn small">Next move</button><button type="button" class="fk-btn small">Start again</button></div>' : "") + "</div></div>";
+    (x.line.length ? '<div class="cb-steps"><button type="button" class="fk-btn small main cb-replay">Replay</button><button type="button" class="fk-btn small">Back</button><button type="button" class="fk-btn small">Next move</button>' +
+      '<button type="button" class="fk-btn small cb-sound" aria-label="Sound" title="Sound" aria-pressed="' + SOUND + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="off" d="M17 9.5l5 5M22 9.5l-5 5"/></svg></button></div>' : "") + "</div></div>";
   el.hidden = false;
   $("cb-review-close").addEventListener("click", closeReview);
   [].slice.call(el.querySelectorAll(".cb-tabs button")).forEach(function (b, i) { b.addEventListener("click", function () { drawTurn(rows, i); $("cb-review").querySelectorAll(".cb-tabs button")[i].focus(); }); });
   var acts = el.querySelectorAll(".cb-steps button"), root = el.querySelector(".cb-turn");
-  drawMoment(root, x);
-  [function () { return x.step - 1; }, function () { return x.step + 1; }, function () { return 0; }].forEach(function (to, i) { if (acts[i]) acts[i].addEventListener("click", function () { x.step = to(); drawMoment(root, x); }); });
+  x.step = 0; drawMoment(root, x);
+  if (!acts.length) return;
+  if (window.speechSynthesis) speechSynthesis.getVoices();
+  acts[0].addEventListener("click", function () { if (PLAYING) stopReplay(); else replay(root, x); });
+  acts[1].addEventListener("click", function () { stopReplay(); drawStep(root, x, x.step - 1); });
+  acts[2].addEventListener("click", function () { stopReplay(); drawStep(root, x, x.step + 1); });
+  acts[3].addEventListener("click", function () { SOUND = !SOUND; this.setAttribute("aria-pressed", SOUND); if (!SOUND) hush(); });
 }
 function reviewed() {
   var you = S.person_colour === "white" ? "w" : "b", worst = null, rows = [];

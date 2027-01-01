@@ -22,7 +22,8 @@ export const GOOD_ANSWER_CP = 50;
 const NEWEST_READ = 10;
 const REVIEW_MOST = 12;
 const REVIEW_WORDS = 240;
-type Reviewed = { ply: number; words?: string };
+const REPLAY_MOST = 8, REPLAY_WORDS = 160;
+type Reviewed = { ply: number; words?: string; steps?: string[] };
 const SAVE_TRIES = 8;
 const ANOTHER_SAVE = /stale|changed by another save/i;
 const afterAnotherSave = () => new Promise((r) => setTimeout(r, 40 + Math.random() * 200));
@@ -741,10 +742,12 @@ const showChess = tool({
     training: z.boolean().optional().describe("True when the person asks for a training or practice game. It opens the training game in play, or starts one."),
     draft: z.boolean().optional().describe("True when the person asks for draft mode. It opens the training game in play, or starts one, with draft mode on."),
     review: z.array(z.union([
-      z.object({ ply: z.number().int().min(1).max(2000), words: z.string().trim().min(1).max(REVIEW_WORDS) }),
+      z.object({ ply: z.number().int().min(1).max(2000), words: z.string().trim().min(1).max(REVIEW_WORDS),
+        steps: z.array(z.object({ move: z.string().trim().min(2).max(12), words: z.string().trim().min(1).max(REPLAY_WORDS) })).min(1).max(REPLAY_MOST).optional() }),
       z.number().int().min(1).max(2000),
     ])).min(1).max(REVIEW_MOST).optional().describe("Your review of a finished game: each move it talks about, in order, with its ply from chess_game and your words about that move, which the card shows beside the board. " +
-      `Write two or three sentences for each, at most ${REVIEW_WORDS} characters. Give game_id with it.`),
+      `Write two or three sentences for each, at most ${REVIEW_WORDS} characters. steps narrates the card's replay, which plays the best line on the board: each move of that line in SAN, from its first, with one sentence on what it does, at most ${REPLAY_WORDS} characters. ` +
+      `The best line is the first of the lines of the move before, or the move itself when it gave checkmate. Give 2 to 6 steps, ending where the gain is plain. Give game_id with it.`),
   }),
   meta: { ui: { resourceUri: cardUri(CARD) } },
   run: async (ctx, given) => {
@@ -755,11 +758,17 @@ const showChess = tool({
       const g = await readGame(ctx, a.game_id);
       if (typeof g === "string") return refused(g);
       if (g.chess.kind !== "game" || !finished(g.chess)) return refused("Only a finished game's review is shown. In a game in play, explain a move in words.");
-      const last = g.chess.moves.length, given = a.review.map((x): Reviewed => typeof x === "number" ? { ply: x } : x);
+      const last = g.chess.moves.length, off: string[] = [], given = a.review.map((x): Reviewed => {
+        if (typeof x === "number") return { ply: x };
+        const { steps, ...rest } = x, line = steps && x.ply <= last ? sanLine(...bestLine(g.chess, x.ply)) : [];
+        if (steps && x.ply <= last && steps.some((t, i) => bare(t.move) !== bare(line[i] ?? ""))) off.push(line.length ? `At ply ${x.ply} the best line is ${line.join(" ")}.` : `Ply ${x.ply} has no saved best line: leave out its steps.`);
+        return { ...rest, ...(steps ? { steps: steps.map((t) => t.words) } : {}) };
+      });
       const review = given.filter((x, i) => given.findIndex((y) => y.ply === x.ply) === i), plies = review.map((x) => x.ply), wrong = plies.filter((ply) => ply > last);
       if (wrong.length) return refused(`The game has ${last} moves, so it has no ply ${wrong.join(" or ")}. Read each move's ply with chess_game.`);
+      if (off.length) return refused(`${off.join(" ")} Give steps in that order, from the first move, and stop where you like.`);
       const said = plies.map((ply) => `${Math.ceil(ply / 2)}, ${isClaudes(g.chess.moves[ply - 1]) ? "your" : "their"} ${spokenMove(g.chess.moves[ply - 1].san)}`).join("; ");
-      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", one at a time, ${review.every((x) => x.words) ? "with your words beside it" : "with no words beside a move you gave none for"}. The move played is a dashed orange arrow and the best move a green one. The person can step through the best line on each board. The moves: ${said}. Don't repeat those words in your reply. Say how the game ended, and one thing to practise.`, undefined, review);
+      return await shown(ctx, g, `The chess card shows the board before each of these moves of "${g.title}", one at a time, ${review.every((x) => x.words) ? "with your words beside it" : "with no words beside a move you gave none for"}. The move played is a dashed orange arrow and the best move a green one. Replay plays the best line on the board, with your steps as subtitles and spoken by the computer's own voice. The moves: ${said}. Don't repeat those words in your reply. Say how the game ended, and one thing to practise.`, undefined, review);
     }
     try {
       let progress: Progress | undefined;
@@ -910,11 +919,17 @@ export function reviewPlies(s: ChessState): number[] {
   }).sort((a, b) => b.drop - a.drop);
   return drops.filter((x, i) => x.mark || (i === 0 && x.drop >= GOOD_ANSWER_CP)).slice(0, REVIEW_MOST).map((x) => x.ply).sort((a, b) => a - b);
 }
+const bare = (san: string) => san.replace(/[+#!?]/g, "").replaceAll("0", "O");
+function bestLine(s: ChessState, ply: number): [string, string[]] {
+  const m = s.moves[ply - 1], before = s.moves[ply - 2], best = before?.lines?.[0], fen = before?.fen_after ?? s.start_fen;
+  const side: "w" | "b" = fen.split(" ")[1] === "b" ? "b" : "w", mates = best?.uci[0] !== m.uci && scored(m) && cpFor(m, side) >= MATE_CP;
+  return [fen, mates ? [m.uci] : best?.uci ?? []];
+}
 function reviewAct(s: ChessState): string {
   if (!s.moves.length) return "Say how the game ended. No move was played, so there is nothing to review.";
   const plies = s.kind === "game" ? reviewPlies(s) : [];
   return "Say how the game ended. Then review it at once, without being asked. " + (plies.length
-    ? `Call show_chess with this game_id and review: the moves at ply ${plies.join(", ")}, which cost the person most, and any other move your review talks about, each with your words about it. The card shows the board at each move with your words beside it. In your reply, don't repeat them: give one thing to practise, as the chess skill's section 8 says.`
+    ? `Call show_chess with this game_id and review: the moves at ply ${plies.join(", ")}, which cost the person most, and any other move your review talks about, each with your words about it and steps that narrate its best line. The card shows the board at each move with your words beside it. In your reply, don't repeat them: give one thing to practise, as the chess skill's section 8 says.`
     : "No move of theirs cost much: say so, and give one thing to practise.") + " Review a game once: if you have reviewed this one already, don't do it again.";
 }
 export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: Draft | null) {
