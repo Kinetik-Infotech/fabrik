@@ -847,6 +847,71 @@ try {
     typeof countedGame?.game_id === "string" && fromReview?.moved_on?.game_id === countedGame.game_id && otherReview?.count === 2 && otherReview.moved_on === undefined,
     { from: fromReview?.moved_on?.game_id, other: otherReview?.moved_on?.game_id });
 
+  const leftId = v(await planted("chess_pat", played, { training: true }))?.record_id;
+  pass = ranOut;
+  const listening = listened("chess", leftId, 8000, 2);
+  const nextId = v(await card("card_chess_new", { game_id: leftId, training: true }))?.game_id;
+  const heardNext = await listening;
+  const modeOn = v(await call("chess_move", { game_id: leftId, draft_mode: true })), modeKept = (await game(nextId))?.draft_mode, leftMode = v(await call("chess_game", { game_id: leftId }))?.game_id;
+  await call("chess_move", { game_id: nextId, draft_mode: false });
+  await card("card_chess_save", { game_id: nextId, move: { ply: 1, uci: "d2d4", score_cp: 30, lines: lines(["g8f6"]) } });
+  await claudePlays(nextId, 2, "g8f6", { score_cp: 25, lines: lines(["c2c4"]) });
+  const pointedLeft = await call("chess_point", { game_id: leftId, squares: ["e4"] });
+  const askedLeft = await game(leftId), askedNone = v(await call("chess_game", {})), waitedLeft = v(await call("chess_wait", { game_id: leftId, after_ply: 2, seconds: 1 }));
+  const reshown = await call("show_chess", { game_id: leftId });
+  const onNext = (x: any) => x?.game_id === nextId && x.board?.last_move === "Claude played knight to f6" && x.board.black.includes("knight f6");
+  const saysMoved = (x: any) => typeof x?.moved_on === "string" && x.moved_on.includes(`game_id ${nextId}. Use that game_id from now on.`);
+  check("once the person starts another game on the card, each chess tool given the old game's id answers from the game on the card and gives its id, and so does chess_game with no id",
+    onNext(askedLeft) && saysMoved(askedLeft) && onNext(askedNone) && onNext(waitedLeft) && saysMoved(waitedLeft) && waitedLeft.say === "You played pawn to d4. I played knight to f6." && waitedLeft.next_after_ply === 2
+      && modeOn?.game_id === nextId && saysMoved(modeOn) && modeKept === true && leftMode === nextId && v(reshown)?.game_id === nextId && textOf(reshown).startsWith("The person left the game you named")
+      && pointedLeft.isError === true && textOf(pointedLeft).includes(nextId) && /Nothing is lit up\. The board now: .*black has .*knight f6/.test(textOf(pointedLeft)),
+    { nextId, askedLeft: [askedLeft?.game_id, askedLeft?.moved_on, askedLeft?.board?.last_move], askedNone: askedNone?.game_id, waitedLeft, modeOn, modeKept, reshown: textOf(reshown), pointedLeft: textOf(pointedLeft) });
+  check("the listener on the game the person left says which game the card went on to", (heardNext ?? "").startsWith(`Chess: the person went on to another game on the card, game_id ${nextId}. Use that game_id from now on`), heardNext);
+  const broughtBack = v(await call("show_chess", { game_id: leftId, reopen: true })), afterReopen = await game(leftId), wentBack = await game(nextId);
+  await card("card_chess_save", { game_id: leftId, resign: true });
+  const afterOver = v(await card("card_chess_new", { game_id: leftId }))?.game_id, endedLeft = await game(leftId), waitedOver = v(await call("chess_wait", { game_id: leftId, after_ply: 2, seconds: 1 }));
+  check("a game the person goes back to is read again under its own id, and one that ended stays readable, with the board of the game on the card beside it",
+    broughtBack?.game_id === leftId && afterReopen?.game_id === leftId && afterReopen.moved_on === undefined && wentBack?.game_id === leftId && typeof afterOver === "string" && endedLeft?.game_id === leftId && endedLeft.status === "resigned"
+      && endedLeft.on_the_card?.game_id === afterOver && endedLeft.on_the_card.moves === 0 && waitedOver?.game_id === leftId && waitedOver.status === "resigned" && (waitedOver.next ?? "").includes(afterOver),
+    { broughtBack: broughtBack?.game_id, wentBack: wentBack?.game_id, afterReopen: [afterReopen?.game_id, afterReopen?.moved_on], afterOver, endedLeft: [endedLeft?.game_id, endedLeft?.status, endedLeft?.on_the_card], waitedOver });
+
+  await card("card_chess_save", { game_id: afterOver, resign: true });
+  const shownAgain = v(await call("show_chess", { training: true })), readAgain = await game(nextId), endedOn = await game(afterOver);
+  check("a game the person left, which show_chess opens again since no other is in play, is read under its own id, and the ended game before it leads to it",
+    endedOn?.on_the_card?.game_id === nextId && shownAgain?.game_id === nextId && readAgain?.game_id === nextId && readAgain.moved_on === undefined && readAgain.status === "playing",
+    { nextId, endedOn: endedOn?.on_the_card?.game_id, shownAgain: shownAgain?.game_id, readAgain: [readAgain?.game_id, readAgain?.status, readAgain?.moved_on] });
+
+  const twoCards = v(await planted("chess_pat", played))?.record_id, otherCard = v(await card("card_chess_new", { game_id: twoCards }))?.game_id;
+  const heardOther = listened("chess", otherCard, 8000, 0);
+  await card("card_chess_save", { game_id: twoCards, move: { ply: 3, uci: "g1f3", score_cp: 30, lines: lines(["b8c6"]) } });
+  const playedThere = await game(twoCards), otherNow = await game(otherCard), noneNow = v(await call("chess_game", {}));
+  check("a move on a second card that still shows the game the person left makes that game the one each tool and the listener reads",
+    playedThere?.game_id === twoCards && playedThere.moves?.length === 3 && playedThere.moved_on === undefined && otherNow?.game_id === twoCards && noneNow?.game_id === twoCards
+      && (await heardOther ?? "").startsWith(`Chess: the person went on to another game on the card, game_id ${twoCards}.`),
+    { twoCards, otherCard, there: [playedThere?.game_id, playedThere?.moves?.length], other: otherNow?.game_id, none: noneNow?.game_id, heard: await heardOther });
+
+  await card("card_chess_save", { game_id: otherCard, resign: true });
+  const waitedOn = v(await call("chess_wait", { game_id: otherCard, after_ply: 0, seconds: 1 }));
+  check("chess_wait on an ended game gives the next game with the count before its last two moves", (waitedOn?.next ?? "").startsWith(`Then call chess_wait with game_id ${twoCards} and after_ply 1.`), waitedOn?.next);
+  await card("card_chess_save", { game_id: twoCards, resign: true });
+  const fork = { topic: "Forks", fen: "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1", question: "White to move and win the rook.", accept: "best" };
+  const forkId = v(await call("chess_lesson", fork))?.game_id, afterLesson = v(await card("card_chess_new", { game_id: forkId }))?.game_id;
+  const beforeLesson = await game(twoCards), lessonBack = v(await call("show_chess", { game_id: forkId })), lessonSaid = v(await call("chess_move", { game_id: forkId, move: "Nc7+" })), untouched = await game(afterLesson);
+  check("New game on a lesson's card leads on from the game before the lesson too, and the lesson, opened again, takes its own answer",
+    beforeLesson?.on_the_card?.game_id === afterLesson && lessonBack?.game_id === forkId && lessonSaid?.game_id === forkId && lessonSaid.moved_on === undefined && untouched?.moves?.length === 0,
+    { afterLesson, before: [beforeLesson?.game_id, beforeLesson?.on_the_card?.game_id], lessonBack: lessonBack?.game_id, lessonSaid: [lessonSaid?.game_id, lessonSaid?.moved_on], untouched: untouched?.moves?.length });
+
+  const olderGame = v(await planted("chess_pat", played))?.record_id, newerGame = v(await planted("chess_pat", []))?.record_id;
+  await call("show_chess", { game_id: olderGame });
+  const openedOlder = v(await call("chess_game", {})), leftUnplayed = v(await card("card_chess_new", { game_id: newerGame }))?.game_id;
+  const relevelled = await call("show_chess", { game_id: newerGame, level: chosenLevel });
+  await call("chess_progress", { level: levelNow });
+  check("a game from before chess_next, opened by its id, is the one chess_game reads with no id, and a level given with a left game's id is set on the game shown",
+    openedOlder?.game_id === olderGame && v(relevelled)?.game_id === leftUnplayed && relevelled._meta?.card_data?.game?.rating === (chosenLevel === "Club" ? 1200 : 900),
+    { olderGame, openedOlder: openedOlder?.game_id, leftUnplayed, relevelled: [v(relevelled)?.game_id, relevelled._meta?.card_data?.game?.rating] });
+
+  for (const over of [nextId, afterLesson, olderGame, newerGame, leftUnplayed]) await card("card_chess_save", { game_id: over, resign: true });
+
   const { thinkMs, newClock: clockOf, THINK_MOST_MS, LEVELS: levels, START_FEN: startFen } = await import(new URL("../../setup/functions/fabrik-apps/chess.ts", import.meta.url).href);
   const clear9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 200 }, { uci: ["g7g6"], score_cp: 300 }];
   const open9 = [{ uci: ["a7a6"], score_cp: 0 }, { uci: ["h7h6"], score_cp: 100 }, { uci: ["g7g6"], score_cp: 200 }];
@@ -971,15 +1036,15 @@ try {
   const draftHeard = await listened("chess", did, 6000);
   check("a move drafted on the card isn't played: chess_wait gives it once, with its grade, cost, rank and Claude's answers, and what to do about it",
     kept?.draft_mode === true && kept.draft?.uci === "f2f3" && kept.draft.graded === true && draftTold?.moves === 0 && draftTold.say === "You drafted pawn to f3, and haven't played it."
-      && draftTold.draft?.id === kept.draft.id && draftTold.draft.move === "pawn to f3" && draftTold.draft.grade === "inaccuracy" && draftTold.draft.cost === "0.9 pawns"
+      && draftTold.draft?.id === kept.draft.id && draftTold.draft.move === "pawn to f3" && draftTold.draft.grade === "poor" && draftTold.draft.cost === "0.9 pawns"
       && draftTold.draft.rank === 17 && draftTold.draft.legal_moves === 20 && JSON.stringify(draftTold.draft.my_replies) === JSON.stringify([{ moves: ["e5", "e4"], score: "+0.30" }, { moves: ["d5"], score: "+0.20" }])
       && /hasn't played it\. Explain it from draft/.test(draftTold.act) && /chess_move with confirm true/.test(draftTold.act) && /End your reply with this position line, copied exactly, on a line of its own: Position after 0 moves\. .* White to move\.$/.test(draftTold.act)
       && /^Position after 0 moves\. .* White to move\.$/.test(draftTold.board?.line) && new RegExp(`draft_id ${kept.draft.id}`).test(draftTold.next)
       && draftAgain?.draft === undefined && draftAgain.waited_out === true && new RegExp(`draft_id ${kept.draft.id}`).test(draftAgain.next),
     { kept, told: { ...draftTold, board: draftTold?.board?.line }, again: { ...draftAgain, board: undefined } });
   check("chess_game, the card's poll and the listener each give the drafted move, and the game has no move yet",
-    draftRead?.draft_mode === true && draftRead.draft?.grade === "inaccuracy" && draftRead.moves.length === 0 && draftPolled?.draft_mode === true && draftPolled.draft?.id === kept?.draft?.id && draftPolled.count === 0
-      && /^Chess: You drafted pawn to f3, and haven't played it\.\n/.test(draftHeard ?? "") && (draftHeard ?? "").includes(`\ndraft: {"id":"${kept?.draft?.id}","move":"pawn to f3","grade":"inaccuracy","cost":"0.9 pawns","rank":17,"legal_moves":20,`)
+    draftRead?.draft_mode === true && draftRead.draft?.grade === "poor" && draftRead.moves.length === 0 && draftPolled?.draft_mode === true && draftPolled.draft?.id === kept?.draft?.id && draftPolled.count === 0
+      && /^Chess: You drafted pawn to f3, and haven't played it\.\n/.test(draftHeard ?? "") && (draftHeard ?? "").includes(`\ndraft: {"id":"${kept?.draft?.id}","move":"pawn to f3","grade":"poor","cost":"0.9 pawns","rank":17,"legal_moves":20,`)
       && /on a line of its own: Position after 0 moves\. /.test(draftHeard ?? "") && /This listener is still running\.$/.test(draftHeard ?? ""),
     { draft: draftRead?.draft, draftPolled, draftHeard });
   const dropped = v(await card("card_chess_draft", { game_id: did, clear: true }));
@@ -1104,22 +1169,19 @@ try {
       && dueNow?.card_closed === undefined && dueNow?.say === "" && dueNow.waited_out === true, { closedMove, dueNow });
 
   const e4e5Nf3 = [...e4e5, { ply: 3, uci: "g1f3", san: "x", fen_after: "x", by: "person" }, { ply: 4, uci: "b8c6", san: "x", fen_after: "x", by: "claude" }];
-  const saidGame = v(await planted("chess_pat", e4e5Nf3))?.record_id;
-  const onBack = listened("chess", saidGame, 5000, 4);
+  const saidGame = v(await planted("chess_pat", e4e5Nf3))?.record_id, saidEnd = v(await planted("chess_pat", e4e5Nf3))?.record_id;
+  const onBack = listened("chess", saidGame, 5000, 4), onEnd = listened("chess", saidEnd, 5000, 4);
   await new Promise((r) => setTimeout(r, 1500));
-  await call("chess_move", { game_id: saidGame, take_back: true });
-  const backHeard = await onBack, onEnd = listened("chess", saidGame, 5000, 2);
-  await new Promise((r) => setTimeout(r, 1500));
-  await call("chess_move", { game_id: saidGame, resign: true });
-  const endHeard = await onEnd;
+  const saidBack = v(await call("chess_move", { game_id: saidGame, take_back: true })), saidOver = v(await call("chess_move", { game_id: saidEnd, resign: true }));
+  const backHeard = await onBack, endHeard = await onEnd;
   const saidOnGame = v(await planted("chess_pat", [e4e5[0], { ...e4e5[1], score_cp: 0, lines: lines(["g1f3"]) }, { ply: 3, uci: "g2g4", san: "x", fen_after: "x", by: "person", mark: "blunder", score_cp: -300, lines: lines(["d7d5"]) }],
     { training: true, claude_turn: { ply: 4, advice_uci: "d7d5", ready_at: new Date(Date.now()).toISOString(), think_ms: 0 } }))?.record_id;
   await call("chess_move", { game_id: saidOnGame, play_on: true });
   await card("card_chess_save", { game_id: saidOnGame, move: { ply: 4, uci: "d7d5", score_cp: -300, lines: lines(["a2a3"]) } });
   const [onRecord] = await sql`select payload->'properties'->'chess'->'told' as told from fabrik.record_version where record_id = ${saidOnGame}::uuid order by change_no desc limit 1`;
   check("the listener doesn't repeat a take-back or a resignation chess_move told Claude, and the game keeps that Claude was told of a play-on after the card scores the answer",
-    backHeard === null && endHeard === "This listener stopped. You have said how the chess game ended, so say nothing about it."
-      && JSON.stringify(onRecord?.told) === JSON.stringify({ moves: 4, sides: 0, status: "playing" }), { backHeard, endHeard, told: onRecord?.told });
+    backHeard === null && endHeard === null && saidBack?.game_id === saidGame && saidOver?.status === "resigned"
+      && JSON.stringify(onRecord?.told) === JSON.stringify({ moves: 4, sides: 0, status: "playing" }), { backHeard, endHeard, saidBack, saidOver, told: onRecord?.told });
 
   const mating = [...["e2e4", "f7f6", "d2d4", "g7g5"].map((uci, i) => ({ ply: i + 1, uci, san: "x", fen_after: "x", by: i % 2 ? "claude" : "person", score_cp: 500, lines: lines([["f7f6", "d2d4", "g7g5", "d1h5"][i]]) })),
     { ply: 5, uci: "d1h5", san: "x", fen_after: "x", by: "person", score_cp: 100_000, lines: [], mark: "missed" }];
