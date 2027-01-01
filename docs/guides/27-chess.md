@@ -2,7 +2,7 @@
 
 # Chess
 
-<!-- Also called: chess; play chess; chess lessons; chess coach; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
+<!-- Also called: chess; play chess; chess lessons; what should I work on in chess; checkmate practice; chess coach; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
 
 Claude plays chess with you on the chess card, and coaches you as you play. Claude uses a chess engine, set to your level, to find its moves and to score every position. Claude says each move, explains yours and sets you lessons.
 
@@ -94,13 +94,13 @@ Claude reviews each game when it ends. For each move it talks about, a card show
 
 Press Replay to watch the best line played out on the board. Claude explains each move in subtitles, and your computer reads them aloud. The speaker button turns the sound off. If your computer has no English voice, the subtitles play without sound. To go at your own pace, press Next move and Back. Press Open game to see the whole game.
 
-Claude also gives you one thing to practise.
+Claude also tells you what to work on, and the card shows a button with a lesson for it. Section 8 says more.
 
 Choose Review the game in the game card's menu to see small boards there. They cover the move where the game turned and each move the card marked.
 
 Choose New game in the menu to start another game. It first shows the level, Training and Draft, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
-In a lesson, Back to my game opens the game you have in play, or a new one.
+In a lesson, Back to my game in the menu opens the game you have in play, or a new one.
 
 Choose Dashboard to see your rating, your results and your last five games on the card. Choose Help to see how to play.
 
@@ -112,13 +112,20 @@ Ask Claude "What have you noticed about my play?" to hear them. Say "forget that
 
 ## 8. Lessons
 
-Ask Claude for a lesson, or to learn a topic, such as "Teach me forks". The card shows a position and a question, such as "White to move and win the queen". Answer with one move on the board, or say it.
+After each game, Claude tells you what to work on, and why. It looks at your last 20 finished games for where you lose the most. That may be the opening, blunders, the ending, or games you were winning. Ask "What should I work on?" at any time. Until you have finished three games, Claude says it's too early to judge.
 
-The engine judges your answer as best, good or wrong. When it's wrong, Claude shows the best line and why it works, then sets the same idea in a new position.
+The card then shows a button with the lesson's name. Press it, and the board is set up at once. You play the position out to the end against Claude, which coaches you as you go.
 
-Claude chooses each lesson from your games and your earlier lessons. It picks the topic you most need and haven't passed yet. The topics run from the rules and piece values to opening principles, named openings and tactics. They go on to checkmate patterns, planning and endgames.
+To pick one yourself, choose Lessons in the card's menu. Claude's recommendations come first, each with its reason. Then come the lessons due again, and the rest. A tick marks each one you have passed.
 
-Press Next lesson for another, or Back to my game to go back to the game you were playing.
+- **Win from ahead:** a position from one of your own games that you were winning. Win it this time.
+- **Two rooks**, **Queen and king**, and **Rook and king:** checkmate a lone king.
+
+A checkmate lesson shows how many moves you have, and counts yours. At the end it shows your moves beside the fewest possible. Checkmate three times in a row to pass, each from a new position, without a hint or taking a move back. A passed lesson comes back after 2, 7 and 21 days, and a missed one the next day.
+
+Press Next for another lesson, or Again for the same position. Back to my game, in the menu, opens your game. Lessons have no clock, and your rating stays as it is.
+
+You can also ask Claude to teach you a topic, such as "Teach me forks". The card shows a position and a question, such as "White to move and win the queen". Answer with one move. When it's wrong, Claude shows the best line and why it works, then sets the same idea in a new position.
 
 ## 9. Where it works
 

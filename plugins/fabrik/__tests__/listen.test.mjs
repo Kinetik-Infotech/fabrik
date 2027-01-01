@@ -352,3 +352,13 @@ test("a lesson, or a game of the other kind, stops the listener at once", async 
   const lesson = await heard("chess", [[0, { kind: "lesson", status: "waiting", moves: [] }]]);
   assert.deepEqual([lesson.ended, lesson.lines.length, lesson.lines[0][0]], [true, 1, 0]);
 });
+
+test("when the person starts a lesson on the card, the listener gives the agent its goal and idea and then follows the lesson", async () => {
+  const intro = "Give the goal and this idea, in two or three sentences of your own. The goal: Checkmate in 9 moves or fewer.";
+  const ran = await follows({ [ID]: [[0, chess(2)], [5_000, chess(2, { props: { chess_next: { game_id: OTHER, at: 1, moves: 0, lesson: intro } } })]], [OTHER]: [[0, chess(0)], [20_000, chess(2)]] });
+  assert.equal(ran.ended, false);
+  assert.equal(ran.lines[0][0], 5_000);
+  assert.ok(ran.lines[0][1].includes(OTHER) && ran.lines[0][1].includes(intro), ran.lines[0][1]);
+  assert.doesNotMatch(ran.lines[0][1], /Say nothing about it/);
+  assert.deepEqual(ran.lines.slice(1), [[21_000, "Chess: You played m1. I played m2."]]);
+});

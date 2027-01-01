@@ -60,7 +60,9 @@ setup/functions/_shared/imap.ts                     versions keep-current mail s
 setup/functions/_shared/engine-serve.ts             versions chess poker setup-flow
 setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
 setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess*                 versions chess fabrik-apps setup-flow
+setup/functions/fabrik-apps/chess-lessons.ts        versions chess-lessons fabrik-apps setup-flow
+setup/functions/fabrik-apps/chess-endings.ts        versions chess-lessons fabrik-apps setup-flow
+setup/functions/fabrik-apps/chess*                 versions chess chess-lessons fabrik-apps setup-flow
 setup/functions/fabrik-apps/poker*                 versions poker fabrik-apps setup-flow
 setup/functions/fabrik-apps/social*                versions send-later fabrik-apps setup-flow
 setup/functions/fabrik-apps/send-later*            versions send-later fabrik-apps setup-flow
@@ -136,6 +138,7 @@ plugins/fabrik/skills/print/*                       versions drawings
 plugins/fabrik/cards/make-chess.ts                  versions chess fabrik-apps
 plugins/fabrik/cards/make-engines.ts                versions chess poker
 plugins/fabrik/cards/make-openings.ts               versions chess fabrik-apps
+plugins/fabrik/cards/make-endings.ts                versions chess-lessons
 plugins/fabrik/cards/chess*                         versions chess fabrik-apps
 plugins/fabrik/cards/poker*                         versions poker fabrik-apps
 plugins/fabrik/cards/social-setup*                  versions send-later fabrik-apps

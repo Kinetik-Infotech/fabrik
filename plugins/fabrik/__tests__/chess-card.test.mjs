@@ -18,7 +18,7 @@ function cardParts(S) {
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0],
     ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "draftSync", "poll"].map(take),
-    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound", "drafting"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
+    ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound", "drafting", "mostMoves"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
   const sandbox = {
@@ -199,7 +199,7 @@ test("the chess guide and skill say Claude's moves are its own, come by themselv
   assert.match(guide, /After a training game, a game that counts has 15 minutes each/);
   for (const words of [guide, skill]) assert.doesNotMatch(words, /starts a training game at once/);
   assert.match(guide, /New game opens with Training set, and Start begins it/);
-  assert.match(skill, /Then the agent saves its notes on the person, as section 9 says, except after a training game/);
+  assert.match(skill, /Then the agent saves its notes on the person, as section 9 says, and assesses how they play, as section 12 says\. It does neither after a training game/);
 });
 
 test("the card's review lists Claude's f6 over the advice e5, which cost 0.9 pawns and which Pat punished, as chess.ts's claude_play does", () => {
@@ -1036,7 +1036,7 @@ test("the real card keeps its settings, Dashboard and Help in a menu that opens 
     burger.click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); see();
     done({ labels: labels, icons: icons, out: out, focused: document.activeElement === burger });`;
   const over = await reviewCard(undefined, steps), shut = [false, "false"];
-  assert.deepEqual(over, { labels: ["New game", "Review the game", "Dashboard", "Help"], icons: true, out: [shut, [true, "true"], shut, shut, shut], focused: true });
+  assert.deepEqual(over, { labels: ["New game", "Lessons", "Review the game", "Dashboard", "Help"], icons: true, out: [shut, [true, "true"], shut, shut, shut], focused: true });
 });
 
 const settingsCard = (game, steps, progress = { level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784 }) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
@@ -1139,4 +1139,94 @@ test("a position's lines come from the last depth the engine finished, best firs
   assert.deepEqual(await after(...whole, info(11, 1, "cp -39", "e2e4"), info(10, 2, "cp -37", "d2d4"), info(10, 3, "cp -45", "c2c4")), best);
   assert.deepEqual(await after(...whole, info(11, 1, "cp -39", "e2e4"), info(11, 2, "cp -41", "d2d4"), info(11, 3, "cp -60 upperbound", "c2c4")), best);
   assert.deepEqual(await after(info(1, 1, "cp 12", "e2e4")), [{ score_cp: 12 }, [["e2e4", 12]]]);
+});
+
+const LESSONS = [["own-games", "Win from ahead", "Your games", 1], ["two-rooks", "Two rooks", "Checkmates", 3], ["queen-and-king", "Queen and king", "Checkmates", 3], ["rook-and-king", "Rook and king", "Checkmates", 3]]
+  .map(([lesson, name, group, needs]) => ({ lesson, name, group, needs, in_a_row: 0, passed: false, due: false, open: true }));
+const withLessons = (changes = {}, recommended = []) => ({ level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784, won: 1, lost: 2, drawn: 0, games: [], recommended, lessons: LESSONS.map((l) => ({ ...l, ...changes[l.lesson] })) });
+const rookLesson = (more = {}) => ({ kind: "game", status: "playing", person_colour: "white", rating: 3190, training: true, start_fen: "8/8/1R6/1K6/8/8/4k3/8 w - - 0 1", side_lines: [], hints: [], moves: [], drill: { lesson: "rook-and-king", name: "Rook and king", position: "x", least: 13 }, ...more });
+const lessonCard = (game, steps, { progress = withLessons(), polled = {}, answers = {} } = {}) => playedBy(`var heard = {}, reports = [], calls = [], asks = [], polled = ${JSON.stringify(polled)}; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function (t) { asks.push(t); return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
+    call: function (tool, args) { if (tool === "card_chess_engine") return new Promise(function () {});
+      if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: Object.assign({ count: ${game.moves.length}, version_number: 3, status: ${JSON.stringify(game.status)}, result: ${JSON.stringify(game.result)}, now: Date.now(), claude_turn: null, moves: [] }, args.lessons ? polled : {}) });
+      calls.push([tool, args]);
+      var answers = ${JSON.stringify(answers)};
+      return answers[tool] ? Promise.resolve({ structuredContent: answers[tool] }) : new Promise(function () {}); } };`, `${shownOn}
+    function el(id) { return document.getElementById(id); }
+    function button(label) { return [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === label && b.offsetHeight; })[0]; }
+    function row() { return [].slice.call(document.querySelectorAll("#cb-acts button")).map(function (b) { return b.textContent.trim() + (b.classList.contains("main") ? ", main" : ""); }); }
+    var shown = Date.now();
+    heard["ui/notifications/tool-result"]({ content: [], structuredContent: {}, _meta: { pass: "p", card_data: { game_id: "g1", version_number: 3, game: ${JSON.stringify(game)}, now: shown, progress: ${JSON.stringify(progress)}, levels: [{ name: "Casual", rating: 900 }, { name: "Master", rating: 2500 }] } } });
+    ${steps}`);
+
+test("Lessons in the real card's menu lists the recommended ones with their reasons, those due, then the rest, and a press sets one up at once with nothing sent to the chat", { skip: !BROWSER }, async () => {
+  const progress = withLessons({ "own-games": { open: false }, "two-rooks": { passed: true }, "queen-and-king": { passed: true, due: true }, "rook-and-king": { in_a_row: 2 } }, [{ lesson: "rook-and-king", name: "Rook and king", reason: "You took 30 moves to mate." }]);
+  const ran = await lessonCard(inPlay(), `el("cb-burger").click(); button("Lessons").click();
+    when(function () { return calls.length; }, function () {
+      var seen = { open: el("cb-lessons").open, list: el("cb-list").innerText.split("\\n").filter(Boolean), passed: [].slice.call(document.querySelectorAll('#cb-list [aria-label="Passed"]')).map(function (x) { return x.parentNode.dataset.lesson; }) };
+      document.querySelector('[data-lesson="rook-and-king"]').click(); seen.busy = [el("cb-lessons").open, text("cb-state")];
+      when(function () { return text("cb-title") === "Rook and king"; }, function () { seen.title = text("cb-title"); seen.sent = [calls[1][0], calls[1][1].lesson, calls[1][1].game_id, calls[1][1].shown_at === shown]; seen.asks = asks; done(seen); });
+    });`, { progress, answers: { card_chess_progress: { progress }, card_chess_lesson: { game_id: "g2", version_number: 1, game: rookLesson(), now: 0, progress } } });
+  assert.deepEqual(ran, { open: true, list: ["Recommended", "Rook and king", "2 of 3", "You took 30 moves to mate.", "Due", "Queen and king", "Checkmates", "Two rooks", "\u2713"], passed: ["two-rooks"],
+    busy: [false, "Setting up the board…"], title: "Rook and king", sent: ["card_chess_lesson", "rook-and-king", "g1", true], asks: [] });
+});
+
+test("a lesson on the real card shows its name, its goal and the move the person is on, and no clock, and New game isn't filled in from it", { skip: !BROWSER }, async () => {
+  const moves = [["b6f6", "Rf6", "person"], ["e2e3", "Ke3", "claude"]].map(([uci, san, by], i) => ({ ply: i + 1, uci, san, by, score_cp: 9000, lines: [{ uci: [i ? "b5c4" : "e2e3"], score_cp: 9000 }] }));
+  const ran = await lessonCard(rookLesson({ moves }), `var seen = { title: text("cb-title"), goal: text("cb-sub") };
+    when(function () { return text("cb-count"); }, function () { seen.count = text("cb-count"); seen.state = text("cb-state"); seen.clock = el("cb-clocks").hidden; seen.row = row();
+      el("cb-burger").click(); seen.menu = [].slice.call(document.querySelectorAll("#fk-acts button")).map(function (b) { return b.textContent.trim(); }); el("cb-set-level").click(); seen.about = !!document.querySelector("#cb-levels p");
+      button("New game").click(); seen.box = [el("cb-new-training").getAttribute("aria-checked"), el("cb-new-draft").getAttribute("aria-checked")]; done(seen); });`, { progress: withLessons({ "rook-and-king": { in_a_row: 1 } }) });
+  assert.deepEqual(ran, { title: "Rook and king", goal: "Checkmate in 20 moves", count: "Move 2 1 of 3 in a row", state: "Claude played king to e3. Your move.", clock: true, row: ["Hint, main", "Redo move", "Resign"],
+    menu: ["New game", "Lessons", "Back to my game", "Dashboard", "Help"], about: false, box: ["false", "false"] });
+});
+
+test("a lesson that ends on the real card gives the person's moves beside the fewest possible, and Next and Again set the board up with nothing sent to the chat", { skip: !BROWSER }, async () => {
+  const ended = (why, moves = 15) => rookLesson({ status: "checkmate", result: "1-0", start_fen: "7k/5K2/7R/8/8/8/8/8 b - - 0 1", drill: { ...rookLesson().drill, outcome: { passed: why === "won", moves, why } } });
+  const next = { game_id: "g2", version_number: 1, game: rookLesson(), now: 0, intro: "Give the goal and this idea." };
+  const steps = (press) => `var seen = { state: text("cb-state"), count: text("cb-count"), row: row() }; button("${press}").click();
+    when(function () { return reports.length; }, function () { seen.sent = [calls[0][0], calls[0][1].again === true, "lesson" in calls[0][1]]; seen.told = /Give the goal and this idea\\. The board now/.test(reports[0]); seen.asks = asks; done(seen); });`;
+  const [won, slow] = await Promise.all([lessonCard(ended("won"), steps("Next"), { progress: withLessons({ "rook-and-king": { in_a_row: 3, passed: true } }), answers: { card_chess_lesson: next } }),
+    lessonCard(ended("slow", 31), steps("Again"), { answers: { card_chess_lesson: next } })]);
+  assert.deepEqual(won, { state: "Checkmate. 15 moves. Fewest possible: 13.", count: "Passed", row: ["Next, main", "Again"], sent: ["card_chess_lesson", false, false], told: true, asks: [] });
+  assert.deepEqual(slow, { state: "Checkmate, over 20 moves. 31 moves. Fewest possible: 13.", count: "0 of 3 in a row", row: ["Next, main", "Again"], sent: ["card_chess_lesson", true, false], told: true, asks: [] });
+});
+
+test("once Claude has assessed a finished game, the real card shows a button with the lesson's name, and a press starts that lesson", { skip: !BROWSER }, async () => {
+  const over = { ...inPlay(), status: "resigned", result: "0-1" };
+  const ran = await lessonCard(over, `var before = row(); when(function () { return row().length; }, function () { var seen = { before: before, row: row() }; button("Two rooks").click();
+    when(function () { return calls.length; }, function () { seen.sent = [calls[0][0], calls[0][1].lesson]; seen.asks = asks; done(seen); }); });`, { polled: { recommended: [{ lesson: "two-rooks", name: "Two rooks", reason: "You were two rooks up." }] } });
+  assert.deepEqual(ran, { before: [], row: ["Two rooks, main"], sent: ["card_chess_lesson", "two-rooks"], asks: [] });
+});
+
+test("on a phone's width the real card names the recommended lesson, Next and Again on their buttons, and keeps three buttons in play to their icons", { skip: !BROWSER }, async () => {
+  const over = { ...inPlay(), status: "resigned", result: "0-1" }, ended = rookLesson({ status: "checkmate", result: "1-0", start_fen: "7k/5K2/7R/8/8/8/8/8 b - - 0 1", drill: { ...rookLesson().drill, outcome: { passed: true, moves: 15, why: "won" } } });
+  const shown = `document.body.style.width = "375px"; when(function () { return row().length; }, function () { done([].slice.call(document.querySelectorAll("#cb-acts button")).map(function (b) {
+    var s = b.querySelector("span:not(.cb-fallen)"), r = s.getBoundingClientRect(), w = b.getBoundingClientRect(); return [s.textContent.trim(), r.width > 20 && r.left >= w.left && r.right <= w.right]; })); });`;
+  const ran = await Promise.all([lessonCard(over, shown, { polled: { recommended: [{ lesson: "queen-and-king", name: "Queen and king", reason: "You were a queen up." }] } }), lessonCard(ended, shown), lessonCard(rookLesson(), shown)]);
+  assert.deepEqual(ran, [[["Queen and king", true]], [["Next", true], ["Again", true]], [["Hint", false], ["Redo move", false], ["Resign", false]]]);
+});
+
+test("Next lesson in a lesson of one move sets the next lesson up on the real card, and sends nothing to the chat", { skip: !BROWSER }, async () => {
+  const one = { ...inPlay(), kind: "lesson", moves: [], lesson: { topic: "Forks", question: "White to move.", accept: "best" } };
+  const ran = await lessonCard(one, `button("Next lesson").click(); when(function () { return calls.length; }, function () { done({ sent: calls[0][0], asks: asks }); });`);
+  assert.deepEqual(ran, { sent: "card_chess_lesson", asks: [] });
+});
+
+test("when a lesson ends the card tells Claude how it went, and doesn't ask for a review", () => {
+  const S = { ...afterE4(), status: "checkmate", result: "1-0", training: true, drill: { lesson: "rook-and-king", least: 13, outcome: { passed: false, moves: 31, why: "slow" } } };
+  const words = cardParts(S).told();
+  assert.match(words, /The lesson is over\. Checkmate, over 20 moves\. 31 moves\. Fewest possible: 13\. It doesn't count as a pass\./);
+  assert.doesNotMatch(words, /review/);
+});
+
+test("in a lesson a move that stays far ahead isn't marked when the engine loses sight of the mate, and one that throws the win away is", async () => {
+  const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
+  const marked = async (drill, after) => {
+    const saves = [], sandbox = { S: { ...rookLesson({ moves: [{ ply: 1, uci: "b6f6" }] }), drill }, WON_CP: 500, BLUNDER_CP: 300, MISSED_CP: 200, MATE_CP: 100000, GAME: "g1", MARKS: {}, board: { fen: () => "x" }, draw() {}, drawBoard() {}, pause: () => Promise.resolve(),
+      linesBefore: () => [{ uci: ["b5c4"], mate: 12 }], analyse: () => Promise.resolve({ score: after, lines: [{ uci: ["e2e3"], ...after }] }), save: (args) => { saves.push(args); return Promise.resolve({ count: 1, version_number: 2 }); }, moveSaved: () => () => {} };
+    vm.runInNewContext(`${take("markOf")}${take("cpFor")}${take("entry")}${take("saveMove")}${take("scoreAndSave")}${/\nfunction playedOut[^\n]*\n/.exec(html)[0]}\nthis.run = scoreAndSave;`, sandbox);
+    await sandbox.run(1, "b6f6", "w", true);
+    return saves[0].move.mark ?? null;
+  };
+  assert.deepEqual([await marked(rookLesson().drill, { score_cp: 9000 }), await marked(rookLesson().drill, { score_cp: 0 }), await marked(undefined, { score_cp: 9000 })], [null, "blunder", "missed"]);
 });
