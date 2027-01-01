@@ -7,7 +7,7 @@ import { busySpans, CalendarUnread, openSlots, type Rules, windowOf } from "./sl
 const SLUG = /^[a-z0-9-]{1,40}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:\.000)?Z$/;
-const EMAIL = /^[^@\s\p{C}<>()[\]\\:,;"]+@[^@\s\p{C}<>()[\]\\:,;"]+\.[^@\s\p{C}<>()[\]\\:,;"]+$/u;
+const EMAIL = /^[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+@[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+\.[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+$/u;
 const KEEP_MS = 20_000;
 const MOST_KEPT = 50;
 const MOST_BODY = 20_000;
@@ -98,6 +98,7 @@ async function openTimes(sql: Sql, slug: string): Promise<unknown> {
 }
 
 const oneLine = (v: unknown) => typeof v === "string" ? v.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() : "";
+const untagged = (email: string) => email.replace(/^([^@+]+)\+[^@]*@/, "$1@");
 const manyLines = (v: unknown) => typeof v === "string" ? v.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\n]/gu, " ").trim() : "";
 
 async function bodyOf(req: Request): Promise<Record<string, unknown>> {
@@ -158,10 +159,10 @@ async function book(sql: Sql, req: Request): Promise<unknown> {
     const page = await pageOf(tx, slug, true);
     const now = seam.now(), iso = new Date(at).toISOString(), end = new Date(at + page.minutes * 60_000).toISOString();
     const answer = { booked: true, title: page.title, location: page.location, start: iso, end, tzid: page.tzid };
-    const hash = createHash("sha256").update(email).digest("hex");
+    const hash = createHash("sha256").update(untagged(email)).digest("hex");
     const [c] = await tx`select fabrik_private.booking_claim(${page.page_id}::uuid, ${key}::uuid, ${iso}::timestamptz, ${hash}) as claim`;
     if (c.claim === "kept") {
-      const [had] = await tx`select b.event_uid as uid, exists(select 1 from fabrik_private.send_later s where s.booking_key = b.booking_key and s.booking_to = 'visitor') as emailed
+      const [had] = await tx`select b.event_uid as uid, exists(select 1 from fabrik_private.send_later s where s.booking_key = b.booking_key and s.booking_to = 'visitor' and s.state in ('waiting', 'sending', 'sent')) as emailed
         from fabrik_private.booking b where b.booking_key = ${key}::uuid`;
       return { ...answer, uid: had.uid, emailed: had.emailed };
     }

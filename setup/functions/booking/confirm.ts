@@ -27,15 +27,15 @@ export function bookingEmails(confirm: Confirm, b: Booked, v: Visitor, event: St
   const shared = { kind: "email", mailbox: confirm.mailbox, from: confirm.from, cc: [], bcc: [], zone: b.tzid, starts: b.start,
     signature: confirm.signature, signature_html: confirm.signature_html };
   const theirs = whenIn(b.start, b.end, v.zone), own = whenIn(b.start, b.end, b.tzid);
-  const place = [b.location && `Where: ${b.location}`, b.video_link && `Video link: ${b.video_link}`];
+  const where = b.location && `Where: ${b.location}`;
   const lines = (...l: (string | null | false)[]) => l.filter((x) => typeof x === "string").join("\n");
   return {
     visitor: { ...shared, to: [v.email], subject: `Booked: ${b.title}, ${theirs.day}`,
-      text: lines("Your booking is confirmed.", "", `What: ${b.title}`, `When: ${theirs.text}`, ...place, "",
+      text: lines("Your booking is confirmed.", "", `What: ${b.title}`, `When: ${theirs.text}`, where, b.video_link && `Video link: ${b.video_link}`, "",
         "Open the attached invitation to add the booking to your calendar. To change or cancel it, reply to this email."),
       invitation: { method: "REQUEST", content: invitation(event, b.title, confirm.from ?? "", v.email) } },
     owner: { ...shared, to: [confirm.from], subject: `New booking: ${b.title}, ${own.day}`,
-      text: lines("A visitor booked a time on your booking page. It is in your fabrik calendar.", "", `What: ${b.title}`, `When: ${own.text}`, ...place,
+      text: lines("A visitor booked a time on your booking page. It is in your fabrik calendar.", "", `What: ${b.title}`, `When: ${own.text}`, where,
         `Name: ${v.name}`, `Email: ${v.email}`, v.note ? `Note: ${v.note}` : null) },
   };
 }

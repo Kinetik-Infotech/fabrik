@@ -55,11 +55,11 @@ setup/functions/_shared/vendor/stockfish*           versions chess fabrik-apps s
 setup/functions/_shared/vendor/lichess-puzzles/*     versions chess chess-lessons setup-flow
 setup/functions/_shared/vendor/rs_poker*            versions poker fabrik-apps setup-flow
 setup/functions/_shared/vendor/qrcode*              versions poker fabrik-apps setup-flow
-setup/functions/_shared/ical/*                      versions calendar keep-current fabrik-apps slack setup-flow copies
+setup/functions/_shared/ical/*                      versions calendar keep-current fabrik-apps slack booking booking-emails setup-flow copies
 setup/functions/_shared/windsor.ts                  versions send-later fabrik-apps setup-flow
 setup/functions/_shared/alert-out.ts                versions alerts fabrik-apps setup-flow
-setup/functions/_shared/mail-out.ts                 versions mail send-later fabrik-apps setup-flow
-setup/functions/_shared/imap.ts                     versions keep-current mail send-later fabrik-apps setup-flow
+setup/functions/_shared/mail-out.ts                 versions mail send-later booking-emails fabrik-apps setup-flow
+setup/functions/_shared/imap.ts                     versions keep-current mail send-later booking-emails fabrik-apps setup-flow
 setup/functions/_shared/engine-serve.ts             versions chess poker setup-flow
 setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
 setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker fabrik-apps setup-flow

@@ -123,6 +123,7 @@ try {
   check("the owner's email gives the visitor's name, address and note as plain text, and the time in the page's zone",
     [`Name: ${NAME}`, "Email: cat@customer.example", `Note: ${NOTE}`, `${say("Europe/London", slots[1])} to ${say("Europe/London", end)} (Europe/London)`].every((x) => owner.text!.includes(x))
       && owner.html === false && owner.attachments.length === 0, owner.text);
+  check("the video link is in no email but the visitor's", toVisitor.data.replace(/=\r\n/g, "").includes(LINK) && !/meet\.|video/i.test(toOwner.data.replace(/=\r\n/g, "")), owner.text);
 
   smtp.sent.length = 0;
   const strange = await post({ start: slots[2], email: "dee@customer.example", zone: "Visit www.advert.example" });
@@ -132,6 +133,28 @@ try {
     strange.status === 200 && plainZone.text!.includes("(Europe/London)") && !smtp.sent.some((m) => m.data.includes("Visit")), plainZone.text);
   const hidden = await post({ start: slots[3], email: "(www.advert.example)dee@customer.example" });
   check("an address that carries words of its own is refused", hidden.status === 400 && hidden.body.problem === SAID.email, hidden);
+  const carried = await Promise.all(["dee+www.advert.example/prize@customer.example", "dee+x?y@customer.example", "=x=@customer.example", "dee%advert.example@customer.example", "dee!x@customer.example", "dee#x@customer.example"]
+    .map((email) => post({ start: slots[3], email })));
+  check("an address that carries a web address's path, a route or an encoded word is refused", carried.every((r) => r.status === 400 && r.body.problem === SAID.email), carried);
+
+  smtp.sent.length = 0;
+  await sql`update fabrik_private.mailbox set signature_html = '<p>The <b>Bakery</b></p>' where name = 'bakery'`;
+  const onceKey = crypto.randomUUID();
+  const same = await Promise.all(Array.from({ length: 5 }, () => post({ start: slots[8], key: onceKey, email: "joy+cakes@customer.example" })));
+  const senders = await Promise.all(Array.from({ length: 4 }, () => run()));
+  await sql`update fabrik_private.mailbox set signature_html = null where name = 'bakery'`;
+  const sides = smtp.sent.map((m) => m.to.join()).sort();
+  check("one booking sent five times at once, with four senders side by side, makes one event and sends each email once",
+    same.every((r) => r.status === 200 && r.body.uid === same[0].body.uid) && (await events(slots[8])).length === 1 && senders.reduce((n, r) => n + r.sent, 0) === 2
+      && sides.join(" ") === `${FROM} joy+cakes@customer.example`, { same, senders, sides });
+  const styled = await simpleParser(smtp.sent.find((m) => m.to.join() !== FROM)!.data);
+  check("with an HTML signature, nothing the visitor typed is in the HTML either",
+    String(styled.html).includes("What: Cake tasting") && String(styled.html).includes("<b>Bakery</b>") && !/zebedee|advert|prize|claim/i.test(String(styled.html)), styled.html);
+  const tagged = [];
+  for (const [i, email] of ["joy@customer.example", "joy+b@customer.example", "JOY+c@customer.example", "joy@customer.example"].entries()) tagged.push(await post({ start: slots[9 + i], email }));
+  check("an address counts once towards its three bookings a day, whatever follows its plus sign",
+    tagged.map((r) => r.status).join() === "200,200,429,429" && tagged[2].body.problem === SAID.full, tagged);
+  await run();
 
   const before = await queued();
   passes = false;
@@ -146,9 +169,13 @@ try {
   check("no task is raised while every email goes", (await tasks()).length === 0, await tasks());
   smtp.sent.length = 0;
   onData = () => "reject";
-  await post({ start: slots[3], email: "eve@customer.example" });
+  const refusedKey = crypto.randomUUID();
+  await post({ start: slots[3], key: refusedKey, email: "eve@customer.example" });
   const refusedRun = await run();
   onData = () => {};
+  const askedAgain = await post({ start: slots[3], key: refusedKey, email: "eve@customer.example" });
+  check("the same request sent again once its email was refused still says it is booked, and says no confirmation is on its way",
+    askedAgain.status === 200 && askedAgain.body.booked === true && askedAgain.body.emailed === false, askedAgain);
   const refusedAgain = await run(), refusedTasks = await tasks();
   const listed = (await as(admin, "fabrik_send_later_list", [])).items;
   check("an email the server refuses is not sent again, keeps the one booking, and becomes a task for the administrator who saved the page",
