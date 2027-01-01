@@ -1,11 +1,13 @@
 ---
 name: update
-description: Use at the start of a session for an administrator, and when the person asks whether fabrik is up to date or to update it. It finds whether the fabrik plugin on this computer is behind the newest release, and what the person's fabrik project is missing. It offers the update once with what it brings. On approval it updates a plugin that is behind, then applies the database upgrades and sends the new card pages and guides. It deploys the hosted functions that changed. It then offers to set up sending for each mailbox that only reads.
+description: Use at the start of a session for an administrator, when the person asks whether fabrik is up to date or to update it, and when they say it is not up to date. It finds whether the fabrik plugin on this computer is behind the newest release, and what the person's fabrik project is missing. It offers the update once with what it brings. On approval it updates a plugin that is behind, then applies the database upgrades and sends the new card pages and guides. It deploys the hosted functions that changed. It then offers to set up sending for each mailbox that only reads.
 ---
 
 # Updating fabrik
 
 A new fabrik release usually reaches the computer when Claude starts, as the fabrik plugin. The person's project catches up only when an administrator approves the update. This skill finds whether the plugin or the project is behind, offers the update, and applies it. One approval covers both.
+
+The agent runs every command here itself, the plugin's update included. The person does only what the agent can't: restart Claude, reconnect fabrik when a connector tool changed, and paste a Supabase token when section 4 needs one.
 
 This skill runs only as fabrik's assistant, `fabrik:assistant`, in a folder signed in as an administrator. That is the folder setup was run in, which holds `.fabrik-setup-project.json`, or the folder another administrator made by joining. Never run setup in a joined folder: it would put the sign-in page up on that computer's Cloudflare account and move everyone's sign-in there. Run the fabrik command as the assistant's "The connector's tools" says:
 
@@ -17,7 +19,7 @@ In PowerShell on Windows, give the full path, as in `node "C:/Users/<name>/.clau
 
 ## 1. Find what is behind
 
-At the start of a session, once `fabrik_get_actor` gives `authority_class` `administrator`, run `update --check`. It answers:
+Run `update --check` at the start of a session, once `fabrik_get_actor` gives `authority_class` `administrator`. Run it too whenever the person asks about updates, before saying anything about being up to date. It answers:
 
 - `behind`: whether there is anything to update, in the plugin or in the project.
 - `current`: true only when the plugin is the newest release and the project matches it.
@@ -30,6 +32,8 @@ At the start of a session, once `fabrik_get_actor` gives `authority_class` `admi
 
 Say that fabrik is up to date only when `current` is true. At the start of a session, with `behind` false, say nothing about updates.
 
+When the person says fabrik is not up to date, or lacks something new, run `update --check` again and start from `plugin`. Give them the plugin's version on this computer and the newest release's. Then say what the project lacks. An earlier answer, from this session or another, settles nothing.
+
 When the person asked, and `behind` is false but `current` is not true, give them `plugin.problem`. Say that their project matches the plugin on this computer, by its version. Say that whether a newer release is out isn't known until this computer reaches GitHub.
 
 With `first` true, say the update deploys each of fabrik's hosted functions once, since this folder hasn't updated fabrik before. When `update --check` refuses, tell the person what it said, and make no offer. With no network it refuses, since it can't reach the project either. It also refuses when the project is newer than the plugin and GitHub can't be read. In both cases, ask the person to connect, and then to ask again.
@@ -40,7 +44,7 @@ Tell the person, in one or two sentences, what the update brings, from each upgr
 
 ## 3. Update the plugin first
 
-With `plugin.behind` false, go on to section 4. Otherwise run these two commands, one after the other. They are the same on a Mac, Windows and Linux:
+With `plugin.behind` false, go on to section 4. Otherwise, once the person approves, run these two commands yourself, one after the other, in the same turn. They are the same on a Mac, Windows and Linux, and fabrik's hooks allow them. Never give them to the person to run.
 
 ```sh
 claude plugin marketplace update fabrik
@@ -49,12 +53,12 @@ claude plugin update fabrik@fabrik
 
 When `claude` isn't found, use the program in the `CLAUDE_CODE_EXECPATH` environment variable, as the join skill's step 1 says.
 
-Then run `update --check` again. It now runs from the new version's files. When `plugin.behind` is false, read this skill again from the new version, at `~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/skills/update/SKILL.md`, and carry on from its section 4. The person's approval covers the project's update too, so don't ask again. When `behind` is false, the project lacks nothing, and section 4 has nothing to apply. At the end, ask the person to restart Claude, so this computer uses the new plugin.
+Then run `update --check` again. It now runs from the new version's files, and its `plugin.installed` is the version now installed. When `plugin.behind` is false, read this skill again from the new version, at `~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/skills/update/SKILL.md`, and carry on from its section 4 in the same turn. The person's approval covers the project's update too, so don't ask again. When `behind` is false, the project lacks nothing, and section 4 has nothing to apply. At the end, ask the person to restart Claude, so this computer uses the new plugin.
 
 When a command fails, or `plugin.behind` is still true, stop. Change nothing in the project, and tell the person what the command said:
 
 - **No network.** The command says it couldn't reach GitHub. Ask the person to connect, and then to ask for the update again.
-- **"this GitHub address may belong to somebody else now".** Claude Code refuses to replace a fabrik installed before 23 December 2026. The address is still fabrik's. Give the person the commands below for their computer, to run in a terminal. Never run the first line yourself, since it deletes a folder, and never remove the fabrik marketplace. When they say it is done, run `update --check` again and carry on.
+- **"this GitHub address may belong to somebody else now".** Claude Code refuses to replace a fabrik installed before 23 December 2026. The address is still fabrik's. Tell the person what Claude Code said. Say that the way past it deletes Claude Code's own copy of fabrik's code, and downloads it again. Their sign-in, settings and records stay as they are. Ask once in the next-step box "Download fabrik's code again?", with Download and Not now. On Download, run the commands below for their computer yourself, then run `update --check` again and carry on. Never remove the fabrik marketplace.
 
 On a Mac or Linux:
 

@@ -11,7 +11,9 @@ fabrik updates on one approval. A new release reaches your computer as the fabri
 
 Claude checks two things. It compares the fabrik plugin on your computer with the newest release on GitHub, and your project with the plugin. It says fabrik is up to date only when both are current.
 
-When the plugin is behind, Claude gives you its version and the newest one. Your one approval covers both parts. Claude updates the plugin first, then brings your project up from the new plugin's files. It works the same on a Mac, Windows and Linux. Restart Claude afterwards, so your computer uses the new plugin.
+When the plugin is behind, Claude gives you its version and the newest one. Your one approval covers both parts. Claude updates the plugin itself, then brings your project up from the new plugin's files. It works the same on a Mac, Windows and Linux. Restart Claude afterwards, so your computer uses the new plugin.
+
+If you think fabrik isn't up to date, tell Claude. It checks the plugin's version first, then your project.
 
 When your computer can't reach GitHub, Claude can't tell whether a newer release is out, and says so. Connect to the internet, and ask again.
 
@@ -43,7 +45,7 @@ The fabrik plugin on a computer may be older than the newest release, or older t
 
 ## Updates when Claude starts
 
-fabrik's setup turns on updates for the fabrik marketplace, so Claude Code fetches each new release a few minutes after a session starts. To fetch one straight away, run:
+fabrik's setup turns on updates for the fabrik marketplace, so Claude Code fetches each new release a few minutes after a session starts. To fetch one straight away, ask Claude to update fabrik. To do it yourself, run:
 
 ```sh
 claude plugin marketplace update fabrik
@@ -52,7 +54,7 @@ claude plugin update fabrik@fabrik
 
 ## When Claude Code refuses the update
 
-fabrik's code on GitHub was replaced on 23 December 2026, at the same address, `github.com/Kinetik-Infotech/fabrik`. If you installed fabrik before then, Claude Code refuses to update it, and says "this GitHub address may belong to somebody else now". The address is still fabrik's. Your installed fabrik keeps working, but gets no updates until you do this once. When Claude meets this during an update, it stops before changing your project, and gives you these commands to run.
+fabrik's code on GitHub was replaced on 23 December 2026, at the same address, `github.com/Kinetik-Infotech/fabrik`. If you installed fabrik before then, Claude Code refuses to update it, and says "this GitHub address may belong to somebody else now". The address is still fabrik's. Your installed fabrik keeps working, but gets no updates until you do this once. When Claude meets this during an update, it stops before changing your project, and asks whether to download fabrik's code again. Approve it, and Claude runs these commands for you.
 
 On a Mac or Linux, run this in a terminal:
 
