@@ -32,6 +32,8 @@ Claude coaches you as you play. It says what each of your moves does, and what i
 
 In a training game, choose Draft in the card's menu, or ask Claude for draft mode. Each move you make is then a draft. It shows on the board, but it isn't played, and Claude doesn't answer it. From a game that counts, Draft starts a training game in draft mode.
 
+While draft mode is on, a box for your draft takes the place of the list of moves. It always shows the last move played.
+
 Within a second or two the card grades the draft as best, good, an inaccuracy, a mistake or a blunder. It says what the move costs against the best one, and where it stands among your legal moves, such as "3rd of 31". A mistake or a blunder is marked in red on the board.
 
 The card then lists up to three better moves you could have made, each with its score and why it is better than yours. A green arrow shows the best of them. Grey arrows show Claude's strongest answers to your move, up to three, and the card lists each with the score it leads to. Claude then explains your move, the better ones and each answer in words.

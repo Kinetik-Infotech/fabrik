@@ -501,7 +501,7 @@ test("on the real card a drafted move is ranked by the engine and not played, a 
 
 function draftCard(game, play, { clearMs = 0, engineRefusals = 0 } = {}) {
   const wasm = readFileSync(new URL("stockfish-19-lite-single.wasm", ENGINE)), js = readFileSync(new URL("stockfish-19-lite-single.js", ENGINE), "utf8");
-  const shell = `var heard = {}, reports = [], calls = [], refusals = ${engineRefusals}, G = { moves: [], mode: true, draft: null, version: 3 };
+  const shell = `var heard = {}, reports = [], calls = [], refusals = ${engineRefusals}, G = { moves: ${JSON.stringify(game.moves ?? [])}, mode: true, draft: null, version: 3 };
     function ok(x) { return Promise.resolve({ structuredContent: x }); }
     function later(ms, work) { return new Promise(function (done) { setTimeout(function () { done({ structuredContent: work() }); }, ms); }); }
     function seen() { return G.draft ? { id: G.draft.id, uci: G.draft.uci, graded: true } : null; }
@@ -513,6 +513,7 @@ function draftCard(game, play, { clearMs = 0, engineRefusals = 0 } = {}) {
         calls.push([tool, JSON.parse(JSON.stringify(args))]);
         if (tool === "card_chess_draft") return later(args.clear ? ${clearMs} : 0, function () {
           G.version++;
+          if (args.on !== undefined) G.mode = args.on;
           if (args.clear) G.draft = null;
           if (args.draft) G.draft = { id: "d" + G.version, uci: args.draft.uci };
           return { version_number: G.version, draft_mode: G.mode, draft: seen() };
@@ -784,6 +785,29 @@ test("a card opened again on an old board plays random legal moves until the gam
   assert.deepEqual([fresh.seen.length, fresh.seen[0][0], placement(fresh.names, fresh.seen[0][1])], [1, "Claude played pawn to e5. Your move.", after(old.moves)]);
 });
 
+test("in draft mode on the real card the draft's box stands in the place of the moves, with the last move played, and the moves come back when it is turned off", { skip: !BROWSER }, async () => {
+  const played = (ply, uci, san, by) => ({ ply, uci, san, by, score_cp: 30, lines: [{ uci: ["g1f3"], score_cp: 30 }] });
+  const moves = [played(1, "e2e4", "e4", "person"), played(2, "e7e5", "e5", "claude")];
+  const boxes = `function boxes() { out.push({ box: text("cb-draftbox"), moves: text("cb-movebox"), follows: document.getElementById("cb-movebox").previousElementSibling.id }); }`;
+  const [before, drafted, off] = await draftCard({ person_colour: "white", start_fen: new Chess().fen(), moves }, `${boxes}
+    when(function () { return /Draft a move\\.$/.test(text("cb-state")) && !text("fk-said"); }, function () {
+      boxes(); drag("g1", "f3");
+      when(graded, function () {
+        boxes(); click("Change");
+        when(function () { return !text("cb-draft") && !G.draft; }, function () {
+          document.getElementById("cb-burger").click();
+          [].slice.call(document.querySelectorAll("button")).filter(function (b) { return b.textContent.trim() === "Stop drafting"; })[0].click();
+          when(function () { return text("cb-movebox"); }, function () { boxes(); done(); });
+        });
+      });
+    });`);
+  assert.deepEqual(before, { box: "Claude's last move pawn to e5", moves: null, follows: "cb-draftbox" });
+  assert.match(drafted.box, /^Claude's last move pawn to e5 Draft: knight to f3 (Best|Good|Inaccuracy) /);
+  assert.equal(drafted.moves, null);
+  assert.equal(off.box, null);
+  assert.match(off.moves, /^Moves \(2\) White Black 1\. e4 e5$/);
+});
+
 test("on the real card a draft lists the better moves with why, draws the best in green and tells Claude; a best move lists none", { skip: !BROWSER }, async () => {
   const play = (from, to) => `when(function () { return ${ready}; }, function () { drag("${from}", "${to}"); when(graded, function () { snap(); done(); }); });`;
   const after = { person_colour: "black", start_fen: "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3" };
@@ -933,4 +957,13 @@ test("the material a better move keeps is counted where the first exchange ends,
   assert.equal(box.netOf(fen, ["h5f7", "e8f7", "g1f3", "g8f6", "f3e5", "c6e5", "d2d4"], "w"), -8, "the queen for a pawn");
   assert.equal(box.netOf(fen, ["h5f7", "e8f7"], "w"), 0, "an exchange the line cuts off is not counted");
   assert.equal(box.netOf(fen, ["f1c4", "g7g6", "h5f3", "g8f6"], "w"), 0);
+});
+
+test("a draft's better moves come best first when the engine stops between depths and gives its lines out of order", () => {
+  const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
+  const box = {};
+  vm.runInNewContext(`${/\nvar BLUNDER_CP[^\n]*\nvar MATE_CP[^\n]*\n/.exec(html)[0]}${["cpFor", "markOf", "cpFromBefore", "gradeOf"].map(take).join("\n")}\nthis.gradeOf = gradeOf;`, box);
+  const order = (scores, colour, mine) => plain(box.gradeOf(scores.map((score_cp, i) => ({ uci: [["a1", "b1", "c1"][i] + "d4"], score_cp })), "h2h3", { score: { score_cp: mine }, lines: [] }, colour, null, 30).better.map((l) => l.score_cp));
+  assert.deepEqual(order([-26, -88, -81], "w", -900), [-26, -81, -88]);
+  assert.deepEqual(order([26, 88, 81], "b", 900), [26, 81, 88]);
 });

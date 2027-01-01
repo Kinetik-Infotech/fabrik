@@ -246,7 +246,7 @@ The agent uses plain words, and explains a chess term the first time it says one
 
 ### Draft mode
 
-In draft mode each move the person makes in a training game is a draft. It shows on the card, but it isn't played until they confirm it, and Claude doesn't answer it. The card grades the draft within a second or two. It marks a mistake or a blunder in red, and draws Claude's strongest answers as arrows. It lists up to three better moves, each with its score and why it is better. A green arrow shows the best of them.
+In draft mode each move the person makes in a training game is a draft. It shows on the card, but it isn't played until they confirm it, and Claude doesn't answer it. The card grades the draft within a second or two. It marks a mistake or a blunder in red, and draws Claude's strongest answers as arrows. It lists up to three better moves, each with its score and why it is better. A green arrow shows the best of them. The draft's box takes the place of the card's list of moves, and shows the last move played.
 
 - **Person:** asks for draft mode, or presses Draft in the card's menu.
 - **Agent:**
