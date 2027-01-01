@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { aboutOf, update as updateWith } from "../cli/update.mjs";
+import { aboutOf, update as updateWith, updatedWords } from "../cli/update.mjs";
 import { writeActorFile } from "../cli/lib/actor-file.mjs";
 import { functionHash, PROJECT_FILE, SETUP_FOLDER } from "../cli/owner-setup.mjs";
 import { startManagementApi } from "./stand-in-management-api.mjs";
@@ -438,6 +438,25 @@ test("update sends no unsigned content bundle, and --check names it among the un
   assert.equal(out.ok, true, out.problem);
   assert.equal(out.content, null);
   assert.ok(up.sent.every(b => !b.content));
+  assert.equal(checked.current, false);
+  assert.equal(updatedWords(out), "fabrik left out what this release holds with no signature: content.json.");
+});
+
+test("with Windows line endings, a plugin that is behind is named first, and the newest one is asked to be checked out again", async t => {
+  const setup = mkdtempSync(join(tmpdir(), "fabrik-crlf-"));
+  t.after(() => rmSync(setup, { recursive: true, force: true }));
+  const from = join(SETUP_FOLDER, "functions"), to = join(setup, "functions");
+  mkdirSync(join(to, "fabrik-upgrade"), { recursive: true });
+  cpSync(join(from, "fabrik-upgrade", "upgrade-key.ts"), join(to, "fabrik-upgrade", "upgrade-key.ts"));
+  cpSync(join(from, "FUNCTIONS.sha256.sig"), join(to, "FUNCTIONS.sha256.sig"));
+  writeFileSync(join(to, "FUNCTIONS.sha256"), readFileSync(join(from, "FUNCTIONS.sha256"), "utf8").replaceAll("\n", "\r\n"));
+  const none = async () => { throw new Error("called the project"); };
+  const old = async () => ({ installed: "0.99.0", newest: "0.146.0", behind: true });
+  const checked = await update(["--check"], project(t), none, { setup, plugin: old });
+  assert.equal(checked.ok, true, checked.problem);
+  assert.equal(checked.plugin.behind, true);
+  assert.match((await update(["--apply"], project(t), none, { setup, plugin: old })).problem, /is 0\.99\.0, and the newest release is 0\.146\.0\. Update the plugin first/);
+  for (const flag of ["--check", "--apply"]) assert.match((await update([flag], project(t), none, { setup })).problem, /Windows line endings/);
 });
 
 test("a content bundle fabrik-upgrade refuses stops the update, saying why", async t => {

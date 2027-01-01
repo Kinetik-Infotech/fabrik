@@ -22,7 +22,7 @@ In PowerShell on Windows, give the full path, as in `node "C:/Users/<name>/.clau
 Run `update --check` at the start of a session, once `fabrik_get_actor` gives `authority_class` `administrator`. Run it too whenever the person asks about updates, before saying anything about being up to date. It answers:
 
 - `behind`: whether there is anything to update, in the plugin or in the project.
-- `current`: true only when the plugin is the newest release and the project matches it.
+- `current`: true only when the plugin is the newest release and the project matches it. It is false when `first` is true, when `unsigned` names anything, and when GitHub can't be read, since part of the answer is then unknown.
 - `plugin`: `installed`, the fabrik plugin's version on this computer, and `newest`, the version on the marketplace's `main` on GitHub. Its own `behind` is true when `installed` is older. When GitHub can't be read, `newest` is `null` and `problem` says why. With `plugin.behind` true, `upgrades`, `functions` and `content` are `null`, since only the newest release's files can say what the project lacks.
 - `upgrades`: each database upgrade the project doesn't hold, with `about`, its name in words. `null` when the project's upgrade function is too old to say. The update finds out as it goes.
 - `functions`: the name of each hosted function whose files changed.
@@ -34,9 +34,17 @@ Say that fabrik is up to date only when `current` is true. At the start of a ses
 
 When the person says fabrik is not up to date, or lacks something new, run `update --check` again and start from `plugin`. Give them the plugin's version on this computer and the newest release's. Then say what the project lacks. An earlier answer, from this session or another, settles nothing.
 
-When the person asked, and `behind` is false but `current` is not true, give them `plugin.problem`. Say that their project matches the plugin on this computer, by its version. Say that whether a newer release is out isn't known until this computer reaches GitHub.
+When the person asked, and `behind` is false but `current` is not true, tell them what isn't known:
 
-With `first` true, say the update deploys each of fabrik's hosted functions once, since this folder hasn't updated fabrik before. When `update --check` refuses, tell the person what it said, and make no offer. With no network it refuses, since it can't reach the project either. It also refuses when the project is newer than the plugin and GitHub can't be read. In both cases, ask the person to connect, and then to ask again.
+- **`plugin.newest` is `null`.** Give them `plugin.problem`. Say that whether a newer release is out isn't known until this computer reaches GitHub.
+- **`first` is true.** Say that this folder has deployed none of fabrik's hosted functions, so it can't tell whether the project runs the newest ones. Offer the update, as section 2 says.
+
+With `first` true, say the update deploys each of fabrik's hosted functions once, since this folder hasn't updated fabrik before.
+
+When `update --check` refuses, tell the person what it said, and make no offer. With no network it refuses, since it can't reach the project either. Ask the person to connect, and then to ask again. Two refusals mean the plugin needs its update, so offer that as section 2 says, and on approval start at section 3's two commands:
+
+- The project is newer than the plugin on this computer.
+- The command's file, `fabrik.mjs`, isn't there. An earlier download of fabrik's code stopped part way.
 
 ## 2. Offer it once
 
@@ -44,21 +52,21 @@ Tell the person, in one or two sentences, what the update brings, from each upgr
 
 ## 3. Update the plugin first
 
-With `plugin.behind` false, go on to section 4. Otherwise, once the person approves, run these two commands yourself, one after the other, in the same turn. They are the same on a Mac, Windows and Linux, and fabrik's hooks allow them. Never give them to the person to run.
+With `plugin.behind` false and no refusal in section 1, go on to section 4. Otherwise, once the person approves, run these two commands yourself, one after the other, in the same turn. They are the same on a Mac, Windows and Linux, and fabrik's hooks allow them. Never give them to the person to run.
 
 ```sh
 claude plugin marketplace update fabrik
 claude plugin update fabrik@fabrik
 ```
 
-When `claude` isn't found, use the program in the `CLAUDE_CODE_EXECPATH` environment variable, as the join skill's step 1 says.
+When `claude` isn't found, use the program in the `CLAUDE_CODE_EXECPATH` environment variable, as the join skill's step 1 says. In PowerShell, that is `& $env:CLAUDE_CODE_EXECPATH plugin marketplace update fabrik`, and the same for the second command.
 
-Then run `update --check` again. It now runs from the new version's files, and its `plugin.installed` is the version now installed. When `plugin.behind` is false, read this skill again from the new version, at `~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/skills/update/SKILL.md`, and carry on from its section 4 in the same turn. The person's approval covers the project's update too, so don't ask again. When `behind` is false, the project lacks nothing, and section 4 has nothing to apply. At the end, ask the person to restart Claude, so this computer uses the new plugin.
+Then run `update --check` again. It now runs from the new version's files, and its `plugin.installed` is the version now installed. Carry on only when both commands succeeded, the check didn't refuse, and `plugin.behind` is false. Read this skill again from the new version, at `~/.claude/plugins/marketplaces/fabrik/plugins/fabrik/skills/update/SKILL.md`, and carry on from its section 4 in the same turn. The person's approval covers the project's update too, so don't ask again. When `behind` is false, the project lacks nothing, and section 4 has nothing to apply. At the end, ask the person to restart Claude, so this computer uses the new plugin.
 
-When a command fails, or `plugin.behind` is still true, stop. Change nothing in the project, and tell the person what the command said:
+When a command fails, the check refuses, or `plugin.behind` is still true, stop. Change nothing in the project, and tell the person what the command said:
 
 - **No network.** The command says it couldn't reach GitHub. Ask the person to connect, and then to ask for the update again.
-- **"this GitHub address may belong to somebody else now".** Claude Code refuses to replace a fabrik installed before 23 December 2026. The address is still fabrik's. Tell the person what Claude Code said. Say that the way past it deletes Claude Code's own copy of fabrik's code, and downloads it again. Their sign-in, settings and records stay as they are. Ask once in the next-step box "Download fabrik's code again?", with Download and Not now. On Download, run the commands below for their computer yourself, then run `update --check` again and carry on. Never remove the fabrik marketplace.
+- **"this GitHub address may belong to somebody else now".** Claude Code refuses to replace a fabrik installed before 23 December 2026. The address is still fabrik's. Tell the person what Claude Code said. Say that the way past it deletes Claude Code's own copy of fabrik's code, and downloads it again. Their sign-in, settings and records stay as they are. Ask once in the next-step box "Download fabrik's code again?", with Download and Not now. On Download, run the commands below for their computer yourself, then run `update --check` again and carry on. If the download then fails, the fabrik command is missing from this computer until it works. Say so, ask the person to connect, and run the last two commands again when they have. Never remove the fabrik marketplace.
 
 On a Mac or Linux:
 
@@ -82,7 +90,7 @@ claude plugin update fabrik@fabrik
 
 Run `update --apply` yourself. With no function changed it asks for nothing. With a function changed, it deploys through the person's Supabase CLI login when that reaches the project. Otherwise it uses the token kept in their login Keychain. Neither asks for anything.
 
-When it answers that it needs a token, it stops at a hidden prompt you can't answer. Give the person these two lines exactly, with the folder's full path. Then stop until they say it has finished:
+When it answers that it needs a token, it stops at a hidden prompt you can't answer. Give the person these two lines exactly, with the folder's full path. On Windows, give the full path of `fabrik.mjs` too, in double quotes, as above section 1. Then stop until they say it has finished:
 
 ```sh
 cd <the folder's full path>
@@ -97,7 +105,7 @@ Deploy fabrik's functions with `update --apply`, which deploys the signed releas
 
 When it stops, tell the person what it said, and that running the same command again carries on from where it stopped.
 
-Run `update --check` again at the end. It must answer `behind` false. Say that fabrik is up to date only when it answers `current` true. Then tell the person what's new in fabrik, in one or two sentences.
+Run `update --check` again at the end. It must answer `behind` false. When `unsigned` names anything, tell the person those parts of the release have no signature, so they were left out. Say that fabrik is up to date only when it answers `current` true. Then tell the person what's new in fabrik, in one or two sentences.
 
 When a connector tool was added or changed, a new session alone doesn't show it. Claude keeps the connector's tools from when it was last connected. Ask them to reconnect fabrik in Settings, then Connectors, and then open a new session to use it.
 

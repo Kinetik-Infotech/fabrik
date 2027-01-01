@@ -45,7 +45,7 @@ function folder(t, name) {
   return made;
 }
 
-async function person(t, { ledgers = current, listed = null, online = true } = {}) {
+async function person(t, { ledgers = current, listed = null, online = true, joined = false } = {}) {
   const calls = [];
   const url = online ? await serve(t, req => {
     calls.push(req.url.split("?")[0]);
@@ -57,7 +57,7 @@ async function person(t, { ledgers = current, listed = null, online = true } = {
   mkdirSync(session, { recursive: true, mode: 0o700 });
   writeFileSync(join(session, `${EMAIL}.json`), JSON.stringify({ version: 1, projectRef: REF, url, publishableKey: "sb_publishable_test", email: EMAIL, refreshToken: "rt-1" }), { mode: 0o600 });
   writeActorFile(work, { projectRef: REF, email: EMAIL });
-  writeFileSync(join(work, PROJECT_FILE), JSON.stringify({ ref: REF, name: "fabrik", functions }));
+  if (!joined) writeFileSync(join(work, PROJECT_FILE), JSON.stringify({ ref: REF, name: "fabrik", functions }));
   mkdirSync(join(claude, "plugins"), { recursive: true });
   if (listed) writeFileSync(join(claude, "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "fabrik@fabrik": [{ scope: "user", version: listed }] } }));
   const update = async (flag, newest) => {
@@ -92,6 +92,15 @@ test("fabrik update says up to date when the plugin is the newest release and th
   assert.equal(checked.behind, false);
   assert.deepEqual(checked.plugin, { installed: HERE, newest: HERE, behind: false });
   assert.deepEqual(await update("--apply", newest), { code: 0, out: "fabrik is up to date. Nothing needed changing.\n" });
+});
+
+test("a folder that has deployed no hosted function is never called current, since what the project runs is unknown there", async t => {
+  const { update } = await person(t, { joined: true });
+  const checked = JSON.parse((await update("--check", await release(t, HERE))).out);
+  assert.equal(checked.first, true);
+  assert.equal(checked.behind, false);
+  assert.ok(checked.functions.includes("fabrik-apps"));
+  assert.equal(checked.current, false);
 });
 
 test("a project behind a plugin that is the newest release is behind and not current", async t => {
@@ -134,7 +143,7 @@ test("with no network at all, the check refuses and names what it couldn't reach
 });
 
 test("the plugin's state holds why GitHub's answer couldn't be used", async t => {
-  const why = async (answer, wait) => (await pluginState({ running: "1.2.3", listed: undefined, address: await serve(t, () => answer), wait })).problem.split("newest: ")[1];
+  const why = async (answer, wait) => (await pluginState({ running: "1.2.3", listed: null, address: await serve(t, () => answer), wait })).problem.split("newest: ")[1];
   assert.equal(await why([404, "404: Not Found"]), "GitHub answered HTTP 404.");
   assert.equal(await why([200, "<html>"]), "GitHub's answer names no version.");
   assert.equal(await why([200, { version: "9.9.9; rm" }]), "GitHub's answer names no version.");
@@ -142,7 +151,7 @@ test("the plugin's state holds why GitHub's answer couldn't be used", async t =>
 });
 
 test("versions compare by number, and a plugin newer than main is not behind", async t => {
-  const behind = async (running, newest) => (await pluginState({ running, listed: undefined, address: await release(t, newest) })).behind;
+  const behind = async (running, newest) => (await pluginState({ running, listed: null, address: await release(t, newest) })).behind;
   assert.equal(await behind("0.99.0", "0.100.0"), true);
   assert.equal(await behind("0.100.0", "0.99.9"), false);
 });
