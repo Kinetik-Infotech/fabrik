@@ -192,7 +192,7 @@ function drawMonth() {
   $("hc-month").textContent = eventMonth(month.first_day);
   $("hc-event").hidden = true;
   $("hc-events").innerHTML = monthHtml(month, days, month.date) + dayHtml(month, month.date, days[month.date] || []) +
-    [month.truncated ? "Only " + month.truncated + " are shown." : ""].concat(month.problems || []).filter(Boolean).map(function (p) { return '<p class="fk-sub">' + esc(p) + "</p>"; }).join("");
+    (month.truncated ? '<p class="fk-sub">' + esc("Only " + month.truncated + " are shown.") + "</p>" : "") + eventNotes(month);
 }
 function loadMonth(date) {
   var mine = ++monthTurn, args = { view: "month" };

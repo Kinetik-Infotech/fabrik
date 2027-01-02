@@ -389,6 +389,11 @@ function monthHtml(s, days, picked) {
         }).join("") + (held.length > 2 ? "<small>+" + (held.length - 2) + "</small>" : "") + "</button>";
     }).join("") + empty(end) + "</div></div>";
 }
+function eventNotes(s) {
+  var i = s.imported || {};
+  return [i.added ? counted(i.added, "event") + " imported into " + i.into : "", i.problem].concat(i.problems || [], s.problems || []).filter(Boolean)
+    .map(function (p) { return '<p class="fk-sub">' + esc(p) + "</p>"; }).join("");
+}
 function dayHtml(s, d, held) {
   return '<div><h3 class="fk-day' + (d === s.today ? " today" : "") + '">' + esc(eventDay(d)) + "</h3>" +
     (held.length ? held.map(function (i) { return eventRow(s, i); }).join("") : '<p class="fk-empty">No events</p>') + "</div>";

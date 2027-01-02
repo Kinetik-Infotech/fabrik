@@ -10,7 +10,7 @@ fabrik stores your calendar. Ask Claude what's on today, when you're free this w
 
 You have a calendar of your own, named My calendar, which only you can read. A shared calendar belongs to a scope. You read it when you read that scope, and you change its events when you may edit in that scope.
 
-The first time you ask about your calendar, fabrik imports the calendars you copied through a connector, such as Google Calendar, into My calendar. Claude tells you how many events came in. After that, fabrik's calendar is the one Claude reads.
+The first time you ask about your calendar, fabrik imports the calendars you copied through a connector, such as Google Calendar, into My calendar. Opening the Dashboard or the calendar card does the same. Claude, or the card, tells you how many events came in. After that, fabrik's calendar is the one Claude reads.
 
 To make a shared calendar, ask Claude, such as "Make a shared calendar called Shop rota in the Team scope". Claude shows it first and makes it once you approve.
 

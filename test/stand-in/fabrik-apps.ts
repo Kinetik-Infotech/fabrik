@@ -3062,22 +3062,27 @@ try {
   const dashMade = await Promise.all([
     tool(ownerToken, "event_create", { summary: "Stocktake", start: thisDay, end: thisDay, all_day: true }),
     tool(ownerToken, "event_create", { summary: "Harbour fair", start: `${nextMonth}-14`, end: `${nextMonth}-15`, all_day: true, location: "Quay Street" }),
+    tool(ownerToken, "event_create", { summary: "Tokyo call", start: `${nextMonth}-10T07:00`, end: `${nextMonth}-10T07:30`, tzid: "Asia/Tokyo" }),
     tool(ownerToken, "event_create", { summary: "Late bake", start: `${nextMonth}-20T22:00`, end: `${nextMonth}-21T00:00`, tzid: "Europe/London" })]);
+  await sql`delete from fabrik.calendar_event where summary = 'Next month'`;
+  await sql`update fabrik.calendar set copies_imported_at = null where calendar_id = ${ownCalendar}`;
   const dash = await openCard(ownerToken, "show_home", {});
   await until(() => within(dash, "#hc-events").includes("Stocktake"), "the dashboard's events", dash);
-  const dashToday = { marked: dash.doc.querySelector('.fk-date[aria-current="date"]')?.dataset.day, listed: [...dash.doc.querySelectorAll("#hc-events .fk-ev b")].map((b: any) => b.textContent) };
+  const dashToday = { marked: dash.doc.querySelector('.fk-date[aria-current="date"]')?.dataset.day, listed: [...dash.doc.querySelectorAll("#hc-events .fk-ev b")].map((b: any) => b.textContent), said: [...dash.doc.querySelectorAll("#hc-events .fk-sub")].map((p: any) => p.textContent) };
   dash.press(dash.doc.querySelector('#hc-nav [data-go="1"]'));
   await until(() => dash.doc.querySelector(`[data-day="${nextMonth}-15"]`) !== null, "the dashboard's next month", dash);
   const holds = (day: string, title: string) => (dash.doc.querySelector(`[data-day="${nextMonth}-${day}"]`)?.textContent ?? "").includes(title);
-  const dashNext = { fair: ["13", "14", "15", "16"].map((d) => holds(d, "Harbour fair")), bake: ["20", "21"].map((d) => holds(d, "Late bake")) };
+  const dashNext = { fair: ["13", "14", "15", "16"].map((d) => holds(d, "Harbour fair")), bake: ["20", "21"].map((d) => holds(d, "Late bake")), tokyo: ["09", "10"].map((d) => holds(d, "Tokyo call")) };
+  dash.press(dash.doc.querySelector(`[data-day="${nextMonth}-09"]`));
+  const dashTokyo = within(dash, "#hc-events .fk-ev");
   dash.press(dash.doc.querySelector(`[data-day="${nextMonth}-15"]`));
   dash.press([...dash.doc.querySelectorAll("#hc-events .fk-ev")].find((b: any) => b.textContent.includes("Harbour fair")));
   const dashOpened = within(dash, "#hc-event");
   dash.press(dash.doc.querySelector('[data-act="calendar"]'));
   await until(() => dash.asked.length > 0, "the Calendar button's request", dash);
-  check("the Dashboard draws this month as a calendar with today marked and its events listed; Later draws the next month, an event shows on each day it lasts and not on a day it ends at midnight, a pressed event shows its details, and Calendar asks for the calendar card",
-    dashMade.every(ok) && dashToday.marked === thisDay && dashToday.listed.includes("Stocktake") && JSON.stringify(dashNext) === JSON.stringify({ fair: [false, true, true, false], bake: [true, false] })
-      && dashOpened.includes("Harbour fair") && dashOpened.includes("Quay Street") && dash.asked[0] === "Show my calendar.", { dashMade, dashToday, dashNext, dashOpened, asked: dash.asked });
+  check("the Dashboard draws this month as a calendar with today marked and its events listed; Later draws the next month, an event shows on each day it lasts and not on a day it ends at midnight, one in another zone shows on its day in My calendar's zone, the first read says how many events it imported, a pressed event shows its details, and Calendar asks for the calendar card",
+    dashMade.every(ok) && dashToday.marked === thisDay && dashToday.listed.includes("Stocktake") && JSON.stringify(dashNext) === JSON.stringify({ fair: [false, true, true, false], bake: [true, false], tokyo: [true, false] }) && /2[23]:00–2[23]:30/.test(dashTokyo) && dashToday.said.includes("1 event imported into My calendar")
+      && dashOpened.includes("Harbour fair") && dashOpened.includes("Quay Street") && dash.asked[0] === "Show my calendar.", { dashMade, dashToday, dashNext, dashTokyo, dashOpened, asked: dash.asked });
   await dash.close();
   const nzZone = await tool(secondToken, "calendar_save", { calendar: "My calendar", tzid: "Pacific/Auckland" });
   const nzMade = await Promise.all([["Harbour tasting", "2026-12-15T14:00"], ["Flour order", "2026-12-14T15:00"]].map(([summary, start]) =>

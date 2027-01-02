@@ -39,10 +39,9 @@ var state = null, view = "week", date = null, opened = null, turn = 0, PASS = ""
 var PLAIN = /^[A-Za-z0-9@._:+-]{1,200}$/, WHEN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$/;
 
 function calendarOf(e) { return (state.calendars || []).filter(function (c) { return c.calendar_id === e.calendar_id; })[0] || {}; }
-function problemsHtml() { return state.problems && state.problems.length ? '<p class="fk-sub">' + esc(state.problems.join(" ")) + "</p>" : ""; }
 function drawMonth() {
   var days = monthDays(state);
-  $("cc-days").innerHTML = monthHtml(state, days, date) + dayHtml(state, date, days[date] || []) + problemsHtml();
+  $("cc-days").innerHTML = monthHtml(state, days, date) + dayHtml(state, date, days[date] || []) + eventNotes(state);
 }
 function drawDays() {
   var days = {}, order = [];
@@ -53,7 +52,7 @@ function drawDays() {
     days[d].push(i);
   });
   order.sort();
-  $("cc-days").innerHTML = (order.length ? order.map(function (d) { return dayHtml(state, d, days[d]); }).join("") : '<p class="fk-empty">No events</p>') + problemsHtml();
+  $("cc-days").innerHTML = (order.length ? order.map(function (d) { return dayHtml(state, d, days[d]); }).join("") : '<p class="fk-empty">No events</p>') + eventNotes(state);
 }
 function pick(d) {
   date = d;

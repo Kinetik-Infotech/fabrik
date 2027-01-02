@@ -3,7 +3,7 @@ import { answer, call, type Ctx, refused, type Result, scopeOf, type Tool, tool 
 import { issuePass, passHolds } from "./connections.ts";
 import { appTool, cardUri, doneBox, withCardData } from "./cards.ts";
 import { objectPath } from "./ported.ts";
-import { addDays, dateIn, importFromIcal, importFromRow, type ImportEvent, isoLocal, midnightIn, occurrencesBetween, type StoredCalendar, type StoredEvent, wallClock, wholeSeries } from "../_shared/ical/calendar.ts";
+import { addDays, dateIn, importFromIcal, importFromRow, type ImportEvent, isoLocal, midnightIn, type Occurrence, occurrencesBetween, type StoredCalendar, type StoredEvent, wallClock, wholeSeries } from "../_shared/ical/calendar.ts";
 import { eventIdOf } from "../_shared/ical/coming.ts";
 import { normaliseInstant } from "../_shared/ical/instant.ts";
 import { ruleProblem } from "../_shared/ical/recurrence.ts";
@@ -441,6 +441,11 @@ const CARD_ONLY = "Only the calendar card turns a feed on or off, and this one h
 const viewArg = z.enum(["day", "week", "month"]).optional().describe("A day, a week from Monday, or a month. A week when left out.");
 const dateArg = z.string().refine(realDate, { message: "A day, as YYYY-MM-DD" }).optional().describe("A day in the window, such as 2026-12-14. Today when left out.");
 
+export function inZone(events: Occurrence[], zone: string): Occurrence[] {
+  if (zone === "UTC") return events;
+  return events.map((e) => e.all_day || e.tzid === zone ? e : { ...e, start_local: wallClock(e.start, zone, false), end_local: wallClock(e.end, zone, false), tzid: zone });
+}
+
 async function cardState(ctx: Ctx, a: { view?: "day" | "week" | "month"; date?: string }): Promise<Result> {
   let cals: StoredCalendar[];
   try { cals = await calendars(ctx); } catch (err) { return refused((err as Error).message); }
@@ -448,7 +453,8 @@ async function cardState(ctx: Ctx, a: { view?: "day" | "week" | "month"; date?: 
   const w = windowOf(view, date);
   const got = await eventsIn(ctx, { from: w.from, to: w.to }, cals);
   if (got.isError) return got;
-  return answer({ ...got.structuredContent, view, date, today, first_day: w.from });
+  const seen = got.structuredContent as { events: Occurrence[] };
+  return answer({ ...seen, events: inZone(seen.events, ownZone(cals)), view, date, today, first_day: w.from });
 }
 
 const showCalendar = tool({
