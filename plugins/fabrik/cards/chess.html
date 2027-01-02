@@ -260,6 +260,7 @@
       <button type="button" id="cb-set-level" aria-haspopup="menu" aria-expanded="false" aria-controls="cb-levels"><span>Level</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L16 12L9 19"/></svg></button>
       <button type="button" id="cb-set-training" role="switch" aria-checked="false"><span>Training</span><i></i></button>
       <button type="button" id="cb-set-draft" role="switch" aria-checked="false"><span>Draft</span><i></i></button>
+      <button type="button" id="cb-set-coach" role="switch" aria-checked="false"><span>Coach</span><i></i></button>
       <button type="button" id="cb-set-score" role="switch" aria-checked="false"><span>Show score</span><i></i></button>
     </div>
     <div class="fk-acts" id="fk-acts"></div>
@@ -313,6 +314,7 @@
       <button type="button" id="cb-new-level" aria-haspopup="menu" aria-expanded="false" aria-controls="cb-new-levels"><span>Level</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9L12 16L19 9"/></svg></button>
       <button type="button" id="cb-new-training" role="switch" aria-checked="false"><span>Training</span><i></i></button>
       <button type="button" id="cb-new-draft" role="switch" aria-checked="false"><span>Draft</span><i></i></button>
+      <button type="button" id="cb-new-coach" role="switch" aria-checked="false"><span>Coach</span><i></i></button>
     </div>
     <div class="cb-levels" id="cb-new-levels" role="menu" aria-label="Level" hidden></div>
     <div class="cb-new-acts"><button type="button" class="fk-btn" id="cb-new-cancel">Cancel</button><button type="button" class="fk-btn main" id="cb-new-start" autofocus>Start</button></div>
@@ -333,7 +335,7 @@ function playMs(rating) { return rating < 1320 ? 300 : rating <= 2000 ? 600 : 10
 var BLUNDER_CP = 300, MISSED_CP = 200, GOOD_CP = 50;
 var MATE_CP = 100000;
 
-var PROGRESS = null, LEVELS = [], ADVISED = null, MODE = { training: false, draft: false };
+var PROGRESS = null, LEVELS = [], ADVISED = null, MODE = { training: false, draft: false }, COACH = false;
 var WON_CP = 500, ADVICE_MS = 5000, adviceAt = 0;
 var GAME = null, S = null, PASS = "", VERSION = 0, TAKE_BACKS = 0, board = null, busy = false, startLines = null, chosen = null, drag = null;
 var engine = null, engineReady = null, engineQueue = Promise.resolve(), listeners = [];
@@ -418,6 +420,7 @@ function levelOf(rating) {
 }
 function switched(id, on) { $(id).setAttribute("aria-checked", String(!!on)); }
 function isOn(id) { return $(id).getAttribute("aria-checked") === "true"; }
+function coachNow() { if (PROGRESS && !$("cb-set-coach").hasAttribute("aria-busy")) COACH = !!PROGRESS.coach; return COACH; }
 function levelPicked() { return PROGRESS ? PROGRESS.level : ""; }
 function mostMoves() { return Math.ceil(S.drill.least * 1.5); }
 function drawSettings() {
@@ -428,7 +431,7 @@ function drawSettings() {
   $("cb-set").hidden = lesson;
   $("cb-set-level").hidden = !LEVELS.length;
   $("cb-set-level").querySelector("small").textContent = LEVELS.length ? levelPicked() : "";
-  switched("cb-set-training", S.training); switched("cb-set-draft", S.training && S.draft); switched("cb-set-score", SHOW_SCORE);
+  switched("cb-set-training", S.training); switched("cb-set-draft", S.training && S.draft); switched("cb-set-coach", coachNow()); switched("cb-set-score", SHOW_SCORE);
 }
 function drawLevels(menu, mine, about) {
   menu.innerHTML = (about ? "<p>" + esc(about) + "</p>" : "") + [{ name: "Automatic", rating: PROGRESS ? PROGRESS.rating : "", title: "Your rating, which rises as you win" }].concat(LEVELS).map(function (l, i) {
@@ -460,6 +463,18 @@ $("cb-set-training").addEventListener("click", function () { openMenu(false); ne
 $("cb-set-draft").addEventListener("click", function () {
   if (S.training && !over()) { draftMode(this); return; }
   openMenu(false); newGame(this, { training: true, draft: !(S.training && S.draft) });
+});
+$("cb-set-coach").addEventListener("click", function () {
+  var b = this, on = !coachNow();
+  if (b.hasAttribute("aria-busy")) return;
+  COACH = on; switched(b.id, on);
+  b.setAttribute("aria-busy", "true");
+  tell(on ? "Turning Coach on…" : "Turning Coach off…", false, true);
+  read("card_chess_coach", { on: on, pass: PASS }).then(function (r) {
+    PROGRESS = r.progress;
+    tell(on ? "Coach is on." : "Coach is off.");
+    notify("Coach", true, on ? "Coach is on: react to each move the person makes, as coaching and act say." : "Coach is off: say the moves without praise or criticism, except in a training game.");
+  }, function (e) { COACH = !on; tell(String(e && e.message || e), true); }).then(function () { b.removeAttribute("aria-busy"); drawSettings(); });
 });
 $("cb-set-score").addEventListener("click", function () { keepShowScore(!SHOW_SCORE); buttons(); draw(); });
 $("cb-levels").addEventListener("click", function (e) {
@@ -626,11 +641,13 @@ function saveMove(args, ply, uci, movedAt) {
   return go();
 }
 function keepMove(ply, uci, movedAt) { return saveMove({ move: { ply: ply, uci: uci } }, ply, uci, movedAt).then(moveSaved(ply)); }
+function withStart(ply, args) { if (ply === 1 && startLines) args.start_lines = startLines; return args; }
 function scoreAndSave(ply, uci, colour, isPerson) {
   return analyse(board.fen()).then(function (after) {
     var args = { kept: true }, before = linesBefore(ply);
     var mark = isPerson && S.kind === "game" && !(playedOut() && cpFor(after.score, colour) >= WON_CP) ? markOf(before, uci, after.score, colour) : null;
     args.move = entry(ply, uci, after, mark);
+    if (isPerson && S.kind === "game") withStart(ply, args);
     if (S.kind === "lesson" && isPerson) args.answer = { judged: judged(before, uci, after.score, colour) };
     var ended = !over();
     return saveMove(args, ply, uci).then(moveSaved(ply)).then(function () { if (ended && over()) shareBoard(); });
@@ -895,7 +912,7 @@ function gradeDraft(d) {
     if (d.silent) return;
     d.kept = true;
     reported("a draft", true, draftSaid(d) + " " + told(), { game_id: GAME });
-    return keepDraft({ draft: Object.assign({ ply: d.ply, uci: d.uci }, d.graded) }).then(function (r) { if (DRAFT === d && r && r.draft) d.id = r.draft.id; });
+    return keepDraft(withStart(d.ply, { draft: Object.assign({ ply: d.ply, uci: d.uci }, d.graded) })).then(function (r) { if (DRAFT === d && r && r.draft) d.id = r.draft.id; });
   }).catch(function (e) { if (DRAFT === d) tell(String(e && e.message || e), true); });
 }
 function dropDraft() {
@@ -919,7 +936,7 @@ function confirmDraft() {
     S.moves.push({ ply: d.ply, uci: d.uci, san: d.san, by: "person", fen_after: board.fen(), unsaved: true });
     draw();
     $("cb-state").textContent = "Claude is looking at your move…";
-    return (d.graded ? saveMove({ move: entry(d.ply, d.uci, d.after, d.graded.mark) }, d.ply, d.uci, movedAt).then(moveSaved(d.ply)) : keepMove(d.ply, d.uci, movedAt)).then(function () { return true; });
+    return (d.graded ? saveMove(withStart(d.ply, { move: entry(d.ply, d.uci, d.after, d.graded.mark) }), d.ply, d.uci, movedAt).then(moveSaved(d.ply)) : keepMove(d.ply, d.uci, movedAt)).then(function () { return true; });
   }).then(function (played) { if (played) shareBoard(); busy = false; draw(); return advance(); }, function () {
     return resync().catch(function () {}).then(function () { busy = false; draw(); return advance(); });
   });
@@ -1677,12 +1694,12 @@ function newGame(b, asked) {
 var NEW_LEVEL = null;
 function askNew(b, asked) {
   if (switching || SETUP) return;
-  var box = $("cb-new"), want = asked || MODE;
+  var box = $("cb-new"), want = asked || MODE, coached = coachNow();
   NEW_LEVEL = PROGRESS && LEVELS.length ? PROGRESS.level : null;
   closeLevels();
   $("cb-new-level").hidden = !NEW_LEVEL;
   $("cb-new-level").querySelector("small").textContent = NEW_LEVEL || "";
-  switched("cb-new-training", want.training); switched("cb-new-draft", want.draft);
+  switched("cb-new-training", want.training); switched("cb-new-draft", want.draft); switched("cb-new-coach", coached);
   box.onclose = function () { $("cb-burger").focus(); };
   box.showModal();
   return new Promise(function (done) {
@@ -1694,7 +1711,7 @@ function askNew(b, asked) {
     $("cb-new-start").onclick = function () {
       box.close();
       done(switchGame(b, "card_chess_new", function () {
-        return leaving(Object.assign({ training: isOn("cb-new-training"), draft: isOn("cb-new-draft") }, NEW_LEVEL ? { level: NEW_LEVEL } : {}));
+        return leaving(Object.assign({ training: isOn("cb-new-training"), draft: isOn("cb-new-draft") }, isOn("cb-new-coach") === coached ? {} : { coach: !coached }, NEW_LEVEL ? { level: NEW_LEVEL } : {}));
       }, function () { return (S.training ? "A training game" : "A new game") + ". You play " + S.person_colour + "."; }));
     };
   });
@@ -1710,6 +1727,7 @@ $("cb-new-levels").addEventListener("click", function (e) {
 $("cb-new").addEventListener("pointerdown", function (e) { if (!e.target.closest("#cb-new-levels, #cb-new-level")) closeLevels(); });
 $("cb-new-training").addEventListener("click", function () { switched(this.id, !isOn(this.id)); if (!isOn(this.id)) switched("cb-new-draft", false); });
 $("cb-new-draft").addEventListener("click", function () { switched(this.id, !isOn(this.id)); if (isOn(this.id)) switched("cb-new-training", true); });
+$("cb-new-coach").addEventListener("click", function () { switched(this.id, !isOn(this.id)); });
 function startLesson(b, args) {
   return switchGame(b, "card_chess_lesson", function () { return leaving(args); }, function () { return ""; });
 }
@@ -1847,7 +1865,8 @@ function buttons() {
 function openMenu(on) { closeLevels(); $("cb-menu").hidden = !on; $("cb-burger").setAttribute("aria-expanded", String(on)); }
 $("cb-burger").addEventListener("click", function () {
   openMenu($("cb-menu").hidden);
-  if (S && !PROGRESS && !$("cb-menu").hidden) read("card_chess_progress", { pass: PASS }).then(function (r) { PROGRESS = r.progress; drawSettings(); }, function () {});
+  var was = PROGRESS;
+  if (S && !$("cb-menu").hidden) read("card_chess_progress", { pass: PASS }).then(function (r) { if (PROGRESS === was) { PROGRESS = r.progress; drawSettings(); } }, function () {});
 });
 $("fk-acts").addEventListener("click", function (e) { if (e.target.closest("button")) openMenu(false); });
 document.addEventListener("pointerdown", function (e) { if (e.target.closest && !e.target.closest("#cb-menu, #cb-burger")) openMenu(false); });

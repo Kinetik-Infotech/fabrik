@@ -298,3 +298,7 @@ In draft mode each move the person makes in a training game is a draft. It shows
 ## 15. Looking ahead
 
 `chess_move` with `what_if` looks ahead from a position, and plays nothing. It answers "what if I play this?" and "why was that a mistake?". The agent looks only when the person asks, with one exception: a serious mistake that waits in a training game, as section 14 says. Before the first look, it reads `references/looking-ahead.md`.
+
+## 16. Coach mode
+
+With coach mode on, Claude praises or criticises each move the person makes, in every game and lesson. When they ask to be coached, or to stop, the agent calls `chess_progress` with `coach` true or false. They can also turn on Coach in the card's menu. It stays as they set it. Before it coaches the first move, the agent reads `references/coaching.md`, which says what `coaching` gives and how to say it.

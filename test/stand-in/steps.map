@@ -13,7 +13,7 @@ test/stand-in/upgrade-base.sh                       upgrades
 test/stand-in/bases.map                             upgrades
 test/stand-in/bases/*                               upgrades
 test/stand-in/release.mjs                           versions
-test/stand-in/chess-kit.ts                          chess-lessons chess-ahead
+test/stand-in/chess-kit.ts                          chess-lessons chess-ahead chess-coach
 scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
 setup/functions/_shared/vendor/chess*               versions chess
 setup/functions/_shared/vendor/stockfish*           versions chess
@@ -35,11 +35,12 @@ setup/functions/FUNCTIONS.sha256*                   versions
 setup/functions/fabrik-apps/annotations.ts          by-name versions else fabrik-apps
 setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker
 setup/functions/fabrik-apps/chess-ahead.ts          versions chess-ahead
+setup/functions/fabrik-apps/chess-coach.ts          versions chess-coach
 setup/functions/fabrik-apps/chess-lessons.ts        versions chess-lessons
 setup/functions/fabrik-apps/chess-endings.ts        versions chess-lessons
 setup/functions/fabrik-apps/chess-positions.ts      versions chess-lessons
 setup/functions/fabrik-apps/chess-puzzles.ts        versions chess-lessons
-setup/functions/fabrik-apps/chess*                  versions chess chess-lessons chess-ahead
+setup/functions/fabrik-apps/chess*                  versions chess chess-lessons chess-ahead chess-coach
 setup/functions/fabrik-apps/poker*                  versions poker
 setup/functions/fabrik-apps/social*                 versions send-later
 setup/functions/fabrik-apps/send-later*             versions send-later
