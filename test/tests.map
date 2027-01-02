@@ -1,10 +1,21 @@
+setup/setup.sql                                    only plugins/fabrik/__tests__/skills.test.mjs
+setup/build.mjs                                    only plugins/fabrik/__tests__/function-files.test.mjs plugins/fabrik/__tests__/sign-in-page.test.mjs plugins/fabrik/__tests__/skills.test.mjs plugins/fabrik/__tests__/update.test.mjs
+setup/content/*                                    only plugins/fabrik/__tests__/update.test.mjs
+setup/functions/FUNCTIONS.sha256*                  only plugins/fabrik/__tests__/update.test.mjs
+setup/functions/fabrik-apps/card.ts                only plugins/fabrik/__tests__/update.test.mjs
+setup/functions/fabrik-apps/content-serial.ts      only plugins/fabrik/__tests__/update.test.mjs
+setup/functions/fabrik-apps/guides.ts              only plugins/fabrik/__tests__/skills.test.mjs
+setup/functions/fabrik-apps/skills.ts              only plugins/fabrik/__tests__/skills.test.mjs
+test/stand-in/run.sh                               only scripts/__tests__/stand-in-runner.test.mjs
+test/stand-in/steps.map                            only scripts/__tests__/changed-only.test.mjs
+test/tests.map                                     only scripts/__tests__/covers.test.mjs
 *wrangler.toml                         scripts/__tests__/cloudflare-account.test.mjs
 README.md                              scripts/__tests__/cloudflare-account.test.mjs
 .gitattributes                         scripts/__tests__/windows-checkout.test.mjs
 setup/upgrades/*                       plugins/fabrik/__tests__/update.test.mjs
 setup/file-search-upgrades/*           plugins/fabrik/__tests__/update.test.mjs
-setup/functions/FUNCTIONS.sha256.sig   plugins/fabrik/__tests__/update.test.mjs
-setup/skills/*                         plugins/fabrik/__tests__/skills.test.mjs plugins/fabrik/__tests__/mtd.test.mjs
+setup/skills/mtd/*                     plugins/fabrik/__tests__/skills.test.mjs plugins/fabrik/__tests__/mtd.test.mjs
+setup/skills/*                         plugins/fabrik/__tests__/skills.test.mjs
 plugins/fabrik/skills/print/*          plugins/fabrik/__tests__/standalone.test.mjs plugins/fabrik/__tests__/brand.test.mjs
 plugins/fabrik/skills/code/*           plugins/fabrik/__tests__/standalone.test.mjs
 plugins/fabrik/skills/check/samples/*  plugins/fabrik/__tests__/standalone.test.mjs
@@ -19,6 +30,7 @@ plugins/humanizer/skills/*             plugins/humanizer/__tests__/humanizer.tes
 plugins/cloudflare/skills/*            plugins/cloudflare/mcp/lib/security.test.mjs
 plugins/whatsapp/skills/*              none
 docs/guides/*                          plugins/fabrik/__tests__/skills.test.mjs scripts/__tests__/guide-match.test.mjs
+setup/functions/*                      plugins/fabrik/__tests__/function-files.test.mjs
 setup/sign-in/*                        plugins/fabrik/__tests__/sign-in-page.test.mjs
 plugins/fabrik/*                       none
 plugins/animator/*                     none

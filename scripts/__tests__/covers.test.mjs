@@ -112,3 +112,18 @@ test("every file of this repository is covered by a test file or a line of test/
   const idx = index(resolve(SCRIPTS, ".."));
   assert.deepEqual(covering(idx, [...idx.files]).uncovered, []);
 });
+
+test("a line of test/tests.map that says only decides alone, though other test files name or import the file", t => {
+  const { put, run } = repository(t, { "test/tests.map": "data/*  only tests/other.test.mjs\nlib/a.mjs  only none\ndocs/*  none\nscripts/*  none\ntest/*  none\n" });
+  put("data/table.csv", "a,b\n1,2\n");
+  put("lib/a.mjs", "export const a = 1; // changed\n");
+  assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
+});
+
+test("a changed test file, or a file it imports, runs that test file, not one that only names it", t => {
+  const { put, run } = repository(t, { "tests/names.test.mjs": 'import { test } from "node:test";\nconst other = "tests/other.test.mjs";\ntest("names", () => {});\n' });
+  put("tests/other.test.mjs", 'import { test } from "node:test";\nimport "../lib/c.mjs";\ntest("other, changed", () => {});\n');
+  assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
+  put("lib/c.mjs", "export const c = 1;\n");
+  assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
+});
