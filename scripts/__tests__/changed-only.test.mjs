@@ -110,7 +110,7 @@ const file = (folder, name, type) => `${folder}/${name}.${type}`;
 
 test("a change to chess runs the chess steps and the card's test, and no other feature's", () => {
   const code = picked(file("setup/functions/fabrik-apps", "chess", "ts"), text => `${text}\nexport const madeUp = 1;\n`);
-  assert.deepEqual(code.steps, ["versions", "chess", "chess-lessons", "chess-ahead"]);
+  assert.deepEqual(code.steps, ["versions", "chess", "chess-lessons", "chess-ahead", "chess-coach"]);
   const card = picked(file("plugins/fabrik/cards", "chess", "html"), text => `${text}\n`);
   assert.deepEqual(card.steps, ["versions", "chess"]);
   assert.deepEqual(card.tests(), [file("plugins/fabrik/__tests__", "chess-card", "test.mjs")]);

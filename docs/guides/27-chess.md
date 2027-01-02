@@ -2,7 +2,7 @@
 
 # Chess
 
-<!-- Also called: chess; play chess; chess lessons; what should I work on in chess; checkmate practice; chess coach; what if I play this; look ahead in chess; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
+<!-- Also called: chess; play chess; chess lessons; what should I work on in chess; checkmate practice; chess coach; coach me; coach mode; praise my moves; stop coaching me; what if I play this; look ahead in chess; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
 
 Claude plays chess with you on the chess card, and coaches you as you play. Claude uses a chess engine, set to your level, to find its moves and to score every position. Claude says each move, explains yours and sets you lessons.
 
@@ -27,6 +27,12 @@ In a game with a clock, Claude takes time over its moves too, up to about a minu
 Ask for a training game, such as "Let's play a training game", or turn on Training in the card's menu, at its top right. New game opens with Training set, and Start begins it. A training game has no clock, and it doesn't count towards your rating or your games won and lost.
 
 Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude looks ahead and tells you what it leads to, before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
+
+### Coach mode
+
+Turn on Coach in the card's menu, or tell Claude "coach me". Claude then reacts to each move you make, in every game and lesson. It praises a good move and says why, such as "Good move, that puts my queen under pressure". It says plainly when a move is a mistake, such as "That was silly. You missed a forced mate". Then it says its own move.
+
+A game that counts keeps its clock and your rating. Claude doesn't name a better move there unless you ask. Coach stays on for later games until you turn it off, or tell Claude to stop coaching you.
 
 ### Draft mode
 
@@ -110,7 +116,7 @@ Claude also tells you what to work on, and the card shows a button with a lesson
 
 Choose Review the game in the game card's menu to see small boards there. They cover the move where the game turned and each move the card marked.
 
-Choose New game in the menu to start another game. It first shows the level, Training and Draft, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
+Choose New game in the menu to start another game. It first shows the level, Training, Draft and Coach, set as in your last game. Press Start to begin. The new game keeps your colour and clock. After a training game, a game that counts has 15 minutes each.
 
 In a lesson, Back to my game in the menu opens the game you have in play, or a new one.
 

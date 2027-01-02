@@ -1091,7 +1091,9 @@ test("the real card keeps its settings, Dashboard and Help in a menu that opens 
 const settingsCard = (game, steps, progress = { level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784 }) => playedBy(`var heard = {}, reports = [], calls = []; window.card = { name: "chess", on: function (m, f) { heard[m] = f; }, ask: function () { return Promise.resolve(true); }, report: function (text) { reports.push(text); return Promise.resolve(true); },
     call: function (tool, args) { if (tool === "card_chess_engine") return new Promise(function () {});
       if (tool === "card_chess_poll") return Promise.resolve({ structuredContent: { count: ${game.moves.length}, version_number: 3, status: ${JSON.stringify(game.status)}, now: Date.now(), claude_turn: null, moves: ${JSON.stringify(game.moves)}.slice(args.since_ply) } });
+      if (tool === "card_chess_progress") return window.keptNow ? Promise.resolve({ structuredContent: { progress: window.keptNow } }) : new Promise(function () {});
       calls.push([tool, args]);
+      if (tool === "card_chess_coach") return window.coachFails ? Promise.reject(new Error("No answer came.")) : Promise.resolve({ structuredContent: { progress: { level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784, coach: args.on } } });
       if (tool === "card_chess_level") return Promise.resolve({ structuredContent: { progress: { level: args.level, rating: 784, plays_at: args.level, next_game_rating: 1400 } } });
       if (tool === "card_chess_draft") return Promise.resolve({ structuredContent: { version_number: 4, count: ${game.moves.length}, draft_mode: args.on, draft: null } });
       return new Promise(function () {}); } };`, `${shownOn}
@@ -1121,6 +1123,26 @@ test("Training and Draft in the real card's menu open New game filled in for a g
       when(function () { return /Draft mode is on/.test(text("fk-said")); }, function () { done({ at: at, box: box()[0], open: el("cb-menu").offsetHeight > 0, sent: [calls[0][0], calls[0][1].on] }); });`)]);
   assert.deepEqual(counts, { training: [true, "true", "false"], cancelled: [false, "false", 0], draft: [true, "true", "true"], sent: ["card_chess_new", true, true, "Automatic"] });
   assert.deepEqual(training, { at: "true", box: false, open: true, sent: ["card_chess_draft", true] });
+});
+
+test("Coach in the real card's menu turns on at once, shows the button busy, is kept, sends nothing to the chat and fills in New game; when it can't be saved it goes back", { skip: !BROWSER }, async () => {
+  const at = `function coach() { var b = el("cb-set-coach"); return [b.getAttribute("aria-checked"), b.getAttribute("aria-busy"), text("fk-said")]; } var asks = 0; window.card.ask = function () { asks++; return Promise.resolve(true); };`;
+  const [on, fails, toldElsewhere] = await Promise.all([settingsCard(inPlay(), `${at} var seen = {}; el("cb-burger").click(); seen.before = coach().slice(0, 2); el("cb-set-coach").click(); seen.pressed = coach(); el("cb-set-coach").click();
+      when(function () { return /Coach is on/.test(text("fk-said")); }, function () { setTimeout(function () { seen.after = coach(); seen.open = el("cb-menu").offsetHeight > 0; seen.calls = calls.slice(); seen.asks = asks; seen.told = reports.filter(function (r) { return /Coach is on/.test(r); }).length;
+        el("cb-set-training").click(); seen.box = [el("cb-new").open, el("cb-new-coach").getAttribute("aria-checked")]; el("cb-new-coach").click(); el("cb-new-start").click();
+        when(function () { return calls.length > 1; }, function () { seen.sent = [calls[1][0], calls[1][1].coach]; done(seen); }); }, 50); });`),
+    settingsCard(inPlay(), `${at} window.coachFails = true; el("cb-burger").click(); el("cb-set-coach").click(); when(function () { return /No answer came/.test(text("fk-said")); }, function () { setTimeout(function () { done(coach()); }, 50); });`),
+    settingsCard(inPlay(), `${at} window.keptNow = { level: "Automatic", rating: 784, plays_at: "Casual", next_game_rating: 784, coach: true }; var first = coach()[0]; el("cb-burger").click(); when(function () { return coach()[0] === "true"; }, function () { done([first, calls.length]); });`)]);
+  assert.deepEqual(on, { before: ["false", null], pressed: ["true", "true", "Turning Coach on…"], after: ["true", null, "Coach is on."], open: true, calls: [["card_chess_coach", { on: true, pass: "p" }]], asks: 0, told: 1, box: [true, "true"], sent: ["card_chess_new", false] });
+  assert.deepEqual(fails, ["false", null, "No answer came."]);
+  assert.deepEqual(toldElsewhere, ["false", 0], "opening the menu shows a switch the person turned on by asking Claude");
+});
+
+test("the card sends the starting position's lines with the person's first move only", () => {
+  const code = /\nfunction withStart\([^\n]*\n/.exec(readFileSync(CHESS_HTML, "utf8"))[0], lines = [{ uci: ["e2e4"], score_cp: 30 }];
+  const made = (startLines) => vm.runInNewContext(`${code}[withStart(1, {}), withStart(3, {})]`, { startLines });
+  assert.deepEqual(plain(made(lines)), [{ start_lines: lines }, {}]);
+  assert.deepEqual(plain(made(null)), [{}, {}]);
 });
 
 test("the real card gives the score as one number above its bar, from the person's side, and stops at 10 so a forced mate is never told", { skip: !BROWSER }, async () => {
@@ -1213,7 +1235,7 @@ test("Lessons in the real card's menu lists the recommended ones with their reas
     when(function () { return calls.length; }, function () {
       var seen = { open: el("cb-lessons").open, list: el("cb-list").innerText.split("\\n").filter(Boolean), passed: [].slice.call(document.querySelectorAll('#cb-list [aria-label="Passed"]')).map(function (x) { return x.parentNode.dataset.lesson; }) };
       document.querySelector('[data-lesson="rook-and-king"]').click(); seen.busy = [el("cb-lessons").open, text("cb-state")];
-      when(function () { return text("cb-title") === "Rook and king"; }, function () { seen.title = text("cb-title"); seen.sent = [calls[1][0], calls[1][1].lesson, calls[1][1].game_id, calls[1][1].shown_at === shown]; seen.asks = asks; done(seen); });
+      when(function () { return text("cb-title") === "Rook and king"; }, function () { seen.title = text("cb-title"); var made = calls.filter(function (c) { return c[0] !== "card_chess_progress"; }); seen.sent = [made[0][0], made[0][1].lesson, made[0][1].game_id, made[0][1].shown_at === shown]; seen.asks = asks; done(seen); });
     });`, { progress, answers: { card_chess_progress: { progress }, card_chess_lesson: { game_id: "g2", version_number: 1, game: rookLesson(), now: 0, progress } } });
   assert.deepEqual(ran, { open: true, list: ["Recommended", "Rook and king", "2 of 3", "You took 30 moves to mate.", "Due", "Queen and king", "Checkmates", "Two rooks", "\u2713"], passed: ["two-rooks"],
     busy: [false, "Setting up the board…"], title: "Rook and king", sent: ["card_chess_lesson", "rook-and-king", "g1", true], asks: [] });
@@ -1302,9 +1324,9 @@ test("when a lesson ends the card tells Claude how it went, and doesn't ask for 
 test("in a lesson a move that stays far ahead isn't marked when the engine loses sight of the mate, and one that throws the win away is", async () => {
   const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const marked = async (drill, after) => {
-    const saves = [], sandbox = { S: { ...rookLesson({ moves: [{ ply: 1, uci: "b6f6" }] }), drill }, WON_CP: 500, BLUNDER_CP: 300, MISSED_CP: 200, MATE_CP: 100000, GAME: "g1", MARKS: {}, board: { fen: () => "x" }, over: () => false, draw() {}, drawBoard() {}, pause: () => Promise.resolve(),
+    const saves = [], sandbox = { startLines: null, S: { ...rookLesson({ moves: [{ ply: 1, uci: "b6f6" }] }), drill }, WON_CP: 500, BLUNDER_CP: 300, MISSED_CP: 200, MATE_CP: 100000, GAME: "g1", MARKS: {}, board: { fen: () => "x" }, over: () => false, draw() {}, drawBoard() {}, pause: () => Promise.resolve(),
       linesBefore: () => [{ uci: ["b5c4"], mate: 12 }], analyse: () => Promise.resolve({ score: after, lines: [{ uci: ["e2e3"], ...after }] }), save: (args) => { saves.push(args); return Promise.resolve({ count: 1, version_number: 2 }); }, moveSaved: () => () => {} };
-    vm.runInNewContext(`${take("markOf")}${take("cpFor")}${take("entry")}${take("saveMove")}${take("scoreAndSave")}${/\nfunction playedOut[^\n]*\n/.exec(html)[0]}\nthis.run = scoreAndSave;`, sandbox);
+    vm.runInNewContext(`${take("markOf")}${take("cpFor")}${take("entry")}${take("saveMove")}${/\nfunction withStart[^\n]*\n/.exec(html)[0]}${take("scoreAndSave")}${/\nfunction playedOut[^\n]*\n/.exec(html)[0]}\nthis.run = scoreAndSave;`, sandbox);
     await sandbox.run(1, "b6f6", "w", true);
     return saves[0].move.mark ?? null;
   };
@@ -1315,9 +1337,9 @@ test("a lesson the engine's score ends is told to Claude as over, and the same p
   const html = readFileSync(CHESS_HTML, "utf8"), take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
   const ended = async (status) => {
     let shared = 0;
-    const sandbox = { S: { kind: "game", person_colour: "white", status: "playing", drill: { lesson: "queening", goal: "win" }, moves: [{ ply: 1, uci: "a7a8q" }] }, WON_CP: 500, board: { fen: () => "x" }, draw() {}, resync() {}, shareBoard() { shared++; },
+    const sandbox = { startLines: null, S: { kind: "game", person_colour: "white", status: "playing", drill: { lesson: "queening", goal: "win" }, moves: [{ ply: 1, uci: "a7a8q" }] }, WON_CP: 500, board: { fen: () => "x" }, draw() {}, resync() {}, shareBoard() { shared++; },
       over: () => sandbox.S.status !== "playing", playedOut: () => true, cpFor: () => 900, linesBefore: () => null, markOf: () => null, entry: () => ({}), analyse: () => Promise.resolve({ score: {}, lines: [] }), saveMove: () => Promise.resolve({ count: 1, status, last: {} }) };
-    vm.runInNewContext(`${take("scoreAndSave")}${take("moveSaved")}\nthis.run = scoreAndSave;`, sandbox);
+    vm.runInNewContext(`${/\nfunction withStart[^\n]*\n/.exec(html)[0]}${take("scoreAndSave")}${take("moveSaved")}\nthis.run = scoreAndSave;`, sandbox);
     await sandbox.run(1, "a7a8q", "w", true);
     return shared;
   };

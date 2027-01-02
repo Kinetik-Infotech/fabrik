@@ -155,7 +155,7 @@ test("build.mjs skills refuses a skill whose frontmatter sets allowed-tools, and
     writeFileSync(join(folder, "tooled", "SKILL.md"), "allowed-tools: Bash\n\nBody.\n");
     assert.throws(() => readSkills(folder), /tooled\/SKILL\.md .* has no frontmatter/);
   } finally { rmSync(folder, { recursive: true, force: true }); }
-  assert.equal(readSkills().length, 43);
+  assert.equal(readSkills().length, 44);
 });
 
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n/);
@@ -223,7 +223,7 @@ test("skills.ts and the connector's humanizer checks are what build.mjs skills m
   assert.equal(skillsSource(), skillsSource());
   assert.equal(read(CHECKS_FILE), checksSource());
   const served = readSkills();
-  assert.equal(served.length, 43);
+  assert.equal(served.length, 44);
   assert.deepEqual(served.map((f) => f.path), [...served.map((f) => f.path)].sort());
 });
 
