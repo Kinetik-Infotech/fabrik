@@ -1,98 +1,7 @@
-import postgres from "npm:postgres@3.4.9";
-import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "npm:jose@6.2.17";
 import { Chess } from "../../setup/functions/_shared/vendor/chess.js-1.4.0/chess.js";
 import { ENDINGS_TS, made, positionsOf, solved } from "../../plugins/fabrik/cards/make-endings.ts";
 import { ENDINGS } from "../../setup/functions/fabrik-apps/chess-endings.ts";
-import { answerEngine } from "../../setup/functions/_shared/engine-serve.ts";
-import { FILES as ENGINE_FILES } from "../../setup/functions/chess-engine/files.ts";
-
-const DB = Deno.env.get("STAND_IN_DB")!;
-const sql = postgres(DB, { max: 4, prepare: false, onnotice() {} });
-let failed = 0;
-function check(what: string, ok: boolean, seen: unknown) {
-  console.log(`${ok ? "ok" : "FAIL"} - ${what}${ok ? "" : `: ${JSON.stringify(seen).slice(0, 2500)}`}`);
-  if (!ok) failed++;
-}
-
-const { publicKey, privateKey } = await generateKeyPair("ES256");
-const jwk = { ...(await exportJWK(publicKey)), kid: "stand-in", alg: "ES256", use: "sig" };
-const tokenOf = (user: string) => new SignJWT({ role: "authenticated", aal: "aal1" })
-  .setProtectedHeader({ alg: "ES256", kid: "stand-in" }).setSubject(user).setIssuedAt().setExpirationTime("10m").sign(privateKey);
-const SERVICE_KEY = "stand-in-service-key";
-const api = Deno.serve({ port: 0, onListen() {} }, async (req) => {
-  if (new URL(req.url).pathname.startsWith("/functions/v1/chess-engine/")) return answerEngine(req, ENGINE_FILES, SERVICE_KEY);
-  let claims: { sub?: string; aal?: string };
-  try { claims = (await jwtVerify((req.headers.get("Authorization") ?? "").replace(/^Bearer /, ""), publicKey)).payload; }
-  catch { return Response.json({ code: "PGRST301", message: "JWT could not be verified" }, { status: 401 }); }
-  const path = new URL(req.url).pathname, fn = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(path)?.[1];
-  if (path === "/auth/v1/user") return Response.json({ id: claims.sub });
-  if (!fn) return Response.json({ message: "Not found" }, { status: 404 });
-  const body: Record<string, unknown> = await req.json().catch(() => ({})), keys = Object.keys(body);
-  const procs = await sql`select p.proargnames as names, array(select format_type(t, null) from unnest(p.proargtypes) t) as types
-    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'fabrik' and p.proname = ${fn}`;
-  const proc = procs.filter((p) => keys.every((k) => (p.names ?? []).includes(k)))[0];
-  if (!proc) return Response.json({ code: "PGRST202", message: `No fabrik.${fn} takes these arguments` }, { status: 404 });
-  const cast = (k: string, i: number) => {
-    const type = proc.types[proc.names.indexOf(k)] as string, value = `$${i + 1}::text::jsonb`;
-    return /^jsonb?$/.test(type) ? `${value}::${type}` : type.endsWith("[]") ? `array(select jsonb_array_elements_text(${value}))::${type}` : `(${value} #>> '{}')::${type}`;
-  };
-  try {
-    const [{ v }] = await sql.begin(async (tx) => {
-      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: claims.sub, role: "authenticated", aal: claims.aal })}, true)`;
-      await tx`set local role authenticated`;
-      return await tx.unsafe(`select fabrik.${fn}(${keys.map((k, i) => `${k} => ${cast(k, i)}`).join(", ")}) as v`, keys.map((k) => body[k] == null ? null : JSON.stringify(body[k])));
-    });
-    return Response.json(v);
-  } catch (err) {
-    const e = err as { code?: string; message: string; detail?: string; hint?: string };
-    return Response.json({ code: e.code, message: e.message, details: e.detail ?? null, hint: e.hint ?? null }, { status: 400 });
-  }
-});
-for (const [k, x] of Object.entries({ SUPABASE_URL: `http://127.0.0.1:${api.addr.port}`, SUPABASE_PUBLISHABLE_KEY: "publishable-key", SUPABASE_ANON_KEY: "publishable-key",
-  SUPABASE_JWKS: JSON.stringify({ keys: [jwk] }), SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, SUPABASE_FUNCTION_SLUG: "fabrik-apps", SUPABASE_DB_URL: DB })) Deno.env.set(k, x);
-
-let handler: ((req: Request) => Promise<Response>) | undefined;
-const serve = Deno.serve;
-(Deno as unknown as { serve: unknown }).serve = (h: typeof handler) => { handler = h; return { finished: Promise.resolve(), shutdown() {} }; };
-await import(new URL("../../setup/functions/fabrik-apps/index.ts", import.meta.url).href);
-(Deno as unknown as { serve: unknown }).serve = serve;
-
-// deno-lint-ignore no-explicit-any
-type Any = any;
-let rpcId = 1, pass = "", skipped = 0;
-const realNow = Date.now;
-Date.now = () => realNow() + skipped;
-
-async function setUp() {
-  const owner = crypto.randomUUID(), pat = crypto.randomUUID();
-  await sql`insert into auth.users(id, email) values (${owner}, 'owner@lessons.example'), (${pat}, 'pat@lessons.example')`;
-  const [first] = await sql`select actor_id from fabrik.actor where authority_class='administrator' and actor_kind='human' and enabled order by actor_id limit 1`;
-  const h = first ? first.actor_id : (await sql`select fabrik_private.provision_first_administrator(${owner}::uuid, 'Lessons owner') as h`)[0].h;
-  const [{ p }] = await sql`select fabrik_private.provision_actor(${h}::uuid, ${pat}::uuid, 'Pat Player', 'human', null, 'restricted', false) as p`;
-  await sql`select fabrik_private.add_scope('lessons_pat', 'Pat private', 'Stand-in private scope', true, ${p}::uuid, ${h}::uuid, 'Stand-in')`;
-  return await tokenOf(pat);
-}
-const token = await setUp();
-async function ask(method: string, params: Record<string, unknown>): Promise<Any> {
-  const res = await handler!(new Request("http://127.0.0.1/fabrik-apps", { method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "X-Forwarded-Host": "abcdefghijklmnopqrst.supabase.co", "X-Forwarded-Proto": "https", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params }) }));
-  const text = await res.text(), json = text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5)).join("") || text;
-  return JSON.parse(json)?.result ?? { isError: true, content: [{ text }] };
-}
-const call = (name: string, args: Record<string, unknown>) => ask("tools/call", { name, arguments: args });
-const v = (r: Any): Any => r.structuredContent, textOf = (r: Any): string => r.content?.map((c: { text: string }) => c.text).join(" ") ?? "";
-const card = async (name: string, args: Record<string, unknown>) => {
-  const r = await call("card_call", { card: "chess", name, arguments: { ...args, pass } });
-  if (v(r)?.pass) pass = v(r).pass;
-  return r;
-};
-
-async function rpc(fn: string, args: Record<string, unknown>): Promise<Any> {
-  const res = await fetch(`http://127.0.0.1:${api.addr.port}/rest/v1/rpc/${fn}`, { method: "POST", body: JSON.stringify(args), headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } });
-  if (!res.ok) throw new Error(await res.text());
-  return await res.json();
-}
+import { type Any, ask, call, card, check, close, kit, rpc, sql, textOf, v } from "./chess-kit.ts";
 
 const tables = solved();
 type Score = { score_cp?: number; mate?: number };
@@ -102,7 +11,7 @@ async function play(id: string, ply: number, uci: string, by: "person" | "claude
   if (by === "person") return card("card_chess_save", { game_id: id, move: { ply, uci, ...scored }, moved_ms_ago: 0 });
   let reply = await card("card_chess_reply", { game_id: id, ply, uci });
   const think = v(reply)?.count < ply ? v(reply)?.claude_turn?.think_ms ?? 0 : 0;
-  if (think) { skipped += think; reply = await card("card_chess_reply", { game_id: id, ply }); }
+  if (think) { kit.skipped += think; reply = await card("card_chess_reply", { game_id: id, ply }); }
   const saved = await card("card_chess_save", { game_id: id, move: { ply, uci, ...scored }, kept: true, moved_ms_ago: 0 });
   return v(reply)?.progress ? reply : saved;
 }
@@ -118,19 +27,20 @@ function after<T>(b: Any, uci: string, fn: () => T): T { b.move({ from: uci.slic
 const longest = (lesson: string, b: Any) => Math.max(...ucis(b).map((u) => after(b, u, () => leftTo(lesson, b) || 99)));
 const bestOf = (lesson: string, b: Any): string => ucis(b).map((u) => [u, after(b, u, () => b.isCheckmate() ? 0 : b.isGameOver() ? 999 : longest(lesson, b))] as const).sort((x, y) => x[1] - y[1])[0][0];
 const defence = (lesson: string, b: Any): string => ucis(b).map((u) => [u, after(b, u, () => leftTo(lesson, b) || -1)] as const).sort((x, y) => y[1] - x[1])[0][0];
-async function mate(data: Any, lesson: string, stray = 0): Promise<{ last: Any; moves: number }> {
+const placed = (b: Any): string => b.fen().split(" ")[0];
+async function mate(data: Any, lesson: string, pastMoves = 0): Promise<{ last: Any; moves: number }> {
   const b = new Chess(data.game.start_fen), id = data.game_id;
   let last: Any, moves = 0, ply = 1;
-  const waits = ["a1a2"];
+  const waits = ["a1a2"], seen = new Set<string>();
   while (!b.isGameOver()) {
-    const wander = moves < stray ? ucis(b).find((u) => after(b, u, () => !b.isGameOver() && longest(lesson, b) < 99 && longest(lesson, b) >= leftTo(lesson, b))) : undefined;
+    const wander = moves + leftTo(lesson, b) <= pastMoves ? ucis(b).find((u) => after(b, u, () => !b.isGameOver() && !seen.has(placed(b)) && !seen.has(after(b, defence(lesson, b), () => placed(b))) && longest(lesson, b) < 99 && longest(lesson, b) >= leftTo(lesson, b))) : undefined;
     const mine = wander ?? bestOf(lesson, b);
-    b.move({ from: mine.slice(0, 2), to: mine.slice(2, 4) }); moves++;
+    b.move({ from: mine.slice(0, 2), to: mine.slice(2, 4) }); seen.add(placed(b)); moves++;
     last = await play(id, ply++, mine, "person", b.isCheckmate() ? { score_cp: 100_000 } : { mate: longest(lesson, b) }, b.isGameOver() ? waits[0] : defence(lesson, b));
     if (last.isError) throw new Error(textOf(last));
     if (b.isGameOver()) break;
     const his = defence(lesson, b);
-    b.move({ from: his.slice(0, 2), to: his.slice(2, 4) });
+    b.move({ from: his.slice(0, 2), to: his.slice(2, 4) }); seen.add(placed(b));
     last = await play(id, ply++, his, "claude", { mate: leftTo(lesson, b) }, bestOf(lesson, b));
     if (last.isError) throw new Error(textOf(last));
   }
@@ -140,7 +50,7 @@ async function mate(data: Any, lesson: string, stray = 0): Promise<{ last: Any; 
 type Ply = [uci: string, score: number, mark?: "blunder" | "missed"];
 async function gameOf(plies: Ply[]): Promise<{ id: string; ended: Any }> {
   const shown = await call("show_chess", { new_game: true });
-  pass = shown._meta?.pass ?? pass;
+  kit.pass = shown._meta?.pass ?? kit.pass;
   const id = v(shown).game_id as string;
   for (const [i, [uci, score, mark]] of plies.entries()) {
     const r = await play(id, i + 1, uci, i % 2 ? "claude" : "person", { score_cp: score }, "a2a3", mark);
@@ -160,14 +70,14 @@ const STALEMATED: Ply[] = [
 const open = async (lesson: string) => {
   const r = await call("show_chess", { lesson }), data = r._meta?.card_data;
   if (!data) throw new Error(textOf(r));
-  pass = r._meta.pass;
+  kit.pass = r._meta.pass;
   return { id: data.game_id as string, game: data.game, text: textOf(r) };
 };
 const moved = (fen: string, uci: string) => { const b = new Chess(fen); b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); return b; };
 async function answered(id: string, ply: number, uci: string): Promise<Any> {
   let reply = await card("card_chess_reply", { game_id: id, ply, uci });
   const think = v(reply)?.count < ply ? v(reply)?.claude_turn?.think_ms ?? 0 : 0;
-  if (think) { skipped += think; reply = await card("card_chess_reply", { game_id: id, ply }); }
+  if (think) { kit.skipped += think; reply = await card("card_chess_reply", { game_id: id, ply }); }
   const made = v(reply)?.moves?.find((m: Any) => m.ply === ply);
   if (!made) throw new Error(`Claude played nothing at ply ${ply}: ${textOf(reply)}`);
   return made;
@@ -218,6 +128,8 @@ async function playedLessons() {
   SHOW("a puzzle", first.text);
   check("a puzzle opens with Claude's move on the board, and the agent is given the idea and never the answer",
     first.game.moves.length === 1 && first.game.moves[0].by === "claude" && first.game.drill.says === "Find the best moves" && /The idea: One piece attacks two/.test(first.text) && !first.text.includes(first.game.drill.line[1]), first.text);
+  const early = await call("chess_move", { game_id: first.id, what_if: [new Chess(first.game.moves[0].fen_after).moves()[0]] });
+  check("in a puzzle nothing is looked at until the answer is in", early.isError && /nothing is looked at until it is in/.test(textOf(early)), early);
   const wrong = v(await puzzle(first.game, first.id, true)), after1 = lessonIn(wrong.progress, "forks");
   const readEnd = v(await call("chess_wait", { game_id: first.id, after_ply: 1, seconds: 1 }));
   SHOW("a wrong move", { drill: wrong.drill, after1, readEnd });
@@ -356,7 +268,7 @@ try {
   }), a);
 
   const [kept] = await sql`select v.record_id, v.payload from fabrik.record_version v join fabrik.record r using (record_id) join fabrik.scope s using (scope_id)
-    where s.code = 'lessons_pat' and v.title = 'Chess progress' order by v.change_no desc limit 1`;
+    where s.code = 'chess_pat' and v.title = 'Chess progress' order by v.change_no desc limit 1`;
   const older = { ...kept.payload.properties, chess_progress: { ...kept.payload.properties.chess_progress, games: kept.payload.properties.chess_progress.games.map((g: Any) => ({ ...g, figures: undefined })) } };
   const change = await rpc("fabrik_change_record", { p_record: kept.record_id, p_reason: "Games saved before figures were kept", p_fields: { properties: older }, p_title: null, p_preview: true });
   await rpc("fabrik_save_version", { p_request: change.request, p_authorisation_id: change.authorisation_id ?? null });
@@ -428,7 +340,18 @@ try {
   check("a lesson won after a move was taken back ends, and doesn't count towards the three", helpedEnd.status === "checkmate" && helpedEnd.drill.outcome.why === "helped" && lessonIn(helpedEnd.progress, "queen-and-king").in_a_row === 0, helpedEnd);
   const repeated = v(await card("card_chess_lesson", { game_id: helpedStart.game_id, again: true }));
   check("Again sets up the same position", repeated.game.start_fen === helpedStart.game.start_fen && repeated.game_id !== helpedStart.game_id && !repeated.game.drill.outcome, repeated.game);
-  const slow = v((await mate(repeated, "queen-and-king", Math.ceil(repeated.game.drill.least * 0.5) + 2)).last);
+  const aheadStart = v(await card("card_chess_lesson", { game_id: repeated.game_id, again: true })), tried = new Chess(aheadStart.game.start_fen).moves()[0];
+  const unasked = JSON.parse(textOf(await call("chess_move", { game_id: aheadStart.game_id, what_if: [tried] })));
+  const agreeing = call("chess_move", { game_id: aheadStart.game_id, what_if: [tried], agreed: true });
+  let askedOfCard: Any;
+  for (let i = 0; i < 60 && !askedOfCard; i++) { askedOfCard = v(await card("card_chess_poll", { game_id: aheadStart.game_id, since_ply: 0 })).ahead; if (!askedOfCard) await new Promise((r) => setTimeout(r, 100)); }
+  const savedAhead = v(await card("card_chess_ahead", { game_id: aheadStart.game_id, id: askedOfCard.id, answers: [{ uci: [ucis(new Chess(askedOfCard.fen))[0]], mate: 9, lines: [] }] }));
+  const agreed = JSON.parse(textOf(await agreeing));
+  SHOW("looking ahead in a lesson", { unasked, agreed });
+  check("in a lesson Claude says a look ahead means the try won't count, looks once the person agrees, and it is kept as a hint",
+    unasked.looked === false && /won't count/.test(unasked.act) && agreed.looked === true && agreed.hint_recorded === true && same(savedAhead.hints, [0]) && agreed.ahead.answers[0].score === "mate in 9 for white", { unasked, agreed, savedAhead });
+  const slowly = v(await card("card_chess_lesson", { game_id: aheadStart.game_id, again: true }));
+  const slow = v((await mate(slowly, "queen-and-king", Math.ceil(slowly.game.drill.least * 1.5))).last);
   SHOW("slow", slow.drill);
   check("a lesson won in more than one and a half times the fewest moves isn't passed", slow.drill.outcome.why === "slow" && slow.drill.outcome.moves > Math.ceil(slow.drill.least * 1.5), slow.drill);
 
@@ -437,7 +360,7 @@ try {
   check("the agent sets up a lesson the person asks for, and is told its goal and its idea and never a move to play",
     asked._meta.card_data.game.drill.lesson === "two-rooks" && /The goal: Checkmate in \d+ moves or fewer/.test(textOf(asked)) && /Don't name a move to play/.test(textOf(asked)), textOf(asked));
   const mid = asked._meta.card_data, mb = new Chess(mid.game.start_fen), m1 = bestOf("two-rooks", mb);
-  pass = asked._meta.pass;
+  kit.pass = asked._meta.pass;
   mb.move({ from: m1.slice(0, 2), to: m1.slice(2, 4) });
   await play(mid.game_id, 1, m1, "person", { mate: 5 }, defence("two-rooks", mb));
   await play(mid.game_id, 2, defence("two-rooks", mb), "claude", { mate: 5 }, "a1a2");
@@ -468,7 +391,7 @@ try {
   check("a set that passes takes its recommendation off, whatever the tenth puzzle did, and a set that doesn't keeps it", same(kept10, [0, 1, 0]), kept10);
 
   const shownNew = await call("show_chess", { new_game: true }), drawnId = v(shownNew).game_id as string;
-  pass = shownNew._meta?.pass ?? pass;
+  kit.pass = shownNew._meta?.pass ?? kit.pass;
   for (const [i, [uci, score]] of STALEMATED.entries()) await play(drawnId, i + 1, uci, i % 2 ? "claude" : "person", { score_cp: score }, "a2a3");
   const bareSave = v(await card("card_chess_save", { game_id: drawnId, move: { ply: 19, uci: "c8e6" }, moved_ms_ago: 0 }));
   const scoredSave = await card("card_chess_save", { game_id: drawnId, move: { ply: 19, uci: "c8e6", score_cp: 0, lines: [], mark: "blunder" }, kept: true });
@@ -503,8 +426,6 @@ try {
   check("a lesson stopped after one move says one move", oneMove.endsWith("They made 1 move."), oneMove);
   check("a lesson that ends in stalemate isn't passed", outcomeOf({ status: "stalemate", result: "1/2-1/2", person_colour: "white", moves: [], side_lines: [], hints: [], drill: { lesson: "queen-and-king", position: "x", least: 5 } } as Any).why === "drawn", null);
 } finally {
-  Date.now = realNow;
-  await sql.end();
-  await api.shutdown();
+  await close();
 }
-if (failed) { console.log(`FAIL ${failed} chess lesson check(s)`); Deno.exit(1); }
+if (kit.failed) { console.log(`FAIL ${kit.failed} chess lesson check(s)`); Deno.exit(1); }
