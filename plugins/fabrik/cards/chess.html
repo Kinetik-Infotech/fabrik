@@ -985,6 +985,30 @@ function arrowsSvg(flip, arrows) {
     return '<g' + (x.cls ? ' class="' + x.cls + '"' : "") + '><line x1="' + a[0] + '" y1="' + a[1] + '" x2="' + base[0].toFixed(3) + '" y2="' + base[1].toFixed(3) + '"/><path d="M' + head.replace(/ /g, " L") + 'Z"/></g>';
   }).join("") + "</svg>";
 }
+var LOOKING = null, lookedId = null;
+function lookAhead(q) {
+  if (!q || q.id === lookedId) return;
+  lookedId = q.id;
+  var mine = LOOKING = { game: GAME, plies: S.moves.length, backs: TAKE_BACKS }, answers = [];
+  function still() { return LOOKING === mine && GAME === mine.game && S.moves.length === mine.plies && TAKE_BACKS === mine.backs; }
+  function answered(l) {
+    if (!still()) return;
+    var b = new Chess(q.fen);
+    moved(b, l.uci[0]);
+    return analyse(b.fen()).then(function (a) { answers.push(Object.assign({ uci: l.uci, lines: a.lines }, a.score)); });
+  }
+  draw();
+  return analyse(q.fen).then(function (root) {
+    return root.lines.reduce(function (before, l) { return before.then(function () { return answered(l); }); }, Promise.resolve());
+  }).then(function () {
+    if (!still()) return;
+    return read("card_chess_ahead", { game_id: mine.game, id: q.id, answers: answers, pass: PASS }).then(function (r) {
+      if (still()) { VERSION = Math.max(VERSION, r.version_number); S.hints = r.hints; }
+    });
+  }).catch(function (e) { if (still()) tell(String(e && e.message || e), true); }).then(function () {
+    if (LOOKING === mine) { LOOKING = null; draw(); }
+  });
+}
 function poll() {
   if (busy || SETUP || !GAME || document.visibilityState !== "visible") return;
   var asked = GAME, advice = over() && S.kind === "game" && !S.drill && Date.now() - adviceAt >= ADVICE_MS;
@@ -996,6 +1020,7 @@ function poll() {
     tookClock(r);
     if (r.recommended) { var was = JSON.stringify(advised()); ADVISED = r.recommended; if (was !== JSON.stringify(ADVISED)) buttons(); }
     draftSync(r);
+    if (r.count === S.moves.length && !rewound(r)) lookAhead(r.ahead);
     if (!rewound(r) && r.version_number === VERSION && r.count === S.moves.length) { if (pointAt(r.pointed)) drawBoard(); return; }
     busy = true;
     return Promise.resolve(r).then(function () {
@@ -1199,6 +1224,7 @@ var SHORT = { pieces: "a knight or bishop is still at home", castled: "you haven
 function toDo(o) { return o.missed.map(function (m) { return SHORT[m] || "you gave away " + (o.lost_cp / 100).toFixed(1) + " pawns"; }).join(", "); }
 function stateLine() {
   if (SETUP) return "Setting up the board…";
+  if (LOOKING && LOOKING.game === GAME && LOOKING.plies === S.moves.length) return "Looking ahead…";
   if (S.kind === "lesson") {
     var a = S.lesson && S.lesson.answer;
     if (!a) return busy ? "Claude is judging your move…" : "Your move: find the answer on the board.";

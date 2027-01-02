@@ -1,6 +1,6 @@
 ---
 name: chess
-description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers the person's level and their chess progress, Claude's notes on how the person plays, hints, taking a move back, resigning, training games with coaching and no clock, draft mode where each move is ranked and explained before it is played, the review after a game, what the person should work on, chess lessons and named openings. Covers the connector's chess tools and the chess card.
+description: Use for chess. Covers playing a game against Claude on the chess card, at the person's level, and moving by hand or by voice. Covers the person's level and their chess progress, Claude's notes on how the person plays, hints, looking ahead at what a move would lead to, taking a move back, resigning, training games with coaching and no clock, draft mode where each move is ranked and explained before it is played, the review after a game, what the person should work on, chess lessons and named openings. Covers the connector's chess tools and the chess card.
 ---
 
 # Chess
@@ -25,7 +25,9 @@ When the person says the board shows something else, the agent calls `chess_game
 
 Every judgement of a move comes from what the card saved: its score, its lines and its mark. Never judge a move from your own reading of the position. Put a saved line into words, such as "after Nf3 the knight attacks e5". Never give a line, a score or a best move that the tools did not give.
 
-The person may ask about a move that wasn't played, such as "what if I play bishop to c4?". The agent looks for it in the three best lines saved for that position. When one starts with it, the agent answers from that line and its score. When none does, it says it didn't look at that move closely, and gives the best line it did find, with its score. It never works out on its own what the move would lead to.
+The person may ask about a move that wasn't played, such as "what if I play bishop to c4?". The agent looks ahead at it with `chess_move`, as section 15 says, and answers from what that gives. It never works out on its own what the move would lead to.
+
+The skill's supporting files are read with `read_skill`, `name` `chess` and the file's `path`, such as `references/looking-ahead.md`.
 
 ## 1. Starting or opening a game
 
@@ -283,7 +285,7 @@ A training game has no clock and doesn't count towards the person's rating, thei
   1. Calls `show_chess` with `training` true. It opens the training game in play, or starts one.
   2. Listens for each move, as section 4 says. Once Claude's answer is played, the result has `coaching`. It gives the person's `move`, its `mark` and what it `cost`. It gives `better_move` when the move cost half a pawn or more, and `offer_take_back`.
   3. When Claude had the first move, there is no `coaching`: explains Claude's move. Otherwise, says in a sentence or two what the person's move did. When it cost something, it names `better_move` and says why. Then it says Claude's move, and explains what the move does and what it threatens.
-  4. When `offer_take_back` is true, the person's move is a serious mistake and Claude's answer waits. The agent says so kindly, and says what it lets Claude do, from `lets_me`. It doesn't name the better move unless asked. Then it asks whether to take the move back or play on.
+  4. When `offer_take_back` is true, the person's move is a serious mistake and Claude's answer waits. The agent first looks ahead at that move, as `act` and section 15 say. It then says so kindly, and says what it lets Claude do, from `ahead`. When nothing was looked at, it uses `lets_me`. It doesn't name the better move unless asked. Then it asks whether to take the move back or play on.
   5. When the person takes it back, calls `chess_move` with `take_back` true. When they play on, calls it with `play_on` true, and Claude's answer is played at once. The card's Redo move and Play on do the same, and the card tells the agent.
 - **Evidence:** `training` in `chess_game`, and the same rating in `chess_progress`.
 
@@ -291,17 +293,8 @@ The agent uses plain words, and explains a chess term the first time it says one
 
 ### Draft mode
 
-In draft mode each move the person makes in a training game is a draft. It shows on the card, but it isn't played until they confirm it, and Claude doesn't answer it. The card grades the draft within a second or two. It marks a mistake or a blunder in red, and draws Claude's strongest answers as arrows. It lists up to three better moves, each with its score and why it is better. A green arrow shows the best of them. The draft's box takes the place of the card's list of moves, and shows the last move played. The list, with Explain beside each marked move, comes back when draft mode is turned off or the game ends.
+In draft mode each move the person makes in a training game is a draft. It shows on the card with its grade, but it isn't played until they confirm it, and Claude doesn't answer it. The person asks for it, or turns on Draft in the card's menu. `show_chess` with `draft` true opens a training game in draft mode. Before the first draft, the agent reads `references/draft-mode.md`, which says how to explain one.
 
-- **Person:** asks for draft mode, or turns on Draft in the card's menu.
-- **Agent:**
-  1. Calls `show_chess` with `draft` true. It opens the training game in play with draft mode on, or starts one. In a training game already open, it calls `chess_move` with `draft_mode` true. `draft_mode` false turns it off, as turning Draft off in the card's menu does.
-  2. Listens as section 4 says. Each drafted move comes as `draft`, with no move played. It gives the `move`, its `grade`, its `cost` against the best move, its `rank` among the `legal_moves`, `better_moves` and `my_replies`. A grade is `best`, `good`, `poor`, `mistake` or `blunder`. `my_replies` are Claude's strongest answers, each with the score it leads to. `better_moves` holds up to three moves that score higher than the draft, best first. Each has the `moves` that follow it, its `score` and how much it is `better_by`.
-  3. With `chess_wait`, passes the `id` of the last `draft` it was given as `draft_id`, so each draft is given once. A draft has an `id` once the card has graded it. When `show_chess` opens a game where a graded draft stands, its answer gives that `draft` and its `id`.
-  4. Explains the draft in plain words: what the move does, its grade, what it costs and where it ranks. It says a mistake or a blunder plainly, and what it loses. Then it says what each answer in `my_replies` does, since those answers decide the grade, and shows them with `chess_point`.
-  5. Names each move in `better_moves`, and explains why it is better than the draft. It compares the moves that follow it with Claude's first answer to the draft. With none there, it says the draft is the best move.
-  6. Never plays a draft by itself. The person presses Confirm on the card, or drafts another move there. When they tell the agent to play it, the agent calls `chess_move` with `confirm` true. When they say another move, it calls `chess_move` with `move`, which drafts that move. The card grades it, and the grade comes as the next `draft`.
-  7. Once a draft is confirmed, Claude's answer is played at once, whatever the draft's grade. Draft mode never asks whether to take a move back. The agent says Claude's move and what it does, and doesn't explain the confirmed move again.
-- **Evidence:** `draft_mode` in `chess_game`, and `draft` while a move is drafted.
+## 15. Looking ahead
 
-Only a training game has draft mode. A draft is never one of the game's moves or side lines.
+`chess_move` with `what_if` looks ahead from a position, and plays nothing. It answers "what if I play this?" and "why was that a mistake?". The agent looks only when the person asks, with one exception: a serious mistake that waits in a training game, as section 14 says. Before the first look, it reads `references/looking-ahead.md`.

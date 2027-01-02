@@ -16,8 +16,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 function cardParts(S) {
   const html = readFileSync(CHESS_HTML, "utf8");
   const take = (name) => new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n}\\n`).exec(html)[0];
-  const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0], /\nvar SHORT =[^\n]*\n/.exec(html)[0],
-    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "draftSync", "poll"].map(take),
+  const code = [/\nvar PIECE_NAMES[^\n]*\n/.exec(html)[0], /\nvar MISSES_SHOWN[^\n]*\nvar misses[^\n]*\n/.exec(html)[0], /\nfunction isClaudes[^\n]*\n/.exec(html)[0], /\nvar SHORT =[^\n]*\n/.exec(html)[0], /\nvar LOOKING[^\n]*\n/.exec(html)[0],
+    ...["piecesOf", "personToMove", "choosing", "over", "step", "arrived", "replied", "advance", "owes", "tick", "missed", "landed", "resync", "lostBy", "lastSaid", "positionLine", "told", "stateLine", "linesBefore", "cpFor", "strayed", "playOn", "draftSync", "lookAhead", "poll"].map(take),
     ...["turnNow", "replyDue", "unscored", "shareBoard", "notify", "named", "rewound", "drafting", "mostMoves", "puzzle", "toDo"].map((name) => new RegExp(`\\nfunction ${name}\\([^\\n]*\\n`).exec(html)[0])].join("\n");
   const calls = [], said = [], reports = [], MARKS = { blunder: "Blunder", missed: "Missed chance" };
   const e5 = { ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] };
@@ -33,7 +33,7 @@ function cardParts(S) {
     analyse() { throw new Error("the position is scored already"); }, scoreAndSave() { throw new Error("the move is scored already"); },
   };
   sandbox.Date = class extends Date { static now() { return sandbox.clock; } };
-  vm.runInNewContext(`${code}\nObject.assign(this, { step, advance, tick, resync, stateLine, strayed, playOn, told, poll, choosing });`, sandbox);
+  vm.runInNewContext(`${code}\nObject.assign(this, { step, advance, tick, resync, stateLine, strayed, playOn, told, poll, choosing, lookAhead });`, sandbox);
   sandbox.rebuild = () => {};
   return sandbox;
 }
@@ -53,6 +53,41 @@ test("on Claude's turn the card finds the move at the game's rating and plays it
   card.tick();
   await settled();
   assert.equal(card.calls.length, 0, "nothing is asked for on the person's turn");
+});
+
+const replied = (S) => { S.moves.push({ ply: 2, uci: "e7e5", san: "e5", by: "claude", score_cp: 20, lines: [] }); return S; };
+const looking = (S) => {
+  const card = cardParts(S), searches = [], after = { d2d4: ["d7d5", "g8f6"], d7d5: ["c2c4"], g8f6: ["c2c4", "g1f3"] };
+  const q = { id: "q1", fen: "start" };
+  Object.assign(card, { Chess: class { constructor(fen) { this.at = fen; } fen() { return this.at; } }, moved: (b, uci) => { b.at = uci; },
+    analyse: (fen) => { const at = fen === "start" ? "d2d4" : fen; searches.push(at); return new Promise((done) => setTimeout(() => done({ score: { score_cp: 5 }, lines: after[at].map((uci) => ({ uci: [uci], score_cp: 5 })) }), 5)); },
+    answer: (name) => name === "card_chess_ahead" ? { version_number: 5, hints: [2] } : { version_number: 3, count: 2, status: "playing", moves: [], claude_turn: null, ahead: q } });
+  return { card, searches };
+};
+const savedLooks = (card) => plain(card.calls).filter(([name]) => name === "card_chess_ahead");
+
+test("a what-if the poll brings is worked out once, answer by answer, and saved with what follows each, while the card says it is looking ahead", async () => {
+  const { card, searches } = looking(replied(afterE4()));
+  card.poll();
+  await settled();
+  assert.equal(card.stateLine(), "Looking ahead…");
+  card.poll();
+  await new Promise((done) => setTimeout(done, 60));
+  assert.deepEqual(searches, ["d2d4", "d7d5", "g8f6"]);
+  assert.deepEqual(savedLooks(card), [["card_chess_ahead", { game_id: "g1", id: "q1", pass: "p", answers: [
+    { uci: ["d7d5"], score_cp: 5, lines: [{ uci: ["c2c4"], score_cp: 5 }] },
+    { uci: ["g8f6"], score_cp: 5, lines: [{ uci: ["c2c4"], score_cp: 5 }, { uci: ["g1f3"], score_cp: 5 }] }] }]]);
+  assert.deepEqual([card.VERSION, plain(card.S.hints), card.stateLine(), card.reports, card.said], [5, [2], "Claude played e5. Your move.", [], []]);
+});
+
+test("a move made while the card looks ahead drops the rest of the look, and nothing is saved for it", async () => {
+  const { card, searches } = looking(replied(afterE4()));
+  card.poll();
+  await settled();
+  card.S.moves.push({ ply: 3, uci: "g1f3", san: "Nf3", by: "person" });
+  assert.notEqual(card.stateLine(), "Looking ahead…");
+  await new Promise((done) => setTimeout(done, 40));
+  assert.deepEqual([searches, savedLooks(card), card.LOOKING, card.said], [["d2d4"], [], null, []]);
 });
 
 test("while Claude thinks the card says so and waits, and once the time is up it plays the kept move without finding it again", async () => {

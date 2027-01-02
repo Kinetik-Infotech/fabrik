@@ -10,7 +10,8 @@ import { openingOf, openingsAt, START_FEN, usualMove } from "./chess-book.ts";
 import { OPENINGS } from "./chess-openings.ts";
 import { cpFor, GOOD_ANSWER_CP, isClaudes, MATE_CP, type Score, scored } from "./chess-score.ts";
 import { ASSESSED_MOST, assessmentOf, countsAgain, type Drill, drillView, endReached, familyIn, type Figures, figuresOf, LESSON_IDS, type LessonId, lessonOf, type Lessons, lessonsView, nextLesson, nextPosition, NO_LESSONS, ownGames, outcomeOf,
-  isSet, nextPuzzle, type Puzzle, type Setup, REASON_LONGEST, RECOMMENDED_MOST, shortGoal, type Recommended, storedDrill, storedFigures, storedLessons, WON_CP, withLesson, withPlayed } from "./chess-lessons.ts";
+  isSet, nextPuzzle, type Puzzle, type Setup, wasHelped, REASON_LONGEST, RECOMMENDED_MOST, shortGoal, type Recommended, storedDrill, storedFigures, storedLessons, WON_CP, withLesson, withPlayed } from "./chess-lessons.ts";
+import { type Ahead, aheadAnswers, aheadOf, type Answers, boardAhead, playable, savedAnswers, startedLater, treeOf, TRIED_MOST } from "./chess-ahead.ts";
 export { cpFor, GOOD_ANSWER_CP, isClaudes, type Score };
 
 const CARD = "chess";
@@ -1061,7 +1062,9 @@ export function draftView(d: Draft, s: ChessState) {
   };
 }
 const OPEN_ACT = "You opened the training game. Say your move, and explain in plain words what it does and what it threatens, from board.";
-const OFFER_ACT = "It is a training game, and the person's last move was a serious mistake, so your answer waits. Say so kindly, and say in plain words what it lets you do, from coaching.lets_me. " +
+const offerAct = (s: ChessState) => "It is a training game, and the person's last move was a serious mistake, so your answer waits. " +
+  `First look at where it leads: call chess_move with what_if ${JSON.stringify([s.moves[s.moves.length - 1].san])} and from_ply ${s.moves.length - 1}. ` +
+  "Then say so kindly, and say in plain words what it lets you do, from ahead, or from coaching.lets_me when nothing was looked at. " +
   "Show it with chess_point. Don't name the better move unless they ask. Then ask whether they want to take the move back or play on. " +
   "To take it back, call chess_move with take_back true. To play on, call chess_move with play_on true. They can also press Redo move or Play on on the card.";
 const CARD_CLOSED_SAY = "Open the chess board so I can move.";
@@ -1118,7 +1121,7 @@ export function toldOf(s: ChessState, after: number, now = Date.now(), draft?: D
   if (drafted) say.push(`You drafted ${drafted.move}, and haven't played it.`);
   const replied = isClaudes(fresh[fresh.length - 1]), coaching = replied || offer ? coachingOf(s) : null;
   const moved = finished(s) ? s.drill ? lessonEndAct(s) : reviewAct(s)
-    : offer ? OFFER_ACT + (s.drill ? LESSON_OFFER : "")
+    : offer ? offerAct(s) + (s.drill ? LESSON_OFFER : "")
     : s.drill?.line && replied && !s.draft ? s.moves.length > 1 ? PUZZLE_ACT : "It is a puzzle, and your move is on the board. Ask what they would play."
     : s.drill && replied && !s.draft ? LESSON_ACT
     : s.training && replied ? !coaching ? OPEN_ACT : s.draft ? CONFIRMED_ACT : COACH_ACT
@@ -1231,6 +1234,101 @@ export function playedOn(s: ChessState, now = Date.now()): ChessState | string {
   return offerStands(s) ? replyPlayed(s, now) : "There is no move to choose about now.";
 }
 
+const AHEAD_READ_MS = 500;
+const AHEAD_CLOSED_SAY = "Open the board so I can look ahead.";
+const AHEAD_ACT = "You looked ahead. Say in a few plain words how it turns out, from ahead: your likeliest answer, which comes first, what follows, and who stands better at the end. " +
+  "Say you looked ahead, in the first person, and name only moves and pieces ahead gives. Draw the first moves with chess_point.";
+const AHEAD_NOW_ACT = " It is their turn, so don't name a better move unless they ask for one.";
+const AHEAD_OFFER_ACT = " Don't name the better move unless they ask. Then ask whether they want to take the move back or play on.";
+const AHEAD_AGREE_ACT = "Nothing is looked at yet. Say that looking ahead is help, so this try at the lesson won't count, and ask whether to look. Once they agree, call chess_move again with agreed true.";
+const standingSaid = (score: Score, s: ChessState) => advantageOf({ ...s, status: "playing", moves: [score as MoveEntry] }).said;
+const endedSaid = (board: any) => board.isCheckmate() ? "Checkmate." : board.isStalemate() ? "Stalemate, a draw." : "A draw.";
+const piecesSaid = (lost: string[]) => lost.length ? [...lost].sort((a, b) => PIECE_ORDER.indexOf(a) - PIECE_ORDER.indexOf(b)).map((t) => PIECE_NAMES[t]) : [];
+export function aheadView(s: ChessState, from: number, uci: string[], answers: Answers | null) {
+  const you: "w" | "b" = s.person_colour === "white" ? "w" : "b", board = boardAhead(s, from, uci), whose = (c: string) => c === you ? "person" : "claude";
+  const tried = (board.history({ verbose: true }) as { san: string; color: string }[]).slice(from);
+  const head = { after_ply: from, tried: tried.map((m) => ({ by: whose(m.color), move: spokenMove(m.san) })), position: positionLine(board, { ...s, status: "playing", moves: Array(from + uci.length).fill(null) }) };
+  if (!answers) return { ...head, ended: endedSaid(board), answers: [] };
+  const hide = !finished(s) && from < s.moves.length && turnOf(boardOf(s), s.person_colour) === "person", tree = treeOf(s, from, uci, answers, hide);
+  const best = s.moves[from - 1]?.lines?.[0];
+  return {
+    ...head, score: scoreText(tree.score), standing: standingSaid(tree.score, s),
+    ...(best && uci.length === 1 && tried[0].color === you ? { cost: costSaid(best, tree.score, you) } : {}),
+    answers: tree.answers.map((a) => ({
+      by: whose(board.turn()), move: spokenMove(a.san), ...(a.over ? { ends_the_game: true } : { score: scoreText(a), standing: standingSaid(a, s) }),
+      lines: a.lines.map((l) => ({ moves: l.san, ...(l.over ? { ends_the_game: true } : { score: scoreText(l) }),
+        person_loses: piecesSaid(l.taken[you]), claude_loses: piecesSaid(l.taken[you === "w" ? "b" : "w"]) })),
+    })),
+  };
+}
+const givesHint = (s: ChessState, from: number) => s.kind === "game" && !finished(s) && from === s.moves.length && turnOf(boardOf(s), s.person_colour) === "person";
+
+async function lookedAhead(ctx: Ctx, id: string, moves: string[], fromPly: number | undefined, agreed: boolean): Promise<Result> {
+  const named = await readGame(ctx, id);
+  if (typeof named === "string") return refused(named);
+  const then = await onCardNow(ctx, named);
+  if (then) return refused(finished(named.chess) ? `The card shows another game, game_id ${then.record_id}, so nothing was looked at. Open this one on the card with show_chess and its game_id, then look again.`
+    : `${leftFor(then)} Nothing was looked at. ${boardSaid(then.chess)}`);
+  let g = named;
+  const claudes = (s: ChessState) => s.kind === "game" && !finished(s) && !offerStands(s) && turnOf(boardOf(s), s.person_colour) === "claude";
+  const waits = (s: ChessState) => `call chess_wait with game_id and after_ply ${s.moves.length}`;
+  if (claudes(g.chess)) {
+    const count = g.chess.moves.length, got = await movesAfter(ctx, id, count, REPLY_WAIT_MS / 1000, { unlessThinking: true });
+    if (typeof got === "string") return refused(got);
+    g = got.g;
+    const moved = g.chess.moves.length > count;
+    if (claudes(g.chess) || (moved && fromPly === undefined)) return answer({ game_id: id, ...toldOf(g.chess, count), ...(got.card_closed ? { say: CARD_CLOSED_SAY, card_closed: true } : {}),
+      act: endedWithLine(got.card_closed ? "Say the words in say." : moved ? "Your own move came first, so nothing is looked at yet. Look again from board, with what_if, when the question still fits it." : "It is your move, and you are still thinking. Nothing is looked at yet.", g.chess),
+      next: moved ? null : `First ${waits(g.chess)}, which gives your move. Then look again.` });
+  }
+  const s = g.chess, asked = fromPly ?? s.moves.length;
+  if (asked > s.moves.length) return refused(`The game has ${s.moves.length} moves, so from_ply can't be ${asked}.`);
+  if (!finished(s) && (s.kind === "lesson" || s.drill?.line)) return refused("The answer is the person's to find, so nothing is looked at until it is in. Give the lesson's idea instead.");
+  const board = boardAhead(s, asked), tried: string[] = [];
+  for (const m of moves) {
+    const p = played(board, m);
+    if (typeof p === "string") return refused(`Nothing was looked at. ${p}`);
+    tried.push(p.uci);
+  }
+  const { from, uci } = startedLater(s, asked, tried), hints = givesHint(s, from);
+  if (from === s.moves.length - 1 && uci[0] === s.moves[from].uci && givesHint(s, from + 1)) return refused("Those moves lead to the position on the board now, where it is the person's turn. Give what_if a move they could play from it. When they ask for a hint, read chess_game with hint true.");
+  if (hints && s.drill && s.drill.lesson !== "own-games" && !wasHelped(s) && !agreed) return answer({ game_id: id, looked: false, act: AHEAD_AGREE_ACT, next: null });
+  const done = (now: GameRecord, answers: Answers | null, shallow = false) => answer({
+    game_id: id, looked: true, ahead: aheadView(now.chess, from, uci, answers), ...(hints ? { hint_recorded: true } : {}), ...(shallow ? { card_closed: true } : {}),
+    act: finished(s) ? AHEAD_ACT : endedWithLine(AHEAD_ACT + (hints ? AHEAD_NOW_ACT : offerStands(s) ? AHEAD_OFFER_ACT : "") + (shallow ? ` The card didn't answer, so this is only what was saved before. Say so, and say: ${AHEAD_CLOSED_SAY}` : ""), s),
+    next: finished(s) ? null : `Then ${waits(s)}, for the person's next move.${LISTENING}`,
+  });
+  if (board.isGameOver()) return done(g, null);
+  const same = (x: Ahead | null) => !!x && x.from === from && x.uci.join() === uci.join(), kept = aheadOf(g.payload, s);
+  if (same(kept) && kept!.answers) return done(g, kept!.answers);
+  const question: Ahead = { id: crypto.randomUUID(), at: new Date(Date.now()).toISOString(), moves: s.moves.length, sides: s.side_lines.length, from, uci };
+  const put = await saveGame(ctx, id, "Looking ahead in the chess game", (x) => x.chess.moves.length === question.moves && x.chess.side_lines.length === question.sides ? x.chess
+    : "The game changed as you asked, so nothing was looked at. Read it with chess_game, and look again if the question still fits.", () => ({ chess_ahead: question }));
+  if (typeof put === "string") return refused(put);
+  const until = Date.now() + REPLY_WAIT_MS, scope = { scope_id: (await privateScope(ctx) as { scope_id: string }).scope_id };
+  g = put.game;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, AHEAD_READ_MS));
+    const read = await readGame(ctx, id, scope, g);
+    if (typeof read === "string") return refused(read);
+    g = read;
+    const now = aheadOf(g.payload, g.chess);
+    if (now?.id === question.id && now.answers) return done(g, now.answers);
+    if (now?.id !== question.id) return answer({ game_id: id, looked: false, ...toldOf(g.chess, question.moves),
+      act: endedWithLine("The game moved on while you looked, so nothing came of it. Say what was played, from say.", g.chess), next: finished(g.chess) ? null : `Then ${waits(g.chess)}.${LISTENING}` });
+  }
+  const saved = savedAnswers(s, from, uci), newest = finished(s) && !saved ? await newestGame(ctx) : null;
+  if (newest && typeof newest !== "string" && newest.record_id !== id) return answer({ game_id: id, looked: false, act: null,
+    next: "The card isn't showing this game. Open it with show_chess and its game_id, then look again." });
+  if (!saved) return answer({ game_id: id, looked: false, card_closed: true, say: AHEAD_CLOSED_SAY, act: endedWithLine("Say the words in say.", s), next: "Look again once the person says the board is open." });
+  if (hints) {
+    const noted = await saveGame(ctx, id, "Looked ahead on the person's turn", (x) => withHint(x.chess, question.moves));
+    if (typeof noted !== "string") g = noted.game;
+  }
+  return done(g, saved, true);
+}
+const withHint = (s: ChessState, ply: number): ChessState => s.moves.length !== ply || s.hints.includes(ply) ? s : { ...s, hints: [...s.hints, ply] };
+
 const chessMove = tool({
   name: "chess_move",
   description: SKILL + "Play the person's move in their chess game or lesson as they said it, such as \"knight to f3\" given as Nf3: " +
@@ -1240,6 +1338,8 @@ const chessMove = tool({
     "play_on true keeps the person's marked move in a training game, and plays your answer. " +
     "draft_mode true turns on draft mode in a training game, and false turns it off. In draft mode a move isn't played: it is drafted, the card grades it, and chess_wait or the listener gives the grade. " +
     "confirm true plays the drafted move. " +
+    "what_if looks ahead and plays nothing: call it when the person asks what would follow a move, such as what if I take the knight, or why a move was a mistake. " +
+    "Give it the moves to try, and from_ply to start from an earlier position. The card works out your three best answers and what follows each, three moves a side, in about 5 seconds. " +
     "resign true ends the game as the person's resignation. A move in a lesson is the person's answer, which the card judges.",
   input: z.object({
     game_id: gameIdArg.describe("The game, as show_chess or chess_game gave it."),
@@ -1249,11 +1349,15 @@ const chessMove = tool({
     resign: z.boolean().optional().describe("True when the person resigns the game."),
     draft_mode: z.boolean().optional().describe("True when the person asks for draft mode in a training game, false when they ask to leave it."),
     confirm: z.boolean().optional().describe("True when the person tells you to play the move they drafted."),
+    what_if: z.array(z.string().min(2).max(12)).min(1).max(TRIED_MOST).optional().describe("Moves to try without playing them, in order and for both sides in turn, such as [\"Nxe5\"], or [\"Nxe5\", \"Qe7\"] for your other answer."),
+    from_ply: z.number().int().min(0).max(2000).optional().describe("With what_if: how many moves had been played where the first one is tried. The position now when left out. To look at a move already played, give its ply less one."),
+    agreed: z.boolean().optional().describe("With what_if in a lesson: true once the person agrees that looking ahead means this try won't count."),
   }),
   run: async (ctx, a) => {
-    const asks = [a.move !== undefined, a.take_back === true, a.play_on === true, a.resign === true, a.draft_mode !== undefined, a.confirm === true].filter(Boolean).length;
-    if (asks !== 1) return refused("Give one of move, take_back, play_on, resign, draft_mode or confirm.");
+    const asks = [a.move !== undefined, a.take_back === true, a.play_on === true, a.resign === true, a.draft_mode !== undefined, a.confirm === true, a.what_if !== undefined].filter(Boolean).length;
+    if (asks !== 1) return refused("Give one of move, take_back, play_on, resign, draft_mode, confirm or what_if.");
     try {
+      if (a.what_if) return await lookedAhead(ctx, a.game_id, a.what_if, a.from_ply, a.agreed === true);
       let summary = "", draftedSan = "", drafted: Record<string, unknown> | null = null, mode = false;
       const draftId = crypto.randomUUID();
       const reason = a.move ? `Move ${a.move}, said by the person` : a.take_back ? "The person took a move back" : a.play_on ? "The person chose to play on in the training game"
@@ -1685,7 +1789,7 @@ const cardPoll = appTool([CARD], {
         ...(s.draw_reason ? { draw_reason: s.draw_reason } : {}), clock: s.clock ?? null, now: Date.now(),
         side_lines: s.side_lines.length, moves: s.moves.slice(Math.min(a.since_ply, s.moves.length)), claude_turn: s.claude_turn ?? null,
         ...(() => { const p = pointedOf(g.payload, now, s.moves.length); return p ? { pointed: p } : {}; })(),
-        draft_mode: drafting(g.chess), draft: cardDraft(g),
+        draft_mode: drafting(g.chess), draft: cardDraft(g), ...cardAhead(g, now),
         ...(a.since_ply > s.moves.length ? { game: s } : {}), ...(s.lesson ? { lesson: s.lesson } : {}), ...cardDrill(s), ...(fresh ? { pass: fresh } : {}),
         ...(advised && typeof advised !== "string" ? { recommended: progressView(advised, 0).recommended } : {}),
         ...(then ? { moved_on: await cardData(ctx, then) } : {}),
@@ -1930,6 +2034,29 @@ const cardHint = appTool([CARD], {
   },
 });
 
+function cardAhead(g: GameRecord, now: number) {
+  const q = aheadOf(g.payload, g.chess);
+  return q && !q.answers && now - Date.parse(q.at) < REPLY_WAIT_MS ? { ahead: { id: q.id, fen: boardAhead(g.chess, q.from, q.uci).fen() } } : {};
+}
+const cardAheadSave = appTool([CARD], {
+  name: "card_chess_ahead",
+  description: "Save what the chess card found when Claude looked ahead: id, as card_chess_poll gave it, and up to three answers to the moves tried, each with its score and up to three lines after it. On the person's turn it counts as a hint. It plays no move.",
+  input: z.object({ game_id: gameIdArg, id: z.string().max(40), answers: aheadAnswers, pass: passArg }),
+  run: async (ctx, a) => {
+    if (await cardFirst(a.pass, ctx.person) === null) return refused(CARD_ONLY);
+    let question: Ahead | null = null;
+    const saved = await saveGame(ctx, a.game_id, "Looked ahead on the chess card", (g) => {
+      question = aheadOf(g.payload, g.chess);
+      if (question?.id !== a.id) return "The game has moved on, so this look ahead isn't saved.";
+      if (question.answers) return "This look ahead is saved already.";
+      if (!playable(boardAhead(g.chess, question.from, question.uci).fen(), a.answers)) return "An answer isn't a legal move in the position looked at.";
+      return givesHint(g.chess, question.from) ? withHint(g.chess, question.moves) : g.chess;
+    }, () => ({ chess_ahead: { ...question!, answers: a.answers } }));
+    if (typeof saved === "string") return refused(saved);
+    return { content: [{ type: "text", text: "The look ahead is saved." }], structuredContent: { version_number: saved.game.version_number, hints: saved.game.chess.hints } };
+  },
+});
+
 async function cardMoved(ctx: Ctx, g: GameRecord, first: number, said: string, progress?: Progress): Promise<Result> {
   const pass = await renewedPass(ctx.person, Date.now(), first);
   return { content: [{ type: "text", text: said }], structuredContent: { ...await cardData(ctx, g, progress), ...(pass ? { pass } : {}) } };
@@ -2027,4 +2154,4 @@ const cardOpen = appTool([CARD], {
 });
 
 export const CHESS_TOOLS: Tool[] = [showChess, chessMove, chessWait, chessPoint, chessGame, chessProgress, chessLesson, chessOpening, cardEngine, cardPoll, cardProgress, cardLevel, cardSave,
-  cardReply, cardTakeBack, cardPlayOn, cardHint, cardDrafted, cardNew, cardLesson, cardOpen];
+  cardReply, cardTakeBack, cardPlayOn, cardHint, cardAheadSave, cardDrafted, cardNew, cardLesson, cardOpen];

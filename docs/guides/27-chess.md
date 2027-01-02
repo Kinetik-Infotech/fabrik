@@ -2,7 +2,7 @@
 
 # Chess
 
-<!-- Also called: chess; play chess; chess lessons; what should I work on in chess; checkmate practice; chess coach; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
+<!-- Also called: chess; play chess; chess lessons; what should I work on in chess; checkmate practice; chess coach; what if I play this; look ahead in chess; chess engine; chess training; practice game; draft mode; what Claude noted about my chess -->
 
 Claude plays chess with you on the chess card, and coaches you as you play. Claude uses a chess engine, set to your level, to find its moves and to score every position. Claude says each move, explains yours and sets you lessons.
 
@@ -26,7 +26,7 @@ In a game with a clock, Claude takes time over its moves too, up to about a minu
 
 Ask for a training game, such as "Let's play a training game", or turn on Training in the card's menu, at its top right. New game opens with Training set, and Start begins it. A training game has no clock, and it doesn't count towards your rating or your games won and lost.
 
-Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude tells you before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
+Claude coaches you as you play. It says what each of your moves does, and what its own moves are for. When you make a serious mistake, Claude looks ahead and tells you what it leads to, before it answers. Press Redo move to take the move back, or Play on to keep it. You can also tell Claude. Ask anything you like between moves.
 
 ### Draft mode
 
@@ -83,6 +83,18 @@ Claude judges your moves only from the engine's scores and lines, which the card
 ## 5. Hints and take-backs
 
 Ask Claude for a hint, or press Hint. The first press lights up the piece to move, and a second press draws the best move as an arrow. Claude gives the idea first, and the move only when you ask for it. The game records each hint.
+
+### Looking ahead
+
+Ask Claude what would follow a move, such as "What if I take the knight?". Claude looks up to three moves ahead for each side, and tells you how it turns out. It takes about 5 seconds, and the card shows "Looking ahead…". Nothing is played.
+
+Ask about Claude's other answers too, such as "And if you don't take back?". Ask about a move already played, such as "Why was that a mistake?" or "What if I'd castled on move 9?". You can ask about a finished game as well.
+
+On your turn, a look at the board now counts as a hint. In most lessons, that try then doesn't count, so Claude asks you first. In a puzzle, Claude looks only once you have answered. If you move while Claude looks, your move is played and the look stops.
+
+Claude looks ahead on the board, so keep it open.
+
+### Taking a move back
 
 Say "take that back", or press Redo move. Your last move and Claude's answer leave the board at once. The game keeps them as a side line, and Claude can show you what would have happened.
 

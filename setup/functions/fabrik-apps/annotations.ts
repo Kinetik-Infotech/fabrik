@@ -103,6 +103,7 @@ export const EFFECTS: Record<string, { title: string; effect: Effect; outside?: 
   card_chess_play_on: { title: "Play on in a training game from the chess card", effect: "save" },
   card_chess_draft: { title: "Keep a drafted move from the chess card", effect: "save" },
   card_chess_hint: { title: "Keep a hint asked for on the chess card", effect: "save" },
+  card_chess_ahead: { title: "Save a look ahead from the chess card", effect: "save" },
   card_chess_new: { title: "Start a new game from the chess card", effect: "save" },
   card_chess_lesson: { title: "Set up a lesson from the chess card", effect: "save" },
   card_chess_open: { title: "Open the game in play from the chess card", effect: "save" },
