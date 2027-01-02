@@ -3064,7 +3064,7 @@ try {
     tool(ownerToken, "event_create", { summary: "Harbour fair", start: `${nextMonth}-14`, end: `${nextMonth}-15`, all_day: true, location: "Quay Street" }),
     tool(ownerToken, "event_create", { summary: "Tokyo call", start: `${nextMonth}-10T07:00`, end: `${nextMonth}-10T07:30`, tzid: "Asia/Tokyo" }),
     tool(ownerToken, "event_create", { summary: "Late bake", start: `${nextMonth}-20T22:00`, end: `${nextMonth}-21T00:00`, tzid: "Europe/London" })]);
-  await sql`delete from fabrik.calendar_event where summary = 'Next month'`;
+  await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", history: true, rows: [g("h-6", "Copied later", "2026-11-02T10:00:00Z", "2026-11-02T11:00:00Z")] });
   await sql`update fabrik.calendar set copies_imported_at = null where calendar_id = ${ownCalendar}`;
   const dash = await openCard(ownerToken, "show_home", {});
   await until(() => within(dash, "#hc-events").includes("Stocktake"), "the dashboard's events", dash);
