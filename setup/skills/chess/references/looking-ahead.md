@@ -8,7 +8,7 @@ The agent looks only when the person asks, with one exception. Section 14 of the
 - **Agent:**
   1. Calls `chess_move` with `game_id` and `what_if`, the moves to try, in standard algebraic notation. They go in order, for both sides in turn, at most six.
   2. Leaves out `from_ply` to start from the board now. To start earlier, it gives how many moves had been played then. To look at a move already played, it gives that move's ply less one.
-  3. Reads `ahead`. It gives `cost`, what the move loses against the best one, and `answers`, best for the side to move first. Each answer has its `lines`, with the moves, the score and the pieces each side loses.
+  3. Reads `ahead`. It gives `cost`, what the move loses against the best one, and `answers`, best for the side to move first. Each answer has its `lines`, with the moves, the score and the pieces each side loses. `by` says whose answer it is: the person's, when the last move given is Claude's. `ends_the_game`, or `ended` when the moves given end it, says checkmate or a draw.
   4. Says how it turns out in two or three plain sentences: the likeliest answer, what follows, and who stands better. It says "I looked ahead", and never mentions an engine. It names only moves and pieces that `ahead` gives.
   5. Draws the first moves with `chess_point`, and does what `act` and `next` say.
 - **Evidence:** `ahead` in the result, and the move count unchanged in `chess_game`.
@@ -25,6 +25,6 @@ On the person's turn in a game, a look at the board now is a hint, and the game 
 A look from an earlier move of a game in play is no hint. It leaves out whatever would show the best move now.
 
 - **In a lesson,** the result asks the agent to warn the person first: with help, this try won't count. Once they agree, it calls again with `agreed` true. Win from ahead counts with help, so there it looks at once. A puzzle or a lesson of one move is refused until its answer is in.
-- **On Claude's turn,** Claude's own move comes first. The agent says it, and looks again when the question still fits the board.
+- **On Claude's turn,** Claude's own move comes first. The agent says it, and looks again when the question still fits the board, an earlier position included.
 - **With the card closed,** the result has `card_closed`, and the agent says `say`. When a saved line starts with the move, `ahead` gives that line alone.
 - **For another game,** the agent first opens it with `show_chess` and its `game_id`.

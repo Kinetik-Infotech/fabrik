@@ -11,7 +11,7 @@ import { OPENINGS } from "./chess-openings.ts";
 import { cpFor, GOOD_ANSWER_CP, isClaudes, MATE_CP, type Score, scored } from "./chess-score.ts";
 import { ASSESSED_MOST, assessmentOf, countsAgain, type Drill, drillView, endReached, familyIn, type Figures, figuresOf, LESSON_IDS, type LessonId, lessonOf, type Lessons, lessonsView, nextLesson, nextPosition, NO_LESSONS, ownGames, outcomeOf,
   isSet, nextPuzzle, type Puzzle, type Setup, wasHelped, REASON_LONGEST, RECOMMENDED_MOST, shortGoal, type Recommended, storedDrill, storedFigures, storedLessons, WON_CP, withLesson, withPlayed } from "./chess-lessons.ts";
-import { type Ahead, aheadAnswers, aheadOf, type Answers, boardAhead, playable, savedAnswers, startedLater, treeOf, TRIED_MOST } from "./chess-ahead.ts";
+import { type Ahead, aheadAnswers, aheadOf, type Answers, boardAhead, endedSaid, placed, playable, savedAnswers, startedLater, treeOf, TRIED_MOST } from "./chess-ahead.ts";
 export { cpFor, GOOD_ANSWER_CP, isClaudes, type Score };
 
 const CARD = "chess";
@@ -1236,27 +1236,28 @@ export function playedOn(s: ChessState, now = Date.now()): ChessState | string {
 
 const AHEAD_READ_MS = 500;
 const AHEAD_CLOSED_SAY = "Open the board so I can look ahead.";
-const AHEAD_ACT = "You looked ahead. Say in a few plain words how it turns out, from ahead: your likeliest answer, which comes first, what follows, and who stands better at the end. " +
+const aheadAct = (view: ReturnType<typeof aheadView>) => "You looked ahead. Say in a few plain words how it turns out, from ahead: " +
+  ("ended" in view ? "the moves tried end the game, as ended says. " : `${view.answers[0]?.by === "person" ? "the person's best answer" : "your likeliest answer"}, which comes first, what follows, and who stands better at the end. `) +
   "Say you looked ahead, in the first person, and name only moves and pieces ahead gives. Draw the first moves with chess_point.";
 const AHEAD_NOW_ACT = " It is their turn, so don't name a better move unless they ask for one.";
 const AHEAD_OFFER_ACT = " Don't name the better move unless they ask. Then ask whether they want to take the move back or play on.";
 const AHEAD_AGREE_ACT = "Nothing is looked at yet. Say that looking ahead is help, so this try at the lesson won't count, and ask whether to look. Once they agree, call chess_move again with agreed true.";
 const standingSaid = (score: Score, s: ChessState) => advantageOf({ ...s, status: "playing", moves: [score as MoveEntry] }).said;
-const endedSaid = (board: any) => board.isCheckmate() ? "Checkmate." : board.isStalemate() ? "Stalemate, a draw." : "A draw.";
 const piecesSaid = (lost: string[]) => lost.length ? [...lost].sort((a, b) => PIECE_ORDER.indexOf(a) - PIECE_ORDER.indexOf(b)).map((t) => PIECE_NAMES[t]) : [];
+const aheadScore = (score: Score) => Math.abs(score.score_cp ?? 0) >= MATE_CP ? "checkmate" : scoreText(score);
 export function aheadView(s: ChessState, from: number, uci: string[], answers: Answers | null) {
   const you: "w" | "b" = s.person_colour === "white" ? "w" : "b", board = boardAhead(s, from, uci), whose = (c: string) => c === you ? "person" : "claude";
   const tried = (board.history({ verbose: true }) as { san: string; color: string }[]).slice(from);
   const head = { after_ply: from, tried: tried.map((m) => ({ by: whose(m.color), move: spokenMove(m.san) })), position: positionLine(board, { ...s, status: "playing", moves: Array(from + uci.length).fill(null) }) };
-  if (!answers) return { ...head, ended: endedSaid(board), answers: [] };
+  if (!answers) return { ...head, ended: endedSaid(board)!, answers: [] };
   const hide = !finished(s) && from < s.moves.length && turnOf(boardOf(s), s.person_colour) === "person", tree = treeOf(s, from, uci, answers, hide);
   const best = s.moves[from - 1]?.lines?.[0];
   return {
-    ...head, score: scoreText(tree.score), standing: standingSaid(tree.score, s),
+    ...head, score: aheadScore(tree.score), standing: standingSaid(tree.score, s),
     ...(best && uci.length === 1 && tried[0].color === you ? { cost: costSaid(best, tree.score, you) } : {}),
     answers: tree.answers.map((a) => ({
-      by: whose(board.turn()), move: spokenMove(a.san), ...(a.over ? { ends_the_game: true } : { score: scoreText(a), standing: standingSaid(a, s) }),
-      lines: a.lines.map((l) => ({ moves: l.san, ...(l.over ? { ends_the_game: true } : { score: scoreText(l) }),
+      by: whose(board.turn()), move: spokenMove(a.san), ...(a.over ? { ends_the_game: a.over } : { score: scoreText(a), standing: standingSaid(a, s) }),
+      lines: a.lines.map((l) => ({ moves: l.san, ...(l.over ? { ends_the_game: l.over } : { score: scoreText(l) }),
         person_loses: piecesSaid(l.taken[you]), claude_loses: piecesSaid(l.taken[you === "w" ? "b" : "w"]) })),
     })),
   };
@@ -1277,8 +1278,8 @@ async function lookedAhead(ctx: Ctx, id: string, moves: string[], fromPly: numbe
     if (typeof got === "string") return refused(got);
     g = got.g;
     const moved = g.chess.moves.length > count;
-    if (claudes(g.chess) || (moved && fromPly === undefined)) return answer({ game_id: id, ...toldOf(g.chess, count), ...(got.card_closed ? { say: CARD_CLOSED_SAY, card_closed: true } : {}),
-      act: endedWithLine(got.card_closed ? "Say the words in say." : moved ? "Your own move came first, so nothing is looked at yet. Look again from board, with what_if, when the question still fits it." : "It is your move, and you are still thinking. Nothing is looked at yet.", g.chess),
+    if (claudes(g.chess) || moved) return answer({ game_id: id, ...toldOf(g.chess, count), ...(got.card_closed ? { say: CARD_CLOSED_SAY, card_closed: true } : {}),
+      act: endedWithLine(got.card_closed ? "Say the words in say." : moved ? `${finished(g.chess) ? toldOf(g.chess, count).act : "Your own move came first: say it, from say."} Nothing is looked at yet. Look again, with what_if, when the question still fits the board.` : "It is your move, and you are still thinking. Nothing is looked at yet.", g.chess),
       next: moved ? null : `First ${waits(g.chess)}, which gives your move. Then look again.` });
   }
   const s = g.chess, asked = fromPly ?? s.moves.length;
@@ -1291,14 +1292,18 @@ async function lookedAhead(ctx: Ctx, id: string, moves: string[], fromPly: numbe
     tried.push(p.uci);
   }
   const { from, uci } = startedLater(s, asked, tried), hints = givesHint(s, from);
-  if (from === s.moves.length - 1 && uci[0] === s.moves[from].uci && givesHint(s, from + 1)) return refused("Those moves lead to the position on the board now, where it is the person's turn. Give what_if a move they could play from it. When they ask for a hint, read chess_game with hint true.");
+  if (from < s.moves.length && givesHint(s, s.moves.length) && placed(board) === placed(boardOf(s))) return refused("Those moves lead to the position on the board now, where it is the person's turn. Give what_if a move they could play from it. When they ask for a hint, read chess_game with hint true.");
   if (hints && s.drill && s.drill.lesson !== "own-games" && !wasHelped(s) && !agreed) return answer({ game_id: id, looked: false, act: AHEAD_AGREE_ACT, next: null });
-  const done = (now: GameRecord, answers: Answers | null, shallow = false) => answer({
-    game_id: id, looked: true, ahead: aheadView(now.chess, from, uci, answers), ...(hints ? { hint_recorded: true } : {}), ...(shallow ? { card_closed: true } : {}),
-    act: finished(s) ? AHEAD_ACT : endedWithLine(AHEAD_ACT + (hints ? AHEAD_NOW_ACT : offerStands(s) ? AHEAD_OFFER_ACT : "") + (shallow ? ` The card didn't answer, so this is only what was saved before. Say so, and say: ${AHEAD_CLOSED_SAY}` : ""), s),
+  const hintKept = async () => {
+    const noted = hints ? await saveGame(ctx, id, "Looked ahead on the person's turn", (x) => withHint(x.chess, s.moves.length)) : null;
+    return typeof noted === "string" ? noted : null;
+  };
+  const done = (now: GameRecord, answers: Answers | null, shallow = false) => { const ahead = aheadView(now.chess, from, uci, answers), act = aheadAct(ahead); return answer({
+    game_id: id, looked: true, ahead, ...(hints ? { hint_recorded: true } : {}), ...(shallow ? { card_closed: true } : {}),
+    act: finished(s) ? act : endedWithLine(act + (hints ? AHEAD_NOW_ACT : offerStands(s) ? AHEAD_OFFER_ACT : "") + (shallow ? ` The card didn't answer, so this is only what was saved before. Say so, and say: ${AHEAD_CLOSED_SAY}` : ""), s),
     next: finished(s) ? null : `Then ${waits(s)}, for the person's next move.${LISTENING}`,
-  });
-  if (board.isGameOver()) return done(g, null);
+  }); };
+  if (board.isGameOver()) { const problem = await hintKept(); return problem ? refused(problem) : done(g, null); }
   const same = (x: Ahead | null) => !!x && x.from === from && x.uci.join() === uci.join(), kept = aheadOf(g.payload, s);
   if (same(kept) && kept!.answers) return done(g, kept!.answers);
   const question: Ahead = { id: crypto.randomUUID(), at: new Date(Date.now()).toISOString(), moves: s.moves.length, sides: s.side_lines.length, from, uci };
@@ -1315,17 +1320,14 @@ async function lookedAhead(ctx: Ctx, id: string, moves: string[], fromPly: numbe
     const now = aheadOf(g.payload, g.chess);
     if (now?.id === question.id && now.answers) return done(g, now.answers);
     if (now?.id !== question.id) return answer({ game_id: id, looked: false, ...toldOf(g.chess, question.moves),
-      act: endedWithLine("The game moved on while you looked, so nothing came of it. Say what was played, from say.", g.chess), next: finished(g.chess) ? null : `Then ${waits(g.chess)}.${LISTENING}` });
+      act: endedWithLine(g.chess.side_lines.length > question.sides ? "Moves were taken back while you looked, so nothing came of it. Go by board." : g.chess.moves.length === question.moves ? "Nothing came of this look, since a later one took its place." : "The game moved on while you looked, so nothing came of it. Say what was played, from say.", g.chess), next: finished(g.chess) ? null : `Then ${waits(g.chess)}.${LISTENING}` });
   }
   const saved = savedAnswers(s, from, uci), newest = finished(s) && !saved ? await newestGame(ctx) : null;
   if (newest && typeof newest !== "string" && newest.record_id !== id) return answer({ game_id: id, looked: false, act: null,
     next: "The card isn't showing this game. Open it with show_chess and its game_id, then look again." });
   if (!saved) return answer({ game_id: id, looked: false, card_closed: true, say: AHEAD_CLOSED_SAY, act: endedWithLine("Say the words in say.", s), next: "Look again once the person says the board is open." });
-  if (hints) {
-    const noted = await saveGame(ctx, id, "Looked ahead on the person's turn", (x) => withHint(x.chess, question.moves));
-    if (typeof noted !== "string") g = noted.game;
-  }
-  return done(g, saved, true);
+  const problem = await hintKept();
+  return problem ? refused(problem) : done(g, saved, true);
 }
 const withHint = (s: ChessState, ply: number): ChessState => s.moves.length !== ply || s.hints.includes(ply) ? s : { ...s, hints: [...s.hints, ply] };
 
@@ -2044,16 +2046,17 @@ const cardAheadSave = appTool([CARD], {
   input: z.object({ game_id: gameIdArg, id: z.string().max(40), answers: aheadAnswers, pass: passArg }),
   run: async (ctx, a) => {
     if (await cardFirst(a.pass, ctx.person) === null) return refused(CARD_ONLY);
-    let question: Ahead | null = null;
+    let question: Ahead | null = null, kept: GameRecord | null = null;
     const saved = await saveGame(ctx, a.game_id, "Looked ahead on the chess card", (g) => {
       question = aheadOf(g.payload, g.chess);
       if (question?.id !== a.id) return "The game has moved on, so this look ahead isn't saved.";
-      if (question.answers) return "This look ahead is saved already.";
+      if (question.answers) { kept = g; return "kept"; }
       if (!playable(boardAhead(g.chess, question.from, question.uci).fen(), a.answers)) return "An answer isn't a legal move in the position looked at.";
       return givesHint(g.chess, question.from) ? withHint(g.chess, question.moves) : g.chess;
     }, () => ({ chess_ahead: { ...question!, answers: a.answers } }));
-    if (typeof saved === "string") return refused(saved);
-    return { content: [{ type: "text", text: "The look ahead is saved." }], structuredContent: { version_number: saved.game.version_number, hints: saved.game.chess.hints } };
+    if (typeof saved === "string" && !kept) return refused(saved);
+    const g = kept ?? (saved as { game: GameRecord }).game;
+    return { content: [{ type: "text", text: "The look ahead is saved." }], structuredContent: { version_number: g.version_number, hints: g.chess.hints } };
   },
 });
 

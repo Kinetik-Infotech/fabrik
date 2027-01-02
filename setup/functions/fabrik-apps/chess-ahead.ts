@@ -49,7 +49,8 @@ export function savedAnswers(s: Game, from: number, uci: string[]): Answers | nu
   return null;
 }
 
-const placed = (board: any) => board.fen().split(" ").slice(0, 4).join(" ");
+export const endedSaid = (board: any): string | null => !board.isGameOver() ? null : board.isCheckmate() ? "Checkmate." : board.isStalemate() ? "Stalemate, a draw." : "A draw.";
+export const placed = (board: any): string => board.fen().split(" ").slice(0, 4).join(" ");
 function kept(board: any, moves: string[], hidden: { at: string; best?: string; colour: "w" | "b" } | null): any[] {
   const out: any[] = [];
   for (const uci of moves) {
@@ -61,8 +62,8 @@ function kept(board: any, moves: string[], hidden: { at: string; best?: string; 
   return out;
 }
 
-export type LineAhead = Score & { san: string[]; taken: { w: string[]; b: string[] }; over: boolean };
-export type AnswerAhead = Score & { san: string; over: boolean; lines: LineAhead[] };
+export type LineAhead = Score & { san: string[]; taken: { w: string[]; b: string[] }; over: string | null };
+export type AnswerAhead = Score & { san: string; over: string | null; lines: LineAhead[] };
 export function treeOf(s: Pick<ChessState, "start_fen" | "moves" | "person_colour">, from: number, uci: string[], answers: Answers, hide: boolean): { score: Score; answers: AnswerAhead[] } {
   const start = boardAhead(s, from, uci), fen = start.fen(), side = start.turn() as "w" | "b";
   const last = s.moves[s.moves.length - 1], hidden = hide ? { at: placed(boardAhead(s, s.moves.length)), best: isClaudes(last) ? last?.lines?.[0]?.uci[0] : undefined, colour: s.person_colour === "white" ? "w" as const : "b" as const } : null;
@@ -76,11 +77,11 @@ export function treeOf(s: Pick<ChessState, "start_fen" | "moves" | "person_colou
       const lines = (a.lines.length ? a.lines.map((l) => ({ score: score(l), moves: [a.uci[0], ...l.uci] })) : [{ score: score(a), moves: a.uci }]).map((l) => {
         const board = new Chess(fen), moves = kept(board, l.moves, hidden), taken = { w: [] as string[], b: [] as string[] };
         for (const m of [...tried, ...moves]) if (m.captured) taken[m.color === "w" ? "b" as const : "w" as const].push(m.captured);
-        return { ...l.score, san: moves.map((m: any) => m.san), taken, over: board.isGameOver() };
+        return { ...l.score, san: moves.map((m: any) => m.san), taken, over: endedSaid(board) };
       });
       const after = new Chess(fen);
       step(after, a.uci[0]);
-      return [{ ...score(a), san: first.san, over: after.isGameOver(), lines }];
+      return [{ ...score(a), san: first.san, over: endedSaid(after), lines }];
     }),
   };
 }
