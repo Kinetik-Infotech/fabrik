@@ -76,7 +76,7 @@ The card needs a message from you. If you send none in that hour, the event pass
 
 ## 8. A page where people book a time
 
-fabrik can put up a booking page in your brand. A visitor picks an open time, gives their name and email address, and presses Book. The booking is in your fabrik calendar straight away, and that time is no longer offered.
+fabrik can put up a booking page in your brand. A visitor picks one or more open times, gives their name and email address once, and presses Book. The bookings are in your fabrik calendar straight away, and those times are no longer offered.
 
 You need to be an administrator. To make one, ask Claude, such as "Make a booking page for a 30-minute intro call, weekdays from 10:00 to 16:00". Claude asks which calendar the bookings go into, and which other calendars to check. It shows you the page's settings, and saves them once you approve. The page stays off until you approve turning it on.
 
@@ -86,12 +86,15 @@ Visitors see your open times only. They never see your events. You choose the da
 
 - The page checks only the calendars you name, as fabrik holds them. An event you add in another app closes its time only once fabrik has copied it. Add that calendar's feed so fabrik keeps it current.
 - The page confirms the time, and gives the visitor a file to add it to their own calendar. It sends no email until you turn confirmations on.
+- To book the same time each week, a visitor picks it, ticks Repeat and presses Add. They choose how many weeks apart and how many times, up to 10 in all. The page names any date that isn't open and leaves it out.
+- When someone else has just taken one of the times, nothing is booked. The page names that time and keeps the others, so the visitor can choose again.
+- One email address can book 10 times in 24 hours, and a page takes 50 bookings in 24 hours.
 - A visitor can't change or cancel a booking on the page. They contact you, and you ask Claude to move or cancel the event.
 - Your business keeps the name, email address and note each visitor gives, so your website's privacy notice should say so.
 
-To have fabrik email each visitor, ask Claude to send booking confirmations, and name the mailbox to send from. That mailbox needs sending set up, as [Email](10-email.md) explains. You can also give Claude the link to your video call. fabrik then sends two emails for each booking, straight after it is made:
+To have fabrik email each visitor, ask Claude to send booking confirmations, and name the mailbox to send from. That mailbox needs sending set up, as [Email](10-email.md) explains. You can also give Claude the link to your video call. fabrik then sends two emails straight after someone books, however many times they booked:
 
-- The visitor gets the time in their own time zone, the place, the video link and a calendar invitation. Only this email gives the link, never the page.
+- The visitor gets the time in their own time zone, the place, the video link and a calendar invitation. An email about several times lists them all, with a calendar file for each. Only this email gives the link, never the page.
 - Your mailbox gets the visitor's name, email address, note and time.
 
 You approve this once, for the page. fabrik then emails anyone who books, without asking you about each one. The visitor's email never repeats the name or note they typed. When an email doesn't go, the booking stays in your calendar and fabrik adds a task for you. fabrik sends nothing when you move or cancel a booking, so ask Claude to draft that email.

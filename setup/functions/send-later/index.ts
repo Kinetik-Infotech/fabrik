@@ -1,12 +1,13 @@
 import postgres from "npm:postgres@3.4.9";
+import { Buffer } from "node:buffer";
 import { category, logFailure, type Mailbox, Refusal, type Settings } from "../_shared/imap.ts";
 import { asPerson, type Post, sendPost } from "../_shared/windsor.ts";
-import { compose, filed, isUncertain, secretName, send, withPassword } from "../_shared/mail-out.ts";
+import { type Attachment, compose, filed, type Invite, isUncertain, secretName, send, withPassword } from "../_shared/mail-out.ts";
 
 export const LIMITS = { sends: 20, emailMs: 90_000, postMs: 20_000 };
 
 type Email = { mailbox: string; from: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; signature?: string | null;
-  signature_html?: string | null; invitation?: { method: string; content: string } };
+  signature_html?: string | null; invitation?: { method: string; content: string } | { files: { filename: string; content: string }[] } };
 type Taken = { send_id: string; person: string; content: Email & Post };
 type Ending = { outcome: "sent" | "partly" | "failed" | "uncertain"; problem?: string };
 
@@ -65,12 +66,19 @@ async function mailboxOf(sql: postgres.Sql, person: string, email: Email): Promi
   return { ...box, signature: email.signature ?? null, signature_html: email.signature_html ?? null };
 }
 
+function calendarOf(email: Email): { files: Attachment[]; invite: Invite | null } {
+  const i = email.invitation;
+  if (!i) return { files: [], invite: null };
+  if ("files" in i) return { files: i.files.map((f) => ({ filename: f.filename, content: Buffer.from(f.content), contentType: "text/calendar; charset=utf-8" })), invite: null };
+  return { files: [], invite: { ...i, attendees: email.to } };
+}
+
 async function sendEmail(sql: postgres.Sql, person: string, email: Email): Promise<Ending> {
   let box: Mailbox | undefined;
   try {
     box = await mailboxOf(sql, person, email);
     const m = await compose(box, { to: email.to, cc: email.cc, bcc: email.bcc, subject: email.subject, body: email.text }, null,
-      () => Promise.resolve({ files: [], invite: email.invitation ? { ...email.invitation, attendees: email.to } : null }));
+      () => Promise.resolve(calendarOf(email)));
     const { rejected } = await send(box, m.raw, m.envelope);
     const copy = await filed(box, m.raw, m.messageId);
     const unfiled = copy.startsWith("sent, but") ? `It was ${copy}.` : undefined;

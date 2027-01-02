@@ -12,7 +12,7 @@ const bookingPages = tool({
 const bookingPageSave = tool({
   name: "booking_page_save",
   description: "Make or change a booking page, or turn it on or off. Call with preview true first, show the person what would be saved, and save only once they approve. " +
-    "A page that is on lets anyone with its address read its open times and book one into the calendar, so say so before turning it on. " +
+    "A page that is on lets anyone with its address read its open times and book up to 10 in one go into the calendar, so say so before turning it on. " +
     "Visitors see open times alone, never an event. With confirm_from, the page also emails anyone who books, with no approval for each email: " +
     "the preview says so in emails, so tell the person before they approve. Administrators only.",
   input: z.object({

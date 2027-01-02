@@ -17269,5 +17269,75 @@ revoke all on function fabrik.fabrik_send_later_list(uuid), fabrik.fabrik_bookin
 grant execute on function fabrik.fabrik_send_later_list(uuid), fabrik.fabrik_booking_page_save(jsonb,boolean) to authenticated;
 notify pgrst, 'reload schema';
 
-insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes'), ('0088-stale-save-code'), ('0089-project-health'), ('0090-repeat-only'), ('0091-calendar-approval'), ('0092-booking-page'), ('0093-booking-confirmations');
+set role fabrik_owner;
+alter table fabrik_private.booking drop constraint if exists booking_pkey;
+alter table fabrik_private.booking add constraint booking_pkey primary key (booking_key, starts);
+reset role;
+
+create or replace function fabrik_private.booking_claim(p_page uuid, p_key uuid, p_starts timestamptz[], p_email_sha256 text) returns text
+language plpgsql volatile security definer set search_path=pg_catalog as $$
+declare wanted timestamptz[]; held timestamptz[]; same boolean; here integer; theirs integer;
+begin
+ wanted:=array(select distinct x from unnest(p_starts) x where x is not null order by x);
+ if cardinality(wanted) not between 1 and 10 or cardinality(wanted)<>cardinality(p_starts) then return 'refused'; end if;
+ select array_agg(b.starts order by b.starts),bool_and(b.page_id=p_page and b.email_sha256=p_email_sha256) into held,same
+  from fabrik_private.booking b where b.booking_key=p_key;
+ if held is not null then return case when same and held=wanted then 'kept' else 'refused' end; end if;
+ delete from fabrik_private.booking where (booking_key,starts) in (select o.booking_key,o.starts from fabrik_private.booking o
+  where o.page_id=p_page and o.at<clock_timestamp()-interval '30 days' order by o.at limit 100);
+ select count(*),count(*) filter (where o.email_sha256=p_email_sha256) into here,theirs
+  from fabrik_private.booking o where o.page_id=p_page and o.at>clock_timestamp()-interval '24 hours';
+ if here+cardinality(wanted)>50 then return 'full'; end if;
+ if theirs+cardinality(wanted)>10 then return 'enough'; end if;
+ insert into fabrik_private.booking(booking_key,page_id,starts,email_sha256) select p_key,p_page,x,p_email_sha256 from unnest(wanted) x;
+ return 'claimed';
+end $$;
+
+create or replace function fabrik_private.booking_claim(p_page uuid, p_key uuid, p_start timestamptz, p_email_sha256 text) returns text
+language sql volatile security definer set search_path=pg_catalog as $$
+ select case c when 'enough' then 'full' else c end from fabrik_private.booking_claim(p_page,p_key,array[p_start],p_email_sha256) c
+$$;
+
+create or replace function fabrik_private.send_later_task(s fabrik_private.send_later) returns uuid
+language plpgsql volatile set search_path=pg_catalog as $$
+declare who fabrik.actor; saved jsonb; claims text:=current_setting('request.jwt.claims',true); post boolean:=s.kind='post'; booking boolean:=s.booking_key is not null; subject text; what text; told text; checks boolean; several integer:=coalesce((s.content->>'times')::integer,1);
+begin
+ if not fabrik_private.watch_administrator(s.approved_by) then return null; end if;
+ select * into who from fabrik.actor where actor_id=s.approved_by;
+ subject:=case when post then coalesce(nullif(btrim(left(regexp_replace(s.content->>'caption','\s+',' ','g'),80)),''),'no caption')
+  else coalesce(nullif(btrim(left(s.content->>'subject',200)),''),'no subject') end;
+ checks:=s.outcome in ('uncertain','stopped');
+ what:=case when post then format('The post "%s" to %s was approved for %s.',subject,s.content->>'account_name',fabrik_private.send_later_when(s.run_at,s.content->>'zone'))
+  when booking then format(case s.booking_to when 'visitor' then 'The email "%s" from the mailbox %s confirms a booking for %s to the visitor who made it.'
+    else 'The email "%s" from the mailbox %s tells you of a booking for %s.' end||case when several>1 then ' Its times are' else ' The booking is' end||' in the calendar, with the visitor''s name and address.',
+   subject,s.content->>'mailbox',case when several>1 then format('%s times, the first on ',several) else '' end||fabrik_private.send_later_when((s.content->>'starts')::timestamptz,s.content->>'zone'))
+  else format('The email "%s" from the mailbox %s was approved for %s.',subject,s.content->>'mailbox',fabrik_private.send_later_when(s.run_at,s.content->>'zone')) end;
+ told:=case when s.outcome='partly' then 'It went, but not to everyone.'
+  when checks and post then 'It may be out. Check the account first, before you post it again.'
+  when checks then 'It may have gone. Check Sent first, before you send it again.'
+  when post then 'It is not out. You need not check the account first.'
+  else 'It did not go. You need not check Sent first.' end;
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',who.auth_user_id,'role','authenticated','aal','aal2')::text,true);
+ execute 'set local role authenticated';
+ begin
+  saved:=fabrik.fabrik_add_record('administration','activity',
+   (case when post and checks then 'Post may not be out: ' when post then 'Post not sent: '
+    when s.outcome='partly' then 'Email not sent to everyone: ' when checks then 'Email may not have gone: ' else 'Email not sent: ' end)||subject,
+   case when booking then 'An email about a booking did not go as it should.' else 'Something approved to go later did not go as approved.' end,
+   jsonb_build_object('type','Task','assignee_actor_id',s.approved_by,'description',concat_ws(' ',what,told,left(s.problem,1000)),
+    'completion_requirements',case when post then 'The post is out, or the person has decided it is not needed.'
+     when s.booking_to='visitor' then 'The visitor has the details of their booking, or the person has decided they need no email.'
+     when booking then 'The person has read the booking in the calendar.'
+     else 'The email has reached its recipients, or the person has decided it is not needed.' end));
+ exception when others then saved:=jsonb_build_object('refused',true,'problem',sqlerrm);
+ end;
+ execute 'reset role';
+ perform set_config('request.jwt.claims',coalesce(claims,''),true);
+ if saved->>'record_id' is null then raise warning 'fabrik could not raise the task of what was to go later: %',coalesce(saved->>'problem','no record'); end if;
+ return (saved->>'record_id')::uuid;
+end $$;
+revoke all on function fabrik_private.booking_claim(uuid,uuid,timestamptz[],text), fabrik_private.booking_claim(uuid,uuid,timestamptz,text),
+ fabrik_private.send_later_task(fabrik_private.send_later) from public, anon, authenticated, service_role;
+
+insert into fabrik_private.schema_upgrade(id) values ('0001-baseline'), ('0002-set-based-lookups'), ('0003-second-factor'), ('0004-graph-reader'), ('0005-private-sessions'), ('0006-record-source'), ('0007-ported-tools'), ('0008-mailbox'), ('0009-save-version-check'), ('0010-mail-send'), ('0011-mail-signature'), ('0012-public-agent'), ('0013-public-agent-sitekey'), ('0014-public-agents'), ('0015-public-exchanges'), ('0016-waiting-for-classes'), ('0017-glossary-tags'), ('0018-unextracted-terms'), ('0019-shared-logins'), ('0020-own-records-set'), ('0021-public-agent-topic'), ('0022-public-agent-greeting'), ('0023-public-agent-pass'), ('0024-add-person'), ('0025-vault-keys'), ('0026-vault-only'), ('0027-vault-restore-cancel'), ('0028-vault-recovery-holders'), ('0029-served-content'), ('0030-embed-on-the-device'), ('0031-job-queue'), ('0032-sources'), ('0033-sources-fixes'), ('0034-matches-and-renames'), ('0035-keep-current'), ('0036-intake'), ('0037-new-key-needs-fields'), ('0038-fetched-rows-win'), ('0039-triage-by-job-holder'), ('0040-file-items-added-lines'), ('0041-chat-first-read-save-history'), ('0042-text-on-the-device'), ('0043-extract-jobs'), ('0044-bounded-job-sweep'), ('0045-connector-refresh'), ('0046-pulls-connector-only'), ('0047-pulls-by-account'), ('0048-work-status'), ('0049-read-grants-plan'), ('0050-grant-lookup'), ('0051-slack'), ('0052-claim-counts-by-file'), ('0053-archived-chats-not-triaged'), ('0054-slack-approvals'), ('0055-record-embeddings'), ('0056-remove-slack-approvals'), ('0057-calendar'), ('0058-dismiss-failed-jobs'), ('0059-connections-on-the-device'), ('0060-slack-channel-scopes'), ('0061-brand'), ('0062-agent-look'), ('0063-database-summary'), ('0064-jobs-back-to-computers'), ('0065-authored-by'), ('0066-retire-relations'), ('0067-tasks-link-projects'), ('0068-contact-export-pages'), ('0069-find-then-check'), ('0070-poker'), ('0071-poker-betting'), ('0072-poker-betting-kept-first'), ('0073-poker-claude-turn'), ('0074-constitution'), ('0075-constitution-register'), ('0076-summary-records-by-index'), ('0077-objectives'), ('0078-objective-task-origin'), ('0079-send-later'), ('0080-social-posts'), ('0081-constitution-principles'), ('0082-agent-quick-questions'), ('0083-record-names-in-order'), ('0084-retry-failed-hosted-jobs'), ('0085-alerts'), ('0086-coming-events'), ('0087-calendar-fixes'), ('0088-stale-save-code'), ('0089-project-health'), ('0090-repeat-only'), ('0091-calendar-approval'), ('0092-booking-page'), ('0093-booking-confirmations'), ('0094-booking-several');
 

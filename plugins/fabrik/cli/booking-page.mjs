@@ -20,10 +20,13 @@ const BODY = `<h1 id="title">{{NAME}}</h1><p class="intro" id="intro" hidden></p
 <p class="said" id="said" role="status">Loading the open times.</p>
 <div class="pick" id="pick" hidden>
 <section aria-labelledby="month"><div class="month"><button type="button" id="earlier" aria-label="Earlier month">&#8592;</button><h2 id="month" aria-live="polite"></h2><button type="button" id="later" aria-label="Later month">&#8594;</button></div><div class="grid" id="grid"></div></section>
-<section aria-labelledby="day"><h2 id="day" tabindex="-1"></h2><div class="times" id="times"></div><p class="zone" id="zone"></p></section>
+<section aria-labelledby="day"><h2 id="day" tabindex="-1"></h2><div class="times" id="times"></div><p class="zone" id="zone"></p>
+<div class="repeat" id="repeat" hidden><label><input type="checkbox" id="repeats"><span id="repeat-what">Repeat</span></label>
+<div id="repeat-how" hidden><label>Every <select id="every">${Array.from({ length: 12 }, (_, i) => `<option>${i + 1}</option>`).join("")}</select> week(s)</label><label><select id="count">${Array.from({ length: 9 }, (_, i) => `<option${i === 2 ? " selected" : ""}>${i + 2}</option>`).join("")}</select> times</label><button type="button" id="repeat-add">Add</button></div></div>
+<p class="zone" id="repeated" role="status" hidden></p></section>
 </div>
 <form id="form" hidden>
-<h2 id="chosen" tabindex="-1"></h2>
+<section aria-labelledby="yours"><h2 id="yours" tabindex="-1">Your times</h2><ul class="chosen" id="chosen"></ul></section>
 <label>Name<input name="name" autocomplete="name" maxlength="200" required></label>
 <label>Email<input name="email" type="email" autocomplete="email" maxlength="320" required></label>
 <label>Note <small>Optional</small><textarea name="note" maxlength="2000"></textarea></label>
@@ -31,7 +34,7 @@ const BODY = `<h1 id="title">{{NAME}}</h1><p class="intro" id="intro" hidden></p
 <div id="check"></div>
 <button class="main" id="book">Book</button>
 </form>
-<div class="done" id="done" hidden><h2 id="done-title" tabindex="-1">Your time is booked</h2><p id="done-when"></p><a class="main" id="file" download="booking.ics">Add to your calendar</a></div>`;
+<div class="done" id="done" hidden><h2 id="done-title" tabindex="-1">Your time is booked</h2><ul class="chosen" id="done-times" hidden></ul><p id="done-when"></p><a class="main" id="file" download="booking.ics">Add to your calendar</a></div>`;
 
 export function buildBookingPages({ brand, address, folder, pages, project = "fabrik" }) {
   if (!/^https?:\/\/[^\s"'<>]+$/.test(String(address))) throw new Error(`${address} is not the booking function's address.`);

@@ -1,8 +1,8 @@
 import postgres from "npm:postgres@3.4.9";
 import { createHash } from "node:crypto";
 import type { StoredEvent } from "../_shared/ical/calendar.ts";
-import { bookingEmails, type Booked, type Confirm, type Visitor, visitorZone, whenIn } from "./confirm.ts";
-import { busySpans, CalendarUnread, openSlots, type Rules, windowOf } from "./slots.ts";
+import { bookingEmails, type Booked, type Confirm, timesIn, type Visitor, visitorZone } from "./confirm.ts";
+import { busySpans, CalendarUnread, clash, openSlots, type Rules, windowOf } from "./slots.ts";
 
 const SLUG = /^[a-z0-9-]{1,40}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -11,12 +11,17 @@ const EMAIL = /^[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+@[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+\
 const KEEP_MS = 20_000;
 const MOST_KEPT = 50;
 const MOST_BODY = 20_000;
+export const MOST_TIMES = 10;
 const VERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export const SAID = {
   none: "This booking page isn't open.",
   taken: "That time has just been taken. Choose another.",
+  someTaken: "Some of those times have just been taken, so nothing is booked. Choose others.",
+  close: "Two of those times are too close together. Take one off your list.",
   full: "This page has taken as many bookings as it can today. Try again tomorrow.",
+  listFull: "This page has room for fewer times than that today. Take some times off your list, or try again tomorrow.",
+  enough: `One email address can book ${MOST_TIMES} times in 24 hours, and this would pass that. Take some times off your list, or try again tomorrow.`,
   check: "The check that you're a person didn't pass. Try again.",
   down: "Bookings aren't working just now. Try again in a few minutes.",
   name: "Give your name, up to 200 characters.",
@@ -31,7 +36,7 @@ type Sql = postgres.Sql;
 type Tx = postgres.TransactionSql;
 
 class Refusal extends Error {
-  constructor(readonly status: number, problem: string) { super(problem); }
+  constructor(readonly status: number, problem: string, readonly more: Record<string, unknown> = {}) { super(problem); }
 }
 
 export const seam = {
@@ -89,7 +94,7 @@ async function openTimes(sql: Sql, slug: string): Promise<unknown> {
     if (!s?.turnstile_sitekey) throw new Error("no Turnstile site key");
     await actAs(tx, page.user);
     const slots = await slotsOf(tx, page, now);
-    return { title: page.title, intro: page.intro, location: page.location, minutes: page.minutes, tzid: page.tzid, sitekey: s.turnstile_sitekey,
+    return { title: page.title, intro: page.intro, location: page.location, minutes: page.minutes, gap: page.buffer_minutes, until: new Date(now + page.days_ahead * 86_400_000).toISOString(), tzid: page.tzid, sitekey: s.turnstile_sitekey,
       slots: slots.map((t) => new Date(t).toISOString()) };
   });
   if (kept.size >= MOST_KEPT) kept.clear();
@@ -117,7 +122,7 @@ async function bodyOf(req: Request): Promise<Record<string, unknown>> {
 async function tellOwner(tx: Tx, page: Page, b: Booked, why: string) {
   await tx.savepoint(async (sp) => {
     await actAs(sp, page.user);
-    const task = { type: "Task", assignee_actor_id: page.kept_by, description: `A visitor booked "${b.title}" on your booking page, for ${whenIn(b.start, b.end, b.tzid).text}. ` +
+    const task = { type: "Task", assignee_actor_id: page.kept_by, description: `A visitor booked "${b.title}" on your booking page, for ${timesIn(b, b.tzid).join("; ")}. ` +
       `fabrik could not queue the confirmation to them, or the email that tells you: ${why} The booking is in the calendar, with the visitor's name and address.`,
       completion_requirements: "The visitor has the details of their booking, or the person has decided they need no email." };
     const [saved] = await sp`select fabrik.fabrik_add_record('administration', 'activity', ${`Booking not confirmed by email: ${b.title}`}, 'No email went about a booking.', ${sp.json(task)}::jsonb) as r`;
@@ -125,9 +130,9 @@ async function tellOwner(tx: Tx, page: Page, b: Booked, why: string) {
   });
 }
 
-async function queueEmails(tx: Tx, page: Page, key: string, b: Booked, visitor: Visitor, event: StoredEvent): Promise<boolean> {
+async function queueEmails(tx: Tx, page: Page, key: string, b: Booked, visitor: Visitor, events: StoredEvent[]): Promise<boolean> {
   try {
-    const emails = bookingEmails(page.confirm!, b, visitor, event);
+    const emails = bookingEmails(page.confirm!, b, visitor, events);
     await tx.savepoint((sp) => sp`select fabrik_private.booking_queue(${page.page_id}::uuid, ${key}::uuid, ${sp.json(emails)}::jsonb)`);
     return true;
   } catch (err) {
@@ -141,9 +146,10 @@ async function queueEmails(tx: Tx, page: Page, key: string, b: Booked, visitor: 
 
 async function book(sql: Sql, req: Request): Promise<unknown> {
   const a = await bodyOf(req);
-  const slug = String(a.page ?? ""), key = String(a.key ?? "").toLowerCase(), start = String(a.start ?? "");
+  const slug = String(a.page ?? ""), key = String(a.key ?? "").toLowerCase(), given: unknown[] = Array.isArray(a.starts) ? a.starts : [a.start];
   const name = oneLine(a.name), email = oneLine(a.email).toLowerCase(), note = manyLines(a.note), token = String(a.turnstile_token ?? "");
-  if (!SLUG.test(slug) || !UUID.test(key) || !INSTANT.test(start) || Number.isNaN(Date.parse(start))) throw new Refusal(400, SAID.request);
+  if (!SLUG.test(slug) || !UUID.test(key) || !given.length || given.length > MOST_TIMES
+    || given.some((t) => typeof t !== "string" || !INSTANT.test(t) || Number.isNaN(Date.parse(t)))) throw new Refusal(400, SAID.request);
   if (!name || name.length > 200) throw new Refusal(400, SAID.name);
   if (email.length > 320 || !EMAIL.test(email)) throw new Refusal(400, SAID.email);
   if (note.length > 2000) throw new Refusal(400, SAID.note);
@@ -153,35 +159,46 @@ async function book(sql: Sql, req: Request): Promise<unknown> {
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || null;
   if (!await seam.verify(s.secret, token, key, ip)) throw new Refusal(403, SAID.check);
 
-  const at = Date.parse(start);
+  const starts = (given as string[]).map((t) => Date.parse(t)).sort((x, y) => x - y);
+  if (new Set(starts).size < starts.length) throw new Refusal(400, SAID.request);
   const done = await sql.begin(async (tx) => {
     await bounded(tx);
     const page = await pageOf(tx, slug, true);
-    const now = seam.now(), iso = new Date(at).toISOString(), end = new Date(at + page.minutes * 60_000).toISOString();
-    const answer = { booked: true, title: page.title, location: page.location, start: iso, end, tzid: page.tzid };
+    const now = seam.now(), iso = (t: number) => new Date(t).toISOString();
+    const times = starts.map((t) => ({ start: iso(t), end: iso(t + page.minutes * 60_000) }));
+    const answer = (uids: string[], emailed: boolean) => ({ booked: true, title: page.title, location: page.location, tzid: page.tzid, ...times[0], uid: uids[0],
+      times: times.map((t, i) => ({ ...t, uid: uids[i] })), emailed });
     const hash = createHash("sha256").update(untagged(email)).digest("hex");
-    const [c] = await tx`select fabrik_private.booking_claim(${page.page_id}::uuid, ${key}::uuid, ${iso}::timestamptz, ${hash}) as claim`;
+    const [c] = await tx`select fabrik_private.booking_claim(${page.page_id}::uuid, ${key}::uuid, ${times.map((t) => t.start)}::timestamptz[], ${hash}) as claim`;
     if (c.claim === "kept") {
-      const [had] = await tx`select b.event_uid as uid, exists(select 1 from fabrik_private.send_later s where s.booking_key = b.booking_key and s.booking_to = 'visitor' and s.state in ('waiting', 'sending', 'sent')) as emailed
-        from fabrik_private.booking b where b.booking_key = ${key}::uuid`;
-      return { ...answer, uid: had.uid, emailed: had.emailed };
+      const had = await tx`select event_uid as uid from fabrik_private.booking where booking_key = ${key}::uuid order by starts`;
+      const [q] = await tx`select exists(select 1 from fabrik_private.send_later where booking_key = ${key}::uuid and booking_to = 'visitor' and state in ('waiting', 'sending', 'sent')) as emailed`;
+      return answer(had.map((h) => h.uid), q.emailed);
     }
-    if (c.claim === "full") throw new Refusal(429, SAID.full);
+    if (c.claim === "full") throw new Refusal(429, starts.length > 1 ? SAID.listFull : SAID.full);
+    if (c.claim === "enough") throw new Refusal(429, SAID.enough);
     if (c.claim !== "claimed") throw new Refusal(400, SAID.request);
+    if (clash(page, starts)) throw new Refusal(400, SAID.close);
     await actAs(tx, page.user);
-    if (!(await slotsOf(tx, page, now)).includes(at)) throw new Refusal(409, SAID.taken);
-    const event = { calendar: page.calendar_id, summary: `${page.title}: ${name}`, dtstart: iso, dtend: end, tzid: page.tzid, transp: "busy",
-      ...(page.confirm?.from ? { organizer: { email: page.confirm.from } } : {}), ...(page.video_link ? { url: page.video_link } : {}),
-      ...(page.location ? { location: page.location } : {}), ...(note ? { description: note } : {}),
-      attendees: [{ email, name, partstat: "ACCEPTED", rsvp: false }], reason: `Booked on the booking page ${page.slug}` };
-    const [saved] = await tx`select fabrik.fabrik_event_save(${tx.json(event)}::jsonb, false) as r`;
-    if (saved.r?.saved !== true) throw new Error("fabrik did not save the event");
-    const stored = saved.r.event as StoredEvent;
+    const open = new Set(await slotsOf(tx, page, now)), gone = starts.filter((t) => !open.has(t)).map(iso);
+    if (gone.length) throw new Refusal(409, starts.length > 1 ? SAID.someTaken : SAID.taken, { taken: gone });
+    const events: StoredEvent[] = [];
+    for (const t of times) {
+      const event = { calendar: page.calendar_id, summary: `${page.title}: ${name}`, dtstart: t.start, dtend: t.end, tzid: page.tzid, transp: "busy",
+        ...(page.confirm?.from ? { organizer: { email: page.confirm.from } } : {}), ...(page.video_link ? { url: page.video_link } : {}),
+        ...(page.location ? { location: page.location } : {}), ...(note ? { description: note } : {}),
+        attendees: [{ email, name, partstat: "ACCEPTED", rsvp: false }], reason: `Booked on the booking page ${page.slug}` };
+      const [saved] = await tx`select fabrik.fabrik_event_save(${tx.json(event)}::jsonb, false) as r`;
+      if (saved.r?.saved !== true) throw new Error("fabrik did not save the event");
+      events.push(saved.r.event as StoredEvent);
+    }
     await tx`reset role`;
-    await tx`update fabrik_private.booking set event_uid = ${stored.uid} where booking_key = ${key}::uuid`;
-    const emailed = page.confirm ? await queueEmails(tx, page, key, { ...answer, video_link: page.video_link ?? null },
-      { name, email, note, zone: visitorZone(a.zone, page.tzid) }, stored) : false;
-    return { ...answer, uid: stored.uid, emailed };
+    const uids = events.map((e) => e.uid);
+    await tx`update fabrik_private.booking b set event_uid = u.uid from unnest(${times.map((t) => t.start)}::timestamptz[], ${uids}::text[]) u(starts, uid)
+      where b.booking_key = ${key}::uuid and b.starts = u.starts`;
+    const emailed = page.confirm ? await queueEmails(tx, page, key, { title: page.title, location: page.location, video_link: page.video_link ?? null, times, tzid: page.tzid },
+      { name, email, note, zone: visitorZone(a.zone, page.tzid) }, events) : false;
+    return answer(uids, emailed);
   });
   kept.clear();
   return done;
@@ -200,7 +217,7 @@ export async function answerBooking(req: Request, sql: Sql): Promise<Response> {
   } catch (err) {
     if (err instanceof Refusal) {
       if (err.status === 409) kept.clear();
-      return json(err.status, { problem: err.message });
+      return json(err.status, { problem: err.message, ...err.more });
     }
     console.error(`booking: ${(err as Error).name} ${err instanceof CalendarUnread ? err.message : (err as { code?: string }).code ?? ""}`);
     return json(503, { problem: SAID.down });

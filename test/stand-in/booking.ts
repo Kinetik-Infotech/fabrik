@@ -89,8 +89,9 @@ try {
   const open = await get();
   check("the open times leave out each time of a repeating busy event, and keep those of a free one", open.status === 200 && !open.body.slots.includes(slot(3, "09:00"))
     && !open.body.slots.includes(slot(4, "09:00")) && open.body.slots.includes(slot(5, "09:00")) && open.body.slots.includes(slot(3, "10:00")), open);
+  check("the open times say until when the page takes bookings", Math.abs(Date.parse(open.body.until) - Date.now() - 10 * 86_400_000) < 60_000, open.body.until);
   check("the open times hold no event's details", !/oven|secret|marker/i.test(JSON.stringify(open.body))
-    && Object.keys(open.body).sort().join() === "intro,location,minutes,sitekey,slots,title,tzid", open.body);
+    && Object.keys(open.body).sort().join() === "gap,intro,location,minutes,sitekey,slots,title,tzid,until", open.body);
 
   const count = async () => (await sql`select count(*)::int as n from fabrik.calendar_event where calendar_id = ${shop}::uuid and summary like 'Cake tasting:%'`)[0].n;
   const key = crypto.randomUUID();
@@ -133,13 +134,70 @@ try {
     check(`a booking with ${JSON.stringify(bad).slice(0, 80)} is refused`, got.status === status && got.body.problem === problem && (await count()) === 2, got);
   }
   passes = true;
-  const three = [];
-  for (const time of ["09:00", "10:00", "11:00"]) three.push(await post({ start: slot(8, time), email: "gus@customer.example" }));
-  const fourth = await post({ start: slot(9, "09:00"), email: "GUS@customer.example" });
-  check("one email address books three times a day at most", three.every((r) => r.status === 200) && fourth.status === 429, { three, fourth });
   await sql`insert into fabrik_private.booking(booking_key, page_id, starts, email_sha256) select gen_random_uuid(), page_id, now(), repeat('0', 64) from fabrik_private.booking_page, generate_series(1, 50)`;
   check("a page takes 50 bookings a day at most", (await post({ start: slot(9, "09:00"), email: "hal@customer.example" })).status === 429, null);
   await sql`delete from fabrik_private.booking where email_sha256 = repeat('0', 64)`;
+
+  await as(admin, "fabrik_calendar_save", [{ name: "Visits", scope: "book_team", tzid: "Europe/London" }, false]);
+  const visit = { slug: "visit", title: "Visit", calendar: "Visits", hours: [{ days: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"], from: "09:00", to: "17:00" }], minutes: 30, buffer_minutes: 0, notice_hours: 0, days_ahead: 10, on: true };
+  await as(admin, "fabrik_booking_page_save", [visit, false]);
+  const visits = async () => (await sql`select dtstart from fabrik.calendar_event where summary like 'Visit:%' and deleted_at is null order by dtstart`).map((e) => e.dtstart.toISOString());
+  const claims = async () => (await sql`select count(*)::int as n from fabrik_private.booking b join fabrik_private.booking_page p using (page_id) where p.slug = 'visit'`)[0].n;
+  const go = (starts: unknown[], email: string, more: Record<string, unknown> = {}) => post({ page: "visit", starts, email, ...more });
+  const listKey = crypto.randomUUID(), list = [slot(5, "11:00"), slot(3, "09:00"), slot(3, "10:30")];
+  const several = await go(list, "ivy@customer.example", { key: listKey });
+  check("a list of times is booked in one go, each as its own event, and the answer gives every time with its event's uid",
+    several.status === 200 && several.body.times.map((t: { start: string }) => t.start).join() === [...list].sort().join() && new Set(several.body.times.map((t: { uid: string }) => t.uid)).size === 3
+      && (await visits()).join() === [...list].sort().join() && await claims() === 3, several);
+  check("the answer still gives the first time as a page opened before reads it", several.body.start === slot(3, "09:00") && several.body.end === slot(3, "09:30") && several.body.uid === several.body.times[0].uid, several);
+  const resent = await go([...list].reverse(), "ivy@customer.example", { key: listKey });
+  check("the same list sent twice books once and answers the same", JSON.stringify(resent) === JSON.stringify(several) && (await visits()).length === 3 && await claims() === 3, resent);
+  const changed = await go(list.slice(1), "ivy@customer.example", { key: listKey });
+  check("a booking's key with another list is refused", changed.status === 400 && (await visits()).length === 3, changed);
+  const part = await go([slot(4, "09:00"), slot(3, "09:00"), slot(5, "11:00")], "jon@customer.example");
+  check("when some of a list's times have gone, nothing is booked and the answer names those times", part.status === 409 && part.body.problem === SAID.someTaken
+    && part.body.taken.join() === [slot(3, "09:00"), slot(5, "11:00")].join() && (await visits()).length === 3 && await claims() === 3, part);
+  const half = Array.from({ length: 11 }, (_, i) => new Date(Date.parse(slot(6, "09:00")) + i * 1_800_000).toISOString());
+  for (const [starts, why] of [[half, "11 times"], [[half[0], half[0]], "one time twice"], [[], "no time"], [[half[0], "soon"], "a time that can't be read"], [[half[0], [half[1]]], "a list in the list"]] as [unknown[], string][]) {
+    const got = await go(starts, "kay@customer.example");
+    check(`a list with ${why} is refused`, got.status === 400 && got.body.problem === SAID.request && (await visits()).length === 3, got);
+  }
+  const ten = await go(half.slice(0, 7), "kay@customer.example"), over = await go([slot(7, "09:00"), slot(7, "09:30"), slot(7, "10:00"), slot(7, "10:30")], "KAY@customer.example");
+  const rest = await go([slot(7, "09:00"), slot(7, "09:30")], "kay@customer.example"), last = await post({ page: "visit", start: slot(7, "10:00"), email: "kay@customer.example" });
+  const eleventh = await post({ page: "visit", start: slot(7, "10:30"), email: "kay@customer.example" });
+  check("one email address books 10 times in 24 hours, in one go or several, and a list that would pass that books nothing",
+    ten.status === 200 && over.status === 429 && over.body.problem === SAID.enough && rest.status === 200 && last.status === 200 && eleventh.status === 429 && (await visits()).length === 13, { ten, over, rest, last, eleventh });
+  await sql`insert into fabrik_private.booking(booking_key, page_id, starts, email_sha256) select gen_random_uuid(), page_id, now(), repeat('0', 64) from fabrik_private.booking_page, generate_series(1, 35) where slug = 'visit'`;
+  const pageFull = await go([slot(8, "09:00"), slot(8, "09:30"), slot(8, "10:00")], "lou@customer.example"), pageLast = await go([slot(8, "09:00"), slot(8, "09:30")], "lou@customer.example");
+  check("each time of a list counts as one of the page's 50 a day", pageFull.status === 429 && pageFull.body.problem === SAID.listFull && pageLast.status === 200, { pageFull, pageLast });
+  await sql`delete from fabrik_private.booking where email_sha256 = repeat('0', 64)`;
+
+  const shared = Array.from({ length: 8 }, (_, i) => new Date(Date.parse(slot(9, "09:00")) + i * 1_800_000).toISOString());
+  const wasThere = (await visits()).length;
+  const race = await Promise.all(Array.from({ length: 8 }, (_, i) => go([shared[i], shared[(i + 1) % 8], shared[(i + 2) % 8]].sort(() => i % 2 ? 1 : -1), `race${i}@customer.example`)));
+  const won = race.filter((r) => r.status === 200).flatMap((r) => r.body.times.map((t: { start: string }) => t.start));
+  check("of eight people booking lists that overlap at once, no time is booked twice, none gets part of a list and none fails on a lock",
+    won.length >= 3 && new Set(won).size === won.length && race.every((r) => r.status === 200 || r.status === 409) && (await visits()).length === wasThere + won.length, race);
+  const twice = crypto.randomUUID(), pair = [slot(9, "15:00"), slot(9, "16:00")];
+  const both = await Promise.all([1, 2, 3].map(() => go(pair, "mia@customer.example", { key: twice })));
+  check("one list sent three times at once books once", both.every((r) => r.status === 200 && JSON.stringify(r) === JSON.stringify(both[0])) && (await visits()).filter((t) => pair.includes(t)).length === 2, both);
+
+  await as(admin, "fabrik_booking_page_save", [{ page: "visit", buffer_minutes: 15 }, false]);
+  const close = await go([slot(8, "14:00"), slot(8, "14:30")], "ned@customer.example"), apart = await go([slot(8, "14:00"), slot(8, "15:00")], "ned@customer.example");
+  check("two times of one list keep the page's gap between them", close.status === 400 && close.body.problem === SAID.close && apart.status === 200 && (await get("visit")).body.gap === 15, { close, apart });
+  const claimed = await claims(), had = (await visits()).length;
+  await sql`create function fabrik_private.stand_in_second_fails() returns trigger language plpgsql as $f$ begin if new.dtstart = ${sql.unsafe(`'${slot(8, "16:00")}'`)}::timestamptz then raise exception 'stand-in'; end if; return new; end $f$`;
+  await sql`create trigger stand_in_second_fails before insert on fabrik.calendar_event for each row execute function fabrik_private.stand_in_second_fails()`;
+  const broke = await go([slot(8, "12:00"), slot(8, "16:00")], "oli@customer.example");
+  await sql`drop trigger stand_in_second_fails on fabrik.calendar_event`;
+  check("when the second event of a list can't be saved, neither is", broke.status === 503 && await claims() === claimed && (await visits()).length === had, broke);
+  const oldClaim = await sql.begin(async (tx) => {
+    const [p] = await tx`select page_id from fabrik_private.booking_page where slug = 'visit'`;
+    const ask = async () => (await tx`select fabrik_private.booking_claim(${p.page_id}::uuid, ${listKey}::uuid, ${slot(3, "09:00")}::timestamptz, ${"1".repeat(64)}) as c`)[0].c;
+    const other = (await tx`select fabrik_private.booking_claim(${p.page_id}::uuid, gen_random_uuid(), now(), ${"1".repeat(64)}) as c`)[0].c;
+    return [other, await ask()];
+  });
+  check("the booking function of the release before still claims one time", oldClaim.join() === "claimed,refused", oldClaim);
 
   await sql`update fabrik_private.booking_page set busy_calendars = array[${ovens}::uuid, gen_random_uuid()]`;
   check("a page whose checked calendar can't be read gives no times and takes no booking", (await get()).status === 503 && (await post({ start: slot(9, "09:00"), email: "ida@customer.example" })).status === 503, await get());
@@ -155,7 +213,7 @@ try {
   check("a page closes when the administrator who keeps it is turned off", without.status === 404 && (await get()).status === 200, without);
 
   const addressed = await as(admin, "fabrik_booking_page_address", ["tasting", "https://book.example/tasting/"]);
-  const listed = (await as(admin, "fabrik_booking_pages", [])).items[0];
+  const listed = (await as(admin, "fabrik_booking_pages", [])).items.find((p: { slug: string }) => p.slug === "tasting");
   check("the list gives the page's address, calendars and keeper", addressed.saved === true && listed.address === "https://book.example/tasting/" && listed.calendar === "Tastings"
     && listed.busy_calendars[0].name === "Ovens" && listed.on === true && listed.kept_by === "Second owner", listed);
   const reached = await sql.begin(async (tx) => {
