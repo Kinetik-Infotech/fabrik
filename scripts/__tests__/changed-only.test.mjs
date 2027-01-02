@@ -130,14 +130,33 @@ test("a file rebuilt from others runs only the check that it is up to date", () 
   }
 });
 
-test("a tool's line in annotations.ts runs the steps that call the tool, and a line that names none runs the connector's step", () => {
+test("a tool's line in the annotations runs the steps that call the tool, and a line that gives none runs the connector's step", () => {
   const annotations = file("setup/functions/fabrik-apps", "annotations", "ts");
   const { steps } = picked(annotations, text => text.replace("  poker_act: {", "  poker_act:  {"));
   assert.deepEqual(steps, ["versions", "poker"]);
+  assert.deepEqual(picked(annotations, text => text.replace(/^  poker_act: .*\n/m, "")).steps, ["versions", "poker"]);
+  assert.deepEqual(picked(annotations, text => text.replace("    title: e.title,", "    title:  e.title,")).steps, ["versions", "fabrik-apps"]);
+  assert.ok(!picked(annotations, text => text.replace("  search: {", "  search:  {")).steps.includes("jobs"), "a tool named by a common word ran a step that never calls it");
   assert.deepEqual(picked(annotations, text => `${text}\nexport const madeUp = 1;\n`).steps, ["versions", "fabrik-apps"]);
 });
 
 test("a change to the connector's shared code still runs the features served through it", () => {
   const { steps } = picked(file("setup/functions/fabrik-apps", "index", "ts"), text => `${text}\nexport const madeUp = 1;\n`);
   for (const step of ["fabrik-apps", "relay", "routines", "mail", "public-agent"]) assert.ok(steps.includes(step), `${step} is not among ${steps.join(" ")}`);
+});
+
+test("a file is checked by the step or test file that runs it", () => {
+  const upgrade = picked(file("setup/upgrades", "0075-constitution-register", "sql"), text => `${text}\n`);
+  assert.deepEqual(upgrade.steps, ["versions", "constitution", "upgrades"]);
+  for (const [path, step] of [
+    [file("setup/functions/file-search", "index", "ts"), "fabrik-apps"],
+    [file("setup/functions/fabrik-upgrade", "index", "ts"), "fabrik-apps"],
+    [file("setup/sign-in", "consent", "js"), "fabrik-apps"],
+    [file("plugins/fabrik/cli/lib", "graph-read", "mjs"), "file-search"],
+  ]) {
+    const { steps } = picked(path, text => `${text}\n`);
+    assert.ok(steps.includes(step), `${path} gave ${steps.join(" ")}`);
+  }
+  const { tests } = picked(file("setup/functions/booking", "index", "ts"), text => `${text}\n`);
+  assert.deepEqual(tests(), [file("plugins/fabrik/__tests__", "function-files", "test.mjs")]);
 });

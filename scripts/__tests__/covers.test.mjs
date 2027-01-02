@@ -120,8 +120,10 @@ test("a line of test/tests.map that says only decides alone, though other test f
   assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
 });
 
-test("a changed test file runs itself, not a test file that only names it", t => {
+test("a changed test file, or a file it imports, runs that test file, not one that only names it", t => {
   const { put, run } = repository(t, { "tests/names.test.mjs": 'import { test } from "node:test";\nconst other = "tests/other.test.mjs";\ntest("names", () => {});\n' });
-  put("tests/other.test.mjs", 'import { test } from "node:test";\ntest("other, changed", () => {});\n');
+  put("tests/other.test.mjs", 'import { test } from "node:test";\nimport "../lib/c.mjs";\ntest("other, changed", () => {});\n');
+  assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
+  put("lib/c.mjs", "export const c = 1;\n");
   assert.deepEqual(run("--list").stdout.trim().split("\n"), ["tests/other.test.mjs"]);
 });

@@ -85,9 +85,8 @@ export function covering(idx, changed) {
     const chain = withImporters(idx, file);
     for (const t of idx.tests) {
       if (chain.has(t)) { found.add(t); continue; }
-      if (TEST.test(file)) continue;
       const body = idx.text.get(t) ?? "";
-      for (const f of chain) if (names(body, f, idx.unique)) { found.add(t); break; }
+      for (const f of chain) if (!TEST.test(f) && names(body, f, idx.unique)) { found.add(t); break; }
     }
     if (!found.size) {
       if (!line) { uncovered.push(file); continue; }

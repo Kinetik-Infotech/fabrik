@@ -20,8 +20,11 @@ Three words of steps.map read what changed in a file, not only that it changed:
   by-step   run.sh itself. A changed line in a step's part runs that step. A changed line in a shell function, or in a
             setting the steps read, runs the steps that call or read it. A changed line in the build runs the step
             after "else". Any other line is the runner's own, which the runner's own test checks, so it runs no step.
-  by-name   a file that gives each tool a line of its own. A changed line runs the steps whose own files name its tool,
-            and the step after "else" where none does, or where the line names no tool.
+  by-name   a file that gives each tool a line of its own, "tool: { ... }". A line added, changed or removed runs the steps
+            whose stand-in files hold the tool's name in quotes, and the step after "else" where none does, or where the
+            line gives no tool.
+
+A step whose part of run.sh names a changed file by its folder and name, such as an upgrade the step applies, runs too.
 
 Steps named after any of these words always run, and the step after "else" runs where no other does: "by-sql upgrades else
 stored" runs upgrades, which checks that the files build what the upgrades do, and stored when no step names what
@@ -439,18 +442,23 @@ def step_texts(root, lines, steps):
     return {s: words("\n".join(t)) for s, t in texts.items()}
 
 
-def name_steps(root, base, path, steps, texts, fallback):
+def name_steps(root, base, path, steps, lines, fallback):
+    texts = {s: "" for s in steps}
+    for own in git(root, "ls-files", "test/stand-in/*.ts").split("\n"):
+        for s in (plain_steps(own, lines, steps) or []) if own else []:
+            texts[s] += text_now(root, own)
     picked = set()
-    for lines, text in zip(changed_lines(root, base, path), (text_now(root, path), text_then(root, base, path))):
-        body = text.split("\n")
-        for l in lines:
-            line = body[l - 1] if 0 < l <= len(body) else ""
-            if not line.strip():
-                continue
-            tool = re.match(r"^\s*([a-z]\w*)\s*:", line)
-            named = {s for s in steps if tool and tool[1] in texts[s]}
-            picked |= named or {fallback}
+    for line in set(text_now(root, path).split("\n")) ^ set(text_then(root, base, path).split("\n")):
+        if not line.strip():
+            continue
+        tool = re.match(r"^\s*([a-z]\w*)\s*:\s*\{", line)
+        picked |= {s for s in steps if tool and re.search(f"[\"'`]{tool[1]}[\"'`]", texts[s])} or {fallback}
     return picked
+
+
+def run_sh_names(root, path, steps):
+    bodies, _ = step_bodies(text_now(root, RUN_SH), steps)
+    return {s for s, body in bodies.items() if "/" + "/".join(path.split("/")[-2:]) in body}
 
 
 def sql_steps(root, base, path, steps, lines, build, texts, why, always, fallback):
@@ -484,18 +492,14 @@ def main():
             read = reader(line_for(p, lines))
             if read and read[0] == "by-sql":
                 if build is None:
-                    build = Build(root, build_sql(lines))
-                if texts is None:
-                    texts = step_texts(root, lines, steps)
+                    build, texts = Build(root, build_sql(lines)), step_texts(root, lines, steps)
                 got = sql_steps(root, base, p, steps, lines, build, texts, why, read[1], read[2])
             elif read and read[0] == "by-name":
-                if texts is None:
-                    texts = step_texts(root, lines, steps)
-                got = name_steps(root, base, p, steps, texts, read[2]) | set(read[1])
+                got = name_steps(root, base, p, steps, lines, read[2]) | set(read[1])
             elif read:
                 got = run_sh_steps(root, base, steps, read[2]) | set(read[1])
             else:
-                got = set(plain_steps(p, lines, steps))
+                got = set(plain_steps(p, lines, steps)) | run_sh_names(root, p, steps)
             why(f"{p}: {' '.join(s for s in steps if s in got) or 'no step'}")
             wanted |= got
         for s in steps:

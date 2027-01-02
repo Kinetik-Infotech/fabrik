@@ -14,7 +14,7 @@ test/stand-in/bases.map                             upgrades
 test/stand-in/bases/*                               upgrades
 test/stand-in/release.mjs                           versions
 test/stand-in/chess-kit.ts                          chess-lessons chess-ahead
-scripts/sign-upgrade.mjs                            versions setup-flow
+scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
 setup/functions/_shared/vendor/chess*               versions chess
 setup/functions/_shared/vendor/stockfish*           versions chess
 setup/functions/_shared/vendor/lichess-puzzles/*    versions chess-lessons
@@ -53,7 +53,8 @@ setup/functions/fabrik-apps/slack*                  versions slack fabrik-apps
 setup/functions/fabrik-apps/workflows*              versions routines fabrik-apps
 setup/functions/fabrik-apps/*                       versions fabrik-apps
 setup/functions/fabrik-setup/*                      versions setup-flow
-setup/functions/fabrik-upgrade/*                    versions setup-flow
+setup/functions/fabrik-upgrade/*                    versions setup-flow fabrik-apps
+setup/functions/file-search/*                       versions fabrik-apps
 setup/functions/file-search*                        versions file-search
 setup/functions/graph-reader/*                      versions file-search triage
 setup/functions/public-agent/*                      versions public-agent
@@ -69,10 +70,10 @@ setup/functions/chess-engine/*                      versions chess
 setup/functions/poker-engine/*                      versions poker
 setup/functions/poker-seat/*                        versions poker
 setup/functions/*                                   versions fabrik-apps
-setup/build.mjs                                     versions setup-flow
+setup/build.mjs                                     versions setup-flow fabrik-apps
 setup/skills/*                                      versions
 setup/content/*                                     versions
-setup/sign-in/*                                     versions setup-flow
+setup/sign-in/*                                     versions fabrik-apps
 setup/*                                             versions setup-flow
 test/stand-in/setup-flow.*                          setup-flow
 test/stand-in/pty-answer.py                         setup-flow
@@ -156,6 +157,7 @@ plugins/fabrik/cli/listen.mjs                       versions chess poker
 plugins/fabrik/cli/lib/import-maxy.mjs              versions maxy-import
 plugins/fabrik/cli/chat-*                           versions public-agent
 plugins/fabrik/cli/booking-page.mjs                 versions public-agent
+plugins/fabrik/cli/lib/graph-*                      versions file-search
 plugins/fabrik/cli/*                                versions
 plugins/fabrik/*                                    versions
 plugins/whatsapp/*                                  none
