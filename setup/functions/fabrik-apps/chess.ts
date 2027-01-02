@@ -8,7 +8,7 @@ import { PUZZLES } from "./chess-puzzles.ts";
 import { engineSources, ownEngine, type PinnedFile, pinnedFile } from "./engine-fetch.ts";
 import { openingOf, openingsAt, START_FEN, usualMove } from "./chess-book.ts";
 import { OPENINGS } from "./chess-openings.ts";
-import { didOf, factsOf, stillThere } from "./chess-coach.ts";
+import { answerToScore, chanceStands, didOf, factsOf, stillThere } from "./chess-coach.ts";
 import { cpFor, GOOD_ANSWER_CP, isClaudes, MATE_CP, type Score, scored } from "./chess-score.ts";
 import { ASSESSED_MOST, assessmentOf, countsAgain, type Drill, drillView, endReached, familyIn, type Figures, figuresOf, LESSON_IDS, type LessonId, lessonOf, type Lessons, lessonsView, nextLesson, nextPosition, NO_LESSONS, ownGames, outcomeOf,
   isSet, nextPuzzle, type Puzzle, type Setup, wasHelped, REASON_LONGEST, RECOMMENDED_MOST, shortGoal, type Recommended, storedDrill, storedFigures, storedLessons, WON_CP, withLesson, withPlayed } from "./chess-lessons.ts";
@@ -1005,7 +1005,7 @@ const showChess = tool({
           (clock ? ` The clock: ${clock.control}; ${clock.said}` : " No clock.") + (s.training ? " It is a training game: you coach, and it doesn't count towards the person's rating." : "") +
           (coach ? COACH_SAID : "") +
           (drafting(s) ? " Draft mode is on: each move the person makes is a draft. The card ranks it, you explain it as draft and act say, and it is played once they confirm it." : "") + ` ${boardSaid(s)}` +
-          (standing ? ` draft: ${JSON.stringify(standing)}. ${coach ? COACHED_DRAFT : ""}${DRAFT_ACT}` : "") +
+          (standing ? ` draft: ${JSON.stringify(standing)}. ${coach ? draftCoached(standing) : ""}${DRAFT_ACT}` : "") +
           (s.status === "playing" ? ` Say what the card shows, then call chess_wait with game_id and after_ply ${s.moves.length}${standing && stands ? ` and draft_id ${stands.id}` : ""}, for the moves on the board. In Claude Code, start the listener instead, as the chess skill's section 4 says, and end your turn; when it can't start, call chess_wait.` : "") + owed +
           (s.kind === "game" && s.status === "playing" ? ` While the game is in play, end each reply with the position line from the latest board, copied exactly, on a line of its own. It is now: ${positionLine(boardOf(s), s)}` : ""));
       return await shown(ctx, g, text, progress);
@@ -1054,9 +1054,9 @@ export function coachingOf(s: ChessState) {
 export function coachedOf(s: ChessState) {
   const at = isClaudes(s.moves[s.moves.length - 1]) ? s.moves.length - 2 : s.moves.length - 1, facts = factsOf(s, at) as Record<string, any> | null;
   if (!facts) return null;
-  const { better_move, mark: _mark, ...base } = coachingOf(s) ?? { move: spokenMove(s.moves[at].san) } as Record<string, any>, { found, my_answer, ...rest } = facts;
+  const { better_move, cost, mark: _mark, ...base } = coachingOf(s) ?? { move: spokenMove(s.moves[at].san) } as Record<string, any>, { found, my_answer, ...rest } = facts;
   return {
-    ...base, ...(better_move && !stillThere(s, at) ? { better_move } : {}), ...rest,
+    ...base, ...(cost !== undefined && !(better_move && chanceStands(s, at)) ? { cost } : {}), ...(better_move && !stillThere(s, at) ? { better_move } : {}), ...rest,
     ...(found ? { found: { ...found, ...(found.answers_my_mistake ? { answers_my_mistake: spokenMove(found.answers_my_mistake) } : {}) } } : {}),
     ...(my_answer ? { my_answer: { ...my_answer, move: spokenMove(my_answer.move) } } : {}),
   };
@@ -1075,7 +1075,10 @@ const COACHED_LESSON_ACT = REACT + "It is a lesson, so say it with lesson.goal a
 const COACHED_PUZZLE = "Coach is on, so praise it, and say what it does, from coaching's did. ";
 const COACHED_OFFER = "Coach is on: say plainly that the move was silly, never that the person was, and what missed gives when it is there. ";
 const COACHED_DRAFT = "Coach is on: when the grade is best or good, praise the draft first, and say why from draft.did. When it isn't, say so plainly. ";
-const COACHED_END = "Coach is on: first react to their last move, from coaching, in a few words. ";
+const COACHED_ONLY_DRAFT = "It is the only legal move, so don't praise it. ";
+const COACHED_KEPT_ACT = "You have reacted to the person's move already, when it waited for their choice, so say nothing more of it. " + MINE + "Explain what it threatens, from board. Don't name the best move for the person's turn. " + HOLD_BACK;
+const COACHED_END = "Coach is on: first react to their last move, from coaching, in a few words. Praise it only when its grade is best or good. ";
+const draftCoached = (d: { legal_moves?: number }) => d.legal_moves === 1 ? COACHED_ONLY_DRAFT : COACHED_DRAFT;
 const COACH_ACT = "It is a training game, so coach. Say in a sentence or two of plain words what the person's last move did, from coaching: " +
   "what it cost, and better_move with why when it cost something. Then say your own move in the first person, and explain what it does and what it threatens, from board. " +
   "Point at the squares you name with chess_point. Don't name the best move for the person's turn.";
@@ -1140,6 +1143,18 @@ async function movesAfter(ctx: Ctx, id: string, after: number, seconds: number, 
     await new Promise((r) => setTimeout(r, WAIT_READ_MS));
   }
 }
+const ANSWER_SCORED_MS = 4000, ANSWER_READ_MS = 500;
+async function coachedGame(ctx: Ctx, g: GameRecord): Promise<{ g: GameRecord; coach: boolean }> {
+  const coach = await coachOn(ctx), until = Date.now() + ANSWER_SCORED_MS, moves = g.chess.moves.length, sides = g.chess.side_lines.length;
+  let now = g;
+  while (coach && answerToScore(now.chess) && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, ANSWER_READ_MS));
+    const read = await readGame(ctx, g.record_id);
+    if (typeof read === "string" || read.chess.moves.length !== moves || read.chess.side_lines.length !== sides) break;
+    now = read;
+  }
+  return { g: now, coach };
+}
 const sameMate = (a: number, b: number) => Math.min(a, b) >= MATE_CP / 2 || Math.max(a, b) <= -MATE_CP / 2;
 export function reviewPlies(s: ChessState): number[] {
   const you: "w" | "b" = s.person_colour === "white" ? "w" : "b";
@@ -1170,16 +1185,17 @@ export function toldOf(s: ChessState, after: number, o: { now?: number; draft?: 
   const drafted = draft?.graded && !finished(s) ? draftView(draft, s, coach) : null;
   if (drafted) say.push(`You drafted ${drafted.move}, and haven't played it.`);
   const replied = isClaudes(fresh[fresh.length - 1]), ended = finished(s) && fresh.length > 0 && !["resigned", "time"].includes(s.status), coaching = coach ? replied || offer || ended ? coachedOf(s) : null : replied || offer ? coachingOf(s) : null;
-  const coached = coach && !!coaching;
+  const coached = coach && !!coaching, kept = coached && !!s.training && !s.draft && replied && fresh.length === 1 && !!s.moves[s.moves.length - 2].mark;
   const moved = finished(s) ? (coached && ended ? COACHED_END : "") + (s.drill ? lessonEndAct(s) : reviewAct(s))
     : offer ? (coached ? COACHED_OFFER : "") + offerAct(s, coached) + (s.drill ? LESSON_OFFER : "")
-    : s.drill?.line && replied && !s.draft ? s.moves.length > 1 ? (coached ? COACHED_PUZZLE : "") + PUZZLE_ACT : "It is a puzzle, and your move is on the board. Ask what they would play."
+    : s.drill?.line && replied && !s.draft ? s.moves.length > 1 ? (coached && !coaching.forced ? COACHED_PUZZLE : "") + PUZZLE_ACT : "It is a puzzle, and your move is on the board. Ask what they would play."
+    : kept ? COACHED_KEPT_ACT
     : s.drill && replied && !s.draft ? coached ? COACHED_LESSON_ACT : LESSON_ACT
     : s.training && replied ? !coaching ? OPEN_ACT : s.draft ? CONFIRMED_ACT : coached ? COACHED_TRAINING_ACT : COACH_ACT
     : coached ? COACHED_ACT
     : fresh.length ? "Say the moves aloud, yours in the first person."
     : null;
-  const act = [moved, drafted ? (coach ? COACHED_DRAFT : "") + DRAFT_ACT : null].filter(Boolean).join(" ") || null;
+  const act = [moved, drafted ? (coach ? draftCoached(drafted) : "") + DRAFT_ACT : null].filter(Boolean).join(" ") || null;
   return {
     status: s.status, ...(s.result ? { result: s.result } : {}), moves: s.moves.length,
     played: fresh.map((m) => ({ ply: m.ply, by: isClaudes(m) ? "claude" : "person", move: m.san, said: spokenMove(m.san) })),
@@ -1329,7 +1345,8 @@ async function lookedAhead(ctx: Ctx, id: string, moves: string[], fromPly: numbe
     const count = g.chess.moves.length, got = await movesAfter(ctx, id, count, REPLY_WAIT_MS / 1000, { unlessThinking: true });
     if (typeof got === "string") return refused(got);
     g = got.g;
-    const moved = g.chess.moves.length > count, coach = moved && await coachOn(ctx);
+    const moved = g.chess.moves.length > count, withScore = moved ? await coachedGame(ctx, g) : { g, coach: false }, coach = withScore.coach;
+    g = withScore.g;
     if (claudes(g.chess) || moved) return answer({ game_id: id, ...toldOf(g.chess, count, { coach }), ...(got.card_closed ? { say: CARD_CLOSED_SAY, card_closed: true } : {}),
       act: endedWithLine(got.card_closed ? "Say the words in say." : moved ? `${finished(g.chess) ? toldOf(g.chess, count, { coach }).act : "Your own move came first: say it, from say."} Nothing is looked at yet. Look again, with what_if, when the question still fits the board.` : "It is your move, and you are still thinking. Nothing is looked at yet.", g.chess),
       next: moved ? null : `First ${waits(g.chess)}, which gives your move. Then look again.` });
@@ -1472,9 +1489,9 @@ const chessMove = tool({
         next: `The card grades the draft within a few seconds, while it is open. Then call chess_wait with game_id and after_ply ${saved.game.chess.moves.length}, which gives the grade.${LISTENING}` });
       const now = saved.game.chess, count = now.moves.length, after = a.play_on ? count - 1 : count;
       const got = (a.move || a.confirm) && now.kind === "game" && !finished(now) ? await movesAfter(ctx, saved.game.record_id, count, REPLY_WAIT_MS / 1000, { unlessThinking: true }) : null;
-      const g = got && typeof got !== "string" ? got.g : saved.game, s = g.chess;
+      const { g, coach } = await coachedGame(ctx, got && typeof got !== "string" ? got.g : saved.game), s = g.chess;
       const progress = s.kind === "game" && finished(s) ? await counted(ctx, g) : null;
-      const said = toldOf(s, after, { coach: await coachOn(ctx) }), again = `call chess_wait with game_id and after_ply ${s.moves.length}`, closed = !!got && typeof got !== "string" && got.card_closed === true;
+      const said = toldOf(s, after, { coach }), again = `call chess_wait with game_id and after_ply ${s.moves.length}`, closed = !!got && typeof got !== "string" && got.card_closed === true;
       return answer({ ...moved, game_id: g.record_id, done: summary, ...said, ...(closed ? { say: CARD_CLOSED_SAY, card_closed: true } : {}),
         ...(progress ? typeof progress === "string" ? { progress_problem: progress } : { progress: progressView(progress, 0), ...owedWords(progress) } : {}),
         act: s.kind === "lesson" ? null : endedWithLine(a.take_back && !finished(s) ? "Say what was taken back. It is the person's move." : closed ? "Say the words in say." : said.act, s),
@@ -1575,8 +1592,8 @@ const chessWait = tool({
       const after = followed ? Math.max(0, followed.chess.moves.length - 2) : a.after_ply;
       const got = followed ? { g: followed, waited_out: false, card_closed: false } : await movesAfter(ctx, a.game_id, after, a.seconds ?? WAIT_USUAL_S, { offerTold: a.quiet_s !== undefined, draftTold: a.draft_id ?? null });
       if (typeof got === "string") return refused(got);
-      const g = got.g, s = g.chess, standing = draftOf(g.payload, s), drafted = standing?.graded && standing.id !== a.draft_id ? standing : null;
-      const said = toldOf(s, after, { draft: drafted, coach: !got.waited_out && await coachOn(ctx) }), back = s.moves.length < after, choosing = offerStands(s);
+      const { g, coach } = got.waited_out ? { g: got.g, coach: false } : await coachedGame(ctx, got.g), s = g.chess, standing = draftOf(g.payload, s), drafted = standing?.graded && standing.id !== a.draft_id ? standing : null;
+      const said = toldOf(s, after, { draft: drafted, coach }), back = s.moves.length < after, choosing = offerStands(s);
       const told = choosing && a.quiet_s !== undefined && !said.played.length;
       const quiet_s = said.played.length || back || said.thinking_s || drafted ? 0 : (a.quiet_s ?? 0) + Math.round((Date.now() - began) / 1000);
       const progress = finished(s) ? await progressOf(ctx).catch(() => null) : null;

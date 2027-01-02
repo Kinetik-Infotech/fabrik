@@ -4,13 +4,13 @@ import { OPENING_PLIES, WON_CP } from "./chess-lessons.ts";
 import type { ChessState, Line } from "./chess.ts";
 
 export const ONLY_MOVE_CP = 200, RUN_LEAST = 3;
-const LEVEL_CP = 30, AHEAD_CP = 100, PUNISHED_CP = 200, SLOWER_CP = 200, OPENING_MEN = 24, LINE_PLIES = 5;
+const LEVEL_CP = 30, AHEAD_CP = 100, HELD_CP = 200, PUNISHED_CP = 200, SLOWER_CP = 200, OPENING_MEN = 24, LINE_PLIES = 5;
 const WORTH: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAMES: Record<string, string> = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
 type Colour = "w" | "b";
 type Whose = "my" | "your";
 type Played = { color: Colour; piece: string; from: string; to: string; captured?: string; promotion?: string; san: string };
-type Game = Pick<ChessState, "start_fen" | "moves" | "person_colour" | "start_lines" | "drill">;
+type Game = Pick<ChessState, "start_fen" | "moves" | "person_colour" | "start_lines" | "drill" | "status">;
 export type Grade = "best" | "good" | "poor" | "mistake" | "blunder";
 
 const other = (c: Colour): Colour => c === "w" ? "b" : "w";
@@ -28,6 +28,7 @@ const fine = (g: Grade | null) => g === "best" || g === "good";
 
 export function gradeOf(s: Game, at: number): Grade | null {
   const m = s.moves[at], best = linesBefore(s, at)?.[0], colour = fenBefore(s, at).split(" ")[1] as Colour;
+  if (/#$/.test(m.san)) return "best";
   if (!best || !scored(m)) return null;
   if (best.uci[0] === m.uci) return "best";
   if (m.mark) return m.mark === "blunder" ? "blunder" : "mistake";
@@ -92,17 +93,37 @@ const worthSaying = (run: number) => run === RUN_LEAST || (run > 0 && run % 5 ==
 
 export function stillThere(s: Game, at: number): boolean {
   const best = linesBefore(s, at)?.[0], answer = s.moves[at + 1];
-  if (!best || !isClaudes(answer) || !step(new Chess(answer.fen_after), best.uci[0])) return false;
+  if (!best || s.status !== "playing" || !isClaudes(answer) || !step(new Chess(answer.fen_after), best.uci[0])) return false;
   const you: Colour = s.person_colour === "white" ? "w" : "b";
   return !scored(answer) || !!answer.lines?.some((l) => l.uci[0] === best.uci[0]) || cpFor(answer, you) >= cpFor(best, you) - GOOD_ANSWER_CP;
 }
 
+export function chanceStands(s: Game, at: number): boolean {
+  const best = linesBefore(s, at)?.[0], answer = s.moves[at + 1];
+  if (!best || s.status !== "playing" || !isClaudes(answer)) return false;
+  if (!scored(answer)) return true;
+  const you: Colour = s.person_colour === "white" ? "w" : "b", now = answer.lines?.[0] ?? answer;
+  return mates(best, you) ? mates(now, you) : stillThere(s, at) || cpFor(now, you) >= cpFor(best, you) - GOOD_ANSWER_CP;
+}
+
+export function answerToScore(s: Game): boolean {
+  const at = s.moves.length - 2, answer = s.moves[at + 1];
+  if (at < 0 || s.status !== "playing" || !isClaudes(answer) || scored(answer) || isClaudes(s.moves[at])) return false;
+  const grade = gradeOf(s, at);
+  return !!grade && !fine(grade);
+}
+
+const without = (pieces: string[], taken: string[]): string[] => {
+  const left = [...taken];
+  return pieces.filter((p) => { const i = left.indexOf(p); if (i >= 0) left.splice(i, 1); return i < 0; });
+};
+
 function foundBy(s: Game, at: number, you: Colour): Record<string, unknown> {
   const m = s.moves[at], [best, second] = linesBefore(s, at)!, answered = isClaudes(s.moves[at - 1]) ? s.moves[at - 1] : null;
   const prior = answered && at >= 2 ? s.moves[at - 2] : null, earlier = answered ? linesBefore(s, at - 1)?.[0] : undefined;
-  if (mates(m, you)) return at < 2 || cpFor(m, you) >= MATE_CP || (prior && scored(prior) && mates(prior, you)) ? {} : { forced_mate: true };
+  if (mates(m, you)) return {};
   const retakes = !!answered && answered.san.includes("x") && answered.uci.slice(2, 4) === m.uci.slice(2, 4);
-  const holds = cpFor(best, you) >= -LEVEL_CP || (!!prior && scored(prior) && cpFor(prior, you) - cpFor(best, you) <= GOOD_ANSWER_CP);
+  const holds = cpFor(best, you) >= -LEVEL_CP || (cpFor(best, you) >= -HELD_CP && !!prior && scored(prior) && cpFor(prior, you) - cpFor(best, you) <= GOOD_ANSWER_CP);
   const alone = best.uci[0] === m.uci && !!second && cpFor(best, you) - cpFor(second, you) >= ONLY_MOVE_CP && cpFor(second, you) <= -AHEAD_CP;
   return {
     ...(holds && alone && !retakes ? { only_move: true } : {}),
@@ -111,15 +132,13 @@ function foundBy(s: Game, at: number, you: Colour): Record<string, unknown> {
 }
 
 function missedBy(s: Game, at: number, you: Colour): Record<string, unknown> {
-  const m = s.moves[at], best = linesBefore(s, at)![0], fen = fenBefore(s, at), answer = s.moves[at + 1];
-  if (mates(best, you)) {
-    const now = isClaudes(answer) ? answer.lines?.[0] ?? answer : m;
-    return mates(m, you) || mates(now, you) ? {} : { forced_mate: best.mate !== undefined ? `mate in ${Math.abs(best.mate)}` : "checkmate" };
-  }
-  if (stillThere(s, at)) return {};
+  const m = s.moves[at], best = linesBefore(s, at)![0], fen = fenBefore(s, at);
+  if (chanceStands(s, at)) return {};
+  if (mates(best, you)) return mates(m, you) ? {} : { forced_mate: best.mate !== undefined ? `mate in ${Math.abs(best.mate)}` : "checkmate" };
   const would = piecesWon(fen, best.uci, you), did = piecesWon(fen, [m.uci, ...(m.lines?.[0]?.uci ?? [])], you), more = would.net - did.net;
   if (would.net <= 0 || more <= 0 || cpFor(best, you) - cpFor(m, you) < more * AHEAD_CP / 2) return {};
-  return { wins: would.wins.map((p) => `my ${p}`), ...(would.loses.length ? { in_exchange_for: would.loses.map((p) => `your ${p}`) } : {}) };
+  const wins = without(would.wins, did.wins), loses = without(would.loses, did.loses);
+  return wins.length ? { wins: wins.map((p) => `my ${p}`), ...(loses.length ? { in_exchange_for: loses.map((p) => `your ${p}`) } : {}) } : {};
 }
 
 export function factsOf(s: Game, at: number): Record<string, unknown> | null {
