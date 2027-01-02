@@ -45,7 +45,7 @@ h2 { margin: 0; font: 600 18px/1.3 var(--heading-font); }
 .repeat label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .repeat input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
 #repeat-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.repeat select { min-height: 44px; padding: 8px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; }
+.repeat select { --x: 14px; min-height: 44px; -webkit-appearance: none; appearance: none; padding: 8px calc(var(--x) + 1.3em) 8px var(--x); border: 1px solid var(--rule); border-radius: 10px; background: linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%) right calc(var(--x) + .4em) top 50% / .42em .42em no-repeat, linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%) right var(--x) top 50% / .42em .42em no-repeat var(--card); color: var(--ink); font: inherit; }
 .repeat button { min-height: 44px; padding: 8px 18px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
 .repeat button:hover { border-color: var(--accent); }
 .times button:disabled { opacity: .45; cursor: default; }

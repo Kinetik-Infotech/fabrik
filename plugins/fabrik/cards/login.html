@@ -2,7 +2,7 @@
 .lg * { box-sizing: border-box; }
 .lg-bar { display: flex; }
 .lg-bar input { flex: 1 1 220px; }
-.lg input, .lg select, .lg textarea { padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--fg); min-width: 0; font: inherit; }
+.lg input, .lg select, .lg textarea { --x: 10px; padding: 6px calc(var(--x) + var(--room, 0px)) 6px var(--x); border: 1px solid var(--line); border-radius: 10px; background-color: transparent; color: var(--fg); min-width: 0; font: inherit; }
 .lg input:focus-visible, .lg select:focus-visible, .lg textarea:focus-visible, .lg button:focus-visible { outline: 2px solid var(--fk-accent); outline-offset: 1px; }
 .lg textarea { min-height: 3em; resize: vertical; }
 .lg .lg-nav > .fk-btn:first-child[data-save], .lg .lg-nav > .fk-btn:first-child[data-unlock], .lg .lg-nav > .fk-btn:first-child[data-make] { background: var(--fk-key); border-color: var(--fk-key); color: var(--fk-key-ink); }

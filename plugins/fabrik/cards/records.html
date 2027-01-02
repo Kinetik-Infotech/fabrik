@@ -1,7 +1,7 @@
 <style>
 .rc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .rc-filters label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
-.rc-filters select, .rc-filters input { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; min-width: 0; }
+.rc-filters select, .rc-filters input { --x: 6px; padding: 3px calc(var(--x) + var(--room, 0px)) 3px var(--x); border: 1px solid var(--line); border-radius: var(--radius); background-color: transparent; min-width: 0; }
 .rc-filters input { width: min(240px, 100%); }
 .rc-list { display: grid; }
 </style>

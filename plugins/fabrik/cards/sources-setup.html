@@ -1,6 +1,6 @@
 <style>
 .ss-source form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ss-source input, .ss-source select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--fg); min-width: 0; min-height: 32px; box-sizing: border-box; font: inherit; flex: 1 1 200px; }
+.ss-source input, .ss-source select { --x: 6px; padding: 3px calc(var(--x) + var(--room, 0px)) 3px var(--x); border: 1px solid var(--line); border-radius: var(--radius); background-color: transparent; color: var(--fg); min-width: 0; min-height: 32px; box-sizing: border-box; font: inherit; flex: 1 1 200px; }
 .ss-source code { font-size: 12px; word-break: break-all; }
 .ss-about { margin: 0; }
 </style>
