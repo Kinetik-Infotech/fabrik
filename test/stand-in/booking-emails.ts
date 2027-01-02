@@ -3,6 +3,7 @@ import { simpleParser } from "npm:mailparser@3.9.12";
 import { type Folder, startFakeImap } from "./fake-imap.ts";
 import { startFakeSmtp } from "./fake-smtp.ts";
 import { answerBooking, forget, SAID, seam } from "../../setup/functions/booking/index.ts";
+import { calendarFiles } from "../../setup/functions/booking/confirm.ts";
 
 const DB = Deno.env.get("STAND_IN_DB")!;
 const CERTS = Deno.env.get("STAND_IN_CERTS")!;
@@ -238,6 +239,8 @@ try {
         && f.includes("SUMMARY:Cake tasting\r\n") && f.includes(`URL:${LINK}\r\n`) && !/METHOD|ATTENDEE|ORGANIZER|DESCRIPTION/.test(f)), each);
   check("nothing the visitor typed is in the email about several times, in its raw text or in any file",
     !/zebedee|advert|prize|claim/i.test([jan.data, janMail.subject, janMail.text, ...each].join("\n")), janMail.text);
+  const names = calendarFiles(["2027-04-03T15:00:00Z", "2027-04-03T16:00:00Z"].map((dtstart, i) => ({ uid: `${i}`, recurrence_id: null, sequence: 0, summary: "", dtstart, dtstart_local: `20270403T1${5 + i}0000`, tzid: "UTC", all_day: false, status: "confirmed", transp: "busy" })) as never, "Cake tasting", "Australia/Sydney").map((f) => f.filename);
+  check("two times with one local time, as the visitor's clocks go back, have a file name each", names.join() === "booking-2027-04-04-0200.ics,booking-2027-04-04-0200-2.ics", names);
   const sofar = (await tasks()).length;
   onData = () => "reject";
   await post({ start: undefined, starts: [slots[15], slots[16]], email: "jan@customer.example" });

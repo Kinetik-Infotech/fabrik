@@ -104,18 +104,19 @@
 
   function repeat() {
     var onPage = function (iso) { return new Date(iso).toLocaleString("sv-SE", { timeZone: details.tzid }).slice(0, 16); };
+    var shownDay = function (on) { var t = Date.parse(on.replace(" ", "T") + ":00Z"); return longDay(dayOf(2 * t - Date.parse(onPage(t).replace(" ", "T") + ":00Z"))); };
     var later = function (day, n) { var p = day.split("-").map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10); };
     var open = {}, slots = [], shut = [], close = [], added = 0, said = [];
     Object.keys(days).forEach(function (k) { slots = slots.concat(days[k]); });
     slots.forEach(function (iso) { open[onPage(iso)] = iso; });
-    var first = onPage(latest), until = onPage(details.until || slots.sort()[slots.length - 1]), weeks = Number(at("every").value), times = Number(at("count").value);
+    var first = onPage(latest), last = details.until || slots.sort()[slots.length - 1], until = onPage(last), weeks = Number(at("every").value), times = Number(at("count").value);
     for (var i = 1; i < times; i++) {
-      var on = later(first.slice(0, 10), 7 * weeks * i) + first.slice(10), iso = open[on], shown = longDay(later(dayOf(latest), 7 * weeks * i));
-      if (on > until) { said.push("You can book up to " + longDay(until.slice(0, 10)) + "."); break; }
-      if (!iso) { shut.push(shown); continue; }
+      var on = later(first.slice(0, 10), 7 * weeks * i) + first.slice(10), iso = open[on];
+      if (on > until) { said.push("You can book up to " + when(last) + "."); break; }
+      if (!iso) { shut.push(shownDay(on)); continue; }
       if (chosen.indexOf(iso) >= 0) continue;
       if (chosen.length >= MOST) { said.push("You can book " + MOST + " times in one go."); break; }
-      if (chosen.some(function (c) { return tooClose(c, iso); })) { close.push(shown); continue; }
+      if (chosen.some(function (c) { return tooClose(c, iso); })) { close.push(longDay(dayOf(iso))); continue; }
       chosen = chosen.concat(iso).sort();
       added++;
     }
@@ -182,6 +183,13 @@
       if (!days[day]) day = keys[0];
       month = day.slice(0, 7);
       draw();
+    });
+  }
+
+  function drop(gone) {
+    Object.keys(days).forEach(function (k) {
+      days[k] = days[k].filter(function (iso) { return gone.indexOf(iso) < 0; });
+      if (!days[k].length) delete days[k];
     });
   }
 
@@ -252,13 +260,19 @@
         var gone = got.taken || chosen;
         repeated("");
         chosen = chosen.filter(function (iso) { return gone.indexOf(iso) < 0; });
-        return load(gone).then(function () {
+        var told = function () {
           say(gone.map(when).join(", ") + (gone.length > 1 ? " have" : " has") + " just been taken, so nothing is booked. " +
             (chosen.length ? "Your other times and your details are still here. Choose another time, or press Book again." : "Choose another time."), true);
-        });
+          at(chosen.length ? "yours" : "day").focus({ preventScroll: true });
+        };
+        return load(gone).then(told, function () { drop(gone); draw(); told(); });
       });
     }).catch(function (err) { say(err && err.problem || "fabrik couldn't tell whether that was booked. Press Book again: it books once.", true); })
-      .then(function () { sending = false; at("book").disabled = false; });
+      .then(function () {
+        sending = false;
+        at("book").disabled = false;
+        if (document.activeElement === document.body && !at("form").hidden) at("book").focus({ preventScroll: true });
+      });
   }
 
   var move = function (by) { return function () { var d = dateOf(month + "-01"); d.setMonth(d.getMonth() + by); month = dayOf(d).slice(0, 7); drawMonth(); }; };

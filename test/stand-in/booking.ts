@@ -169,7 +169,7 @@ try {
     ten.status === 200 && over.status === 429 && over.body.problem === SAID.enough && rest.status === 200 && last.status === 200 && eleventh.status === 429 && (await visits()).length === 13, { ten, over, rest, last, eleventh });
   await sql`insert into fabrik_private.booking(booking_key, page_id, starts, email_sha256) select gen_random_uuid(), page_id, now(), repeat('0', 64) from fabrik_private.booking_page, generate_series(1, 35) where slug = 'visit'`;
   const pageFull = await go([slot(8, "09:00"), slot(8, "09:30"), slot(8, "10:00")], "lou@customer.example"), pageLast = await go([slot(8, "09:00"), slot(8, "09:30")], "lou@customer.example");
-  check("each time of a list counts as one of the page's 50 a day", pageFull.status === 429 && pageFull.body.problem === SAID.full && pageLast.status === 200, { pageFull, pageLast });
+  check("each time of a list counts as one of the page's 50 a day", pageFull.status === 429 && pageFull.body.problem === SAID.listFull && pageLast.status === 200, { pageFull, pageLast });
   await sql`delete from fabrik_private.booking where email_sha256 = repeat('0', 64)`;
 
   const shared = Array.from({ length: 8 }, (_, i) => new Date(Date.parse(slot(9, "09:00")) + i * 1_800_000).toISOString());

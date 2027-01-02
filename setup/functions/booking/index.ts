@@ -20,6 +20,7 @@ export const SAID = {
   someTaken: "Some of those times have just been taken, so nothing is booked. Choose others.",
   close: "Two of those times are too close together. Take one off your list.",
   full: "This page has taken as many bookings as it can today. Try again tomorrow.",
+  listFull: "This page has room for fewer times than that today. Take some times off your list, or try again tomorrow.",
   enough: `One email address can book ${MOST_TIMES} times in 24 hours, and this would pass that. Take some times off your list, or try again tomorrow.`,
   check: "The check that you're a person didn't pass. Try again.",
   down: "Bookings aren't working just now. Try again in a few minutes.",
@@ -174,7 +175,7 @@ async function book(sql: Sql, req: Request): Promise<unknown> {
       const [q] = await tx`select exists(select 1 from fabrik_private.send_later where booking_key = ${key}::uuid and booking_to = 'visitor' and state in ('waiting', 'sending', 'sent')) as emailed`;
       return answer(had.map((h) => h.uid), q.emailed);
     }
-    if (c.claim === "full") throw new Refusal(429, SAID.full);
+    if (c.claim === "full") throw new Refusal(429, starts.length > 1 ? SAID.listFull : SAID.full);
     if (c.claim === "enough") throw new Refusal(429, SAID.enough);
     if (c.claim !== "claimed") throw new Refusal(400, SAID.request);
     if (clash(page, starts)) throw new Refusal(400, SAID.close);

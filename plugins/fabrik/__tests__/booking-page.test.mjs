@@ -73,11 +73,11 @@ const SCRIPT = readFileSync(new URL("../booking/booking.js", import.meta.url), "
 const START = "2027-02-01T10:00:00.000Z";
 const settle = () => new Promise(r => setTimeout(r, 5));
 
-async function bookOnPage(answer, zone = "Asia/Tokyo", { slots = [START], gap = 0, until, tzid = "Europe/London", drive } = {}) {
-  const parts = {}, posted = [], made = { file: null };
+async function bookOnPage(answer, zone = "Asia/Tokyo", { slots = [START], gap = 0, until, tzid = "Europe/London", reloads = true, drive } = {}) {
+  const parts = {}, posted = [], made = { file: null, focused: null };
   const element = () => ({ listeners: {}, style: {}, attributes: {}, children: [], hidden: false, textContent: "",
     addEventListener(name, work) { this.listeners[name] = work; }, setAttribute(name, value) { this.attributes[name] = value; },
-    appendChild(child) { this.children.push(child); }, getAttribute(name) { return this.attributes[name]; }, focus() {}, scrollIntoView() {} });
+    appendChild(child) { this.children.push(child); }, getAttribute(name) { return this.attributes[name]; }, focus() { made.focused = this; }, scrollIntoView() {} });
   const clearing = e => Object.defineProperty(e, "textContent", { get() { return this.text ?? ""; }, set(v) { this.text = v; if (!v) this.children = []; } });
   const at = id => parts[id] ??= clearing(element());
   at("form").elements = Object.fromEntries(["name", "email", "note", "company"].map(k => [k, { value: "" }]));
@@ -86,9 +86,10 @@ async function bookOnPage(answer, zone = "Asia/Tokyo", { slots = [START], gap = 
   const DateTimeFormat = () => ({ resolvedOptions: () => ({ timeZone: zone }) });
   vm.runInNewContext(SCRIPT, { window, Intl: { DateTimeFormat }, TextEncoder, Blob, setTimeout, crypto: { randomUUID: () => "11111111-2222-4333-8444-555555555555" },
     URL: { createObjectURL: blob => { made.file = blob; return "blob:x"; } },
-    document: { currentScript: { getAttribute: name => name === "data-page" ? "tasting" : ADDRESS }, getElementById: at, createElement: element, head: element() },
+    document: { currentScript: { getAttribute: name => name === "data-page" ? "tasting" : ADDRESS }, getElementById: at, createElement: element, head: element(), body: {}, get activeElement() { return made.focused; } },
     fetch: async (url, options) => {
       if (options) posted.push(JSON.parse(options.body));
+      else if (posted.length && !reloads) throw new TypeError("Failed to fetch");
       const body = options ? { booked: true, title: "Cake tasting", location: null, start: START, end: "2027-02-01T11:00:00.000Z", ...answer }
         : { title: "Cake tasting", minutes: 60, gap, until, tzid, sitekey: "x", slots };
       const refused = options && typeof answer === "function" ? answer(posted.at(-1), posted.length) : null;
@@ -96,7 +97,7 @@ async function bookOnPage(answer, zone = "Asia/Tokyo", { slots = [START], gap = 
       return { ok: true, status: 200, json: async () => body };
     } });
   await settle();
-  const page = { at, posted, times: () => at("times").children, chosen: () => at("chosen").children.map(c => c.children[0].textContent),
+  const page = { at, posted, focused: () => made.focused, times: () => at("times").children, chosen: () => at("chosen").children.map(c => c.children[0].textContent),
     async send() { at("form").listeners.submit({ preventDefault() {} }); await settle(); } };
   if (drive) { await drive(page); return { ...page, done: at("done-when").textContent, file: await made.file?.text() }; }
   at("times").children[0].listeners.click();
@@ -161,10 +162,25 @@ test("when a time has gone, the page names it, keeps the other times and the det
     assert.equal(page.times().length, 3);
     assert.equal(page.at("form").hidden, false);
     assert.equal(page.at("form").elements.name.value, "Ada");
+    assert.equal(page.focused(), page.at("yours"));
     await page.send();
   } });
   assert.deepEqual(posted.map(b => b.starts), [HOURS.slice(0, 3), HOURS.slice(1, 3)]);
   assert.equal(posted[1].name, "Ada");
+});
+
+test("when a time has gone and the open times can't be read again, the page still takes it off the list and says nothing is booked", async () => {
+  const gone = (body, n) => n === 1 ? { status: 409, body: { problem: "x", taken: [body.starts[0]] } } : null;
+  const { posted } = await bookOnPage(gone, undefined, { slots: HOURS.slice(0, 4), reloads: false, drive: async page => {
+    for (const i of [0, 1]) page.times()[i].listeners.click();
+    await page.send();
+    assert.match(page.at("said").textContent, / has just been taken, so nothing is booked\./);
+    assert.equal(page.chosen().length, 1);
+    assert.equal(page.at("book").textContent, "Book");
+    assert.equal(page.times().length, 3);
+    await page.send();
+  } });
+  assert.deepEqual(posted.map(b => b.starts), [HOURS.slice(0, 2), HOURS.slice(1, 2)]);
 });
 
 test("the page lists every time it booked, and its calendar file holds each with its own uid", async () => {
@@ -214,6 +230,22 @@ test("Repeat every two weeks leaves out a week that isn't open, names it, and st
     await page.send();
   } });
   assert.deepEqual(posted[0].starts, weekly("10:00", ["2027-01-05", "2027-01-19", "2027-02-16"]));
+});
+
+test("Repeat names a closed day and the last time people can book as the visitor's own clock shows them", async () => {
+  const had = process.env.TZ;
+  process.env.TZ = "Asia/Tokyo";
+  try {
+    const slots = [...weekly("15:00", ["2027-03-16", "2027-03-23"]), ...weekly("14:00", ["2027-04-06"])];
+    await bookOnPage({}, "Asia/Tokyo", { slots, until: "2027-04-13T13:30:00.000Z", drive: async page => {
+      repeatFrom(page, 0, "1", "10");
+      const day = iso => new Date(iso).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }), time = iso => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      assert.match(day("2027-03-30T14:00:00Z"), /30/);
+      assert.equal(page.at("repeated").textContent, `Added 2 times. Not open: ${day("2027-03-30T14:00:00Z")}. You can book up to ${day("2027-04-13T13:30:00Z")} at ${time("2027-04-13T13:30:00Z")}.`);
+    } });
+  } finally {
+    if (had === undefined) delete process.env.TZ; else process.env.TZ = had;
+  }
 });
 
 test("Repeat stops at 10 times in all, and leaves out a week too close to another time", async () => {

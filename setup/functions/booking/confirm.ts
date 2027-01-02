@@ -26,9 +26,12 @@ export const invitation = (event: StoredEvent, title: string, from: string, emai
   writeCalendar([{ ...forVisitor(event, title), organizer: { email: from }, attendees: [{ email, role: "REQ-PARTICIPANT", partstat: "ACCEPTED", rsvp: false }] }], { name: title, method: "REQUEST" });
 
 export function calendarFiles(events: StoredEvent[], title: string, zone: string) {
+  const used = new Map<string, number>();
   return events.map((e) => {
     const local = new Date(e.dtstart).toLocaleString("sv-SE", { timeZone: zone }).slice(0, 16).replace(" ", "-").replace(":", "");
-    return { filename: `booking-${local}.ics`, content: writeCalendar([forVisitor(e, title)], { name: title }) };
+    const n = (used.get(local) ?? 0) + 1;
+    used.set(local, n);
+    return { filename: `booking-${local}${n > 1 ? `-${n}` : ""}.ics`, content: writeCalendar([forVisitor(e, title)], { name: title }) };
   });
 }
 
