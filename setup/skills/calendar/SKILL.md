@@ -20,7 +20,7 @@ Answer every calendar question from fabrik's calendar, never from a calendar con
   5. The first time a person reads their calendar, `calendar` imports their calendar copies made through a connector into My calendar. Its answer then holds `imported`, naming the copies and how many events came in. The agent tells the person so, once.
 - **Evidence:** the `calendar` call and its `from` and `to`.
 
-When the person asks to see the calendar, the agent calls `show_calendar`. It gives `view`, which is `day`, `week` or `month`, and a `date`. It ends the turn with the next-step box the result gives.
+When the person asks to see the calendar, the agent calls `show_calendar`. It gives `view`, which is `day`, `week` or `month`, and a `date`. A month is drawn as a calendar, and a day or a week as a list. The home card shows the month's events too, and its Calendar button sends "Show my calendar.". It ends the turn with the next-step box the result gives.
 
 ## 2. Adding, changing and cancelling an event
 

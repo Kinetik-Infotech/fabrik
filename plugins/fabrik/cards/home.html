@@ -18,6 +18,9 @@
 .hc-tag.doing { background: var(--fk-doing-bg); color: var(--fk-doing-ink); }
 .hc-tag.paused { background: var(--fk-paused-bg); color: var(--fk-paused-ink); }
 .hc-tag.pending { background: var(--fk-pending-bg); color: var(--fk-pending-ink); }
+.hc-month { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 14px; }
+.hc-month h3 { margin: 0; font: 600 17px/1.3 var(--fk-heading-font); }
+.hc-events { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .hc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .hc-box { gap: 10px; }
 .hc-box h3 { margin: 0; font: 600 17px/1.3 var(--fk-heading-font); overflow-wrap: anywhere; }
@@ -41,6 +44,17 @@
     <ul class="hc-waiting" id="hc-sources"></ul>
     <h3 class="fk-h" id="hc-going" hidden>Waiting to go</h3>
     <div class="fk-list" id="hc-sends"></div>
+    <div class="hc-month" id="hc-nav" hidden>
+      <h3 id="hc-month"></h3>
+      <div class="hc-acts">
+        <button type="button" class="fk-btn small" data-go="-1">Earlier</button>
+        <button type="button" class="fk-btn small" data-go="0">Today</button>
+        <button type="button" class="fk-btn small" data-go="1">Later</button>
+      </div>
+    </div>
+    <div class="hc-events" id="hc-events"><p class="fk-empty fk-wait">Reading your calendars…</p></div>
+    <div class="fk-panel hc-box" id="hc-event" hidden></div>
+    <h3 class="fk-h">Tasks</h3>
     <div>
       <div class="hc-tabs" role="tablist" id="hc-tabs" hidden></div>
       <div class="hc-rows" id="hc-rows"><p class="fk-empty fk-wait">Reading your tasks…</p></div>
@@ -49,6 +63,7 @@
   </div>
   <div class="fk-acts" id="fk-acts">
     <button type="button" class="fk-btn main" data-act="new" data-icon="plus">New task</button>
+    <button type="button" class="fk-btn" data-act="calendar" data-icon="calendar">Calendar</button>
     <button type="button" class="fk-btn" data-act="projects" data-icon="folder">Projects</button>
     <button type="button" class="fk-btn" data-act="logins" data-icon="lock">Logins</button>
   </div>
@@ -170,6 +185,36 @@ function askCancel(id) {
   sendOpen = { id: id, subject: x.subject };
   show('<p class="hc-ask">' + esc("Cancel \u201c" + (x.subject || "No subject") + "\u201d?") + '</p><div class="hc-acts"><button type="button" class="fk-btn small" data-act="cancel-send">Yes</button><button type="button" class="fk-btn small" data-act="close">No</button></div>');
 }
+var month = null, monthTurn = 0;
+function drawMonth() {
+  var days = monthDays(month);
+  $("hc-nav").hidden = false;
+  $("hc-month").textContent = eventMonth(month.first_day);
+  $("hc-event").hidden = true;
+  $("hc-events").innerHTML = monthHtml(month, days, month.date) + dayHtml(month, month.date, days[month.date] || []) +
+    [month.truncated ? "Only " + month.truncated + " are shown." : ""].concat(month.problems || []).filter(Boolean).map(function (p) { return '<p class="fk-sub">' + esc(p) + "</p>"; }).join("");
+}
+function loadMonth(date) {
+  var mine = ++monthTurn, args = { view: "month" };
+  if (date) args.date = date;
+  return read("calendar_card_state", args).then(function (s) { if (mine === monthTurn) { month = s; drawMonth(); } },
+    function (e) { if (mine === monthTurn) { $("hc-event").hidden = true; failed($("hc-events"), e); } });
+}
+function shiftMonth(step) {
+  if (!month || !step) return loadMonth();
+  var d = new Date(month.first_day + "T12:00:00Z");
+  d.setUTCMonth(d.getUTCMonth() + step);
+  return loadMonth(d.toISOString().slice(0, 10));
+}
+function pickDay(d) {
+  month.date = d;
+  drawMonth();
+  document.querySelector('[data-day="' + d + '"]').focus();
+}
+function openEvent(i) {
+  $("hc-event").innerHTML = eventHtml(month.events[i]) + '<div class="hc-acts"><button type="button" class="fk-btn small" data-act="close-event">Close</button></div>';
+  $("hc-event").hidden = false;
+}
 function load() {
   return readFirst("home_state", {}).then(drawHome, function (e) { failed($("hc-rows"), e); });
 }
@@ -252,6 +297,9 @@ $("hc").addEventListener("click", function (e) {
   var el = e.target && e.target.closest ? e.target.closest("button") : null;
   if (!el) return;
   if (el.dataset.tab) { if (home) { tab = el.dataset.tab; drawHome(home); } return; }
+  if (el.dataset.go) return shiftMonth(Number(el.dataset.go));
+  if (el.dataset.day) return pickDay(el.dataset.day);
+  if (el.dataset.ev) return openEvent(Number(el.dataset.ev));
   if (el.dataset.open) return open(el.dataset.open);
   if (el.dataset.move) return confirmMove(el.dataset.move);
   if (el.dataset.yes) return move(el.dataset.yes, el);
@@ -260,11 +308,13 @@ $("hc").addEventListener("click", function (e) {
   if (el.dataset.approve) return openSend(el.dataset.approve);
   if (el.dataset.cancel) return askCancel(el.dataset.cancel);
   if (act === "close") return close();
+  if (act === "close-event") { $("hc-event").hidden = true; return; }
   if (act === "approve-send") return sendDone("send_later_save", Object.assign({ pass: sendOpen.pass }, sendOpen.args), "Approved: " + sendOpen.subject, { send_id: sendOpen.id });
   if (act === "cancel-send") return sendDone("send_later_cancel", { send_id: sendOpen.id }, "Cancelled: " + sendOpen.subject, { send_id: sendOpen.id });
   if (act === "new") return newTask();
   if (act === "save") return saveTask(el);
   if (act === "board" && /^[0-9a-f-]{36}$/i.test(openTask.project_id || "")) return sends(el, "Show the board for the project with record id " + openTask.project_id + ".");
+  if (act === "calendar") return sends(el, "Show my calendar.");
   if (act === "projects") return sends(el, "Show my projects.");
   if (act === "logins") return sends(el, "Show my shared logins.");
   if (act === "news") return sends(el, "Show what's new.");
@@ -272,5 +322,5 @@ $("hc").addEventListener("click", function (e) {
   if (act === "work") return sends(el, "How far along is {{product}}'s work?");
   if (el.dataset.learned && PLAIN_NAME.test(el.dataset.learned)) return sends(el, "Show what {{product}} learned from my " + el.dataset.learned + ".");
 });
-onResult(function (shown) { business = (shown.fabrik || {}).business || ""; load(); });
+onResult(function (shown) { business = (shown.fabrik || {}).business || ""; load(); loadMonth(); });
 </script>

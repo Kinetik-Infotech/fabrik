@@ -469,9 +469,9 @@ const showCalendar = tool({
   },
 });
 
-const calendarCardState = appTool(["calendar"], {
+const calendarCardState = appTool(["calendar", "home"], {
   name: "calendar_card_state",
-  description: "Read what the calendar card draws: the calendars the person reads and the events of a day, week or month.",
+  description: "Read what the calendar card and the home card's calendar draw: the calendars the person reads and the events of a day, week or month.",
   input: z.object({ view: viewArg, date: dateArg }),
   run: (ctx, a) => cardState(ctx, a),
 });

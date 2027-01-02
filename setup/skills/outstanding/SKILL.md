@@ -1,6 +1,6 @@
 ---
 name: outstanding
-description: Use when a person asks "What is outstanding?", says Dashboard or home, asks for a status update, or greets the agent. Shows the person's open tasks on fabrik's home card.
+description: Use when a person asks "What is outstanding?", says Dashboard or home, asks for a status update, or greets the agent. Shows the person's events and open tasks on fabrik's home card.
 ---
 
 # Outstanding
@@ -13,11 +13,13 @@ Outstanding shows a person what is theirs to do in fabrik. Their tasks are the o
 
 The agent calls the connector's `show_home` with no arguments, then ends the turn with no question. It adds no lead-in and says nothing about what the card holds.
 
-The card reads the person's tasks from fabrik itself, as the person. Its title is Dashboard. The line under it names the business, and says whether the person is an administrator. Three tabs count the person's open tasks, the overdue ones and those due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending.
+The card reads the person's events and tasks from fabrik itself, as the person. Its title is Dashboard. The line under it names the business, and says whether the person is an administrator. Under the heading Tasks, three tabs count the person's open tasks, the overdue ones and those due this week. Each task shows its project, its due day and a tag: Overdue, Due today, In progress, Paused or Pending.
 
 On the card the person opens a task, and starts, pauses or completes it once they press Yes. They also open its project's board.
 
-The card ends with four buttons. New task adds a task on the card. Projects sends "Show my projects.", Logins sends "Show my shared logins." and Help sends "Help". The line under the buttons says what the last press did.
+Above the tasks, the card shows the month as a calendar, with the events of each calendar the person reads. Today is marked. Under the calendar are today's events, and pressing another day shows that day's. Pressing an event shows its details. Earlier, Today and Later change the month.
+
+The card ends with five buttons. New task adds a task on the card. Calendar sends "Show my calendar.", which the `calendar` skill answers. Projects sends "Show my projects.", Logins sends "Show my shared logins." and Help sends "Help". The line under the buttons says what the last press did.
 
 Under the heading Waiting, the card shows a New row when items have arrived that the person hasn't been shown. It counts those that look like phishing, those to act on, the promises and those to know, and the noise. Its button sends "Show what's new.", which section 2 answers.
 

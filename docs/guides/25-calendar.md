@@ -14,7 +14,9 @@ The first time you ask about your calendar, fabrik imports the calendars you cop
 
 To make a shared calendar, ask Claude, such as "Make a shared calendar called Shop rota in the Team scope". Claude shows it first and makes it once you approve.
 
-To see a day, a week or a month, say "Show my calendar". Each calendar has its own colour on the calendar card.
+To see a day, a week or a month, say "Show my calendar". Each calendar has its own colour on the calendar card. Press Month to see the month as a calendar, then press a day to list its events.
+
+The Dashboard shows the month too, above your tasks. Press a day to see its events, and an event to see its details. Press Calendar to open the calendar card, where you can change or cancel an event.
 
 ## 2. Adding and changing events
 
