@@ -9,7 +9,7 @@ origin/main: committed on this branch since, changed and not committed, or new a
 replaces where the branch left origin/main, as the runner's own test sets it. Each problem is printed with FAIL and the
 run ends 1.
 
-Two words of steps.map read what changed in a file, not only that it changed:
+Three words of steps.map read what changed in a file, not only that it changed:
 
   by-sql    a file of SQL statements. Each statement a changed line falls in, in the file now or as it was, names the
             database objects it makes or changes: a function, a table, a view, a policy's table, a trigger's function.
@@ -20,8 +20,10 @@ Two words of steps.map read what changed in a file, not only that it changed:
   by-step   run.sh itself. A changed line in a step's part runs that step. A changed line in a shell function, or in a
             setting the steps read, runs the steps that call or read it. A changed line in the build runs the step
             after "else". Any other line is the runner's own, which the runner's own test checks, so it runs no step.
+  by-name   a file that gives each tool a line of its own. A changed line runs the steps whose own files name its tool,
+            and the step after "else" where none does, or where the line names no tool.
 
-Steps named after either word always run, and the step after "else" runs where no other does: "by-sql upgrades else
+Steps named after any of these words always run, and the step after "else" runs where no other does: "by-sql upgrades else
 stored" runs upgrades, which checks that the files build what the upgrades do, and stored when no step names what
 changed. The files steps.map reads by-sql are the files that build the database, and the one it reads by-step is run.sh.
 """
@@ -33,7 +35,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN_SH = "test/stand-in/run.sh"
-READERS = ("by-sql", "by-step")
+READERS = ("by-sql", "by-step", "by-name")
 
 
 def reader(named):
@@ -428,12 +430,27 @@ def step_texts(root, lines, steps):
             continue
         covered = plain_steps(path, lines, steps) or []
         own = path.startswith("test/stand-in/") or "/__tests__/" in path or path.endswith("tests.sql")
-        if covered and (own or len(covered) <= 3):
+        connector = path.startswith("setup/functions/fabrik-apps/")
+        if covered and (own or (len(covered) <= 3 and not connector)):
             text = text_now(root, path)
             if not is_made(text):
                 for s in covered:
                     texts[s].append(text)
     return {s: words("\n".join(t)) for s, t in texts.items()}
+
+
+def name_steps(root, base, path, steps, texts, fallback):
+    picked = set()
+    for lines, text in zip(changed_lines(root, base, path), (text_now(root, path), text_then(root, base, path))):
+        body = text.split("\n")
+        for l in lines:
+            line = body[l - 1] if 0 < l <= len(body) else ""
+            if not line.strip():
+                continue
+            tool = re.match(r"^\s*([a-z]\w*)\s*:", line)
+            named = {s for s in steps if tool and tool[1] in texts[s]}
+            picked |= named or {fallback}
+    return picked
 
 
 def sql_steps(root, base, path, steps, lines, build, texts, why, always, fallback):
@@ -467,8 +484,14 @@ def main():
             read = reader(line_for(p, lines))
             if read and read[0] == "by-sql":
                 if build is None:
-                    build, texts = Build(root, build_sql(lines)), step_texts(root, lines, steps)
+                    build = Build(root, build_sql(lines))
+                if texts is None:
+                    texts = step_texts(root, lines, steps)
                 got = sql_steps(root, base, p, steps, lines, build, texts, why, read[1], read[2])
+            elif read and read[0] == "by-name":
+                if texts is None:
+                    texts = step_texts(root, lines, steps)
+                got = name_steps(root, base, p, steps, texts, read[2]) | set(read[1])
             elif read:
                 got = run_sh_steps(root, base, steps, read[2]) | set(read[1])
             else:

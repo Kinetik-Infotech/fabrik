@@ -105,3 +105,39 @@ test("a change to one skill runs the versions step, which checks the plugin's ve
   assert.deepEqual(steps, ["versions"]);
   assert.deepEqual(listed(), ["plugins/fabrik/__tests__/skills.test.mjs"]);
 });
+
+const file = (folder, name, type) => `${folder}/${name}.${type}`;
+
+test("a change to chess runs the chess steps and the card's test, and no other feature's", () => {
+  const code = picked(file("setup/functions/fabrik-apps", "chess", "ts"), text => `${text}\nexport const madeUp = 1;\n`);
+  assert.deepEqual(code.steps, ["versions", "chess", "chess-lessons", "chess-ahead"]);
+  const card = picked(file("plugins/fabrik/cards", "chess", "html"), text => `${text}\n`);
+  assert.deepEqual(card.steps, ["versions", "chess"]);
+  assert.deepEqual(card.tests(), [file("plugins/fabrik/__tests__", "chess-card", "test.mjs")]);
+});
+
+test("a file rebuilt from others runs only the check that it is up to date", () => {
+  for (const [path, check] of [
+    [file("setup/functions/fabrik-apps", "card", "ts"), "update"],
+    [file("setup/functions/fabrik-apps", "guides", "ts"), "skills"],
+    [file("setup/functions/fabrik-apps", "skills", "ts"), "skills"],
+    [file("setup/content", "content", "json"), "update"],
+    [file("setup/functions", "FUNCTIONS", "sha256"), "update"],
+  ]) {
+    const { steps, tests } = picked(path, text => `${text}\n`);
+    assert.deepEqual(steps, ["versions"], path);
+    assert.deepEqual(tests(), [`plugins/fabrik/__tests__/${check}.test.mjs`], path);
+  }
+});
+
+test("a tool's line in annotations.ts runs the steps that call the tool, and a line that names none runs the connector's step", () => {
+  const annotations = file("setup/functions/fabrik-apps", "annotations", "ts");
+  const { steps } = picked(annotations, text => text.replace("  poker_act: {", "  poker_act:  {"));
+  assert.deepEqual(steps, ["versions", "poker"]);
+  assert.deepEqual(picked(annotations, text => `${text}\nexport const madeUp = 1;\n`).steps, ["versions", "fabrik-apps"]);
+});
+
+test("a change to the connector's shared code still runs the features served through it", () => {
+  const { steps } = picked(file("setup/functions/fabrik-apps", "index", "ts"), text => `${text}\nexport const madeUp = 1;\n`);
+  for (const step of ["fabrik-apps", "relay", "routines", "mail", "public-agent"]) assert.ok(steps.includes(step), `${step} is not among ${steps.join(" ")}`);
+});

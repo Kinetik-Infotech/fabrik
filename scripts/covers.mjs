@@ -35,7 +35,7 @@ function readMap(root) {
   const path = join(root, "test/tests.map");
   if (!existsSync(path)) return [];
   return readFileSync(path, "utf8").split("\n").map((line, i) => [i + 1, line.split("#")[0].trim().split(/\s+/).filter(Boolean)])
-    .filter(([, words]) => words.length).map(([number, [pattern, ...tests]]) => ({ number, pattern, tests,
+    .filter(([, words]) => words.length).map(([number, [pattern, ...words]]) => ({ number, pattern, only: words[0] === "only", tests: words[0] === "only" ? words.slice(1) : words,
       match: new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`) }));
 }
 
@@ -79,15 +79,17 @@ export function covering(idx, changed) {
   const covered = new Map(), uncovered = [];
   for (const file of changed) {
     const found = new Set();
+    const line = idx.map.find(l => l.match.test(file));
+    if (line?.only) { covered.set(file, new Set(line.tests.filter(t => t !== "none"))); continue; }
     if (TEST.test(file) && idx.files.has(file)) found.add(file);
     const chain = withImporters(idx, file);
     for (const t of idx.tests) {
       if (chain.has(t)) { found.add(t); continue; }
+      if (TEST.test(file)) continue;
       const body = idx.text.get(t) ?? "";
       for (const f of chain) if (names(body, f, idx.unique)) { found.add(t); break; }
     }
     if (!found.size) {
-      const line = idx.map.find(l => l.match.test(file));
       if (!line) { uncovered.push(file); continue; }
       for (const t of line.tests) if (t !== "none") found.add(t);
     }

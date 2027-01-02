@@ -6,97 +6,73 @@ setup/file-search-scopes.sql                        by-sql versions upgrades els
 setup/tests.*                                       versions stored-checks
 setup/file-search-tests.*                           versions stored-checks
 test/stand-in/steps.*                               versions
-setup/upgrades/0020-own-records-set.*               versions upgrades setup-flow fabrik-apps own-records-times
-setup/upgrades/0051-slack.*                          versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/0053-archived-chats-not-triaged.*    versions upgrades setup-flow fabrik-apps intake
-setup/upgrades/0054-slack-approvals.*                versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/0056-remove-slack-approvals.*         versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/0057-calendar.*                      versions upgrades setup-flow fabrik-apps calendar
-setup/upgrades/0058-dismiss-failed-jobs.*           versions upgrades setup-flow fabrik-apps jobs keep-current
-setup/upgrades/0059-connections-on-the-device.*    versions upgrades setup-flow fabrik-apps jobs connections-device
-setup/upgrades/0060-slack-channel-scopes.*          versions upgrades setup-flow fabrik-apps slack
-setup/upgrades/0063-database-summary.*            versions upgrades setup-flow fabrik-apps database-summary
-setup/upgrades/0074-constitution.*                  versions upgrades setup-flow fabrik-apps constitution
-setup/upgrades/0075-constitution-register.*         versions upgrades setup-flow fabrik-apps constitution
-setup/upgrades/0076-summary-records-by-index.*      versions upgrades setup-flow fabrik-apps database-summary
-setup/upgrades/0077-objectives.*                    versions upgrades setup-flow fabrik-apps objectives constitution
-setup/upgrades/0078-objective-task-origin.*         versions upgrades setup-flow fabrik-apps objectives
-setup/upgrades/0079-send-later.*                    versions upgrades setup-flow fabrik-apps send-later
-setup/upgrades/0080-social-posts.*                  versions upgrades setup-flow fabrik-apps send-later
-setup/upgrades/0081-constitution-principles.*       versions upgrades setup-flow fabrik-apps constitution
-setup/upgrades/0083-record-names-in-order.*        versions upgrades setup-flow fabrik-apps connections-device replaced-backlog
-setup/upgrades/0084-retry-failed-hosted-jobs.*     versions upgrades setup-flow fabrik-apps jobs intake
-setup/upgrades/0085-alerts.*                       versions upgrades setup-flow fabrik-apps alerts
-setup/upgrades/0086-coming-events.*                versions upgrades setup-flow fabrik-apps calendar
-setup/upgrades/0087-calendar-fixes.*               versions upgrades setup-flow fabrik-apps calendar keep-current
-setup/upgrades/0088-stale-save-code.*              versions upgrades setup-flow fabrik-apps saves-side-by-side stored-checks poker
-setup/upgrades/0089-project-health.*               versions upgrades setup-flow fabrik-apps project-health
-setup/upgrades/0090-repeat-only.*                  versions upgrades setup-flow fabrik-apps calendar
-setup/upgrades/0091-calendar-approval.*                versions upgrades setup-flow fabrik-apps calendar
-setup/upgrades/0092-booking-page.*                  versions upgrades setup-flow fabrik-apps booking calendar
-setup/upgrades/0093-booking-confirmations.*         versions upgrades setup-flow fabrik-apps booking booking-emails send-later
-setup/upgrades/0094-booking-several.*               versions upgrades setup-flow fabrik-apps booking booking-emails send-later
-setup/upgrades/*                                    versions upgrades setup-flow fabrik-apps write-batches
-setup/file-search-upgrades/0026-connections-on-the-device.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device
-setup/file-search-upgrades/0027-graph-tally.*       versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary
-setup/file-search-upgrades/0028-drop-replaced.*     versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
-setup/file-search-upgrades/0029-current-content-first.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
-setup/file-search-upgrades/0030-restore-during-a-read.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
-setup/file-search-upgrades/0031-save-names-in-order.* versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches connections-device database-summary replaced-backlog
-setup/file-search-upgrades/0032-take-emptied-copies.* versions upgrades setup-flow fabrik-apps intake sources
-setup/file-search-upgrades/*                        versions upgrades setup-flow fabrik-apps jobs file-search claim-once claim-backlog search-backlog write-batches
+setup/upgrades/*                                    versions upgrades
+setup/file-search-upgrades/*                        versions upgrades
 test/stand-in/upgrades.sh                           upgrades
 test/stand-in/upgrade-base.sh                       upgrades
 test/stand-in/bases.map                             upgrades
 test/stand-in/bases/*                               upgrades
 test/stand-in/release.mjs                           versions
 test/stand-in/chess-kit.ts                          chess-lessons chess-ahead
-scripts/sign-upgrade.mjs                            versions setup-flow fabrik-apps
-setup/functions/_shared/vendor/chess*               versions chess fabrik-apps setup-flow
-setup/functions/_shared/vendor/stockfish*           versions chess fabrik-apps setup-flow
-setup/functions/_shared/vendor/lichess-puzzles/*     versions chess chess-lessons setup-flow
-setup/functions/_shared/vendor/rs_poker*            versions poker fabrik-apps setup-flow
-setup/functions/_shared/vendor/qrcode*              versions poker fabrik-apps setup-flow
-setup/functions/_shared/ical/*                      versions calendar keep-current fabrik-apps slack booking booking-emails setup-flow copies
-setup/functions/_shared/windsor.ts                  versions send-later fabrik-apps setup-flow
-setup/functions/_shared/alert-out.ts                versions alerts fabrik-apps setup-flow
-setup/functions/_shared/mail-out.ts                 versions mail send-later booking-emails fabrik-apps setup-flow
-setup/functions/_shared/imap.ts                     versions keep-current mail send-later booking-emails fabrik-apps setup-flow
-setup/functions/_shared/engine-serve.ts             versions chess poker setup-flow
-setup/functions/_shared/*                           versions file-search sources keep-current mail fabrik-apps relay routines setup-flow
-setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess-ahead.ts          versions chess-ahead fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess-lessons.ts        versions chess-lessons fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess-endings.ts        versions chess-lessons fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess-positions.ts      versions chess-lessons fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess-puzzles.ts        versions chess-lessons fabrik-apps setup-flow
-setup/functions/fabrik-apps/chess*                 versions chess chess-lessons chess-ahead fabrik-apps setup-flow
-setup/functions/fabrik-apps/poker*                 versions poker fabrik-apps setup-flow
-setup/functions/fabrik-apps/social*                versions send-later fabrik-apps setup-flow
-setup/functions/fabrik-apps/send-later*            versions send-later fabrik-apps setup-flow
-setup/functions/fabrik-apps/alerts*                 versions alerts fabrik-apps setup-flow
-setup/functions/fabrik-apps/*                       versions fabrik-apps relay routines mail public-agent setup-flow
+scripts/sign-upgrade.mjs                            versions setup-flow
+setup/functions/_shared/vendor/chess*               versions chess
+setup/functions/_shared/vendor/stockfish*           versions chess
+setup/functions/_shared/vendor/lichess-puzzles/*    versions chess-lessons
+setup/functions/_shared/vendor/rs_poker*            versions poker
+setup/functions/_shared/vendor/qrcode*              versions poker
+setup/functions/_shared/ical/*                      versions calendar keep-current slack booking booking-emails copies
+setup/functions/_shared/windsor.ts                  versions send-later
+setup/functions/_shared/alert-out.ts                versions alerts
+setup/functions/_shared/mail-out.ts                 versions mail send-later booking-emails
+setup/functions/_shared/imap.ts                     versions keep-current mail send-later booking-emails
+setup/functions/_shared/engine-serve.ts             versions chess poker
+setup/functions/_shared/*                           versions file-search sources keep-current fabrik-apps
+setup/functions/fabrik-apps/card.ts                 versions
+setup/functions/fabrik-apps/guides.ts               versions
+setup/functions/fabrik-apps/skills.ts               versions
+setup/functions/fabrik-apps/content-serial.ts       versions
+setup/functions/FUNCTIONS.sha256*                   versions
+setup/functions/fabrik-apps/annotations.ts          by-name versions else fabrik-apps
+setup/functions/fabrik-apps/engine-fetch.ts         versions chess poker
+setup/functions/fabrik-apps/chess-ahead.ts          versions chess-ahead
+setup/functions/fabrik-apps/chess-lessons.ts        versions chess-lessons
+setup/functions/fabrik-apps/chess-endings.ts        versions chess-lessons
+setup/functions/fabrik-apps/chess-positions.ts      versions chess-lessons
+setup/functions/fabrik-apps/chess-puzzles.ts        versions chess-lessons
+setup/functions/fabrik-apps/chess*                  versions chess chess-lessons chess-ahead
+setup/functions/fabrik-apps/poker*                  versions poker
+setup/functions/fabrik-apps/social*                 versions send-later
+setup/functions/fabrik-apps/send-later*             versions send-later
+setup/functions/fabrik-apps/alerts*                 versions alerts
+setup/functions/fabrik-apps/index.ts                versions fabrik-apps relay routines mail public-agent
+setup/functions/fabrik-apps/tool.ts                 versions fabrik-apps relay routines mail public-agent
+setup/functions/fabrik-apps/mail*                   versions mail
+setup/functions/fabrik-apps/calendar*               versions calendar fabrik-apps
+setup/functions/fabrik-apps/booking*                versions booking
+setup/functions/fabrik-apps/slack*                  versions slack fabrik-apps
+setup/functions/fabrik-apps/workflows*              versions routines fabrik-apps
+setup/functions/fabrik-apps/*                       versions fabrik-apps
 setup/functions/fabrik-setup/*                      versions setup-flow
-setup/functions/fabrik-upgrade/*                    versions fabrik-apps setup-flow
-setup/functions/file-search*                        versions file-search fabrik-apps relay setup-flow
-setup/functions/graph-reader/*                      versions file-search triage fabrik-apps setup-flow
-setup/functions/public-agent/*                      versions public-agent fabrik-apps setup-flow
-setup/functions/slack-events/*                      versions slack fabrik-apps setup-flow
-setup/functions/source-alert/*                      versions keep-current setup-flow
-setup/functions/source-watch/*                      versions keep-current setup-flow
-setup/functions/source-pull/*                       versions sources setup-flow
-setup/functions/source-query/*                      versions fabrik-apps setup-flow copies
-setup/functions/send-later/*                       versions send-later booking-emails setup-flow
-setup/functions/booking/*                           versions booking booking-emails setup-flow
-setup/functions/calendar-feed/*                     versions calendar setup-flow
-setup/functions/chess-engine/*                      versions chess chess-lessons setup-flow
-setup/functions/poker-engine/*                      versions poker setup-flow
-setup/functions/poker-seat/*                        versions poker setup-flow
-setup/functions/*                                   versions fabrik-apps setup-flow
-setup/build.mjs                                     versions fabrik-apps setup-flow
-setup/skills/*                                      versions fabrik-apps
-setup/content/*                                     versions fabrik-apps
-setup/sign-in/*                                     versions fabrik-apps setup-flow
+setup/functions/fabrik-upgrade/*                    versions setup-flow
+setup/functions/file-search*                        versions file-search
+setup/functions/graph-reader/*                      versions file-search triage
+setup/functions/public-agent/*                      versions public-agent
+setup/functions/slack-events/*                      versions slack
+setup/functions/source-alert/*                      versions keep-current
+setup/functions/source-watch/*                      versions keep-current
+setup/functions/source-pull/*                       versions sources
+setup/functions/source-query/*                      versions copies fabrik-apps
+setup/functions/send-later/*                        versions send-later booking-emails
+setup/functions/booking/*                           versions booking booking-emails
+setup/functions/calendar-feed/*                     versions calendar
+setup/functions/chess-engine/*                      versions chess
+setup/functions/poker-engine/*                      versions poker
+setup/functions/poker-seat/*                        versions poker
+setup/functions/*                                   versions fabrik-apps
+setup/build.mjs                                     versions setup-flow
+setup/skills/*                                      versions
+setup/content/*                                     versions
+setup/sign-in/*                                     versions setup-flow
 setup/*                                             versions setup-flow
 test/stand-in/setup-flow.*                          setup-flow
 test/stand-in/pty-answer.py                         setup-flow
@@ -140,32 +116,47 @@ test/stand-in/project-health.ts                     project-health
 test/stand-in/fake-imap.ts                          mail keep-current send-later booking-emails
 test/stand-in/*                                     file-named
 test/fixtures/*                                     none
-plugins/fabrik/__tests__/widgets/*                  versions fabrik-apps public-agent
+plugins/fabrik/__tests__/widgets/*                  versions
 plugins/fabrik/__tests__/*                          versions
 plugins/fabrik/pages/*                              versions drawings
 plugins/fabrik/skills/print/*                       versions drawings
-plugins/fabrik/cards/make-chess.ts                  versions chess fabrik-apps
+plugins/fabrik/cards/make-chess.ts                  versions chess
 plugins/fabrik/cards/make-engines.ts                versions chess poker
-plugins/fabrik/cards/make-openings.ts               versions chess fabrik-apps
+plugins/fabrik/cards/make-openings.ts               versions chess
 plugins/fabrik/cards/make-endings.ts                versions chess-lessons
 plugins/fabrik/cards/make-positions.ts              versions chess-lessons
-plugins/fabrik/cards/make-puzzles.ts                versions chess chess-lessons
-plugins/fabrik/cards/chess*                         versions chess fabrik-apps
-plugins/fabrik/cards/poker*                         versions poker fabrik-apps
-plugins/fabrik/cards/social-setup*                  versions send-later fabrik-apps
-plugins/fabrik/cards/send-later*                    versions send-later fabrik-apps
-plugins/fabrik/cards/alerts*                        versions alerts fabrik-apps
+plugins/fabrik/cards/make-puzzles.ts                versions chess-lessons
+plugins/fabrik/cards/chess*                         versions chess
+plugins/fabrik/cards/poker*                         versions poker
+plugins/fabrik/cards/social-setup*                  versions send-later
+plugins/fabrik/cards/send-later*                    versions send-later
+plugins/fabrik/cards/alerts*                        versions alerts
 plugins/fabrik/cards/*                              versions fabrik-apps
 plugins/fabrik/public-agent/*                       versions public-agent
 plugins/fabrik/mcp/*                                versions relay
 plugins/fabrik/import/*                             versions maxy-import
 plugins/fabrik/cli/backup.mjs                       versions backup
-plugins/fabrik/cli/lib/export-markdown.mjs         versions setup-flow backup
-plugins/fabrik/cli/fabrik.mjs                       versions setup-flow file-search fabrik-apps mail maxy-import public-agent write-batches backup
-plugins/fabrik/cli/query.mjs                        versions copies setup-flow file-search fabrik-apps mail maxy-import public-agent write-batches
-plugins/fabrik/cli/lib/copy-types.mjs               versions copies setup-flow file-search fabrik-apps mail maxy-import public-agent write-batches
-plugins/fabrik/cli/lib/duckdb.mjs                   versions copies setup-flow file-search fabrik-apps mail maxy-import public-agent write-batches
-plugins/fabrik/cli/*                                versions setup-flow file-search fabrik-apps mail maxy-import public-agent write-batches
+plugins/fabrik/cli/lib/export-markdown.mjs          versions backup
+plugins/fabrik/cli/fabrik.mjs                       versions setup-flow
+plugins/fabrik/cli/query.mjs                        versions copies
+plugins/fabrik/cli/lib/copy-types.mjs               versions copies
+plugins/fabrik/cli/lib/duckdb.mjs                   versions copies
+plugins/fabrik/cli/owner-setup.mjs                  versions setup-flow
+plugins/fabrik/cli/setup.mjs                        versions setup-flow
+plugins/fabrik/cli/sign-in*                         versions setup-flow
+plugins/fabrik/cli/lib/sign-in-flow.mjs             versions setup-flow
+plugins/fabrik/cli/connector-settings.mjs           versions setup-flow
+plugins/fabrik/cli/management.mjs                   versions setup-flow
+plugins/fabrik/cli/update.mjs                       versions fabrik-apps
+plugins/fabrik/cli/embed.mjs                        versions file-search write-batches
+plugins/fabrik/cli/lib/embedding.mjs                versions file-search write-batches
+plugins/fabrik/cli/extract.mjs                      versions file-search
+plugins/fabrik/cli/lib/reader.mjs                   versions file-search
+plugins/fabrik/cli/listen.mjs                       versions chess poker
+plugins/fabrik/cli/lib/import-maxy.mjs              versions maxy-import
+plugins/fabrik/cli/chat-*                           versions public-agent
+plugins/fabrik/cli/booking-page.mjs                 versions public-agent
+plugins/fabrik/cli/*                                versions
 plugins/fabrik/*                                    versions
 plugins/whatsapp/*                                  none
 plugins/humanizer/*                                 none
@@ -188,7 +179,7 @@ workers/connector-front/*                           relay
 workers/table/*                                     none
 engines/*                                           none
 brand/*                                             relay
-docs/guides/*                                       fabrik-apps
+docs/guides/*                                       versions
 .claude-plugin/marketplace.json                     none
 README.md                                           none
 AGENT-SETUP.md                                      none
