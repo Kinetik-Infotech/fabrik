@@ -223,7 +223,7 @@ const NAMES: Record<string, string> = { pending: "Pending", in_progress: "In pro
 const showHome = tool({
   name: "show_home",
   description: "Show the home card, the dashboard, as the outstanding skill describes: whether the signed-in person is an administrator of the " +
-    "business, what waits for them, tabs that count their open, overdue and due-this-week tasks, and a row for each open task assigned " +
+    "business, what waits for them, the month's events as a calendar, tabs that count their open, overdue and due-this-week tasks, and a row for each open task assigned " +
     "to them or owned by them with nobody assigned. On the card the person opens a task, starts, pauses or completes it, opens its " +
     "project's board, adds a task, and asks for their projects, the Login card and help. A row under Waiting counts the " +
     "items that have arrived the person hasn't been shown; its button sends \"Show what's new.\". A row for the person's objectives says how each is going and what it needs from them. Waiting to go lists what they approved to be sent later, where they cancel one, or approve a repeating email's next one. It takes no arguments. " +
@@ -231,7 +231,7 @@ const showHome = tool({
   input: z.object({}),
   meta: { ui: { resourceUri: cardUri("home") } },
   run: (ctx) => withCardData({
-    content: [{ type: "text", text: "The home card is shown, with the person's open tasks. End the turn with no question." }],
+    content: [{ type: "text", text: "The home card is shown, with the person's events and open tasks. End the turn with no question." }],
     structuredContent: { card: "home" },
   }, homeState(ctx)),
 });
