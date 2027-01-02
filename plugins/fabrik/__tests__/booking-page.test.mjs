@@ -278,3 +278,18 @@ test("Repeat stops at 10 times in all, and leaves out a week too close to anothe
     assert.equal(page.at("repeated").textContent, "Added 8 times. You can book 10 times in one go.");
   } });
 });
+
+test("every dropdown draws its own chevron, since the browser's ignores the padding", () => {
+  const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const rules = text => [...text.matchAll(/([^{}]*\bselect\b[^{}]*)\{([^{}]*)\}/g)].map(m => m[2]);
+  for (const path of ["booking/page.html", "cards/kit.html"]) {
+    assert.ok(rules(read(path)).some(r => r.includes("appearance: none") && r.includes("currentColor")), `${path} leaves the chevron to the browser`);
+  }
+  for (const card of ["board", "login", "poker", "records", "sources-setup"]) {
+    const css = read(`cards/${card}.html`).split("</style>")[0];
+    const padded = rules(css).filter(r => /\bpadding:/.test(r));
+    assert.ok(padded.length && padded.every(r => r.includes("var(--room")), `${card}.html leaves no room for the chevron`);
+    assert.ok(rules(css).every(r => !/\bbackground:/.test(r)), `${card}.html's background takes the chevron away`);
+  }
+  assert.equal(read("pages/graph/page-shell.html").match(/select\s*\{[^}]*appearance:none[^}]*currentColor/g)?.length, 2);
+});

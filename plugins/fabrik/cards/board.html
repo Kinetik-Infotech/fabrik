@@ -1,7 +1,7 @@
 <style>
 .bd-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
 .bd-tools label { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
-.bd-tools select { padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; min-width: 0; max-width: min(260px, 100%); text-overflow: ellipsis; }
+.bd-tools select { --x: 6px; padding: 3px calc(var(--x) + var(--room, 0px)) 3px var(--x); border: 1px solid var(--line); border-radius: var(--radius); background-color: transparent; min-width: 0; max-width: min(260px, 100%); text-overflow: ellipsis; }
 .bd-parts, .bd-part, .bd-rowhead { grid-template-columns: minmax(0, 1fr); }
 .bd-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); gap: 6px 8px; align-items: start; }
 .bd-cell.folded { justify-self: start; }

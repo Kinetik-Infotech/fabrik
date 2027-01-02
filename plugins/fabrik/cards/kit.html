@@ -43,6 +43,8 @@
 }
 body { margin: 0; padding: 0 4px; font: 14px/1.45 var(--fk-body-font); color: var(--fg); background: transparent; }
 button, select, input { font: inherit; color: inherit; }
+/* The browser's own chevron ignores the padding, so each select draws one: --x is the space at each side, and --room is what the chevron takes. */
+select { --x: 6px; --room: 1.3em; -webkit-appearance: none; appearance: none; padding-right: calc(var(--x) + var(--room)); background: linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%) right calc(var(--x) + .4em) top 50% / .42em .42em no-repeat, linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%) right var(--x) top 50% / .42em .42em no-repeat; }
 .fk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; box-sizing: border-box; max-width: 600px; margin: 2px 0 8px; padding: 20px 22px 22px; border: 1px solid var(--line); border-radius: 14px; }
 .fk.wide { max-width: none; }
 .fk-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }

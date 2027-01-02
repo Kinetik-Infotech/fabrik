@@ -132,6 +132,7 @@
   #layer .table-scroll{overflow:auto}
   #layer pre{white-space:pre-wrap;background:var(--ground);border:.5px solid var(--rule-strong);border-radius:8px;padding:8px}
   #layer select,#layer input{font:inherit;font-size:12px;border:.5px solid var(--rule-strong);border-radius:8px;padding:3px 6px;background:var(--panel);color:var(--ink)}
+  #layer select{--x:6px;-webkit-appearance:none;appearance:none;padding-right:calc(var(--x) + 1.3em);background:linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%) right calc(var(--x) + .4em) top 50% / .42em .42em no-repeat, linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%) right var(--x) top 50% / .42em .42em no-repeat var(--panel)}
   #layer .controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
   #layer .cards{display:grid;gap:8px}
   #layer article{border:.5px solid var(--rule-strong);border-radius:8px;padding:8px;margin-bottom:6px}
@@ -235,8 +236,8 @@
 <style data-page-style="1">
   .sm-pick{display:flex;flex-direction:column;gap:3px;margin:6px 6px 2px}
   .sm-pick label{font-size:10px;color:var(--ink-soft)}
-  .sm-pick select{font:inherit;font-size:11px;padding:3px 4px;border:.5px solid var(--rule-strong);
-    border-radius:8px;background:var(--panel);color:var(--ink)}
+  .sm-pick select{font:inherit;font-size:11px;--x:6px;-webkit-appearance:none;appearance:none;padding:3px calc(var(--x) + 1.3em) 3px var(--x);border:.5px solid var(--rule-strong);
+    border-radius:8px;background:linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%) right calc(var(--x) + .4em) top 50% / .42em .42em no-repeat, linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%) right var(--x) top 50% / .42em .42em no-repeat var(--panel);color:var(--ink)}
   .sm-outcome{font-size:11px;line-height:1.45;color:var(--ink-soft);margin:4px 6px 0}
   .sm-apps{display:flex;flex-direction:column;padding:0 4px 4px}
   .sm-apps > b{font-size:10px;color:var(--ink-soft);
