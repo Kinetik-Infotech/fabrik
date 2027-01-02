@@ -3050,7 +3050,40 @@ try {
       && calCard.called.includes("card_call calendar/calendar_feed") && !JSON.stringify(calCard.told).includes(calFeedAddress.split("/").pop()!.replace(".ics", ""))
       && !JSON.stringify(calCard.result).includes("calendar-feed/"),
     { cardWeek, calFeedAddress, called: calCard.called, told: calCard.told });
+  calCard.press(calCard.doc.querySelector('[data-view="month"]'));
+  await until(() => calCard.doc.querySelector(".fk-month") !== null, "the calendar card's month", calCard);
+  calCard.press(calCard.doc.querySelector('[data-day="2026-12-31"]'));
+  const monthSeen = { title: within(calCard, "#cc-title"), blank: [...calCard.doc.querySelectorAll(".fk-month > *")].slice(7).findIndex((c: any) => c.dataset.day === "2026-12-01"),
+    days: calCard.doc.querySelectorAll("[data-day]").length, cells: within(calCard, ".fk-month"), picked: calCard.doc.querySelector('.fk-date[aria-pressed="true"]')?.dataset.day, heading: within(calCard, ".fk-day") };
+  check("Month on the calendar card draws a grid of the month's days under their weekdays, with each event in its day, and pressing a day lists that day",
+    monthSeen.title === "December 2026" && monthSeen.blank === 1 && monthSeen.days === 31 && monthSeen.cells.includes("Weekly review") && monthSeen.picked === "2026-12-31" && monthSeen.heading === "Thursday 31 December", monthSeen);
   await calCard.close();
+  const thisDay = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" }), nextMonth = new Date(Date.UTC(Number(thisDay.slice(0, 4)), Number(thisDay.slice(5, 7)), 1)).toISOString().slice(0, 7);
+  const dashMade = await Promise.all([
+    tool(ownerToken, "event_create", { summary: "Stocktake", start: thisDay, end: thisDay, all_day: true }),
+    tool(ownerToken, "event_create", { summary: "Harbour fair", start: `${nextMonth}-14`, end: `${nextMonth}-15`, all_day: true, location: "Quay Street" }),
+    tool(ownerToken, "event_create", { summary: "Tokyo call", start: `${nextMonth}-10T07:00`, end: `${nextMonth}-10T07:30`, tzid: "Asia/Tokyo" }),
+    tool(ownerToken, "event_create", { summary: "Late bake", start: `${nextMonth}-20T22:00`, end: `${nextMonth}-21T00:00`, tzid: "Europe/London" })]);
+  await tool(ownerToken, "take_rows", { source: "calendar_home", object: "events", history: true, rows: [g("h-6", "Copied later", "2026-11-02T10:00:00Z", "2026-11-02T11:00:00Z")] });
+  await sql`update fabrik.calendar set copies_imported_at = null where calendar_id = ${ownCalendar}`;
+  const dash = await openCard(ownerToken, "show_home", {});
+  await until(() => within(dash, "#hc-events").includes("Stocktake"), "the dashboard's events", dash);
+  const dashToday = { marked: dash.doc.querySelector('.fk-date[aria-current="date"]')?.dataset.day, listed: [...dash.doc.querySelectorAll("#hc-events .fk-ev b")].map((b: any) => b.textContent), said: [...dash.doc.querySelectorAll("#hc-events .fk-sub")].map((p: any) => p.textContent) };
+  dash.press(dash.doc.querySelector('#hc-nav [data-go="1"]'));
+  await until(() => dash.doc.querySelector(`[data-day="${nextMonth}-15"]`) !== null, "the dashboard's next month", dash);
+  const holds = (day: string, title: string) => (dash.doc.querySelector(`[data-day="${nextMonth}-${day}"]`)?.textContent ?? "").includes(title);
+  const dashNext = { fair: ["13", "14", "15", "16"].map((d) => holds(d, "Harbour fair")), bake: ["20", "21"].map((d) => holds(d, "Late bake")), tokyo: ["09", "10"].map((d) => holds(d, "Tokyo call")) };
+  dash.press(dash.doc.querySelector(`[data-day="${nextMonth}-09"]`));
+  const dashTokyo = within(dash, "#hc-events .fk-ev");
+  dash.press(dash.doc.querySelector(`[data-day="${nextMonth}-15"]`));
+  dash.press([...dash.doc.querySelectorAll("#hc-events .fk-ev")].find((b: any) => b.textContent.includes("Harbour fair")));
+  const dashOpened = within(dash, "#hc-event");
+  dash.press(dash.doc.querySelector('[data-act="calendar"]'));
+  await until(() => dash.asked.length > 0, "the Calendar button's request", dash);
+  check("the Dashboard draws this month as a calendar with today marked and its events listed; Later draws the next month, an event shows on each day it lasts and not on a day it ends at midnight, one in another zone shows on its day in My calendar's zone, the first read says how many events it imported, a pressed event shows its details, and Calendar asks for the calendar card",
+    dashMade.every(ok) && dashToday.marked === thisDay && dashToday.listed.includes("Stocktake") && JSON.stringify(dashNext) === JSON.stringify({ fair: [false, true, true, false], bake: [true, false], tokyo: [true, false] }) && /2[23]:00–2[23]:30/.test(dashTokyo) && dashToday.said.includes("1 event imported into My calendar")
+      && dashOpened.includes("Harbour fair") && dashOpened.includes("Quay Street") && dash.asked[0] === "Show my calendar.", { dashMade, dashToday, dashNext, dashTokyo, dashOpened, asked: dash.asked });
+  await dash.close();
   const nzZone = await tool(secondToken, "calendar_save", { calendar: "My calendar", tzid: "Pacific/Auckland" });
   const nzMade = await Promise.all([["Harbour tasting", "2026-12-15T14:00"], ["Flour order", "2026-12-14T15:00"]].map(([summary, start]) =>
     tool(secondToken, "event_create", { summary, start, duration: "PT1H", tzid: "Pacific/Auckland" })));
@@ -3600,7 +3633,7 @@ try {
       && homeSeen.tags.includes("Overdue") && homeSeen.tags.includes("In progress"), homeSeen);
   check("the home card's head starts with fabrik's mark and name, and its buttons are New task, the filled one, then Projects, Logins and Help, with no Dashboard",
     homeSeen.logo === "fabrik" && homeSeen.product === "fabrik"
-      && JSON.stringify(homeSeen.acts) === JSON.stringify([["New task", true], ["Projects", false], ["Logins", false], ["Help", false]])
+      && JSON.stringify(homeSeen.acts) === JSON.stringify([["New task", true], ["Calendar", false], ["Projects", false], ["Logins", false], ["Help", false]])
       && brandedPage(pageOf("home"), "home").body.includes('<div class="fk-head"><img class="fk-logo" alt="fabrik"'), { acts: homeSeen.acts, logo: homeSeen.logo });
   check("Start asks first, saves nothing before Yes, and on Yes saves the task as in progress, as the person",
     startAsked.startsWith("Start “Home: mine, nobody assigned”?") && v(savedBeforeYes)?.task?.payload?.state === "pending"

@@ -4,7 +4,7 @@ These rules apply to every reply, before any skill is loaded.
 
 ## Records on cards
 
-When the person asks what is outstanding, says Dashboard or home, or greets the agent, show their open tasks on the connector's `show_home` card, as the `outstanding` skill says. When the person asks to see records, show them on the connector's `show_records` card. A plan or a model goes on `show_board` or `show_graph`. Rows that are not records, such as scopes, grants and mailboxes, go on the list card. A reply with a card holds no Markdown table of the same rows. Over 50 rows stay in the reply as a table.
+When the person asks what is outstanding, says Dashboard or home, or greets the agent, show their events and open tasks on the connector's `show_home` card, as the `outstanding` skill says. When the person asks to see records, show them on the connector's `show_records` card. A plan or a model goes on `show_board` or `show_graph`. Rows that are not records, such as scopes, grants and mailboxes, go on the list card. A reply with a card holds no Markdown table of the same rows. Over 50 rows stay in the reply as a table.
 
 When the person says Help or asks what they can do with fabrik, call the connector's `show_help`, as the `support` skill says. A request sent from one of its tiles is answered by its own skill, never with the help card again.
 
