@@ -1,12 +1,13 @@
 import postgres from "npm:postgres@3.4.9";
 import { createHash } from "node:crypto";
 import type { StoredEvent } from "../_shared/ical/calendar.ts";
+import { bookingEmails, type Booked, type Confirm, type Visitor, visitorZone, whenIn } from "./confirm.ts";
 import { busySpans, CalendarUnread, openSlots, type Rules, windowOf } from "./slots.ts";
 
 const SLUG = /^[a-z0-9-]{1,40}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:\.000)?Z$/;
-const EMAIL = /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$/;
+const EMAIL = /^[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+@[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+\.[^@\s\p{C}<>()[\]\\:,;"/?#%!=]+$/u;
 const KEEP_MS = 20_000;
 const MOST_KEPT = 50;
 const MOST_BODY = 20_000;
@@ -24,7 +25,8 @@ export const SAID = {
   request: "That request can't be read.",
 };
 
-type Page = Rules & { page_id: string; slug: string; title: string; intro: string | null; location: string | null; calendar_id: string; calendars: string[]; user: string };
+type Page = Rules & { page_id: string; slug: string; title: string; intro: string | null; location: string | null; calendar_id: string; calendars: string[]; user: string;
+  kept_by?: string; video_link?: string | null; confirm?: Confirm };
 type Sql = postgres.Sql;
 type Tx = postgres.TransactionSql;
 
@@ -96,6 +98,7 @@ async function openTimes(sql: Sql, slug: string): Promise<unknown> {
 }
 
 const oneLine = (v: unknown) => typeof v === "string" ? v.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() : "";
+const untagged = (email: string) => email.replace(/^([^@+]+)\+[^@]*@/, "$1@");
 const manyLines = (v: unknown) => typeof v === "string" ? v.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\n]/gu, " ").trim() : "";
 
 async function bodyOf(req: Request): Promise<Record<string, unknown>> {
@@ -109,6 +112,31 @@ async function bodyOf(req: Request): Promise<Record<string, unknown>> {
   const v = await new Blob(chunks as BlobPart[]).text().then(JSON.parse).catch(() => null);
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Refusal(400, SAID.request);
   return v;
+}
+
+async function tellOwner(tx: Tx, page: Page, b: Booked, why: string) {
+  await tx.savepoint(async (sp) => {
+    await actAs(sp, page.user);
+    const task = { type: "Task", assignee_actor_id: page.kept_by, description: `A visitor booked "${b.title}" on your booking page, for ${whenIn(b.start, b.end, b.tzid).text}. ` +
+      `fabrik could not queue the confirmation to them, or the email that tells you: ${why} The booking is in the calendar, with the visitor's name and address.`,
+      completion_requirements: "The visitor has the details of their booking, or the person has decided they need no email." };
+    const [saved] = await sp`select fabrik.fabrik_add_record('administration', 'activity', ${`Booking not confirmed by email: ${b.title}`}, 'No email went about a booking.', ${sp.json(task)}::jsonb) as r`;
+    if (!saved.r?.record_id) throw new Error("fabrik did not save the task");
+  });
+}
+
+async function queueEmails(tx: Tx, page: Page, key: string, b: Booked, visitor: Visitor, event: StoredEvent): Promise<boolean> {
+  try {
+    const emails = bookingEmails(page.confirm!, b, visitor, event);
+    await tx.savepoint((sp) => sp`select fabrik_private.booking_queue(${page.page_id}::uuid, ${key}::uuid, ${sp.json(emails)}::jsonb)`);
+    return true;
+  } catch (err) {
+    const code = (err as { code?: string }).code ?? (err as Error).name;
+    console.error(`booking: the emails of a booking on the page ${page.slug} could not be queued: ${code}`);
+    await tellOwner(tx, page, b, code === "22023" ? `${(err as Error).message}.` : `the queue answered ${code}.`)
+      .catch((e) => console.error(`booking: the task about it could not be saved: ${(e as { code?: string }).code ?? (e as Error).name}`));
+    return false;
+  }
 }
 
 async function book(sql: Sql, req: Request): Promise<unknown> {
@@ -131,19 +159,29 @@ async function book(sql: Sql, req: Request): Promise<unknown> {
     const page = await pageOf(tx, slug, true);
     const now = seam.now(), iso = new Date(at).toISOString(), end = new Date(at + page.minutes * 60_000).toISOString();
     const answer = { booked: true, title: page.title, location: page.location, start: iso, end, tzid: page.tzid };
-    const hash = createHash("sha256").update(email).digest("hex");
+    const hash = createHash("sha256").update(untagged(email)).digest("hex");
     const [c] = await tx`select fabrik_private.booking_claim(${page.page_id}::uuid, ${key}::uuid, ${iso}::timestamptz, ${hash}) as claim`;
-    if (c.claim === "kept") return answer;
+    if (c.claim === "kept") {
+      const [had] = await tx`select b.event_uid as uid, exists(select 1 from fabrik_private.send_later s where s.booking_key = b.booking_key and s.booking_to = 'visitor' and s.state in ('waiting', 'sending', 'sent')) as emailed
+        from fabrik_private.booking b where b.booking_key = ${key}::uuid`;
+      return { ...answer, uid: had.uid, emailed: had.emailed };
+    }
     if (c.claim === "full") throw new Refusal(429, SAID.full);
     if (c.claim !== "claimed") throw new Refusal(400, SAID.request);
     await actAs(tx, page.user);
     if (!(await slotsOf(tx, page, now)).includes(at)) throw new Refusal(409, SAID.taken);
     const event = { calendar: page.calendar_id, summary: `${page.title}: ${name}`, dtstart: iso, dtend: end, tzid: page.tzid, transp: "busy",
+      ...(page.confirm?.from ? { organizer: { email: page.confirm.from } } : {}), ...(page.video_link ? { url: page.video_link } : {}),
       ...(page.location ? { location: page.location } : {}), ...(note ? { description: note } : {}),
       attendees: [{ email, name, partstat: "ACCEPTED", rsvp: false }], reason: `Booked on the booking page ${page.slug}` };
     const [saved] = await tx`select fabrik.fabrik_event_save(${tx.json(event)}::jsonb, false) as r`;
     if (saved.r?.saved !== true) throw new Error("fabrik did not save the event");
-    return answer;
+    const stored = saved.r.event as StoredEvent;
+    await tx`reset role`;
+    await tx`update fabrik_private.booking set event_uid = ${stored.uid} where booking_key = ${key}::uuid`;
+    const emailed = page.confirm ? await queueEmails(tx, page, key, { ...answer, video_link: page.video_link ?? null },
+      { name, email, note, zone: visitorZone(a.zone, page.tzid) }, stored) : false;
+    return { ...answer, uid: stored.uid, emailed };
   });
   kept.clear();
   return done;

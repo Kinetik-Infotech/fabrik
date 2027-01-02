@@ -14,7 +14,7 @@ NO_BUILD="versions copies upgrades setup-flow"
 OWN_DATABASE="upgrades setup-flow"
 ALONE="permission-times"
 FIRST="fabrik-apps jobs search-backlog file-search"
-STEPS="versions copies claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack alerts calendar booking chess chess-lessons poker project-health"
+STEPS="versions copies claim-once claim-backlog connections-device database-summary constitution objectives replaced-backlog jobs search-backlog sources intake triage stored-checks saves-side-by-side work-requests permission-times own-records-times drawings file-search write-batches upgrades setup-flow maxy-import backup fabrik-apps relay routines mail send-later keep-current public-agent slack alerts calendar booking booking-emails chess chess-lessons poker project-health"
 if [ "${1:-}" = --list ]; then printf '%s\n' $STEPS; exit 0; fi
 if [ "${1:-}" = --changed ]; then
   [ $# -eq 1 ] || { echo "FAIL --changed takes no step names."; exit 2; }
@@ -1182,6 +1182,13 @@ step_booking() {
   echo "== booking"
   STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
     --allow-net --allow-env --allow-read --allow-sys --allow-import "$HERE/booking.ts" || exit 1
+}
+
+step_booking_emails() {
+  echo "== booking-emails"
+  make_certs
+  DENO_CERT="$certs/ca.pem" STAND_IN_CERTS="$certs" STAND_IN_DB="postgres://postgres@127.0.0.1:$PORT/$DB" "$DENO" run --quiet --no-lock \
+    --allow-net --allow-env --allow-read --allow-write --allow-sys --allow-import "$HERE/booking-emails.ts" || exit 1
 }
 
 step_chess() {

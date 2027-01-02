@@ -272,7 +272,7 @@ const sendLaterList = tool({
   name: "send_later_list",
   description: "List what the person has approved to go later: what waits, soonest first, then what failed in the past 7 days, 20 at most. Each gives its send_id, " +
     "kind, state, run_at, repeat and zone, and, for one that failed, the problem. An email gives its mailbox, from, to, cc, bcc and subject, and a post its network, account, action, " +
-    "files and the start of its caption. A state of to_approve is a repeating one's next one, which goes only once the person approves it on the home card. The person cancels one on the home card, show_home. Administrators only.",
+    "files and the start of its caption. One with booking came from a booking page, which the person approved once for every booking: booking is visitor for a confirmation, or owner for the email about it. A state of to_approve is a repeating one's next one, which goes only once the person approves it on the home card. The person cancels one on the home card, show_home. Administrators only.",
   input: z.object({}),
   run: (ctx) => listed(ctx),
 });
